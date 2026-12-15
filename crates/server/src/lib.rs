@@ -39,6 +39,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/mods", get(api::list_mods))
         .route("/api/mods/{path_hash}", get(api::get_mod))
         .route("/api/dbs", get(api::list_dbs))
+        .route("/api/dbs/{key}/verify", get(api::verify_db))
         .route("/api/sort", post(api::start_sort))
         .route("/api/tasks", get(api::list_tasks))
         .route("/api/tasks/{id}/cancel", post(api::cancel_task))

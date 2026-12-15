@@ -101,18 +101,18 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 | P0 | 已落地 | `crates/core/src/lib.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/xml/mod.rs` | `crates/core/tests/mods_parse.rs`、`crates/core/tests/scan_perf.rs` | `4107ee3`（随整树提交落地） |
 | P1 | 已落地 | `crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/state.rs`、`crates/server/src/task.rs`、`crates/cli/src/cmd/sort.rs` | `crates/server/tests/api_e2e.rs`、`crates/cli/tests/cli_e2e.rs` | `4107ee3`（随整树提交落地） |
 | P2 | 已落地 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml` | —（GUI 壳没有自动化用例，靠 `cargo check` / `clippy` 与真实启动把关） | `4590e3d` |
-| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`） | `crates/server/tests/api_e2e.rs` | `103fdc7`（`/api/dbs` 随该提交落地） |
+| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`、`/api/dbs/{key}/verify`） | `crates/server/tests/api_e2e.rs` | `103fdc7`（`/api/dbs`）、`4590e3d` 之后的 server 提交（verify） |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0–P2 完成；P3 起步（`GET /api/dbs` 只读状态已接；`/api/dbs/update`、Steam / Git / 日志面未接）
+- 当前阶段：P0–P2 完成；P3 起步（`GET /api/dbs` 状态与 `/api/dbs/{key}/verify` 只读体检已接；`/api/dbs/update`、Steam / Git / 日志面未接）
 - 已完成：
 
 | 层 | 落地内容 |
 |---|---|
 | workspace | `Cargo.toml` 四个成员 + 排除 `apps/desktop/src-tauri`；`unsafe_code = "forbid"`（H6） |
 | core | `error`（thiserror 领域错误）、`xml`（quick-xml 事件流 → `XmlNode`）、`mods`（`PackageId` / About 解析 / 扫描）、`paths`（数据根 + 单实例文件锁）、`fs`（原子写）、`hash`（path_hash） |
-| server | 只绑 `127.0.0.1`、一次性 token、`/api/health`（免鉴权）、`/api/bootstrap`、`/api/mods`（含 `list` = active / inactive）、`/api/mods/{path_hash}`、`POST /api/sort`（202 + task_id）、`/api/tasks`、`/api/tasks/{id}/cancel`、`/api/events`（SSE）、`/api/dbs`（三库版本 / 条目 / 修改时间）、`{code,message,details}` 错误体 |
+| server | 只绑 `127.0.0.1`、一次性 token、`/api/health`（免鉴权）、`/api/bootstrap`、`/api/mods`（含 `list` = active / inactive）、`/api/mods/{path_hash}`、`POST /api/sort`（202 + task_id）、`/api/tasks`、`/api/tasks/{id}/cancel`、`/api/events`（SSE）、`/api/dbs`（三库版本 / 条目 / 修改时间）、`/api/dbs/{key}/verify`（只读体检，与 `rimsort db verify` 同源）、`{code,message,details}` 错误体 |
 | 任务系统 | `AppState` 持 `broadcast` 事件总线与内存任务表；排序在 `spawn_blocking` 里跑，落状态前复查取消标记；终态不被迟到结果覆盖 |
 | 桌面壳 | `apps/desktop/src-tauri`：`setup` 里解析 `Paths`、取单实例锁、`bind_local(0)`、`initialization_script` 注入 `window.__RIMSORT__`；关窗先 `prevent_close`，等 server 收尾（≤ 5 s）再退出；`bundle.active = false`（还没出安装包） |
 | cli | `rimsort serve`（扫描 `--mods` 并打印 api/token）、`rimsort version`、`rimsort sort`（ADR 0003 落地） |
@@ -126,11 +126,11 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
   本 ADR 自己的切片已逐项验证通过（2026-12-15）：
   `cargo test -p rimsort-core --test mods_parse`（11 passed）、`cargo test -p rimsort-core --test scan_perf`
   （2000 模组 0.091 s，debug 构建、机器相关，仅作 H3 的本地回归信号）、
-  `cargo test -p rimsort-server`（7 个状态单测 + 21 个 HTTP E2E，含排序任务、`/api/tasks`、SSE 头与事件总线、`/api/dbs`、`/api/settings/health`）、
+  `cargo test -p rimsort-server`（7 个状态单测 + 24 个 HTTP E2E，含排序任务、`/api/tasks`、SSE 头与事件总线、`/api/dbs`、`/api/dbs/{key}/verify`、`/api/settings/health`）、
   `cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --all --check` 通过；
   壳自己 `cargo check` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 通过（独立 Cargo 项目，不进工作区）；
   文档与治理门禁 `check-docs` / `check-constraints` / `check-adr` / `check-deps` / `version --check` 全绿；
-  `rimsort serve` 做过真实端口冒烟（`/api/health`、`/api/mods`、`/api/bootstrap`、`/api/sort`、`/api/events` 均符合预期）。
+  `rimsort serve` 做过真实端口冒烟（`/api/health`、`/api/mods`、`/api/bootstrap`、`/api/sort`、`/api/events`、`/api/dbs`、`/api/dbs/{key}/verify` 均符合预期；fixture 库 3 + 2 条、`user_rules` 缺失时 `exists = false`）。
 - 已知坑：
   - 桌面壳不扫描模组：实例接线（`settings.json` 的 active instance → `game_folder` / `workshop_folder`）未做，真实模式首屏是空列表；数据要靠 `?mock=1` 或 `rimsort serve --mods`。
   - 壳只做了 `cargo check` / `clippy` 与编译验证，没有启动冒烟（会弹窗，留给人工或 CI 的 GUI 任务）；首次 `make dev` 需 `npm install` 装好 `@tauri-apps/cli`。

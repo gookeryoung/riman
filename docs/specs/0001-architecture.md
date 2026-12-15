@@ -87,6 +87,7 @@ H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表
 - `GET /api/events` → SSE，`event:` 名与 `data.type` 一致（`task` / `mods_changed` / `dbs_changed` / `error`），`data:` 是 JSON；落后超过 64 条时丢事件并告警，客户端以 `/api/tasks` 对齐。
 - `GET /api/mods?list=active|inactive`：`active` 按加载顺序返回，`inactive` 是「有效但未激活」，其他取值 `400 invalid_request`。
 - `GET /api/dbs` → `{ items: DbStatus[] }`，只报 `steam` / `community_rules` / `user_rules` 三库：`DbStatus = { key, label, version, entries, updated_at, exists, error? }`；文件不存在时 `exists = false`、其余为零值，单库解析失败只填 `error`，不拖垮整页。`use_this_instead` / `rimworld_versions` 未接。
+- `GET /api/dbs/{key}/verify` → `{ key, label, exists, report?, error? }`，`key` 收 `steam` / `community` / `user`（也收界面口径的 `community_rules` / `user_rules`），其他值 `400 invalid_request`；`report = { entries, duplicate_keys, unknown_fields, empty_package_id, invalid_url, has_issues }`，与 `rimsort db verify` 同源（`rimsort_core::db::verify`）。只读，文件不存在时 `exists = false` 且不带 `error`。
 - 桌面壳（Tauri 2）：`setup` 里解析 `Paths`、取单实例锁、`bind_local(0)`，用 `initialization_script` 注入 `window.__RIMSORT__ = { baseUrl, token }`；关窗先拦下，等 server 收尾（≤ 5 s）再退出。
 - `ModsConfig.xml` 尚未接线：`set_mods` 把「扫描到的有效模组」当作全部启用，`POST /api/mods/active`、`POST /api/sort/apply` 未实现；`/api/mods` 目前返回精简 `ModSummary`。
 

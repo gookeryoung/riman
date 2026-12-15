@@ -498,3 +498,50 @@ async fn dbs_read_version_and_entries_from_files() {
     assert_eq!(items[2]["key"], "user_rules");
     assert_eq!(items[2]["exists"], false);
 }
+
+#[tokio::test]
+async fn db_verify_rejects_unknown_key() {
+    let state = AppState::with_token(
+        Paths::from_root(unique_root("db-verify-bad")),
+        Token::new(TOKEN),
+    );
+    let (status, body) = call(router(state), get_with_token("/api/dbs/nope/verify")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_request");
+}
+
+#[tokio::test]
+async fn db_verify_reports_absent_file_without_error() {
+    let root = unique_root("db-verify-empty");
+    let state = AppState::with_token(Paths::from_root(root), Token::new(TOKEN));
+
+    let (status, body) = call(router(state), get_with_token("/api/dbs/user_rules/verify")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["key"], "user_rules");
+    assert_eq!(body["exists"], false);
+    assert!(body["report"].is_null());
+    assert!(body["error"].is_null(), "文件不存在不算校验错误");
+}
+
+#[tokio::test]
+async fn db_verify_returns_report_for_existing_steam_db() {
+    let root = unique_root("db-verify-filled");
+    let paths = Paths::from_root(root);
+    let dbs_dir = paths.dbs_dir();
+    std::fs::create_dir_all(&dbs_dir).expect("创建 dbs 目录");
+    std::fs::write(
+        dbs_dir.join("steamDB.json"),
+        include_str!("../../core/tests/fixtures/steamdb-sample.json"),
+    )
+    .expect("写入 steamDB.json");
+    let state = AppState::with_token(paths, Token::new(TOKEN));
+
+    let (status, body) = call(router(state), get_with_token("/api/dbs/steam/verify")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["exists"], true);
+    let report = body["report"].as_object().expect("report 是对象");
+    assert!(report["entries"].as_u64().unwrap_or(0) > 0);
+    assert!(report["duplicate_keys"].is_array());
+    assert!(report["unknown_fields"].is_array());
+    assert!(report["has_issues"].is_boolean());
+}

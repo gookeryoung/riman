@@ -392,3 +392,106 @@ fn modified_secs(path: &std::path::Path) -> Option<u64> {
         .ok()
         .map(|elapsed| elapsed.as_secs())
 }
+
+/// 只读体检结果，字段与 `rimsort db verify` 的打印同源（ADR 0004 D9）。
+#[derive(Debug, Serialize)]
+pub struct DbVerifyView {
+    pub entries: usize,
+    pub duplicate_keys: Vec<String>,
+    pub unknown_fields: Vec<String>,
+    pub empty_package_id: usize,
+    pub invalid_url: usize,
+    pub has_issues: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DbVerifyResult {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub exists: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub report: Option<DbVerifyView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// `/api/dbs/{key}/verify`：只读体检，发现问题不修（修不修是用户的事）。
+///
+/// `key` 同时收领域口径（`steam` / `community` / `user`）与界面口径
+/// （`steam` / `community_rules` / `user_rules`），省掉前端再做一次映射。
+pub async fn verify_db(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+) -> Result<Json<DbVerifyResult>, ApiError> {
+    let kind = parse_db_key(&key).ok_or_else(|| {
+        ApiError::invalid_request(format!(
+            "未知的库：{key}，可用 steam / community / user（或 community_rules / user_rules）"
+        ))
+    })?;
+    let (db_key, label) = db_key_label(kind);
+    let dbs_dir = state.paths().dbs_dir().to_path_buf();
+    let result = tokio::task::spawn_blocking(move || verify_one_db(&dbs_dir, kind, db_key, label))
+        .await
+        .map_err(|error| ApiError::internal(format!("校验元数据库失败：{error}")))?;
+    Ok(Json(result))
+}
+
+fn parse_db_key(value: &str) -> Option<rimsort_core::db::DbKind> {
+    match value {
+        "community_rules" => Some(rimsort_core::db::DbKind::CommunityRules),
+        "user_rules" => Some(rimsort_core::db::DbKind::UserRules),
+        other => rimsort_core::db::DbKind::parse(other),
+    }
+}
+
+fn db_key_label(kind: rimsort_core::db::DbKind) -> (&'static str, &'static str) {
+    match kind {
+        rimsort_core::db::DbKind::Steam => ("steam", "Steam 元数据"),
+        rimsort_core::db::DbKind::CommunityRules => ("community_rules", "社区规则"),
+        rimsort_core::db::DbKind::UserRules => ("user_rules", "用户规则"),
+    }
+}
+
+fn verify_one_db(
+    dbs_dir: &std::path::Path,
+    kind: rimsort_core::db::DbKind,
+    key: &'static str,
+    label: &'static str,
+) -> DbVerifyResult {
+    let path = rimsort_core::db::db_path(dbs_dir, kind);
+    if !path.exists() {
+        return DbVerifyResult {
+            key,
+            label,
+            exists: false,
+            report: None,
+            error: None,
+        };
+    }
+    match rimsort_core::db::verify(kind, &path) {
+        Ok(report) => {
+            let has_issues = report.has_issues();
+            DbVerifyResult {
+                key,
+                label,
+                exists: true,
+                report: Some(DbVerifyView {
+                    entries: report.entries,
+                    duplicate_keys: report.duplicate_keys,
+                    unknown_fields: report.unknown_fields,
+                    empty_package_id: report.empty_package_id,
+                    invalid_url: report.invalid_url,
+                    has_issues,
+                }),
+                error: None,
+            }
+        }
+        Err(error) => DbVerifyResult {
+            key,
+            label,
+            exists: true,
+            report: None,
+            error: Some(error.to_string()),
+        },
+    }
+}
