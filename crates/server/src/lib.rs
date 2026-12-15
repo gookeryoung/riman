@@ -43,6 +43,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/mods/active", post(api::set_active_mods))
         .route("/api/mods/{path_hash}", get(api::get_mod))
         .route("/api/dbs", get(api::list_dbs))
+        .route("/api/dbs/update", post(api::update_db))
         .route("/api/dbs/{key}/verify", get(api::verify_db))
         .route(
             "/api/rules/{source}",

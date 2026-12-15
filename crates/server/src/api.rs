@@ -11,8 +11,12 @@ use futures_util::stream::{self, Stream};
 use rimsort_core::ListedMod;
 use rimsort_core::ModSummary;
 use rimsort_core::ModsConfig;
-use rimsort_core::db::{DbKind, ExternalRules, db_path, load_external_rules, save_external_rules};
+use rimsort_core::db::{
+    DbKind, ExternalRules, MergeOptions, db_path, load_external_rules, load_steam_db,
+    save_external_rules, update_steam_db,
+};
 use rimsort_core::sort::{SortAlgorithm, SortWarnings, Sorter};
+use rimsort_core::{Paths, SettingsStore};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -780,6 +784,132 @@ fn rules_backup_name(path: &std::path::Path) -> String {
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or_default();
     format!("{stem}-{nanos}.json")
+}
+
+// ---- 数据库更新（ADR 0001 P3 / ADR 0004 的数据面）----
+
+#[derive(Debug, Deserialize)]
+pub struct DbUpdateBody {
+    /// `steam` / `community_rules`。
+    pub key: String,
+}
+
+/// 找出这个库的本地元数据文件。
+///
+/// 只接 `Configured Path` 这一种离线来源：网络下载（Steam WebAPI / GitHub / URL）
+/// 还没接，配置缺失就明确报错，别起一个注定失败的任务。
+fn local_db_source(paths: &Paths, key: &str) -> Result<std::path::PathBuf, String> {
+    let loaded = SettingsStore::new(paths.clone())
+        .load()
+        .map_err(|error| format!("读取设置失败：{error}"))?;
+    let settings = loaded.settings;
+    let value = match key {
+        "steam" => &settings.external_steam_metadata_file_path,
+        "community_rules" => &settings.external_community_rules_file_path,
+        _ => return Err(format!("未知的数据库：{key}")),
+    };
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(format!(
+            "设置里没有配置 {key} 的本地元数据文件（external_*_metadata_file_path 为空）"
+        ));
+    }
+    let path = std::path::PathBuf::from(trimmed);
+    if !path.is_file() {
+        return Err(format!("元数据文件不存在：{}", path.display()));
+    }
+    Ok(path)
+}
+
+/// `POST /api/dbs/update`：从设置里的本地元数据文件更新 `steam` / `community_rules`。
+///
+/// 配置问题在起任务前就 `400`；真正读写库放进任务，进度和结果走 `/api/tasks` 与 SSE。
+pub async fn update_db(
+    State(state): State<AppState>,
+    Json(body): Json<DbUpdateBody>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let key = body.key.trim().to_string();
+    if !matches!(key.as_str(), "steam" | "community_rules") {
+        return Err(ApiError::invalid_request(format!(
+            "暂不支持更新 {key}：当前只接 steam / community_rules 的本地元数据文件"
+        )));
+    }
+
+    let paths = state.paths().clone();
+    let source_key = key.clone();
+    let source = tokio::task::spawn_blocking(move || local_db_source(&paths, &source_key))
+        .await
+        .map_err(|error| ApiError::internal(format!("读取设置失败：{error}")))?
+        .map_err(ApiError::invalid_request)?;
+
+    let task = state.create_task("db");
+    let worker = state.clone();
+    let task_id = task.id.clone();
+    tokio::task::spawn_blocking(move || run_db_update(worker, task_id, key, source));
+    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+}
+
+fn run_db_update(state: AppState, task_id: String, key: String, source: std::path::PathBuf) {
+    if state
+        .update_task(&task_id, TaskStatus::Running, Some(0), "读取本地元数据")
+        .is_none()
+    {
+        return;
+    }
+
+    let dbs_dir = state.paths().dbs_dir();
+    let backup_dir = state.paths().backups_dir().join("db");
+    let outcome = match key.as_str() {
+        "steam" => {
+            let target = db_path(&dbs_dir, DbKind::Steam);
+            load_steam_db(&source)
+                .map_err(|error| format!("解析 Steam 元数据失败：{error}"))
+                .and_then(|patch| {
+                    backup_db(&target, &backup_dir)?;
+                    let merged = update_steam_db(&target, &patch, &MergeOptions::default())
+                        .map_err(|error| format!("写入 Steam 库失败：{error}"))?;
+                    Ok(format!(
+                        "Steam 库已更新：{} 条（新增 {}，更新 {}）",
+                        merged.entries, merged.added, merged.updated
+                    ))
+                })
+        }
+        "community_rules" => {
+            let target = db_path(&dbs_dir, DbKind::CommunityRules);
+            load_external_rules(&source)
+                .map_err(|error| format!("解析社区规则失败：{error}"))
+                .and_then(|mut rules| {
+                    // 与 PUT /api/rules 同口径：版本号由服务端盖。
+                    rules.timestamp = crate::task::now_secs() as i64;
+                    backup_db(&target, &backup_dir)?;
+                    save_external_rules(&target, &rules)
+                        .map_err(|error| format!("写入社区规则失败：{error}"))?;
+                    Ok(format!("社区规则已更新：{} 条", rules.len()))
+                })
+        }
+        _ => Err(format!("未知的数据库：{key}")),
+    };
+
+    match outcome {
+        Ok(message) => {
+            state.update_task(&task_id, TaskStatus::Succeeded, Some(100), &message);
+            state.emit(ServerEvent::DbsChanged);
+        }
+        Err(message) => {
+            state.update_task(&task_id, TaskStatus::Failed, None, &message);
+        }
+    }
+}
+
+/// 覆盖前先整份备份，命名与规则库一致（纳秒后缀防同秒覆盖）。
+fn backup_db(path: &std::path::Path, dir: &std::path::Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(dir).map_err(|error| format!("创建备份目录失败：{error}"))?;
+    let bytes = std::fs::read(path).map_err(|error| format!("读取原库失败：{error}"))?;
+    let backup = dir.join(rules_backup_name(path));
+    std::fs::write(&backup, bytes).map_err(|error| format!("写备份失败：{error}"))
 }
 
 // ---- Player.log 分析（ADR 0001 P3）----

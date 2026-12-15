@@ -818,3 +818,135 @@ async fn player_log_returns_tail_with_levels_and_scrubbed_paths() {
     assert_eq!(body["stats"]["other"], 95);
     assert!(body["modified_at"].as_u64().is_some());
 }
+
+#[tokio::test]
+async fn db_update_rejects_unconfigured_source() {
+    let root = unique_root("db-update-none");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (status, body) = call(
+        router(state),
+        post_json_with_token("/api/dbs/update", r#"{"key":"steam"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_request");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("元数据文件"), "实际：{message}");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn db_update_rejects_unknown_key() {
+    let root = unique_root("db-update-unknown");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (status, body) = call(
+        router(state),
+        post_json_with_token("/api/dbs/update", r#"{"key":"user_rules"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_request");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn db_update_steam_from_configured_file() {
+    let root = unique_root("db-update-steam");
+    let source = root.join("steam-source.json");
+    std::fs::write(
+        &source,
+        include_str!("../../core/tests/fixtures/steamdb-sample.json"),
+    )
+    .expect("写本地 Steam 元数据");
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_steam_metadata_source": "Configured Path",
+        "external_steam_metadata_file_path": source.display().to_string(),
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"steam"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let task_id = body["task_id"].as_str().expect("task_id");
+    let task = wait_for_task(app.clone(), task_id).await;
+    assert_eq!(task["kind"], "db");
+    assert_eq!(task["status"], "succeeded");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Steam")
+    );
+
+    let (_, body) = call(app, get_with_token("/api/dbs")).await;
+    let steam = body["items"]
+        .as_array()
+        .expect("dbs 是数组")
+        .iter()
+        .find(|item| item["key"] == "steam")
+        .expect("有 steam 库");
+    assert_eq!(steam["exists"], true);
+    assert_eq!(steam["entries"], 3);
+    assert!(root.join("dbs").join("steamDB.json").is_file());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn db_update_community_from_configured_file() {
+    let root = unique_root("db-update-community");
+    let source = root.join("community-source.json");
+    std::fs::write(
+        &source,
+        include_str!("../../core/tests/fixtures/community-rules-sample.json"),
+    )
+    .expect("写本地社区规则");
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_community_rules_metadata_source": "Configured Path",
+        "external_community_rules_file_path": source.display().to_string(),
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"community_rules"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let task_id = body["task_id"].as_str().expect("task_id");
+    let task = wait_for_task(app.clone(), task_id).await;
+    assert_eq!(task["status"], "succeeded");
+
+    let (_, body) = call(app.clone(), get_with_token("/api/dbs")).await;
+    let community = body["items"]
+        .as_array()
+        .expect("dbs 是数组")
+        .iter()
+        .find(|item| item["key"] == "community_rules")
+        .expect("有社区规则库");
+    assert_eq!(community["entries"], 2);
+
+    let (status, rules) = call(app, get_with_token("/api/rules/community")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        rules["timestamp"].as_i64().unwrap_or(0) > 1_715_795_801,
+        "服务端要盖新版本号：{rules}"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
