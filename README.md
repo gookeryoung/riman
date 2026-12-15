@@ -51,8 +51,8 @@ npm run dev
 |---|---|
 | agent 规则与角色卡 | 已迁移 |
 | 工程门禁（文档 / 约束 / ADR / 依赖方向 / fmt / clippy） | 已就位 |
-| 架构与迁移决策 | ADR 0001 已接受并落地 P0；ADR 0005 已接受并落地 P0/P1；其余待评审 |
-| Rust 工作区 | P0 已落地（core 读取链 + ModsConfig 保真写回 + server 骨架 + CLI `serve` + Steam WebAPI/ACF/SteamCMD 适配） |
+| 架构与迁移决策 | ADR 0002 / 0006 已实现；ADR 0001 / 0004 / 0005 / 0007 / 0008 已接受并落地 P0/P1；ADR 0003 已接受；ADR 0009 待评审 |
+| Rust 工作区 | P0 已落地（core 读取链 + ModsConfig 保真写回 + server 骨架 + CLI `serve` + Steam WebAPI/ACF/SteamCMD 适配 + Git/GitHub 集成 + 设置读写与 0→1 迁移） |
 | 桌面壳与界面 | Svelte 界面 P0/P1 已落地（列表 / 详情 / 拖拽 / 筛选 / 设置，`?mock=1` 演示）；Tauri 壳与 P2 未开始 |
 
 ## 与原版的关系

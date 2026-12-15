@@ -128,4 +128,4 @@
 | 决策记录 | `docs/adr/0001`–`0009` | 已起草 |
 | 规格书 | `docs/specs/0001`–`0005` | 已起草 |
 | 开发环境说明 | `docs/development.md` | 已起草 |
-| Rust 代码 | `crates/` | P0 / P1 已落地：workspace + `core` 读取链 + `server` 回环面、排序任务与 SSE（`POST /api/sort`、`/api/tasks`、`/api/events`）+ CLI `serve` / `sort`；排序引擎（ADR 0003）代码就绪、51 份 Python golden 语料全绿；库存储与 `aux.db` 兼容层（ADR 0004 的 P0–P2，含大库流式）代码就绪；Steam WebAPI / ACF / SteamCMD / 合集展开（ADR 0005 的 P0/P1）代码就绪；设置读写 / 备份 / 0→1 迁移与实例模型（ADR 0008 的 P0/P1）代码就绪，CLI 提供 `settings export` / `import` |
+| Rust 代码 | `crates/` | P0 / P1 已落地：workspace + `core` 读取链 + `server` 回环面、排序任务与 SSE（`POST /api/sort`、`/api/tasks`、`/api/events`）+ CLI `serve` / `sort`；排序引擎（ADR 0003）代码就绪、51 份 Python golden 语料全绿；库存储与 `aux.db` 兼容层（ADR 0004 的 P0–P2，含大库流式）代码就绪；Steam WebAPI / ACF / SteamCMD / 合集展开（ADR 0005 的 P0/P1）代码就绪；Git / GitHub 集成（ADR 0006 的 P0–P2：git2 操作、REST、token 迁移、更新检查、PR 流程）代码就绪；设置读写 / 备份 / 0→1 迁移与实例模型（ADR 0008 的 P0/P1）代码就绪，CLI 提供 `settings export` / `import` |

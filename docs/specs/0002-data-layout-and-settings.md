@@ -1,8 +1,8 @@
 # S0002 数据目录、配置与环境变量
 
 规格编号：S0002
-来源代码：`crates/core/src/paths.rs`、`crates/core/src/settings/mod.rs`、`crates/core/src/instances/mod.rs`（规划中）；对照 Python 版 `app/utils/app_info.py`、`app/models/settings.py`、`app/models/instance.py`
-最后核对：2026-12-15（规划态）
+来源代码：`crates/core/src/paths.rs`、`crates/core/src/settings/`、`crates/core/src/instances/mod.rs`（已落地）；对照 Python 版 `app/utils/app_info.py`、`app/models/settings.py`、`app/models/instance.py`
+最后核对：2026-12-15（设置读写、备份、迁移与 `settings export|import` 已落地）
 相关 ADR：ADR 0008、ADR 0004、ADR 0005
 相关约束：H10、H9、H13
 
@@ -33,6 +33,7 @@
 | `backups/saves/` | 存档备份 | 备份功能 |
 | `backups/rimsort_installation/` | 安装目录备份 | 更新前备份 |
 | `instances/<名字>/` | 实例工作区 | 实例管理 |
+| `instances.lock` | 单实例锁（操作系统文件锁，不是「文件存在即锁定」） | 启动时 |
 | `cache/steam/` | WebAPI 缓存 | 集成层 |
 | `<platform-log-dir>/` | 日志：Windows 在 `%LOCALAPPDATA%\RimSort\Logs`，Linux / macOS 走平台日志目录 | 运行时 |
 
@@ -43,10 +44,12 @@
 | `RIMSORT_HOME` | 覆盖数据根目录 | 最高 |
 | `RIMSORT_DEV` | `1` 时使用 `./data` 作为数据根，隔离开发数据 | 高于默认目录 |
 | `RIMSORT_PORT` | 仅 `rimsort serve` 生效，指定端口（默认 0） | 高于配置 |
-| `RIMSORT_GITHUB_TOKEN` | GitHub token（CI / 高级用户） | 高于 keyring |
+| `RIMSORT_GITHUB_TOKEN` | GitHub token（CI / 高级用户） | 兜底：低于 keyring 与 `settings.json`（ADR 0006 D3） |
 | `RUST_LOG` | 日志过滤（`tracing` 语法） | 运行时 |
 
-优先级总则：CLI 参数 > 环境变量 > `settings.json` > 内置默认。
+优先级总则：CLI 参数 > 环境变量 > `settings.json` > 内置默认。GitHub token 是例外：按
+ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环境里一把旧 token
+盖掉用户刚在凭据库确认的那把。
 
 ## 3. settings.json 字段（首版保留全部旧字段）
 
@@ -69,7 +72,10 @@
 | `external_use_this_instead_` | `dbs/UseThisInstead/replacements.json.gz` | emipa606/UseThisInstead |
 | `external_rimworld_versions_` | `dbs/rimworld-versions/rimworld_versions.json` | bukforks/rimworld-versions |
 
-每组含 `_metadata_source`（`Configured URL` / `Configured Path` / `Git Repository`）、`_file_path`、`_repo`、`_url`。
+每组含 `_metadata_source`、`_file_path`、`_repo` 或 `_repo_path`、`_url`。
+`_metadata_source` 的取值沿用 Python 版原字符串：`Configured URL` / `Configured file path` /
+`Configured git repository` / `Disabled`。Steam 与社区规则两组用 `_repo`，其余三组用
+`_repo_path`——这是 Python 版的真实拼写，不要统一。
 
 ### 3.3 排序与规则
 
@@ -103,7 +109,7 @@
 | `steamcmd_validate_downloads` | bool | true | 下载后校验 |
 | `steamcmd_delete_before_update` | bool | false | 更新前删除旧内容 |
 | `github_username` | string | `""` | PR 用 |
-| `github_token` | string | `""` | 迁移到 keyring 后置空 |
+| `github_token` | string | `""` | 迁移期兼容；成功写入 keyring 后由设置模块置空。迁移时间字段 `token_migrated_at` 随设置模块接线（ADR 0006 D3） |
 | `github_update_check_enabled` | bool | true | 应用更新检查 |
 | `github_update_check_interval_hours` | int | 24 | 检查间隔 |
 | `text_editor_location` | string | `""` | 外部编辑器 |
@@ -120,7 +126,7 @@
 |---|---|---|---|
 | `enable_themes` | bool | true | 启用主题 |
 | `theme_name` | string | `"RimPy"` | 当前主题 |
-| `font_family` | string | 系统 | 字体 |
+| `font_family` | string | `""`（跟随系统） | 字体 |
 | `font_size` | int | 12 | 字号 |
 | `main_window_launch_state` | string | `"maximized"` | 窗口状态 |
 | `main_window_custom_width` / `_height` | int | 900 / 600 | 自定义尺寸（400–1600） |
@@ -186,7 +192,46 @@
 
 `ModsConfig.xml` 只记录 packageId，因此同一 id 的多份副本必须在列表构建阶段解析为唯一路径。
 
-## 6. 边界
+## 6. 设置读写与迁移
+
+**写入管线**（`crates/core/src/settings/mod.rs`）：内存里持有「原始 JSON 映射 + 强类型视图」，
+保存时在原始映射上覆写已知字段，未知字段与键序原样保留；输出 4 空格缩进 + 末尾换行，走
+`fs::atomic_write`（同目录临时文件 + rename，不留 `.tmp`）。
+
+**加载判定**：
+
+| 磁盘状态 | 行为 | 状态 |
+|---|---|---|
+| 文件不存在 | 写入默认文档 | `Created` |
+| 已是当前版本、语义未变 | 不写盘、不备份（幂等） | `Unchanged` |
+| 旧版本且语义未变 | 只改写 `schema_version`，跳过备份 | `Migrated` |
+| 旧版本且语义变化 | 先备份再原子写 | `Migrated` |
+| 类型不符的字段 | 运行时用默认值，磁盘原值不动 | `Normalized` |
+| 备份或写入失败 | 继续用内存值，标记只读 | `Normalized` + `read_only` |
+| JSON 损坏 / 未来的 `schema_version` | 报错，绝不改文件 | 加载失败 |
+
+`read_only` 里带 `reason`、`settings_file`、`backup_dir`，供 UI 展示「设置无法保存」的横幅。
+
+**备份**：`backups/settings/settings-<unix 秒>.json`，同秒冲突追加 `-1`、`-2`；只保留最近
+10 份，且只清理本前缀，不动 Python 版留下的 `settings.json.backup`。
+
+**迁移**（`settings/migrate.rs`，当前只有 0→1）：
+
+- 旧版扁平字段（顶层 `game_folder` / `config_folder` / `local_folder` / `workshop_folder` /
+  `run_args`）生成一个 `Default` 实例；旧字段保留不删，便于回滚。
+- 顶层 `steamcmd_install_path` **不**搬进实例：旧版它是父目录（下含 `SteamCMD/`、`steam/`），
+  实例的 `steamcmd_install_path` 是具体实例目录，语义不同。
+- `run_args` 归一化为字符串：`""`、`[]`、`["-a,-b"]`、`["-a","-b"]` 都接受，按 Python 版
+  `_migrate_run_args_value` 的规则合并去重。
+- `current_instance_path` 指向不存在的实例时，回落 `Default` 或第一个实例；为空时取
+  `instance_folder_override`，否则 `<root>/instances/<name>`。
+- 迁移函数是纯函数、可重复执行；每次加载都跑一遍，用来吸收手改坏的配置。
+
+**命令行**：`rimsort settings export --file <路径>` 导出一份归一化后的完整文档（含
+`schema_version`）；`rimsort settings import --file <路径>` 先备份当前设置再导入，未知字段保留。
+两者都尊重 `--data-dir` 与环境变量优先级。
+
+## 7. 边界
 
 - `settings.json` 中未知字段原样保留；删除字段必须走 ADR。
 - 路径一律 `PathBuf`，不做字符串拼接；Windows 反斜杠在 JSON 中逐字保留。
