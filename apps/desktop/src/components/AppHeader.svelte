@@ -7,10 +7,11 @@
   interface Props {
     onrefresh: () => void;
     onsettings: () => void;
+    ontools: () => void;
     onshowfilters: () => void;
   }
 
-  let { onrefresh, onsettings, onshowfilters }: Props = $props();
+  let { onrefresh, onsettings, ontools, onshowfilters }: Props = $props();
 
   const busy = $derived(mods.active.loading || mods.inactive.loading);
 </script>
@@ -43,6 +44,14 @@
     onclick={onshowfilters}
   >
     <Icon name="filter" size={16} />
+  </button>
+  <button
+    class="icon-btn"
+    title={t("tools.title")}
+    aria-label={t("tools.title")}
+    onclick={ontools}
+  >
+    <Icon name="wrench" size={16} />
   </button>
   <button
     class="icon-btn"

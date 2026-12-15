@@ -19,7 +19,13 @@
     | "sort"
     | "eye"
     | "copy"
-    | "info";
+    | "info"
+    | "wrench"
+    | "database"
+    | "file-text"
+    | "plus"
+    | "trash"
+    | "download";
 
   interface Props {
     name: IconName;
@@ -101,6 +107,25 @@
   {:else if name === "copy"}
     <rect x="9" y="9" width="11" height="11" rx="2" />
     <path d="M5 15V5a1 1 0 0 1 1-1h10" />
+  {:else if name === "wrench"}
+    <path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18v3h3l6.3-6.3a4 4 0 0 0 5.4-5.4l-2.4 2.4-2.9-2.9z" />
+  {:else if name === "database"}
+    <ellipse cx="12" cy="5.5" rx="8" ry="3" />
+    <path d="M4 5.5v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+    <path d="M4 11.5v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+  {:else if name === "file-text"}
+    <path d="M6 3h8l4 4v14H6z" />
+    <path d="M14 3v4h4" />
+    <path d="M9 12h6M9 16h6" />
+  {:else if name === "plus"}
+    <path d="M12 5v14M5 12h14" />
+  {:else if name === "trash"}
+    <path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14" />
+    <path d="M10 11v6M14 11v6" />
+  {:else if name === "download"}
+    <path d="M12 4v11" />
+    <path d="m7 10 5 5 5-5" />
+    <path d="M4 19h16" />
   {:else}
     <circle cx="12" cy="12" r="9" />
     <path d="M12 11v5" />

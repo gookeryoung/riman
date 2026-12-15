@@ -145,6 +145,37 @@ describe("createApi", () => {
     expect(init.method).toBe("POST");
     expect(JSON.parse(String(init.body))).toEqual({ active: ["a", "b"] });
   });
+
+  it("规则、数据库与日志端点使用计划契约", async () => {
+    const responses = [
+      jsonResponse({ timestamp: 0, rules: {} }),
+      jsonResponse({ timestamp: 1, rules: {} }),
+      jsonResponse({ task_id: "task-db" }),
+      jsonResponse({ available: true, name: "Player.log", size: 1, modified_at: null, lines: [], stats: {} }),
+    ];
+    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+    const doc = { timestamp: 1, rules: {} };
+
+    await api.getRules("community");
+    await api.putRules("user", doc);
+    await api.updateDb("steam");
+    await api.getPlayerLog(120);
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/rules/community",
+      "http://x/api/rules/user",
+      "http://x/api/dbs/update",
+      "http://x/api/logs/player?tail=120",
+    ]);
+    expect(calls[1]?.[1].method).toBe("PUT");
+    expect(JSON.parse(String(calls[1]?.[1].body))).toEqual(doc);
+    expect(JSON.parse(String(calls[2]?.[1].body))).toEqual({ key: "steam" });
+  });
 });
 
 describe("resolveMediaUrl", () => {

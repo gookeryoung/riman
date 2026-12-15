@@ -1,12 +1,17 @@
 import type {
   DbStatus,
   DependencyRef,
+  ExternalRule,
   ModDetail,
   ModQuery,
   ModSource,
   ModSummary,
   ModKind,
+  PlayerLogReport,
+  RulesDocument,
+  RulesSource,
 } from "../types";
+import { classifyLine, computeLogStats } from "../logs";
 
 /**
  * 开发用固定语料：与真实 server 无关，只为在没有后端时能看界面与量滚动。
@@ -326,4 +331,91 @@ function compareBy(a: ModSummary, b: ModSummary, key: ModQuery["sort"]): number 
     default:
       return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
   }
+}
+
+const RULE_LINES = [
+  "Loading mod {name}",
+  "Initialized {name}",
+  "[HugsLib] {name} initialized",
+  "Texture C:\\Users\\zhou\\AppData\\LocalLoa" + "d\\RimWorld\\Mods\\{id}\\Textures\\Icon.png not found",
+  "Could not resolve def ThingDef/{id}",
+  "[{id}] Warning: deprecated field in About.xml",
+  "[{id}] Error: failed to load def ThingDef/Example",
+  "System.NullReferenceException: Object reference not set to an instance of an object",
+  "  at Verse.Root.Update () [0x00000] in <1234567890>:0",
+  "Key binding conflict: SomeKey is already used by another mod",
+  "[{id}] config issue: duplicate packageId",
+  "UnityEngine.Debug:Log (object)",
+];
+
+/** 规则库演示数据：community 60 个模组、user 5 个模组，覆盖四类规则。 */
+export function createRulesDocuments(mods: readonly ModSummary[]): Record<RulesSource, RulesDocument> {
+  const random = mulberry32(0x5eed);
+  const community: RulesDocument = { timestamp: 1_763_500_000, rules: {} };
+  const user: RulesDocument = { timestamp: 1_763_300_000, rules: {} };
+  const candidates = mods.filter((mod) => mod.package_id && !community.rules[mod.package_id]);
+  const limit = Math.min(60, candidates.length);
+
+  for (let i = 0; i < limit; i += 1) {
+    const mod = candidates[i];
+    if (!mod) continue;
+    const rule: ExternalRule = {};
+    const after = candidates[(i + 1 + Math.floor(random() * 5)) % candidates.length];
+    const before = candidates[(i + 7 + Math.floor(random() * 9)) % candidates.length];
+    if (after && after.package_id !== mod.package_id) {
+      rule.loadAfter = { [after.package_id]: { name: after.name } };
+    }
+    if (before && before.package_id !== mod.package_id && before.package_id !== after?.package_id) {
+      rule.loadBefore = { [before.package_id]: { name: before.name, comment: "演示规则" } };
+    }
+    if (i % 17 === 0) rule.loadTop = { value: true, comment: "框架模组置顶" };
+    if (i % 23 === 0) rule.loadBottom = { value: true };
+    community.rules[mod.package_id] = rule;
+  }
+
+  for (let i = 0; i < Math.min(5, candidates.length); i += 1) {
+    const mod = candidates[i + 3];
+    if (!mod) continue;
+    const rule: ExternalRule = {};
+    const after = candidates[(i + 2) % candidates.length];
+    if (after && after.package_id !== mod.package_id) {
+      rule.loadAfter = { [after.package_id]: { name: after.name } };
+    }
+    if (i === 0) rule.loadTop = { value: true, comment: "本地覆盖" };
+    user.rules[mod.package_id] = rule;
+  }
+
+  return { community, user };
+}
+
+/** 400 行左右的 Player.log 演示数据；级别由真实分类函数算出。 */
+export function createPlayerLog(lines = 400): PlayerLogReport {
+  const random = mulberry32(0x10c);
+  const mods = [
+    "Harmony",
+    "HugsLib",
+    "RimHUD",
+    "Combat Extended",
+    "Dubs Bad Hygiene",
+    "Vanilla Expanded Framework",
+    "Pick Up And Haul",
+    "Numbers",
+  ];
+  const result = [];
+  for (let i = 0; i < lines; i += 1) {
+    const template = RULE_LINES[Math.floor(random() * RULE_LINES.length)] ?? "UnityEngine.Debug:Log";
+    const name = mods[Math.floor(random() * mods.length)] ?? "Harmony";
+    const id = name.toLowerCase().replace(/[^a-z0-9]+/g, ".");
+    const text = template.replaceAll("{name}", name).replaceAll("{id}", id);
+    result.push({ number: i + 1, text, level: classifyLine(text) });
+  }
+  const content = result.map((line) => `${line.number} ${line.text}`).join("\n");
+  return {
+    available: true,
+    name: "Player.log",
+    size: content.length,
+    modified_at: 1_763_500_000,
+    lines: result,
+    stats: computeLogStats(result),
+  };
 }

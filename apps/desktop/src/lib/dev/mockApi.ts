@@ -1,8 +1,23 @@
 import type { ApiClient } from "../api";
-import type { Bootstrap, ModDetail, ModSummary, SettingsSummary, Task } from "../types";
-import { createFixture, filterAndSort } from "./fixtures";
+import type {
+  Bootstrap,
+  DbKey,
+  ModDetail,
+  ModSummary,
+  PlayerLogReport,
+  RulesDocument,
+  RulesSource,
+  SettingsSummary,
+  Task,
+} from "../types";
+import { createFixture, createPlayerLog, createRulesDocuments, filterAndSort } from "./fixtures";
+import { computeLogStats } from "../logs";
 
 const DELAY_MS = 60;
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
 
 function wait(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -40,6 +55,9 @@ export function createMockApi(): ApiClient {
     sorting_algorithm: "Topological",
   };
   const tasks: Task[] = [];
+  const dbs = fixture.dbs.map((db) => ({ ...db }));
+  const rules: Record<RulesSource, RulesDocument> = createRulesDocuments(mods);
+  const playerLog = createPlayerLog();
 
   function activeMods(): ModSummary[] {
     return activeOrder.map((id) => byId.get(id)).filter((mod): mod is ModSummary => Boolean(mod));
@@ -61,7 +79,7 @@ export function createMockApi(): ApiClient {
         warnings: mods.filter((mod) => mod.warnings.length > 0).length,
         errors: mods.filter((mod) => mod.errors.length > 0).length,
       },
-      dbs: fixture.dbs,
+      dbs,
       read_only: false,
       read_only_reason: null,
       settings: { ...settings },
@@ -157,6 +175,44 @@ export function createMockApi(): ApiClient {
       await wait(DELAY_MS / 3);
       const task = tasks.find((item) => item.id === id);
       if (task) task.status = "cancelled";
+    },
+
+    async getRules(source) {
+      await wait(DELAY_MS);
+      return clone(rules[source]);
+    },
+
+    async putRules(source, document) {
+      await wait(DELAY_MS * 2);
+      rules[source] = clone(document);
+      return clone(rules[source]);
+    },
+
+    async updateDb(key: DbKey) {
+      await wait(DELAY_MS * 8);
+      const db = dbs.find((item) => item.key === key);
+      if (!db) throw new Error(`unknown db ${key}`);
+      db.version += 1;
+      db.entries += 17;
+      db.updated_at = Math.floor(Date.now() / 1000);
+      const task: Task = {
+        id: `demo-db-${key}`,
+        kind: "db",
+        status: "succeeded",
+        progress: 100,
+        message: `Demo ${key} rebuild finished`,
+        started_at: Math.floor(Date.now() / 1000),
+        finished_at: Math.floor(Date.now() / 1000),
+      };
+      tasks.unshift(task);
+      return { task_id: task.id };
+    },
+
+    async getPlayerLog(tail = 5000) {
+      await wait(DELAY_MS);
+      const keep = Math.min(Math.max(tail, 100), playerLog.lines.length);
+      const lines = playerLog.lines.slice(-keep);
+      return { ...playerLog, lines, stats: computeLogStats(lines) };
     },
 
     subscribeEvents(_onEvent, signal) {

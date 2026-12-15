@@ -8,11 +8,12 @@
     title: string;
     onclose: () => void;
     small?: boolean;
+    wide?: boolean;
     children: Snippet;
     footer?: Snippet;
   }
 
-  let { title, onclose, small = false, children, footer }: Props = $props();
+  let { title, onclose, small = false, wide = false, children, footer }: Props = $props();
 
   let overlay: HTMLDivElement | null = $state(null);
 
@@ -31,7 +32,12 @@
 <svelte:window onclick={onWindowClick} onkeydown={onWindowKeydown} />
 
 <div class="overlay" bind:this={overlay}>
-  <div class="dialog {small ? 'small' : ''}" role="dialog" aria-modal="true" aria-label={title}>
+  <div
+    class="dialog {small ? 'small' : ''} {wide ? 'wide' : ''}"
+    role="dialog"
+    aria-modal="true"
+    aria-label={title}
+  >
     <div class="dialog-head">
       <div class="dialog-title">{title}</div>
       <button class="icon-btn" aria-label={t("action.close")} title={t("action.close")} onclick={onclose}>

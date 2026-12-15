@@ -205,6 +205,83 @@ export interface Health {
   version: string;
 }
 
+/** communityRules.json / userRules.json 的来源。 */
+export type RulesSource = "community" | "user";
+
+/** 规则目标的附加信息；保持 string | string[] 两种历史写法。 */
+export interface ExternalRuleRef {
+  name?: string | string[];
+  comment?: string | string[];
+  [key: string]: unknown;
+}
+
+export interface ExternalBoolRule {
+  value: boolean;
+  comment?: string | string[];
+  [key: string]: unknown;
+}
+
+/** 与 S0004 §2 的 JSON 同形；键名用 camelCase。 */
+export interface ExternalRule {
+  loadAfter?: Record<string, ExternalRuleRef>;
+  loadBefore?: Record<string, ExternalRuleRef>;
+  loadTop?: ExternalBoolRule;
+  loadBottom?: ExternalBoolRule;
+  [key: string]: unknown;
+}
+
+export interface RulesDocument {
+  timestamp: number;
+  rules: Record<string, ExternalRule>;
+  [key: string]: unknown;
+}
+
+export type LogLevel =
+  | "info"
+  | "warning"
+  | "error"
+  | "exception"
+  | "keybind"
+  | "mod_issue"
+  | "other";
+
+export type LogFilter =
+  | "all"
+  | "info"
+  | "warning"
+  | "error"
+  | "exception"
+  | "keybind"
+  | "mod_issue";
+
+export interface LogLine {
+  /** Player.log 中的行号，从 1 开始。 */
+  number: number;
+  /** 已由 server 去掉绝对路径的文本。 */
+  text: string;
+  level: LogLevel;
+}
+
+export interface LogStats {
+  total: number;
+  info: number;
+  warning: number;
+  error: number;
+  exception: number;
+  keybind: number;
+  mod_issue: number;
+  other: number;
+}
+
+export interface PlayerLogReport {
+  available: boolean;
+  name: string;
+  size: number;
+  modified_at: number | null;
+  lines: LogLine[];
+  stats: LogStats;
+}
+
 export const ALL_SOURCES: readonly ModSource[] = [
   "workshop",
   "local",

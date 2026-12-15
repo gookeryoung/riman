@@ -10,6 +10,7 @@
   import Sidebar from "./components/Sidebar.svelte";
   import StatusBar from "./components/StatusBar.svelte";
   import ToastStack from "./components/ToastStack.svelte";
+  import ToolsDialog from "./components/ToolsDialog.svelte";
   import ModList from "$lib/list/ModList.svelte";
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
@@ -29,6 +30,7 @@
   let sidebarOpen = $state(false);
   let detailOpen = $state(false);
   let settingsOpen = $state(false);
+  let toolsOpen = $state(false);
   let confirmClear = $state(false);
 
   let disposed = false;
@@ -198,6 +200,7 @@
     }
     if (event.key === "Escape") {
       if (settingsOpen) settingsOpen = false;
+      else if (toolsOpen) toolsOpen = false;
       else if (confirmClear) confirmClear = false;
       else if (detailOpen) closeDetail();
     }
@@ -226,6 +229,7 @@
     <AppHeader
       onrefresh={() => void refresh()}
       onsettings={() => (settingsOpen = true)}
+      ontools={() => (toolsOpen = true)}
       onshowfilters={() => (sidebarOpen = !sidebarOpen)}
     />
 
@@ -262,6 +266,10 @@
 
   {#if settingsOpen}
     <SettingsDialog onclose={() => (settingsOpen = false)} />
+  {/if}
+
+  {#if toolsOpen}
+    <ToolsDialog onclose={() => (toolsOpen = false)} />
   {/if}
 
   {#if confirmClear}

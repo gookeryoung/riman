@@ -2,10 +2,14 @@ import type {
   ApiErrorBody,
   ApiErrorCode,
   Bootstrap,
+  DbKey,
   Health,
   ModDetail,
   ModListResponse,
   ModQuery,
+  PlayerLogReport,
+  RulesDocument,
+  RulesSource,
   ServerEvent,
   SettingsPatch,
   SettingsSummary,
@@ -101,6 +105,14 @@ export interface ApiClient {
   listTasks(): Promise<{ items: Task[] }>;
   cancelTask(id: string): Promise<void>;
   subscribeEvents(onEvent: (event: ServerEvent) => void, signal?: AbortSignal): Promise<void>;
+  /** 读取社区 / 用户规则库。 */
+  getRules(source: RulesSource): Promise<RulesDocument>;
+  /** 整份写回规则库；server 负责备份与原子写（H9）。 */
+  putRules(source: RulesSource, document: RulesDocument): Promise<RulesDocument>;
+  /** 触发某个数据库的更新任务。 */
+  updateDb(key: DbKey): Promise<TaskRef>;
+  /** 读取 Player.log 的尾部；server 已脱敏绝对路径。 */
+  getPlayerLog(tail?: number): Promise<PlayerLogReport>;
 }
 
 export function createApi(options: ApiOptions): ApiClient {
@@ -157,6 +169,18 @@ export function createApi(options: ApiOptions): ApiClient {
     cancelTask: (id) =>
       request<void>(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" }),
     subscribeEvents: (onEvent, signal) => streamEvents(options, onEvent, signal),
+    getRules: (source) => request<RulesDocument>(`/api/rules/${encodeURIComponent(source)}`),
+    putRules: (source, document) =>
+      request<RulesDocument>(`/api/rules/${encodeURIComponent(source)}`, {
+        method: "PUT",
+        body: JSON.stringify(document),
+      }),
+    updateDb: (key) =>
+      request<TaskRef>("/api/dbs/update", { method: "POST", body: JSON.stringify({ key }) }),
+    getPlayerLog: (tail = 5000) => {
+      const limit = Math.min(Math.max(Math.trunc(tail), 100), 20_000);
+      return request<PlayerLogReport>(`/api/logs/player?tail=${limit}`);
+    },
   };
 }
 
