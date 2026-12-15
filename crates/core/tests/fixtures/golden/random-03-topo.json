@@ -1,0 +1,495 @@
+{
+  "name": "random-03",
+  "algorithm": "topological",
+  "options": {
+    "use_moddependencies_as_load_these_before": true,
+    "use_alternative_package_ids": true
+  },
+  "mods": [
+    {
+      "path": "mods/rand03.000",
+      "package_id": "rand03.000",
+      "name": "Random 03-000",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.001",
+      "package_id": "rand03.001",
+      "name": "Random 03-001",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.002",
+      "package_id": "rand03.002",
+      "name": "Random 03-002",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.003",
+      "package_id": "rand03.003",
+      "name": "Random 03-003",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.000",
+            "rand03.002"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.004",
+      "package_id": "rand03.004",
+      "name": "Random 03-004",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.000",
+            "rand03.001",
+            "rand03.003"
+          ],
+          "dependencies": [
+            {
+              "package_id": "rand03.003",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.005",
+      "package_id": "rand03.005",
+      "name": "Random 03-005",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.001",
+            "rand03.002",
+            "rand03.003"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.006",
+      "package_id": "rand03.006",
+      "name": "Random 03-006",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.001",
+            "rand03.002"
+          ],
+          "dependencies": [
+            {
+              "package_id": "rand03.000",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {
+          "load_top": true
+        },
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.007",
+      "package_id": "rand03.007",
+      "name": "Random 03-007",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.001"
+          ]
+        },
+        "community": {
+          "load_top": true
+        },
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.008",
+      "package_id": "rand03.008",
+      "name": "Random 03-008",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.006",
+            "rand03.007"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.009",
+      "package_id": "rand03.009",
+      "name": "Random 03-009",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.002",
+            "rand03.003"
+          ]
+        },
+        "community": {
+          "load_bottom": true
+        },
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.010",
+      "package_id": "rand03.010",
+      "name": "Random 03-010",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.008"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.011",
+      "package_id": "rand03.011",
+      "name": "Random 03-011",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.012",
+      "package_id": "rand03.012",
+      "name": "Random 03-012",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.000",
+            "rand03.003"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.013",
+      "package_id": "rand03.013",
+      "name": "Random 03-013",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.003"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.014",
+      "package_id": "rand03.014",
+      "name": "Random 03-014",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.015",
+      "package_id": "rand03.015",
+      "name": "Random 03-015",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.016",
+      "package_id": "rand03.016",
+      "name": "Random 03-016",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.003"
+          ],
+          "dependencies": [
+            {
+              "package_id": "rand03.010",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.017",
+      "package_id": "rand03.017",
+      "name": "Random 03-017",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.007"
+          ],
+          "dependencies": [
+            {
+              "package_id": "rand03.000",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.018",
+      "package_id": "rand03.018",
+      "name": "Random 03-018",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.012",
+            "rand03.017"
+          ],
+          "dependencies": [
+            {
+              "package_id": "rand03.004",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {
+          "load_bottom": true
+        },
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.019",
+      "package_id": "rand03.019",
+      "name": "Random 03-019",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.020",
+      "package_id": "rand03.020",
+      "name": "Random 03-020",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.021",
+      "package_id": "rand03.021",
+      "name": "Random 03-021",
+      "rules": {
+        "about": {
+          "dependencies": [
+            {
+              "package_id": "rand03.018",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.022",
+      "package_id": "rand03.022",
+      "name": "Random 03-022",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.011"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.023",
+      "package_id": "rand03.023",
+      "name": "Random 03-023",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.024",
+      "package_id": "rand03.024",
+      "name": "Random 03-024",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.025",
+      "package_id": "rand03.025",
+      "name": "Random 03-025",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.003"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.026",
+      "package_id": "rand03.026",
+      "name": "Random 03-026",
+      "rules": {
+        "about": {
+          "dependencies": [
+            {
+              "package_id": "rand03.011",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.027",
+      "package_id": "rand03.027",
+      "name": "Random 03-027",
+      "rules": {
+        "about": {
+          "load_after": [
+            "rand03.024"
+          ]
+        },
+        "community": {
+          "load_bottom": true
+        },
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/rand03.028",
+      "package_id": "rand03.028",
+      "name": "Random 03-028",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    }
+  ],
+  "active": [
+    "mods/rand03.000",
+    "mods/rand03.001",
+    "mods/rand03.002",
+    "mods/rand03.003",
+    "mods/rand03.004",
+    "mods/rand03.005",
+    "mods/rand03.006",
+    "mods/rand03.007",
+    "mods/rand03.008",
+    "mods/rand03.009",
+    "mods/rand03.010",
+    "mods/rand03.011",
+    "mods/rand03.012",
+    "mods/rand03.013",
+    "mods/rand03.014",
+    "mods/rand03.015",
+    "mods/rand03.016",
+    "mods/rand03.017",
+    "mods/rand03.018",
+    "mods/rand03.019",
+    "mods/rand03.020",
+    "mods/rand03.021",
+    "mods/rand03.022",
+    "mods/rand03.023",
+    "mods/rand03.024",
+    "mods/rand03.025",
+    "mods/rand03.026",
+    "mods/rand03.027",
+    "mods/rand03.028"
+  ],
+  "expected": [
+    "mods/rand03.001",
+    "mods/rand03.002",
+    "mods/rand03.006",
+    "mods/rand03.007",
+    "mods/rand03.000",
+    "mods/rand03.008",
+    "mods/rand03.011",
+    "mods/rand03.014",
+    "mods/rand03.015",
+    "mods/rand03.019",
+    "mods/rand03.020",
+    "mods/rand03.021",
+    "mods/rand03.023",
+    "mods/rand03.024",
+    "mods/rand03.028",
+    "mods/rand03.003",
+    "mods/rand03.010",
+    "mods/rand03.017",
+    "mods/rand03.022",
+    "mods/rand03.026",
+    "mods/rand03.004",
+    "mods/rand03.005",
+    "mods/rand03.012",
+    "mods/rand03.013",
+    "mods/rand03.016",
+    "mods/rand03.025",
+    "mods/rand03.009",
+    "mods/rand03.018",
+    "mods/rand03.027"
+  ],
+  "tie_groups": [],
+  "expect_error": null,
+  "python_version": "3.13.16",
+  "generated_by": "scripts/export-sort-golden.py",
+  "baseline_commit": "79aa1b03"
+}

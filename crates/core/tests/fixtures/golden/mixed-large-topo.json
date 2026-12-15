@@ -1,0 +1,810 @@
+{
+  "name": "mixed-large",
+  "algorithm": "topological",
+  "options": {
+    "use_moddependencies_as_load_these_before": true,
+    "use_alternative_package_ids": true
+  },
+  "mods": [
+    {
+      "path": "mods/zetrith.prepatcher",
+      "package_id": "zetrith.prepatcher",
+      "name": "Prepatcher",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/brrainz.harmony",
+      "package_id": "brrainz.harmony",
+      "name": "Harmony",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/ludeon.rimworld",
+      "package_id": "ludeon.rimworld",
+      "name": "RimWorld",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/ludeon.rimworld.royalty",
+      "package_id": "ludeon.rimworld.royalty",
+      "name": "Royalty",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/unlimitedhugs.hugslib",
+      "package_id": "unlimitedhugs.hugslib",
+      "name": "HugSLib",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/adaptive.storage.framework",
+      "package_id": "adaptive.storage.framework",
+      "name": "Adaptive Storage",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/vanillaexpanded.backgrounds",
+      "package_id": "vanillaexpanded.backgrounds",
+      "name": "VE Backgrounds",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/bottom.a",
+      "package_id": "bottom.a",
+      "name": "Zulu Bottom",
+      "rules": {
+        "about": {},
+        "community": {
+          "load_bottom": true
+        },
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/bottom.b",
+      "package_id": "bottom.b",
+      "name": "Yankee Bottom",
+      "rules": {
+        "about": {},
+        "community": {
+          "load_bottom": true
+        },
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/top.a",
+      "package_id": "top.a",
+      "name": "Aardvark Top",
+      "rules": {
+        "about": {},
+        "community": {
+          "load_top": true
+        },
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.00",
+      "package_id": "plain.00",
+      "name": "Plain Mod 00",
+      "rules": {
+        "about": {
+          "dependencies": [
+            {
+              "package_id": "absent.00",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.01",
+      "package_id": "plain.01",
+      "name": "Plain Mod 01",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.02",
+      "package_id": "plain.02",
+      "name": "Plain Mod 02",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.03",
+      "package_id": "plain.03",
+      "name": "Plain Mod 03",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.00"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.04",
+      "package_id": "plain.04",
+      "name": "Plain Mod 04",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.01"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.05",
+      "package_id": "plain.05",
+      "name": "Plain Mod 05",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.02"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.06",
+      "package_id": "plain.06",
+      "name": "Plain Mod 06",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.03"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.07",
+      "package_id": "plain.07",
+      "name": "Plain Mod 07",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.04"
+          ],
+          "dependencies": [
+            {
+              "package_id": "absent.07",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.08",
+      "package_id": "plain.08",
+      "name": "Plain Mod 08",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.05"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.09",
+      "package_id": "plain.09",
+      "name": "Plain Mod 09",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.06"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.10",
+      "package_id": "plain.10",
+      "name": "Plain Mod 10",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.07"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.11",
+      "package_id": "plain.11",
+      "name": "Plain Mod 11",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.08"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.12",
+      "package_id": "plain.12",
+      "name": "Plain Mod 12",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.09"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.13",
+      "package_id": "plain.13",
+      "name": "Plain Mod 13",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.10"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.14",
+      "package_id": "plain.14",
+      "name": "Plain Mod 14",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.11"
+          ],
+          "dependencies": [
+            {
+              "package_id": "absent.14",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.15",
+      "package_id": "plain.15",
+      "name": "Plain Mod 15",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.12"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.16",
+      "package_id": "plain.16",
+      "name": "Plain Mod 16",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.13"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.17",
+      "package_id": "plain.17",
+      "name": "Plain Mod 17",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.14"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.18",
+      "package_id": "plain.18",
+      "name": "Plain Mod 18",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.15"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.19",
+      "package_id": "plain.19",
+      "name": "Plain Mod 19",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.16"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.20",
+      "package_id": "plain.20",
+      "name": "Plain Mod 20",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.17"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.21",
+      "package_id": "plain.21",
+      "name": "Plain Mod 21",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.18"
+          ],
+          "dependencies": [
+            {
+              "package_id": "absent.21",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.22",
+      "package_id": "plain.22",
+      "name": "Plain Mod 22",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.19"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.23",
+      "package_id": "plain.23",
+      "name": "Plain Mod 23",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.20"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.24",
+      "package_id": "plain.24",
+      "name": "Plain Mod 24",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.21"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.25",
+      "package_id": "plain.25",
+      "name": "Plain Mod 25",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.22"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.26",
+      "package_id": "plain.26",
+      "name": "Plain Mod 26",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.23"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.27",
+      "package_id": "plain.27",
+      "name": "Plain Mod 27",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.24"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.28",
+      "package_id": "plain.28",
+      "name": "Plain Mod 28",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.25"
+          ],
+          "dependencies": [
+            {
+              "package_id": "absent.28",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.29",
+      "package_id": "plain.29",
+      "name": "Plain Mod 29",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.26"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.30",
+      "package_id": "plain.30",
+      "name": "Plain Mod 30",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.27"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.31",
+      "package_id": "plain.31",
+      "name": "Plain Mod 31",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.28"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.32",
+      "package_id": "plain.32",
+      "name": "Plain Mod 32",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.29"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.33",
+      "package_id": "plain.33",
+      "name": "Plain Mod 33",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.30"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.34",
+      "package_id": "plain.34",
+      "name": "Plain Mod 34",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.31"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.35",
+      "package_id": "plain.35",
+      "name": "Plain Mod 35",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.32"
+          ],
+          "dependencies": [
+            {
+              "package_id": "absent.35",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.36",
+      "package_id": "plain.36",
+      "name": "Plain Mod 36",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.33"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.37",
+      "package_id": "plain.37",
+      "name": "Plain Mod 37",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.34"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.38",
+      "package_id": "plain.38",
+      "name": "Plain Mod 38",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.35"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/plain.39",
+      "package_id": "plain.39",
+      "name": "Plain Mod 39",
+      "rules": {
+        "about": {
+          "load_after": [
+            "plain.36"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    }
+  ],
+  "active": [
+    "mods/zetrith.prepatcher",
+    "mods/brrainz.harmony",
+    "mods/ludeon.rimworld",
+    "mods/ludeon.rimworld.royalty",
+    "mods/unlimitedhugs.hugslib",
+    "mods/adaptive.storage.framework",
+    "mods/vanillaexpanded.backgrounds",
+    "mods/bottom.a",
+    "mods/bottom.b",
+    "mods/top.a",
+    "mods/plain.00",
+    "mods/plain.01",
+    "mods/plain.02",
+    "mods/plain.03",
+    "mods/plain.04",
+    "mods/plain.05",
+    "mods/plain.06",
+    "mods/plain.07",
+    "mods/plain.08",
+    "mods/plain.09",
+    "mods/plain.10",
+    "mods/plain.11",
+    "mods/plain.12",
+    "mods/plain.13",
+    "mods/plain.14",
+    "mods/plain.15",
+    "mods/plain.16",
+    "mods/plain.17",
+    "mods/plain.18",
+    "mods/plain.19",
+    "mods/plain.20",
+    "mods/plain.21",
+    "mods/plain.22",
+    "mods/plain.23",
+    "mods/plain.24",
+    "mods/plain.25",
+    "mods/plain.26",
+    "mods/plain.27",
+    "mods/plain.28",
+    "mods/plain.29",
+    "mods/plain.30",
+    "mods/plain.31",
+    "mods/plain.32",
+    "mods/plain.33",
+    "mods/plain.34",
+    "mods/plain.35",
+    "mods/plain.36",
+    "mods/plain.37",
+    "mods/plain.38",
+    "mods/plain.39"
+  ],
+  "expected": [
+    "mods/brrainz.harmony",
+    "mods/zetrith.prepatcher",
+    "mods/ludeon.rimworld",
+    "mods/ludeon.rimworld.royalty",
+    "mods/top.a",
+    "mods/adaptive.storage.framework",
+    "mods/unlimitedhugs.hugslib",
+    "mods/vanillaexpanded.backgrounds",
+    "mods/plain.00",
+    "mods/plain.01",
+    "mods/plain.02",
+    "mods/plain.03",
+    "mods/plain.04",
+    "mods/plain.05",
+    "mods/plain.06",
+    "mods/plain.07",
+    "mods/plain.08",
+    "mods/plain.09",
+    "mods/plain.10",
+    "mods/plain.11",
+    "mods/plain.12",
+    "mods/plain.13",
+    "mods/plain.14",
+    "mods/plain.15",
+    "mods/plain.16",
+    "mods/plain.17",
+    "mods/plain.18",
+    "mods/plain.19",
+    "mods/plain.20",
+    "mods/plain.21",
+    "mods/plain.22",
+    "mods/plain.23",
+    "mods/plain.24",
+    "mods/plain.25",
+    "mods/plain.26",
+    "mods/plain.27",
+    "mods/plain.28",
+    "mods/plain.29",
+    "mods/plain.30",
+    "mods/plain.31",
+    "mods/plain.32",
+    "mods/plain.33",
+    "mods/plain.34",
+    "mods/plain.35",
+    "mods/plain.36",
+    "mods/plain.37",
+    "mods/plain.38",
+    "mods/plain.39",
+    "mods/bottom.b",
+    "mods/bottom.a"
+  ],
+  "tie_groups": [],
+  "expect_error": null,
+  "python_version": "3.13.16",
+  "generated_by": "scripts/export-sort-golden.py",
+  "baseline_commit": "79aa1b03"
+}

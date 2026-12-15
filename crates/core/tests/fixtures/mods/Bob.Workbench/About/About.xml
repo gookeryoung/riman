@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <packageId>Bob.Workbench</packageId>
+  <name>Workbench Tools</name>
+  <author>Bob</author>
+  <authors>
+    <li>Alice</li>
+    <li>Carol</li>
+  </authors>
+  <modVersion>1.4.2</modVersion>
+  <supportedVersions>
+    <li>1.4</li>
+    <li>1.5</li>
+  </supportedVersions>
+  <url>https://example.invalid/workbench</url>
+  <description>Adds a workbench with extra bills.\nSecond line.</description>
+  <modIconPath>About/ModIcon.png</modIconPath>
+  <loadAfter>
+    <li>Ludeon.RimWorld</li>
+    <li>brrainz.harmony</li>
+  </loadAfter>
+  <incompatibleWith>
+    <li>someone.oldtools</li>
+  </incompatibleWith>
+  <modDependencies>
+    <li>
+      <packageId>brrainz.harmony</packageId>
+      <displayName>Harmony</displayName>
+      <workshopUrl>https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077</workshopUrl>
+    </li>
+    <li>
+      <packageId>erdelf.Multiplayer</packageId>
+      <displayName>Multiplayer</displayName>
+      <alternativePackageIds>
+        <li>erdelf.Multiplayer_steam</li>
+      </alternativePackageIds>
+    </li>
+  </modDependencies>
+</ModMetaData>

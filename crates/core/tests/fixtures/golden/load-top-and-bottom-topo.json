@@ -1,0 +1,62 @@
+{
+  "name": "load-top-and-bottom",
+  "algorithm": "topological",
+  "options": {
+    "use_moddependencies_as_load_these_before": false,
+    "use_alternative_package_ids": true
+  },
+  "mods": [
+    {
+      "path": "mods/both.mod",
+      "package_id": "both.mod",
+      "name": "Both",
+      "rules": {
+        "about": {},
+        "community": {
+          "load_top": true,
+          "load_bottom": true
+        },
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/x.mod",
+      "package_id": "x.mod",
+      "name": "X",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/y.mod",
+      "package_id": "y.mod",
+      "name": "Y",
+      "rules": {
+        "about": {
+          "load_after": [
+            "both.mod"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    }
+  ],
+  "active": [
+    "mods/both.mod",
+    "mods/x.mod",
+    "mods/y.mod"
+  ],
+  "expected": [
+    "mods/both.mod",
+    "mods/x.mod",
+    "mods/y.mod"
+  ],
+  "tie_groups": [],
+  "expect_error": null,
+  "python_version": "3.13.16",
+  "generated_by": "scripts/export-sort-golden.py",
+  "baseline_commit": "79aa1b03"
+}

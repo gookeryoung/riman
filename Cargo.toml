@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/integrations", "crates/server", "crates/cli"]
+# 桌面壳是独立 Cargo 项目（AGENTS.md §4）：它依赖 tauri，不能把 tauri 带进工作区依赖图。
+exclude = ["apps/desktop/src-tauri"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+rimsort-core = { path = "crates/core" }
+rimsort-server = { path = "crates/server" }
+
+[workspace.lints.rust]
+# H6：非测试代码不使用 unsafe；用编译器把这条约束钉死。
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
+# 性能用例要按产品级 codegen 跑：默认 test profile 不优化，serde 在未优化下慢一个数量级，
+# 会把 50 MB 库的 3 s 预算测成 4 s（ADR 0004 P2）。只影响测试构建，release 不变。
+[profile.test]
+opt-level = 2

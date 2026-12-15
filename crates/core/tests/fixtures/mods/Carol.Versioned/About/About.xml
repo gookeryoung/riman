@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <packageId>Carol.Versioned</packageId>
+  <name>Versioned Rules</name>
+  <description>Base description.</description>
+  <loadAfter>
+    <li>base.only</li>
+  </loadAfter>
+  <loadAfterByVersion>
+    <v1.5>
+      <li>v15.first</li>
+      <li>v15.second</li>
+    </v1.5>
+  </loadAfterByVersion>
+  <loadBefore>
+    <li>base.after</li>
+  </loadBefore>
+  <loadBeforeByVersion>
+    <v1.5>
+      <li>v15.after</li>
+    </v1.5>
+  </loadBeforeByVersion>
+  <forceLoadAfter>
+    <li>always.after</li>
+  </forceLoadAfter>
+  <descriptionsByVersion>
+    <v1.5>Version 1.5 description.</v1.5>
+  </descriptionsByVersion>
+</ModMetaData>

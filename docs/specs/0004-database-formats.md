@@ -1,8 +1,8 @@
 # S0004 数据库文件格式
 
 规格编号：S0004
-来源代码：`crates/core/src/db/model.rs`、`crates/core/src/aux/mod.rs`（规划中）；对照 Python 版 `app/models/metadata/metadata_structure.py`、`app/models/metadata/metadata_db.py`、`app/utils/db_builder_core.py`
-最后核对：2026-12-15（规划态）
+来源代码：`crates/core/src/db/model.rs`、`crates/core/src/db/io.rs`、`crates/core/src/db/write.rs`、`crates/core/src/db/merge.rs`、`crates/core/src/db/stream.rs`、`crates/core/src/db/verify.rs`、`crates/core/src/aux_db/mod.rs`、`crates/cli/src/cmd/db.rs`
+最后核对：2026-12-15（P0–P2 已实现，代码待提交）
 相关 ADR：ADR 0004、ADR 0005
 相关约束：H9、H10、H18
 
@@ -25,13 +25,22 @@
 | `gameVersions` | list / string / null | `[]` | 支持的版本，兼容三种写法 |
 | `steamName` | string | `""` | Steam 上的标题 |
 | `name` | string | `""` | 模组自报名称 |
-| `authors` | list / string / null | `""` | 作者，兼容两种写法 |
+| `authors` | list / string / null | `""` | 作者，兼容三种写法 |
 | `dependencies` | map | `{}` | 值可以是 packageId 数组或 `{name, url}` |
 | `blacklist` | object | `{value:false, comment:""}` | 黑名单标记 |
 | `tags` | list | `[]` | `[{tag: "..."}]` |
 | `appid` | bool | 无 | 仅 DLC 条目出现；表示这是游戏本体 / DLC |
+| `packageid` | string | 无 | 仅 DLC 条目出现的小写字段，与 `packageId` 并存 |
 
 DLC 条目由建库初始化时写入（键为 AppID，如 `294100`），字段为 `appid` / `url` / `packageid` / `name`。
+
+### 1.1 读写口径
+
+- **未知字段**：条目、依赖详情、标签对象、规则对象与顶层都带 `extra`，原样保留并追加在已知字段之后；写回不排序。
+- **缺省值不落盘**：`false`、空串、空数组、空对象、默认 `blacklist` 不写回（与 Python 版 `omit_defaults=True` 一致），避免每次读写把整份库撑大。
+- **`null` 与缺失不等价**：`gameVersions` / `authors` 读入 `null` 时保留 `null`，不改成 `[]` 或 `""`。
+- **键序**：已知字段按上表顺序输出；`database` 条目按读入顺序（`IndexMap`），新增条目追加在末尾。
+- **依赖写法**：`["a.b", "https://..."]` 与 `{"name": "...", "url": "..."}` 都按原样写回，不统一成同一种形态。
 
 ## 2. communityRules.json / userRules.json
 
@@ -56,7 +65,9 @@ DLC 条目由建库初始化时写入（键为 AppID，如 `294100`），字段�
 | `name` / `comment` | string 或 string[] | 社区库存在两种写法，读取时统一为数组 |
 | `loadTop.value` / `loadBottom.value` | bool | `true` 表示置顶 / 置底 |
 
-`userRules.json` 首启时以 `{"timestamp": 0, "rules": {}}` 创建。
+`userRules.json` 首启时以 `{"timestamp": 0, "rules": {}}` 创建；这两个顶层键**总是写出**，不做缺省省略。
+
+规则对象的 `loadAfter` / `loadBefore` 为空 Map 时不写出；`loadTop` / `loadBottom` 等于默认值（`value=false`、空 `comment`）时不写出。这是 Python 版 `omit_defaults` 的实际落盘形态。
 
 ## 3. ModIdsToFix.xml
 
@@ -67,8 +78,8 @@ DLC 条目由建库初始化时写入（键为 AppID，如 `294100`），字段�
 </modIds>
 ```
 
-读取：取 `<modIds>` 下全部 `<li>` 文本，去空白、转小写；
-写入：保持单层结构，UTF-8（无 BOM），两空格缩进。
+读取：取 `<modIds>` 下全部 `<li>` 文本，去空白、转小写；自闭合 `<li/>` 忽略；
+写入：保持单层结构，UTF-8（无 BOM），两空格缩进，`& < > " '` 转义，末尾换行。
 
 ## 4. replacements.json.gz
 
@@ -82,7 +93,7 @@ gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。
 | `newWorkshopId` | string | 新 Workshop id |
 | `newVersions` | list | 支持版本 |
 
-读取按魔数判断是否 gzip；扩展名不参与判断。
+读取按魔数（`1f 8b`）判断是否 gzip；扩展名不参与判断。写入可选 gzip，供社区包自行改名。
 
 ## 5. aux.db（SQLite）
 
@@ -92,11 +103,14 @@ gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。
 | `mod_tags` | `id`(PK) `tag`(unique) | 标签字典 |
 | `tags_table` | `left_id` `right_id` | 模组与标签的多对多 |
 
-读取约定：
+建表 DDL 与 SQLAlchemy 生成的结果逐列一致（列顺序、`NOT NULL`、类型名都不改）。读取约定：
 
-- 布尔列按 0/1 解释，容忍 `true/false` 文本。
-- 时间列可能是整数或 ISO 文本（SQLAlchemy 默认），解析失败按 `-1` 处理，不报错。
-- 缺列时 `ALTER TABLE ADD COLUMN` 补齐，不重建表。
+- 布尔列按 0/1 解释，容忍 `true/false` / `1` 文本；写入一律 0/1，避免 Python 侧 `Boolean` 读不回。
+- 时间列可以是整数秒或 ISO 文本（SQLAlchemy `DateTime` 默认写文本，如 `2024-05-15 20:36:41.000000`）；ISO 文本转 Unix 秒，解析失败按 `-1` 处理，不报错。
+- 缺列时 `ALTER TABLE ADD COLUMN` 补齐，不重建表。补列带常量默认值（时间 `-1`、备注 `''`、布尔 `0`），因为 SQLite 不允许给已有表加无默认值的 `NOT NULL` 列。
+- 打开连接设 `busy_timeout=5s`；可写打开时切 WAL 并启用外键；只读打开不建表、不切 journal。
+- `published_file_id` / `color_hex` 为 `NULL` 是合法值：前者表示非 Workshop 来源，后者表示用主题默认色。
+- 标签写入前规范化：去空白、转小写、排序去重；`replace` 先清空该模组的关联再插入。
 
 ## 6. 忽略列表 ignore.json
 
@@ -104,7 +118,7 @@ gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。
 { "ignored_mods": ["author.mod", "another.mod"] }
 ```
 
-- 写入：`ignored_mods` 按键名排序，`indent=4`，原子写；
+- 写入：`ignored_mods` 按键名排序、去重，`indent=4`，原子写；
 - 读取：兼容两种历史写法——裸数组，或带 `ignored_mods` 键的对象；
 - 文件不存在视为空列表。
 
@@ -112,23 +126,39 @@ gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。
 
 | 规则 | 口径 |
 |---|---|
-| 原子性 | 同目录临时文件 → fsync → rename；失败保留原文件 |
-| 编码 | JSON 与 XML 一律 UTF-8；XML 无 BOM |
+| 原子性 | 同目录临时文件（`.<name>.<pid>.tmp`）→ 写入并 `fsync` → `rename` 覆盖；失败删除临时文件，旧文件保持完整 |
+| 编码 | JSON 与 XML 一律 UTF-8；XML 无 BOM；读取时容忍 UTF-8 BOM |
 | 缩进 | JSON 四空格（与 Python 版 `indent=4` 一致）；XML 两空格 |
-| 键序 | 保持读入顺序（`preserve_order`），新键追加 |
+| 键序 | 已知字段按 schema 顺序；未知字段按读入顺序追加；不按字母重排 |
 | 未知字段 | 原样保留，不排序、不删键 |
-| 并发 | 单写者：进程内写锁 + 文件级 rename |
+| 并发 | 单写者：`aux.db` 用进程内 `Mutex<Connection>` + WAL；文件库靠同目录 rename 保证读者只看到完整文件 |
 
 ## 8. 校验
 
-`rimsort db verify <steam|community|user|all>` 输出：
+`rimsort db verify <steam|community|user|all> [--data-dir <dir>]` 输出：
 
 | 指标 | 含义 |
 |---|---|
 | `entries` | 条目数 |
-| `duplicate_keys` | 规范化后重复的键（大小写不同） |
-| `empty_package_id` | packageId 为空的条目数 |
-| `invalid_url` | 非 http(s) 的 URL 数 |
-| `unknown_fields` | 各条目出现但模型未识别的字段名（去重） |
+| `duplicate_keys` | 规范化（小写）后重复的键 |
+| `empty_package_id` | packageId 为空的条目数；带 `appid` 的 DLC 条目不计入 |
+| `invalid_url` | 非空且不以 `http://` / `https://` 开头的 URL 数 |
+| `unknown_fields` | 各条目出现但模型未识别的字段名（去重、排序） |
 
-退出码：0 无问题；1 有可修复问题；2 文件不可解析。
+规则库的 `entries` 是 packageId 数；`invalid_url` 恒为 0（规则里没有 URL 字段）。
+
+退出码：0 无问题；1 有可修复问题；2 文件不存在或不可解析。`all` 跳过不存在的库文件，其余照常检查。
+
+## 9. 大库与流式（P2）
+
+超过 100 MB 的 `steamDB.json` 不整库读成 DOM（ADR 0004「边界与例外」）：
+
+| 操作 | 入口 | 口径 |
+|---|---|---|
+| 更新 | `db::update_steam_db(path, patch, options)` | 逐条解析 → 与补丁合并 → 写同目录临时文件 → rename；内存只与单条大小相关 |
+| 体检 | `rimsort db verify steam`（`db::verify`） | 逐条扫描累计指标，不保留条目 |
+
+- 合并语义与 `update_json_file` 一致（修剪空对象、recurse 例外、未知字段保留、键序）；`db_large.rs` 用逐字节比对守住这条等价性。
+- `database` 不是对象时流式路径直接报 `parse_error`，不猜、不覆盖，旧文件保持原样。
+- 读取同样按魔数解 gzip、去 BOM；`serde_json` 的 `IoRead` 不做缓冲，实现里必须套读缓冲。
+- 参考实测（Windows，`[profile.test] opt-level = 2`）：53.8 MB 库更新 0.43 s、体检 0.43 s，预算是 3 s。

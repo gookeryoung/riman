@@ -110,8 +110,14 @@
 | 日期 | 版本 | 冷扫描 | 排序（拓扑） | 排序（字母） | 首屏 | 内存 | 安装包 |
 |---|---|---|---|---|---|---|---|
 | 2026-12-15 | 规划态 | 未测 | 未测 | 未测 | 未测 | 未测 | 未测 |
+| 2026-12-15 | 0.1.0 | 未测 | 39.8 ms | 50.9 ms | 未测 | 未测 | 未测 |
 
 > 只填实测数字；未测写「未测」，不写估算值。
+>
+> 排序一列来自 `cargo test -p rimsort-core --release --test sort_perf -- --nocapture`（本机 SSD）：
+> 2000 个模组、每模组 3 条 `loadAfter` 边，进程内计时；预算 300 ms（H3）。
+> CLI 复测（release，真实工坊 319 个模组）：拓扑 5.0 ms / 字母 4.8 ms，
+> 命令为 `rimsort sort --mods <工坊目录> --time`（只计排序，不含扫描）。
 
 ## 9. 交付物清单
 
@@ -122,4 +128,4 @@
 | 决策记录 | `docs/adr/0001`–`0009` | 已起草 |
 | 规格书 | `docs/specs/0001`–`0005` | 已起草 |
 | 开发环境说明 | `docs/development.md` | 已起草 |
-| Rust 代码 | `crates/` | 未开始（P0） |
+| Rust 代码 | `crates/` | P0 / P1 已落地：workspace + `core` 读取链 + `server` 回环面、排序任务与 SSE（`POST /api/sort`、`/api/tasks`、`/api/events`）+ CLI `serve` / `sort`；排序引擎（ADR 0003）代码就绪、51 份 Python golden 语料全绿；库存储与 `aux.db` 兼容层（ADR 0004 的 P0–P2，含大库流式）代码就绪；Steam WebAPI / ACF / SteamCMD / 合集展开（ADR 0005 的 P0/P1）代码就绪；设置读写 / 备份 / 0→1 迁移与实例模型（ADR 0008 的 P0/P1）代码就绪，CLI 提供 `settings export` / `import` |

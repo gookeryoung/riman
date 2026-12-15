@@ -1,0 +1,6 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <packageId>Frank.Bom</packageId>
+  <name>BOM 与 CRLF</name>
+  <description>带 BOM 的 About.xml</description>
+</ModMetaData>

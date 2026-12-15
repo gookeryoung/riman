@@ -1,6 +1,6 @@
 # ADR 0002: 领域模型、About.xml 解析与 ModsConfig 写回保真
 
-Status: Proposed
+Status: Implemented（2026-12-15，P0–P2 全部落地）
 Date: 2026-12-15
 Related: `docs/specs/0003-sorting-contract.md`、ADR 0003、ADR 0008；Python 原版 `app/models/metadata/metadata_structure.py`、`app/models/metadata/metadata_factory.py`、`app/utils/xml.py`
 
@@ -97,13 +97,29 @@ Python 版把两者都转成「字典树」再映射到 dataclass：
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/mods/model.rs` | `crates/core/tests/mods_parse.rs` | — |
-| P1 | 未开始 | `crates/core/src/mods/mods_config.rs` | `crates/core/tests/mods_config_roundtrip.rs` | — |
-| P2 | 未开始 | `crates/core/src/mods/scan.rs` | `crates/core/tests/scan_perf.rs` | — |
+| P0 | 已落地 | `crates/core/src/mods/model.rs`、`crates/core/src/mods/package_id.rs`、`crates/core/src/mods/about.rs`、`crates/core/src/xml/mod.rs` | `crates/core/tests/mods_parse.rs` | `待提交` |
+| P1 | 已落地 | `crates/core/src/mods/mods_config.rs`、`crates/core/src/xml/write.rs` | `crates/core/tests/mods_config_roundtrip.rs` | `待提交` |
+| P2 | 已落地 | `crates/core/src/mods/scan.rs`、`crates/core/src/mods/about.rs` | `crates/core/tests/scan_perf.rs`、`crates/core/tests/mods_parse.rs` | `待提交` |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 之前（规划）
-- 已完成：模型字段与解析顺序定稿；保真口径写入 H8
-- 下一步：确认 D4（原文保留）与 D5（未知字段）的实现代价
-- 已知坑：RimWorld 写出的 `ModsConfig.xml` 带 BOM；fixture 必须覆盖
+- 当前阶段：P0–P2 全部落地，`make check` 通过
+- 已完成：
+
+| 链路 | 落地内容 |
+|---|---|
+| 读取 | `XmlNode` 由 quick-xml 事件流构建：保留元素顺序、属性、文本与未知字段；BOM / UTF-16 / CRLF / 非法控制字符容错（D2 / D5 / D9） |
+| 映射 | About 基础字段 → `*ByVersion` 非叠加覆盖（`v1.5`、`1.5`、`v1.5.x` 前缀）→ 规则与依赖；`forceLoad*` 始终追加（D6） |
+| 扫描 | rayon 并行；只读 `About/`；本地根目录再分 Git / SteamCMD / Local；`ModScanner` 以 `(path, mtime)` + 参数指纹缓存（D8） |
+| 写回 | `ModsConfig` 保留每个 `<li>` 原文与未知字段；只重建被编辑的条目；两空格缩进、LF、无 BOM；原子写 + 首次写回备份（D3 / D4 / H9） |
+| 比较 | `PackageId` 的 `PartialEq` / `Hash` / `Ord` 只看规范化键，`raw` 只用于展示与写回（D1 / I2） |
+
+- 与决策文字的差异（评审时确认）：
+
+| 差异 | 原因 |
+|---|---|
+| `mods::Rules` 只承载 `loadAfter / loadBefore / incompatibleWith / modDependencies`；`loadTop / loadBottom` 在合并层 `sort::compile::EffectiveRules`（命名同 S0003 的 `load_first / load_last`） | About.xml 本身不产生 loadTop/loadBottom（Python 版同口径）；合并语义属 ADR 0003 |
+| 名称缺失不判无效：About 缺 `<name>` 回退为 packageId | 官方 DLC 的 About.xml 没有 `<name>`，判无效会把 DLC 标红；`InvalidReason::MissingName` 留给场景 `.rsc` 解析 |
+
+- 下一步：场景模组（`.rsc`）解析、`About/Preview.png` 的按需读取；把 `ModsConfig::write_to_with_backup` 的备份目录接到数据目录的 `backups/`（现在由调用方传入）
+- 已知坑：`ModsConfig.xml` 可能带 BOM、CRLF、大小写混写的 `<li>`；round-trip 语料已覆盖，遇到新坏法补一条 fixture

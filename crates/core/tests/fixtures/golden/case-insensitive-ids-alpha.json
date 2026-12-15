@@ -1,0 +1,63 @@
+{
+  "name": "case-insensitive-ids",
+  "algorithm": "alphabetical",
+  "options": {
+    "use_moddependencies_as_load_these_before": false,
+    "use_alternative_package_ids": true
+  },
+  "mods": [
+    {
+      "path": "mods/A.Mod",
+      "package_id": "A.Mod",
+      "name": "Alpha",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/b.mod",
+      "package_id": "b.mod",
+      "name": "Beta",
+      "rules": {
+        "about": {
+          "load_after": [
+            "A.MOD"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/c.mod",
+      "package_id": "c.mod",
+      "name": "Gamma",
+      "rules": {
+        "about": {
+          "load_after": [
+            "a.mod"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    }
+  ],
+  "active": [
+    "mods/A.Mod",
+    "mods/b.mod",
+    "mods/c.mod"
+  ],
+  "expected": [
+    "mods/A.Mod",
+    "mods/b.mod",
+    "mods/c.mod"
+  ],
+  "tie_groups": [],
+  "expect_error": null,
+  "python_version": "3.13.16",
+  "generated_by": "scripts/export-sort-golden.py",
+  "baseline_commit": "79aa1b03"
+}

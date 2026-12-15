@@ -1,0 +1,279 @@
+//! HTTP 处理器：只做协议与装配，不写领域规则（H5）。
+
+use std::convert::Infallible;
+
+use axum::Json;
+use axum::extract::{Path, Query, State};
+use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use futures_util::stream::{self, Stream};
+use rimsort_core::ListedMod;
+use rimsort_core::ModSummary;
+use rimsort_core::sort::{SortAlgorithm, SortWarnings, Sorter};
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::error::ApiError;
+use crate::event::ServerEvent;
+use crate::state::AppState;
+use crate::task::{Task, TaskStatus};
+
+/// `/api/health`：存活与版本，唯一免鉴权端点（S0001 §4）。
+#[derive(Debug, Serialize)]
+pub struct Health {
+    pub status: &'static str,
+    pub version: &'static str,
+}
+
+pub async fn health() -> Json<Health> {
+    Json(Health {
+        status: "ok",
+        version: env!("CARGO_PKG_VERSION"),
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct ModStats {
+    pub total: usize,
+    pub valid: usize,
+    pub invalid: usize,
+}
+
+/// `/api/bootstrap`：首屏一次拿齐的摘要。
+#[derive(Debug, Serialize)]
+pub struct Bootstrap {
+    pub version: &'static str,
+    pub home: String,
+    pub mods: ModStats,
+    pub uptime_secs: u64,
+}
+
+pub async fn bootstrap(State(state): State<AppState>) -> Json<Bootstrap> {
+    let (total, valid, invalid) = state.mod_counts();
+    Json(Bootstrap {
+        version: env!("CARGO_PKG_VERSION"),
+        home: state.paths().root().display().to_string(),
+        mods: ModStats {
+            total,
+            valid,
+            invalid,
+        },
+        uptime_secs: state.uptime().as_secs(),
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ModListQuery {
+    /// 名称或 packageId 的大小写不敏感子串。
+    pub filter: Option<String>,
+    /// `active` / `inactive`：前者按加载顺序返回，后者保持扫描顺序（S0001 §4）。
+    pub list: Option<String>,
+    pub limit: Option<usize>,
+    pub offset: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ModList {
+    pub total: usize,
+    pub items: Vec<ModSummary>,
+}
+
+pub async fn list_mods(
+    State(state): State<AppState>,
+    Query(query): Query<ModListQuery>,
+) -> Result<Json<ModList>, ApiError> {
+    let limit = query.limit.unwrap_or(200).clamp(1, 2000);
+    let offset = query.offset.unwrap_or(0);
+
+    let selected: Vec<ModSummary> = match query
+        .list
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        None => state.mod_summaries(),
+        Some("active") => state
+            .mods_in_active_order()
+            .iter()
+            .map(ListedMod::summary)
+            .collect(),
+        Some("inactive") => state
+            .mods_not_active()
+            .iter()
+            .map(ListedMod::summary)
+            .collect(),
+        Some(other) => {
+            return Err(ApiError::invalid_request(format!(
+                "list 只接受 active / inactive，收到 {other}"
+            )));
+        }
+    };
+
+    let needle = query
+        .filter
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let needle = needle.map(str::to_lowercase);
+
+    let filtered: Vec<ModSummary> = match needle {
+        None => selected,
+        Some(needle) => selected
+            .into_iter()
+            .filter(|item| matches_filter(item, &needle))
+            .collect(),
+    };
+
+    let total = filtered.len();
+    let items = filtered.into_iter().skip(offset).take(limit).collect();
+    Ok(Json(ModList { total, items }))
+}
+
+/// `ListedMod::summary` 是列表项的唯一出口；这里只需要一个函数指针。
+fn matches_filter(item: &ModSummary, needle: &str) -> bool {
+    item.name.to_lowercase().contains(needle)
+        || item
+            .package_id
+            .as_ref()
+            .is_some_and(|id| id.key().contains(needle))
+}
+
+pub async fn get_mod(
+    State(state): State<AppState>,
+    Path(path_hash): Path<String>,
+) -> Result<Json<rimsort_core::ListedMod>, ApiError> {
+    state
+        .find_mod(&path_hash)
+        .map(Json)
+        .ok_or_else(|| ApiError::not_found(format!("没有 path_hash = {path_hash} 的模组")))
+}
+
+#[derive(Debug, Serialize)]
+pub struct TaskRef {
+    pub task_id: String,
+}
+
+/// `/api/sort`：起一个排序任务，立刻返回 `202 + task_id`（S0001 §4）。
+///
+/// 请求体忽略：排序算法目前固定 `Topological`，等设置接线后从 `settings.json`
+/// 读 `sorting_algorithm`（ADR 0001 交接）。排序是 CPU 活，扔进 blocking 池，
+/// 不占 async worker（AGENTS.md §5.2）。
+pub async fn start_sort(State(state): State<AppState>) -> (StatusCode, Json<TaskRef>) {
+    let task = state.create_task("sort");
+    let worker = state.clone();
+    let task_id = task.id.clone();
+    tokio::task::spawn_blocking(move || run_sort(worker, task_id));
+    (StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id }))
+}
+
+fn run_sort(state: AppState, task_id: String) {
+    // 任务在排队时就被取消：直接退出，不动状态。
+    if state
+        .update_task(&task_id, TaskStatus::Running, Some(0), "读取扫描结果")
+        .is_none()
+    {
+        return;
+    }
+
+    let mods = state.mods();
+    let mut active = state.active_set();
+    if active.is_empty() {
+        // 还没接 `ModsConfig.xml` 时，「启用」= 全部有效模组（S0001 §4 的口径）。
+        active = mods
+            .iter()
+            .filter(|item| item.valid)
+            .map(|item| item.path.clone())
+            .collect();
+    }
+
+    // 算法固定 Topological；等设置接线后改读 `settings.json` 的 `sorting_algorithm`。
+    match Sorter::new(&mods, &active)
+        .with_algorithm(SortAlgorithm::Topological)
+        .sort()
+    {
+        Ok(result) => {
+            // 取消是协作式的：落状态前再确认一次，取消之后迟到的结果直接丢弃。
+            if !state.task_is_active(&task_id) {
+                return;
+            }
+            let count = result.order.len();
+            let warnings = warning_count(&result.warnings);
+            state.set_active_order(result.order);
+            state.update_task(
+                &task_id,
+                TaskStatus::Succeeded,
+                Some(100),
+                format!("已排序 {count} 个模组（{warnings} 条警告）"),
+            );
+            state.emit(ServerEvent::ModsChanged {
+                lists: vec!["active".to_string()],
+            });
+        }
+        Err(error) => {
+            let message = error.to_string();
+            state.emit(ServerEvent::Error {
+                code: "sort_cycle",
+                message: message.clone(),
+            });
+            state.update_task(&task_id, TaskStatus::Failed, None, message);
+        }
+    }
+}
+
+fn warning_count(warnings: &SortWarnings) -> usize {
+    warnings.missing_dependencies.len()
+        + warnings.invalid_mods.len()
+        + warnings.unknown_active_paths.len()
+        + warnings.incompatibilities.len()
+        + warnings.ignored_inferred_edges
+}
+
+/// `/api/tasks`：任务列表，最新在前。
+#[derive(Debug, Serialize)]
+pub struct TaskList {
+    pub items: Vec<Task>,
+}
+
+pub async fn list_tasks(State(state): State<AppState>) -> Json<TaskList> {
+    Json(TaskList {
+        items: state.tasks(),
+    })
+}
+
+/// `/api/tasks/{id}/cancel`：取消任务；未知 id 是 404，已结束的任务原样返回（幂等）。
+pub async fn cancel_task(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Task>, ApiError> {
+    state
+        .cancel_task(&id)
+        .map(Json)
+        .ok_or_else(|| ApiError::not_found(format!("没有 task_id = {id} 的任务")))
+}
+
+/// `/api/events`：SSE 事件流（任务进度、列表变化、领域错误）。
+///
+/// 订阅落后时跳过事件并告警，不中断连接：客户端重连后以 `GET /api/tasks` 对齐真值。
+pub async fn events(
+    State(state): State<AppState>,
+) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let stream = stream::unfold(state.subscribe(), |mut receiver| async move {
+        loop {
+            match receiver.recv().await {
+                Ok(event) => match Event::default().event(event.name()).json_data(&event) {
+                    Ok(payload) => return Some((Ok(payload), receiver)),
+                    Err(error) => {
+                        tracing::warn!(%error, "SSE 事件序列化失败，跳过");
+                        continue;
+                    }
+                },
+                Err(RecvError::Lagged(skipped)) => {
+                    tracing::warn!(skipped, "SSE 订阅落后，跳过事件");
+                    continue;
+                }
+                Err(RecvError::Closed) => return None,
+            }
+        }
+    });
+    Sse::new(stream).keep_alive(KeepAlive::default())
+}

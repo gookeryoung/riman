@@ -1,0 +1,28 @@
+[package]
+name = "rimsort-cli"
+description = "RimSort 命令行：serve / sort / build-db / db verify / settings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "rimsort"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+rimsort-core.workspace = true
+rimsort-server.workspace = true
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "signal"] }
+tracing = "0.1.45"
+
+[dev-dependencies]
+serde_json = "1.0.157"
+
+

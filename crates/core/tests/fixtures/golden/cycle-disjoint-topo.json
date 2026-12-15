@@ -1,0 +1,78 @@
+{
+  "name": "cycle-disjoint",
+  "algorithm": "topological",
+  "options": {
+    "use_moddependencies_as_load_these_before": false,
+    "use_alternative_package_ids": true
+  },
+  "mods": [
+    {
+      "path": "mods/cyc.a",
+      "package_id": "cyc.a",
+      "name": "Cycle A",
+      "rules": {
+        "about": {
+          "load_after": [
+            "cyc.b"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/cyc.b",
+      "package_id": "cyc.b",
+      "name": "Cycle B",
+      "rules": {
+        "about": {
+          "load_after": [
+            "cyc.a"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/cyc.c",
+      "package_id": "cyc.c",
+      "name": "Cycle C",
+      "rules": {
+        "about": {
+          "load_after": [
+            "cyc.d"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/cyc.d",
+      "package_id": "cyc.d",
+      "name": "Cycle D",
+      "rules": {
+        "about": {
+          "load_after": [
+            "cyc.c"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    }
+  ],
+  "active": [
+    "mods/cyc.a",
+    "mods/cyc.b",
+    "mods/cyc.c",
+    "mods/cyc.d"
+  ],
+  "expected": [],
+  "tie_groups": [],
+  "expect_error": "cycle",
+  "python_version": "3.13.16",
+  "generated_by": "scripts/export-sort-golden.py",
+  "baseline_commit": "79aa1b03"
+}

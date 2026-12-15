@@ -1,8 +1,8 @@
 # S0003 排序契约
 
 规格编号：S0003
-来源代码：`crates/core/src/sort/`（规划中）；对照 Python 版 `app/controllers/sort_controller.py`、`app/sort/topo_sort.py`、`app/sort/alphabetical_sort.py`、`app/utils/constants.py`
-最后核对：2026-12-15（规划态）
+来源代码：`crates/core/src/sort/`；对照 Python 版 `app/controllers/sort_controller.py`、`app/sort/topo_sort.py`、`app/sort/alphabetical_sort.py`、`app/utils/constants.py`
+最后核对：2026-12-15（P0–P2 已落地，51 份 golden 语料通过）
 相关 ADR：ADR 0003、ADR 0002
 相关约束：H7、H3、H8
 
@@ -10,13 +10,15 @@
 
 | 输入 | 类型 | 说明 |
 |---|---|---|
-| 模组集合 | `Map<PathBuf, ListedMod>` | 已扫描、已解析 About |
-| 激活集合 | `Set<PathBuf>` | 来自 `ModsConfig.xml` |
-| 规则来源 | About / Community / User | 合并顺序见 §2 |
-| 算法 | `Topological` / `Alphabetical` | 默认 Topological |
-| 开关 | `use_moddependencies_as_loadTheseBefore`、`use_alternative_package_ids` | 来自设置 |
+| 模组集合 | `&[ListedMod]` | 已扫描、已解析 About；内部按路径排序后按 packageId 去重 |
+| 激活集合 | `BTreeSet<PathBuf>` | 来自 `ModsConfig.xml` |
+| 规则来源 | `AboutXml.rules` + `sort::ExternalRule` | Community / User 由调用方以 `packageId → ExternalRule` 注入 |
+| 算法 | `SortAlgorithm::Topological` / `Alphabetical` | 默认 Topological |
+| 开关 | `SortOptions` | `use_moddependencies_as_load_these_before`、`use_alternative_package_ids` |
 
-输出：`Vec<PathBuf>`（顺序即加载顺序），或 `SortError`。
+输出：`SortResult { order: Vec<PathBuf>, warnings }`（顺序即加载顺序），或 `SortError`。
+`warnings` 含 `missing_dependencies`、`invalid_mods`、`unknown_active_paths`、`incompatibilities`、
+`ignored_inferred_edges`（S0003 §6）。
 
 ## 2. 规则合并
 
@@ -26,7 +28,10 @@
 |---|---|
 | `load_after` / `load_before` / `incompatible_with` | 集合并集 |
 | `dependencies` | 按 packageId 后者覆盖前者 |
-| `load_first` / `load_last` | 逻辑或 |
+| `loadTop` / `loadBottom`（Python 旧名 `load_first` / `load_last`） | 逻辑或；只取社区与用户两层（About.xml 没有这两个字段） |
+
+外部规则当前只带 `loadAfter` / `loadBefore` / `loadTop` / `loadBottom`（S0004），
+`ExternalRule.dependencies` 是给后续库格式预留的合并口径，现有语料为空。
 
 ## 3. tier 划分
 
@@ -61,6 +66,7 @@ tier1：`adaptive.storage.framework`、`aoba.framework`、`aoba.exosuit.framewor
 | `A.incompatibleWith = {B}` | 不建排序边；记入不兼容报告（对称） |
 
 只对「两端都在激活集合内」的规则建边；未满足的依赖进 `missing_dependencies`。
+未安装依赖的统计与 `use_moddependencies_as_load_these_before` 无关：即使不转成边，也照常报告。
 
 ## 5. 算法
 
@@ -83,30 +89,59 @@ tier1：`adaptive.storage.framework`、`aoba.framework`、`aoba.exosuit.framewor
 
 | 错误 | 触发 | 返回 |
 |---|---|---|
-| `Cycle { cycles }` | 存在环 | 422 / CLI 退出码 4；`cycles` 为 packageId 路径列表 |
-| `MissingMod { package_id }` | 仅报告，不中断 | 包含在结果 `warnings` |
-| `InvalidMod { path, reason }` | 条目无效 | 包含在结果 `warnings` |
+| `Cycle { cycles }` | 存在环 | 422 / CLI 退出码 4；`cycles` 为闭合的 packageId 路径列表（首尾相同） |
+| `InvalidMod { path, reason }` | 条目无法参与排序（无 About / 重复 packageId） | 包含在结果 `warnings`，不中断 |
 
-**不返回部分结果**：有环时整次排序失败（I3）。
+**不返回部分结果**：有环时整次排序失败（I3）。环检测在激活子图上、任何 tier 排序之前完成；
+因此两种算法对同一个环的结论一致（Python 的 Alphabetical 不检测环，见 §9）。
+`missing_dependencies` 不是错误：声明了但未安装的依赖只进 `warnings`（ADR 0003 D8）。
+
+### 6.1 命令行
+
+```bash
+rimsort sort --mods <DIR>... [--config ModsConfig.xml] [--algorithm topological|alphabetical] [--time]
+```
+
+- stdout 每行一个 packageId（加载顺序），警告与 `--time` 的计时走 stderr，
+  便于 `rimsort sort ... > order.txt` 这类自动化用法。
+- 不给 `--config` 时排全部扫描到的模组；给了就只排激活列表，按 packageId 大小写不敏感匹配，
+  列表里扫不到的条目只提示、不失败。
+- 退出码：0 成功；4 有环（与锁冲突的 3 区分）；其它错误 1。
 
 ## 7. golden 语料
 
-位置：`crates/core/tests/fixtures/golden/<case>.json`。
+位置：`crates/core/tests/fixtures/golden/<case>-<topo|alpha>.json`。
+生成器：`scripts/export-sort-golden.py`，直接调用 Python 原版的 `CompiledDependencyData.build` 与
+`Sorter.sort`（把 PySide6 / loguru / networkx 等与排序无关的依赖换成桩）。
+
+```bash
+python scripts/export-sort-golden.py --rimsort ../RimSort
+```
 
 | 字段 | 说明 |
 |---|---|
 | `name` | 用例名 |
 | `algorithm` | `topological` / `alphabetical` |
-| `mods` | `[{path, package_id, name, rules}]` |
+| `options` | 两个排序开关，缺省 `false` / `true` |
+| `mods` | `[{path, package_id, name, rules}]`；`rules` 含 `about` / `community` / `user` 三层 |
 | `active` | 激活路径列表（顺序无关） |
-| `expected` | Python 版输出（路径或 packageId 列表） |
+| `expected` | Python 版输出的路径列表 |
 | `tie_groups` | 允许组内顺序不同的 packageId 组（可选） |
+| `expect_error` | `cycle` 时表示该用例应当报环（可选） |
 | `python_version` | 生成语料的 Python 版版本 |
+| `generated_by` | 生成器路径 |
+| `baseline_commit` | 生成语料时 Python 原版的 git 短 sha |
 
 比对规则：
 
+- `expect_error = "cycle"`：必须返回 `SortError::Cycle`，且每条路径首尾相同。
 - `tie_groups` 为空：输出必须与 `expected` 逐条一致。
-- 非空：组内顺序可变，但整体必须通过「规则满足性校验」且组外顺序一致。
+- 非空：组内顺序可变，但组外顺序一致，且必须通过「规则满足性校验」。
+- 满足性校验只覆盖显式 `loadAfter` / `loadBefore`（三层合并后）：推断边与显式规则冲突时会被有意丢弃
+  （D7），强求它成立会把正确行为判成回归；推断结果由 `expected` 逐条比对覆盖。
+
+真实数据抽查（2026-12-15）：Steam 创意工坊 294100 的 321 个目录（去重后 319 个 packageId），
+用同一套字段口径喂给 Python 版与 `rimsort sort`，Topological / Alphabetical 均逐条一致。
 
 ## 8. 示例
 
@@ -124,3 +159,8 @@ tier1：`adaptive.storage.framework`、`aoba.framework`、`aoba.exosuit.framewor
 | 同名模组在 Python 中受 `set` 迭代顺序影响 | 用 `tie_groups` 标为规则等价，不算回归 |
 | Python 的 `sorted()` 只按名称，未定义同名时的次序 | Rust 显式加 packageId 作为第二键；同名场景进 `tie_groups` |
 | 环路径顺序不稳定 | 只断言「环集合相同」，不断言环内起点 |
+| Python 的 `toposort` 丢弃自依赖（`toposort.py` 里 `e != item`），自环被静默忽略 | Rust 按 ADR 0003 D6 报 `Cycle`；`sort_topo` 有自环用例 |
+| Alphabetical 在 Python 不检测环，会给出违反环的顺序 | Rust 两种算法都先统一判环（I3） |
+| 环检测在 Python 是逐 tier 子图 + networkx 打印 | Rust 在激活子图上一次性检测，返回闭合路径 |
+| 推断边按 Python dict 顺序处理，冲突时保留先到者 | Rust 按 packageId 顺序处理，冲突计数一致且结果可复现 |
+| 名称缺失时 Python 用 `name error in mod about.xml` 占位 | About 解析已回落到 packageId（ADR 0002），排序直接用该名称 |

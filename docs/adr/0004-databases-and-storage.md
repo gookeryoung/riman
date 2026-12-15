@@ -1,6 +1,6 @@
 # ADR 0004: 元数据库与本地存储——保持文件格式兼容，辅助数据留在 SQLite
 
-Status: Proposed
+Status: Implemented（2026-12-15，P0–P2 已落地，代码待提交）
 Date: 2026-12-15
 Related: `docs/specs/0004-database-formats.md`、ADR 0008；Python 原版 `app/models/metadata/metadata_structure.py`、`app/utils/db_builder_core.py`、`app/models/metadata/metadata_db.py`、`app/utils/json_utils.py`
 
@@ -23,11 +23,11 @@ RimSort 的数据分成两类：**社区协作的 JSON 库**与**本机辅助数
 |---|---|---|---|---|---|
 | D1 | 库格式 | 完全沿用现有 JSON / XML / gzip 结构与 camelCase 键名，文件路径不变 | 社区库、PR 流程、第三方工具都依赖它（H10） | 统一进 SQLite：社区无法 review diff | `crates/core/src/db/` |
 | D2 | 反序列化 | 强类型 struct + `#[serde(flatten)] extra` 保留未知字段；缺失字段取默认值 | 社区库会先于本仓新增字段 | 严格 `deny_unknown_fields`：一次库升级就让旧版本崩 | `crates/core/src/db/model.rs` |
-| D3 | 序列化稳定 | 启用 `preserve_order`，键序与读入一致；缩进 4 空格；末尾换行 | 与 Python 版 `indent=4` 一致，减少无意义 diff，便于 review | 按字母排序输出：会把整份库重排成一次巨型 diff | `crates/core/src/db/write.rs` |
-| D4 | 原子写 | 写同目录临时文件 → flush + fsync → 原子 rename；失败保留原文件 | H9；断电/崩溃不得损坏库 | 直接覆盖写：中断即丢库 | `crates/core/src/fs/atomic.rs` |
+| D3 | 序列化稳定 | 已知字段按 schema 顺序、未知字段按读入顺序追加；不按字母重排；缩进 4 空格；末尾换行 | 与 Python 版 `indent=4` 一致，减少无意义 diff，便于 review | 按字母排序输出：会把整份库重排成一次巨型 diff | `crates/core/src/db/write.rs` |
+| D4 | 原子写 | 写同目录临时文件 → flush + fsync → 原子 rename；失败保留原文件 | H9；断电/崩溃不得损坏库 | 直接覆盖写：中断即丢库 | `crates/core/src/fs.rs`（复用 ADR 0001 的原子写） |
 | D5 | 大库更新 | 流式读取 + 递归合并（prune / recurse 例外与 Python 版一致），合并后再落盘 | `db_builder_core.py:63` 的 update 语义 | 全量重建：会丢掉社区手工补充的字段 | `crates/core/src/db/merge.rs` |
-| D6 | 辅助 SQLite | `rusqlite`（bundled），表名 / 列名 / 类型与现有 `aux.db` 完全一致，直接打开旧文件 | 用户已有颜色与标签数据（ADR 0008） | 换成 sled / 自研 KV：旧数据无法迁移，收益为零 | `crates/core/src/aux/mod.rs` |
-| D7 | SQLite 并发 | 单写者：进程内 `Mutex<Connection>` + WAL；不做连接池 | 辅助数据写入频次低，WAL 足够 | 连接池 + 多线程写：SQLite 写锁竞争会带来 `SQLITE_BUSY` | `crates/core/src/aux/mod.rs` |
+| D6 | 辅助 SQLite | `rusqlite`（bundled），表名 / 列名 / 类型与现有 `aux.db` 完全一致，直接打开旧文件 | 用户已有颜色与标签数据（ADR 0008） | 换成 sled / 自研 KV：旧数据无法迁移，收益为零 | `crates/core/src/aux_db/mod.rs` |
+| D7 | SQLite 并发 | 单写者：进程内 `Mutex<Connection>` + WAL；不做连接池 | 辅助数据写入频次低，WAL 足够 | 连接池 + 多线程写：SQLite 写锁竞争会带来 `SQLITE_BUSY` | `crates/core/src/aux_db/mod.rs` |
 | D8 | gzip | `flate2` 读取 `replacements.json.gz`，按魔数自动判断是否压缩 | 文件扩展名可能被改名 | 只看扩展名：社区包偶尔去掉 `.gz` | `crates/core/src/db/io.rs` |
 | D9 | 校验入口 | `rimsort db verify <name>` 输出条目数、重复键、空 packageId、失效 URL；不改文件 | 用户与 CI 都需要一个只读体检 | 自动修复：会把用户的库改成我们以为的样子 | `crates/cli/src/cmd/db.rs` |
 
@@ -106,13 +106,20 @@ RimSort 的数据分成两类：**社区协作的 JSON 库**与**本机辅助数
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/db/model.rs` | `crates/core/tests/db_roundtrip.rs` | — |
-| P1 | 未开始 | `crates/core/src/db/merge.rs` | `crates/core/tests/db_merge.rs` | — |
-| P2 | 未开始 | `crates/core/src/db/io.rs` | `crates/core/tests/db_large.rs` | — |
+| P0 | 已落地 | `crates/core/src/db/model.rs`、`crates/core/src/db/io.rs`、`crates/core/src/db/write.rs`、`crates/core/src/aux_db/mod.rs` | `crates/core/tests/db_roundtrip.rs`、`crates/core/tests/db_atomic.rs`、`crates/core/tests/aux_compat.rs` | `待提交` |
+| P1 | 已落地 | `crates/core/src/db/merge.rs`、`crates/core/src/db/verify.rs`、`crates/cli/src/cmd/db.rs` | `crates/core/tests/db_merge.rs`、`crates/cli/tests/db_verify_e2e.rs` | `待提交` |
+| P2 | 已落地 | `crates/core/src/db/stream.rs` | `crates/core/tests/db_large.rs` | `待提交` |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 之前（规划）
-- 已完成：库清单与表结构核对
-- 下一步：拿一份真实 `steamDB.json` 与 `aux.db` 做兼容样本
-- 已知坑：`aux.db` 的时间列是 SQLAlchemy `DateTime`，SQLite 里可能是文本，读取时不能按整数强解
+- 当前阶段：P0–P2 全部完成；50 MB 库的流式更新与体检实测各约 0.43 s（预算 3 s）
+- 已完成：模型（未知字段 / `null` 保留、缺省省略）、gzip 魔数读取、XML 名单、原子写、`aux.db` 打开与补列、递归合并、`db verify` 与三种退出码、大库流式更新与流式体检
+- 下一步：把 `update_steam_db` 接到 `build-db` 命令；拿到真实 `aux.db` 样本后跑一次双向互读
+- 已知坑：
+  - `aux.db` 的时间列是 SQLAlchemy `DateTime`，SQLite 里是文本；按列名读、按容错解析，不能按整数强解。
+  - 旧库可能由更早版本 SQLAlchemy 建表，`ALTER TABLE ADD COLUMN` 必须带常量默认值（SQLite 限制）。
+  - `INSERT ... ON CONFLICT` 的列清单里重复写目标列时，SQLite 会把值绑到第一个同名占位符，写入「成功」却不生效；`upsert_value` 已按此修正。
+  - DLC 条目用小写 `packageid` 且带 `appid: true`，不能计入「空 packageId」。
+  - 模块目录不能叫 `aux`：它是 Windows 保留设备名，`git add` / 检出时会报 `No such file or directory`，已改名 `aux_db`。
+  - `serde_json` 的 `IoRead` 不做缓冲，`from_reader` 必须套 `BufReader`；否则按字节读文件，50 MB 库会从 0.4 s 退化到 60 s。
+  - 工作区 `[profile.test] opt-level = 2`：性能用例要按产品级 codegen 量，未优化的 test profile 会把同一份 50 MB 库测成 4 s。

@@ -1,0 +1,91 @@
+//! RimSort 本地 HTTP 面：axum 路由、token 鉴权、装配（ADR 0001 D1 / D3）。
+//!
+//! 只监听回环（H11）；桌面壳把这个 server 跑在进程内，端口由系统分配（`0`），
+//! 启动时生成一次性 token 注入 webview。重活（排序）走「任务 + SSE」：
+//! `POST /api/sort` 返回 `202 + task_id`，进度经 `/api/events` 推送，
+//! 真值以 `GET /api/tasks` 为准（S0001 §4）。
+
+mod api;
+mod error;
+mod event;
+mod state;
+mod task;
+mod token;
+
+use std::future::Future;
+use std::net::{Ipv4Addr, SocketAddr};
+
+use axum::Router;
+use axum::extract::Request;
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use axum::routing::{get, post};
+use tokio::net::TcpListener;
+
+pub use error::ApiError;
+pub use event::ServerEvent;
+pub use state::AppState;
+pub use task::{Task, TaskStatus};
+pub use token::Token;
+
+/// 默认只绑回环；非回环需要显式配置（H11）。
+pub const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
+
+/// 组装路由：`/api/health` 免鉴权，其余端点都过 token 中间件。
+pub fn router(state: AppState) -> Router {
+    let protected = Router::new()
+        .route("/api/bootstrap", get(api::bootstrap))
+        .route("/api/mods", get(api::list_mods))
+        .route("/api/mods/{path_hash}", get(api::get_mod))
+        .route("/api/sort", post(api::start_sort))
+        .route("/api/tasks", get(api::list_tasks))
+        .route("/api/tasks/{id}/cancel", post(api::cancel_task))
+        .route("/api/events", get(api::events))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_token));
+
+    Router::new()
+        .route("/api/health", get(api::health))
+        .merge(protected)
+        .with_state(state)
+}
+
+async fn require_token(
+    state: axum::extract::State<AppState>,
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let provided = request
+        .headers()
+        .get(token::HEADER)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+
+    if !state.token().matches(provided) {
+        return Err(ApiError::unauthorized());
+    }
+    Ok(next.run(request).await)
+}
+
+/// 绑定回环端口；`port = 0` 时由系统分配。
+pub async fn bind_local(port: u16) -> std::io::Result<TcpListener> {
+    TcpListener::bind(SocketAddr::from((LOOPBACK, port))).await
+}
+
+/// 一直在前台服务，直到进程结束。
+pub async fn serve(listener: TcpListener, state: AppState) -> std::io::Result<()> {
+    axum::serve(listener, router(state)).await
+}
+
+/// 带优雅关闭的服务循环（桌面壳关闭窗口 / CLI 收到 Ctrl-C 时用）。
+pub async fn serve_with_shutdown<F>(
+    listener: TcpListener,
+    state: AppState,
+    shutdown: F,
+) -> std::io::Result<()>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    axum::serve(listener, router(state))
+        .with_graceful_shutdown(shutdown)
+        .await
+}

@@ -1,0 +1,50 @@
+{
+  "name": "missing-dependency",
+  "algorithm": "topological",
+  "options": {
+    "use_moddependencies_as_load_these_before": false,
+    "use_alternative_package_ids": true
+  },
+  "mods": [
+    {
+      "path": "mods/a.mod",
+      "package_id": "a.mod",
+      "name": "A",
+      "rules": {
+        "about": {
+          "dependencies": [
+            {
+              "package_id": "absent.mod",
+              "alternative_ids": []
+            }
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/b.mod",
+      "package_id": "b.mod",
+      "name": "B",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    }
+  ],
+  "active": [
+    "mods/a.mod",
+    "mods/b.mod"
+  ],
+  "expected": [
+    "mods/a.mod",
+    "mods/b.mod"
+  ],
+  "tie_groups": [],
+  "expect_error": null,
+  "python_version": "3.13.16",
+  "generated_by": "scripts/export-sort-golden.py",
+  "baseline_commit": "79aa1b03"
+}

@@ -1,0 +1,75 @@
+{
+  "name": "tier-one",
+  "algorithm": "alphabetical",
+  "options": {
+    "use_moddependencies_as_load_these_before": false,
+    "use_alternative_package_ids": true
+  },
+  "mods": [
+    {
+      "path": "mods/brrainz.harmony",
+      "package_id": "brrainz.harmony",
+      "name": "Harmony",
+      "rules": {
+        "about": {},
+        "community": {
+          "load_top": true
+        },
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/unlimitedhugs.hugslib",
+      "package_id": "unlimitedhugs.hugslib",
+      "name": "HugSLib",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/t1.mod",
+      "package_id": "t1.mod",
+      "name": "Alpha LoadTop",
+      "rules": {
+        "about": {},
+        "community": {
+          "load_top": true
+        },
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/t2.mod",
+      "package_id": "t2.mod",
+      "name": "Beta",
+      "rules": {
+        "about": {
+          "load_after": [
+            "t1.mod"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    }
+  ],
+  "active": [
+    "mods/brrainz.harmony",
+    "mods/unlimitedhugs.hugslib",
+    "mods/t1.mod",
+    "mods/t2.mod"
+  ],
+  "expected": [
+    "mods/brrainz.harmony",
+    "mods/t1.mod",
+    "mods/unlimitedhugs.hugslib",
+    "mods/t2.mod"
+  ],
+  "tie_groups": [],
+  "expect_error": null,
+  "python_version": "3.13.16",
+  "generated_by": "scripts/export-sort-golden.py",
+  "baseline_commit": "79aa1b03"
+}

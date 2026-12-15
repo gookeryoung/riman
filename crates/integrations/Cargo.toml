@@ -1,0 +1,36 @@
+[package]
+name = "rimsort-integrations"
+description = "RimSort 外部适配层：Steam、SteamCMD、GitHub、git、TODDS"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["keyring-store"]
+# 系统凭据库后端（ADR 0006 D3）。关掉后只剩 settings.json / 环境变量两条来源，
+# 用于没有 secret-service 的 Linux 环境与安装包体积核算。
+keyring-store = ["dep:keyring"]
+
+[dependencies]
+base64 = "0.22"
+git2 = "0.21"
+keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"], optional = true }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.10"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["rt", "macros", "time", "sync", "fs", "io-util", "process"] }
+tracing = "0.1.45"
+url = "2.5.9"
+zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
+wiremock = "0.6.5"

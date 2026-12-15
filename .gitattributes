@@ -8,5 +8,7 @@ scripts/hooks/pre-commit text eol=lf
 *.mjs           text eol=lf
 *.yml           text eol=lf
 *.rs            text eol=lf
+# XML 语料参与逐字比较（ADR 0002 round-trip / H8），行尾必须跨平台一致。
+*.xml           text eol=lf
 *.ps1           text eol=crlf
 *.cmd           text eol=crlf

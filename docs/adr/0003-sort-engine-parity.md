@@ -1,6 +1,6 @@
 # ADR 0003: 排序引擎——保持双算法、tier 语义与 Python 基线对齐
 
-Status: Proposed
+Status: Implemented
 Date: 2026-12-15
 Related: `docs/specs/0003-sorting-contract.md`、ADR 0002；Python 原版 `app/controllers/sort_controller.py`、`app/sort/topo_sort.py`、`app/sort/alphabetical_sort.py`、`app/models/metadata/metadata_structure.py`
 
@@ -26,7 +26,7 @@ tier 之间允许重叠，最终靠 `dict.fromkeys` 去重且保留首次出现�
 | D3 | Topological 实现 | Kahn 分层：每轮取出当前零入度集合作为一个 topolevel，层内按 `(name.to_lowercase(), package_id)` 排序 | 与 `toposort` 的分层定义一致；显式 tie-break 消除 Python 的集合顺序不确定性 | DFS 后序：产生的顺序不是「层」，与基线不一致 | `crates/core/src/sort/topological.rs` |
 | D4 | Alphabetical 实现 | 先按名称排序，逐个插入；插入依赖时按 Python 的「回看已插入子段找最后一个被依赖者」规则定位 | 复刻 `alphabetical_sort.py:79-120` | 直接拓扑排序代替：结果与 RimPy 语义不同 | `crates/core/src/sort/alphabetical.rs` |
 | D5 | tier 扩展 | tier0 ∪ 递归依赖；tier1 ∪ 递归依赖；tier3 ∪ 递归反向依赖；tier2 = 其余；允许重叠，最终按 tier0→1→2→3 拼接去重 | 复刻 `sort_controller.py:126-143` | 严格互斥分区：会改变已知框架 mod 的落位 | `crates/core/src/sort/tiers.rs` |
-| D6 | 环处理 | 返回 `SortError::Cycle { cycles: Vec<Vec<PackageId>> }`；用 Tarjan SCC 找环并转成可读路径（名称 → 名称） | UI 需要展示「哪几个 mod 成环」；core 不弹窗 | 复刻 `networkx.simple_cycles` 后直接 panic/忽略：core 不可测且体验退化 | `crates/core/src/sort/cycle.rs` |
+| D6 | 环处理 | 返回 `SortError::Cycle { cycles: Vec<Vec<PackageId>> }`；用 SCC 找环并转成闭合路径（packageId 序列，UI 再映射名称） | UI 需要展示「哪几个 mod 成环」；core 不弹窗 | 复刻 `networkx.simple_cycles` 后直接 panic/忽略：core 不可测且体验退化 | `crates/core/src/sort/cycle.rs` |
 | D7 | modDependencies 当 loadAfter | 保留开关；tier1 / tier3 成员不参与推断；与显式规则冲突时丢弃推断边并计数 | 复刻 `metadata_structure.py:626-666` | 无条件转边：会让「框架 mod」被推断规则拖到错误层级 | `crates/core/src/sort/compile.rs` |
 | D8 | 未安装依赖 | 声明了但不在当前集合的依赖不建边，计入 `missing_dependencies` 报告 | 与 Python 版过滤 `all_package_ids` 一致 | 建边到虚拟节点：会让排序在缺 mod 时整体偏移 | `crates/core/src/sort/compile.rs` |
 | D9 | 性能 | 2000 模组、平均 3 条边：排序 ≤ 300 ms；Alphabetical 允许 O(n²) 但需实测 | H3 | 为 Alphabetical 引入复杂索引结构：可读性下降且收益有限 | `crates/core/src/sort/` |
@@ -102,13 +102,18 @@ golden 语料由 Python 版对真实 modlist 生成（见 S0003），比对分�
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/sort/topological.rs` | `crates/core/tests/sort_topo.rs` | — |
-| P1 | 未开始 | `crates/core/src/sort/alphabetical.rs` | `crates/core/tests/sort_golden.rs` | — |
-| P2 | 未开始 | `crates/core/src/sort/tiers.rs` | `crates/core/tests/sort_perf.rs` | — |
+| P0 | 已落地 | `crates/core/src/sort/compile.rs`、`crates/core/src/sort/topological.rs`、`crates/core/src/sort/cycle.rs` | `crates/core/tests/sort_topo.rs` | `待提交` |
+| P1 | 已落地 | `crates/core/src/sort/alphabetical.rs`、`crates/core/src/sort/tiers.rs` | `crates/core/tests/sort_golden.rs` | `待提交` |
+| P2 | 已落地 | `crates/core/src/sort/mod.rs` | `crates/core/tests/sort_perf.rs` | `待提交` |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 之前（规划）
-- 已完成：算法与 tier 语义拆解；比对口径
-- 下一步：用 Python 版导出第一批 golden 语料（10 份真实 modlist）
-- 已知坑：Python 的 `set` 迭代顺序会让同名模组结果漂移，导出语料时要记录该现象
+- 当前阶段：P0–P2 全部落地；排序入口为 `sort::Sorter`，规则编译 / tier / 两种算法 / 环检测各自独立可测。
+  代码已在主仓工作区跑通，但同期还有其它 ADR 的改动在途，按 `AGENTS.md` §6.2 停在提交前，
+  落地表的「提交」列先写 `待提交`，提交后替换为真实 sha。
+- 已完成：三层规则合并、tier0–3 扩展与重叠去重、Topological 分层、Alphabetical 递归插入、SCC 环检测、缺失依赖与不兼容报告；51 份 golden 语料（含 12 组确定性随机 DAG）逐条对齐 Python 版。
+- 已完成（真实数据）：Steam 创意工坊 294100 的 321 个目录（去重后 319 个 packageId）两种算法与 Python 版逐条一致；
+  `rimsort sort --mods <DIR> [--config ModsConfig.xml] [--algorithm ...] [--time]` 已接入，stdout 每行一个 packageId，有环退出 4。
+- 下一步：接 `crates/server` 的 `POST /api/sort`（另一路改动正在做）；CLI `--time` 的 release 数字在接完后补测，
+  进程内实测已写进 S0005 §8（拓扑 39.8 ms / 字母 50.9 ms，2000 模组）。
+- 已知坑：Python 的 `toposort` 会丢弃自依赖，自环在基线里被静默忽略，本实现按 D6 报环；Alphabetical 在 Python 侧不检测环，本实现两种算法都先统一判环。

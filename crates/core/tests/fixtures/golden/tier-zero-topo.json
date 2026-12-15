@@ -1,0 +1,99 @@
+{
+  "name": "tier-zero",
+  "algorithm": "topological",
+  "options": {
+    "use_moddependencies_as_load_these_before": false,
+    "use_alternative_package_ids": true
+  },
+  "mods": [
+    {
+      "path": "mods/zetrith.prepatcher",
+      "package_id": "zetrith.prepatcher",
+      "name": "Prepatcher",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/brrainz.harmony",
+      "package_id": "brrainz.harmony",
+      "name": "Harmony",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/ludeon.rimworld",
+      "package_id": "ludeon.rimworld",
+      "name": "RimWorld",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/m1.mod",
+      "package_id": "m1.mod",
+      "name": "M1",
+      "rules": {
+        "about": {
+          "load_after": [
+            "brrainz.harmony"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/m2.mod",
+      "package_id": "m2.mod",
+      "name": "M2",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/m3.mod",
+      "package_id": "m3.mod",
+      "name": "M3",
+      "rules": {
+        "about": {
+          "load_after": [
+            "m1.mod"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    }
+  ],
+  "active": [
+    "mods/zetrith.prepatcher",
+    "mods/brrainz.harmony",
+    "mods/ludeon.rimworld",
+    "mods/m1.mod",
+    "mods/m2.mod",
+    "mods/m3.mod"
+  ],
+  "expected": [
+    "mods/brrainz.harmony",
+    "mods/zetrith.prepatcher",
+    "mods/ludeon.rimworld",
+    "mods/m1.mod",
+    "mods/m2.mod",
+    "mods/m3.mod"
+  ],
+  "tie_groups": [],
+  "expect_error": null,
+  "python_version": "3.13.16",
+  "generated_by": "scripts/export-sort-golden.py",
+  "baseline_commit": "79aa1b03"
+}

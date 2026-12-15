@@ -1,0 +1,34 @@
+//! RimSort 领域层。
+//!
+//! 这层只依赖 serde / quick-xml / thiserror / tracing / rayon 一类的库，
+//! 不出现 Tauri、axum、reqwest、tokio 运行时（H4，ADR 0001 I1）：
+//! `cargo tree -p rimsort-core` 与 `scripts/check-deps.mjs` 一起守住这条边界。
+//!
+//! 当前落地的是 ADR 0001 的 P0：模组模型、About.xml 读取、扫描、错误模型，
+//! 以及所有落盘要经过的路径 / 原子写基础设施（ADR 0001 I2）；
+//! 存储层落在 ADR 0004：社区库读写、递归合并、`aux.db`（S0004）；
+//! 排序落在 ADR 0003：规则编译、tier 0–3 划分、两种算法与环检测（S0003）。
+
+pub mod aux_db;
+pub mod db;
+pub mod error;
+pub mod fs;
+pub mod hash;
+pub mod instances;
+pub mod mods;
+pub mod paths;
+pub mod settings;
+pub mod sort;
+pub mod xml;
+
+pub use aux_db::{AuxEntry, AuxStore};
+pub use db::{DbError, DbResult};
+pub use error::{CoreError, CoreResult};
+pub use instances::Instance;
+pub use mods::{
+    AboutOptions, AboutXml, InvalidReason, ListedMod, ModDependency, ModEntry, ModScanner,
+    ModSummary, ModType, ModsConfig, PackageId, Rules, ScanOptions, detect_mod_type, scan_mod_dir,
+    scan_root,
+};
+pub use paths::{InstanceLock, Paths};
+pub use settings::{LoadStatus, LoadedSettings, Settings, SettingsStore};

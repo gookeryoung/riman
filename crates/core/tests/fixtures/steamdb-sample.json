@@ -1,0 +1,57 @@
+{
+    "version": 0,
+    "database": {
+        "294100": {
+            "appid": true,
+            "packageid": "ludeon.rimworld",
+            "name": "RimWorld",
+            "url": "https://store.steampowered.com/app/294100"
+        },
+        "111": {
+            "url": "https://steamcommunity.com/sharedfiles/filedetails/?id=111",
+            "packageId": "author.mod",
+            "gameVersions": [
+                "1.4",
+                "1.5"
+            ],
+            "steamName": "Author Mod",
+            "name": "Author Mod",
+            "authors": [
+                "Author A"
+            ],
+            "dependencies": {
+                "222": [
+                    "other.mod",
+                    "https://example.com/other"
+                ],
+                "333": {
+                    "name": "Deep Dependency",
+                    "url": "https://example.com/deep"
+                }
+            },
+            "blacklist": {
+                "value": true,
+                "comment": "known bad"
+            },
+            "tags": [
+                {
+                    "tag": "framework"
+                }
+            ],
+            "futureField": {
+                "nested": [
+                    1,
+                    2
+                ],
+                "flag": null
+            }
+        },
+        "222": {
+            "packageId": "other.mod",
+            "authors": null,
+            "gameVersions": null,
+            "unknownNull": null
+        }
+    },
+    "futureTop": "kept"
+}

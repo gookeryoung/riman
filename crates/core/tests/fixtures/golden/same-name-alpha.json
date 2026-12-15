@@ -1,0 +1,60 @@
+{
+  "name": "same-name",
+  "algorithm": "alphabetical",
+  "options": {
+    "use_moddependencies_as_load_these_before": false,
+    "use_alternative_package_ids": true
+  },
+  "mods": [
+    {
+      "path": "mods/dup.a",
+      "package_id": "dup.a",
+      "name": "Same Mod",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/dup.b",
+      "package_id": "dup.b",
+      "name": "Same Mod",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/other.mod",
+      "package_id": "other.mod",
+      "name": "Other",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    }
+  ],
+  "active": [
+    "mods/dup.a",
+    "mods/dup.b",
+    "mods/other.mod"
+  ],
+  "expected": [
+    "mods/other.mod",
+    "mods/dup.a",
+    "mods/dup.b"
+  ],
+  "tie_groups": [
+    [
+      "dup.a",
+      "dup.b"
+    ]
+  ],
+  "expect_error": null,
+  "python_version": "3.13.16",
+  "generated_by": "scripts/export-sort-golden.py",
+  "baseline_commit": "79aa1b03"
+}

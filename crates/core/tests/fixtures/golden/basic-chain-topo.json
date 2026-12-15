@@ -1,0 +1,88 @@
+{
+  "name": "basic-chain",
+  "algorithm": "topological",
+  "options": {
+    "use_moddependencies_as_load_these_before": false,
+    "use_alternative_package_ids": true
+  },
+  "mods": [
+    {
+      "path": "mods/a.mod",
+      "package_id": "a.mod",
+      "name": "A",
+      "rules": {
+        "about": {
+          "load_after": [
+            "d.mod",
+            "e.mod"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/b.mod",
+      "package_id": "b.mod",
+      "name": "B",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/c.mod",
+      "package_id": "c.mod",
+      "name": "C",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/d.mod",
+      "package_id": "d.mod",
+      "name": "D",
+      "rules": {
+        "about": {
+          "load_after": [
+            "e.mod"
+          ]
+        },
+        "community": {},
+        "user": {}
+      }
+    },
+    {
+      "path": "mods/e.mod",
+      "package_id": "e.mod",
+      "name": "E",
+      "rules": {
+        "about": {},
+        "community": {},
+        "user": {}
+      }
+    }
+  ],
+  "active": [
+    "mods/a.mod",
+    "mods/b.mod",
+    "mods/c.mod",
+    "mods/d.mod",
+    "mods/e.mod"
+  ],
+  "expected": [
+    "mods/b.mod",
+    "mods/c.mod",
+    "mods/e.mod",
+    "mods/d.mod",
+    "mods/a.mod"
+  ],
+  "tie_groups": [],
+  "expect_error": null,
+  "python_version": "3.13.16",
+  "generated_by": "scripts/export-sort-golden.py",
+  "baseline_commit": "79aa1b03"
+}

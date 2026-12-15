@@ -1,0 +1,35 @@
+{
+    "timestamp": 1715795801,
+    "rules": {
+        "test.test1": {
+            "loadBefore": {
+                "a.a": {
+                    "comment": "test1 load before",
+                    "name": "AA"
+                },
+                "b.b": {
+                    "name": [
+                        "BB",
+                        "B alias"
+                    ]
+                }
+            }
+        },
+        "test.test2": {
+            "loadAfter": {
+                "a.a": {
+                    "comment": "",
+                    "name": "AA"
+                }
+            },
+            "loadBottom": {
+                "comment": "It is known.",
+                "value": true
+            },
+            "unknownRuleField": 7
+        }
+    },
+    "futureTop": {
+        "keep": true
+    }
+}

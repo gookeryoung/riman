@@ -1,0 +1,325 @@
+//! 单一应用状态（ADR 0001 D4）。
+//!
+//! 面板不各持副本：扫描结果、激活顺序、任务都挂在同一个 `AppState` 上，
+//! 写操作只经 core 的用例函数，server 只做装配。事件总线是 `broadcast`，
+//! 订阅者（SSE）落后时丢事件不阻塞写路径——任务真值以 `GET /api/tasks` 为准。
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::{Duration, Instant};
+
+use rimsort_core::{ListedMod, ModSummary, Paths};
+use tokio::sync::broadcast;
+
+use crate::event::ServerEvent;
+use crate::task::{Task, TaskStatus, now_secs};
+use crate::token::Token;
+
+/// 事件缓冲：UI 断线重连期间允许落后 64 条，再多就丢。
+const EVENT_BUFFER: usize = 64;
+
+#[derive(Clone)]
+pub struct AppState {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    paths: Paths,
+    token: Token,
+    mods: RwLock<Vec<ListedMod>>,
+    /// 激活顺序即加载顺序（排序结果落这里）。
+    active: RwLock<Vec<PathBuf>>,
+    tasks: RwLock<BTreeMap<String, Task>>,
+    next_task: AtomicU64,
+    events: broadcast::Sender<ServerEvent>,
+    started: Instant,
+}
+
+impl AppState {
+    /// 生成一次性 token 的常规入口。
+    pub fn new(paths: Paths) -> Self {
+        Self::with_token(paths, Token::generate())
+    }
+
+    /// 指定 token（CLI 打印 / 测试注入）。
+    pub fn with_token(paths: Paths, token: Token) -> Self {
+        let (events, _receiver) = broadcast::channel(EVENT_BUFFER);
+        Self {
+            inner: Arc::new(Inner {
+                paths,
+                token,
+                mods: RwLock::new(Vec::new()),
+                active: RwLock::new(Vec::new()),
+                tasks: RwLock::new(BTreeMap::new()),
+                next_task: AtomicU64::new(0),
+                events,
+                started: Instant::now(),
+            }),
+        }
+    }
+
+    pub fn paths(&self) -> &Paths {
+        &self.inner.paths
+    }
+
+    pub fn token(&self) -> &Token {
+        &self.inner.token
+    }
+
+    pub fn uptime(&self) -> Duration {
+        self.inner.started.elapsed()
+    }
+
+    /// 用最新一次扫描结果替换列表，并把激活顺序重置为「全部有效模组」。
+    ///
+    /// 目前没有接 `ModsConfig.xml`（写回在 `POST /api/sort/apply`，尚未落地），
+    /// 所以「扫描到的有效模组 = 启用」，顺序即扫描顺序；等激活列表接线后这里会改成
+    /// 从 `ModsConfig` 恢复。无效模组（缺 About、缺 packageId、XML 损坏）不进激活列表：
+    /// 它们无法参与排序，硬塞进去会让哨兵 packageId 互相撞车。
+    pub fn set_mods(&self, mods: Vec<ListedMod>) {
+        let order: Vec<PathBuf> = mods
+            .iter()
+            .filter(|item| item.valid)
+            .map(|item| item.path.clone())
+            .collect();
+        *write_lock(&self.inner.mods) = mods;
+        *write_lock(&self.inner.active) = order;
+    }
+
+    pub fn mods(&self) -> Vec<ListedMod> {
+        read_lock(&self.inner.mods).clone()
+    }
+
+    pub fn mod_summaries(&self) -> Vec<ModSummary> {
+        read_lock(&self.inner.mods)
+            .iter()
+            .map(ListedMod::summary)
+            .collect()
+    }
+
+    pub fn find_mod(&self, path_hash: &str) -> Option<ListedMod> {
+        read_lock(&self.inner.mods)
+            .iter()
+            .find(|item| item.path_hash == path_hash)
+            .cloned()
+    }
+
+    /// (总数, 有效数, 无效数)
+    pub fn mod_counts(&self) -> (usize, usize, usize) {
+        let mods = read_lock(&self.inner.mods);
+        let total = mods.len();
+        let valid = mods.iter().filter(|item| item.valid).count();
+        (total, valid, total - valid)
+    }
+
+    /// 当前激活顺序（加载顺序）。
+    pub fn active_order(&self) -> Vec<PathBuf> {
+        read_lock(&self.inner.active).clone()
+    }
+
+    pub fn active_set(&self) -> BTreeSet<PathBuf> {
+        read_lock(&self.inner.active).iter().cloned().collect()
+    }
+
+    pub fn is_active(&self, path: &Path) -> bool {
+        read_lock(&self.inner.active)
+            .iter()
+            .any(|item| item == path)
+    }
+
+    /// 排序结果落库：只换顺序，不增删成员。
+    pub fn set_active_order(&self, order: Vec<PathBuf>) {
+        *write_lock(&self.inner.active) = order;
+    }
+
+    /// 按激活顺序取模组；激活列表里已不存在的路径自动跳过。
+    pub fn mods_in_active_order(&self) -> Vec<ListedMod> {
+        let mods = read_lock(&self.inner.mods);
+        let by_path: BTreeMap<&Path, &ListedMod> = mods
+            .iter()
+            .map(|item| (item.path.as_path(), item))
+            .collect();
+        read_lock(&self.inner.active)
+            .iter()
+            .filter_map(|path| by_path.get(path.as_path()).map(|item| (*item).clone()))
+            .collect()
+    }
+
+    /// 有效但未激活的模组，保持扫描顺序。
+    pub fn mods_not_active(&self) -> Vec<ListedMod> {
+        let mods = read_lock(&self.inner.mods);
+        let active = read_lock(&self.inner.active);
+        mods.iter()
+            .filter(|item| item.valid && !active.iter().any(|path| path == &item.path))
+            .cloned()
+            .collect()
+    }
+
+    // ---- 事件总线 ----
+
+    pub fn subscribe(&self) -> broadcast::Receiver<ServerEvent> {
+        self.inner.events.subscribe()
+    }
+
+    /// 没有订阅者时发送失败属正常（UI 还没连上），不算错误。
+    pub fn emit(&self, event: ServerEvent) {
+        let _ = self.inner.events.send(event);
+    }
+
+    // ---- 任务 ----
+
+    /// 新建任务并立刻广播 `queued`。id 单调递增，列表按 id 倒序即「最新在前」。
+    pub fn create_task(&self, kind: &str) -> Task {
+        let seq = self.inner.next_task.fetch_add(1, Ordering::Relaxed) + 1;
+        let task = Task::new(format!("task-{seq:06}"), kind);
+        write_lock(&self.inner.tasks).insert(task.id.clone(), task.clone());
+        self.emit(ServerEvent::Task { task: task.clone() });
+        task
+    }
+
+    pub fn task(&self, id: &str) -> Option<Task> {
+        read_lock(&self.inner.tasks).get(id).cloned()
+    }
+
+    /// 最新在前。
+    pub fn tasks(&self) -> Vec<Task> {
+        read_lock(&self.inner.tasks)
+            .values()
+            .rev()
+            .cloned()
+            .collect()
+    }
+
+    /// 任务是否还在排队 / 运行（取消只能在终态之前生效）。
+    pub fn task_is_active(&self, id: &str) -> bool {
+        self.task(id).is_some_and(|task| !task.status.is_terminal())
+    }
+
+    /// 推进任务状态；任务已是终态时返回 `None`，迟到的结果不会覆盖终态。
+    pub fn update_task(
+        &self,
+        id: &str,
+        status: TaskStatus,
+        progress: Option<u8>,
+        message: impl Into<String>,
+    ) -> Option<Task> {
+        let snapshot = {
+            let mut tasks = write_lock(&self.inner.tasks);
+            let task = tasks.get_mut(id)?;
+            if task.status.is_terminal() {
+                return None;
+            }
+            task.status = status;
+            task.progress = progress;
+            task.message = message.into();
+            if status.is_terminal() {
+                task.finished_at = Some(now_secs());
+            }
+            task.clone()
+        };
+        self.emit(ServerEvent::Task {
+            task: snapshot.clone(),
+        });
+        Some(snapshot)
+    }
+
+    /// 取消任务：未知 id 返回 `None`；已是终态则原样返回（幂等）。
+    pub fn cancel_task(&self, id: &str) -> Option<Task> {
+        let (snapshot, changed) = {
+            let mut tasks = write_lock(&self.inner.tasks);
+            let task = tasks.get_mut(id)?;
+            let changed = !task.status.is_terminal();
+            if changed {
+                task.status = TaskStatus::Cancelled;
+                task.progress = None;
+                task.message = "已取消".to_string();
+                task.finished_at = Some(now_secs());
+            }
+            (task.clone(), changed)
+        };
+        if changed {
+            self.emit(ServerEvent::Task {
+                task: snapshot.clone(),
+            });
+        }
+        Some(snapshot)
+    }
+}
+
+fn read_lock<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    match lock.read() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn write_lock<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    match lock.write() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 数据目录指到临时目录：单测不碰真实用户数据（H14）。
+    fn state() -> AppState {
+        AppState::with_token(
+            Paths::from_root(std::env::temp_dir().join("rimsort-state-unit")),
+            Token::new("unit-token"),
+        )
+    }
+
+    #[test]
+    fn tasks_are_listed_newest_first() {
+        let state = state();
+        let first = state.create_task("sort");
+        let second = state.create_task("sort");
+        let ids: Vec<String> = state.tasks().into_iter().map(|task| task.id).collect();
+        assert_eq!(ids, vec![second.id, first.id]);
+    }
+
+    #[test]
+    fn terminal_status_wins_over_late_updates() {
+        let state = state();
+        let task = state.create_task("sort");
+        assert!(
+            state
+                .update_task(&task.id, TaskStatus::Running, Some(10), "开始")
+                .is_some()
+        );
+        let cancelled = state.cancel_task(&task.id).expect("任务应存在");
+        assert_eq!(cancelled.status, TaskStatus::Cancelled);
+        assert!(cancelled.finished_at.is_some());
+
+        assert!(
+            state
+                .update_task(&task.id, TaskStatus::Succeeded, Some(100), "迟到的成功")
+                .is_none(),
+            "终态之后不再接受更新"
+        );
+        assert_eq!(
+            state.task(&task.id).map(|task| task.status),
+            Some(TaskStatus::Cancelled)
+        );
+        assert!(!state.task_is_active(&task.id));
+    }
+
+    #[test]
+    fn cancelling_unknown_task_returns_none() {
+        assert!(state().cancel_task("task-999999").is_none());
+    }
+
+    #[test]
+    fn cancelling_a_finished_task_is_idempotent() {
+        let state = state();
+        let task = state.create_task("sort");
+        state.update_task(&task.id, TaskStatus::Succeeded, Some(100), "完成");
+        let again = state.cancel_task(&task.id).expect("任务应存在");
+        assert_eq!(again.status, TaskStatus::Succeeded);
+    }
+}
