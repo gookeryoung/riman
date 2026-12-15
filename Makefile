@@ -17,13 +17,16 @@ endif
 
 BASH_BIN ?= $(if $(GIT_BASH),$(GIT_BASH),bash)
 V ?=
+DRY ?=
+# 传给 make.sh：DRY=1 时 make dist 只打印打包计划，不实际构建。
+export DRY
 
 # 路径统一加引号：脚本路径不加引号会被 Windows 版 make 把 / 转成 \，
 # bash 随后把 scripts/make.sh 当转义序列而找不到文件；bash 路径也可能含空格。
 MKTASK = "$(BASH_BIN)" "scripts/make.sh"
 
 .DEFAULT_GOAL := help
-.PHONY: help doctor version preflight check check-fast doc-lint constraint-check adr adr-check hooks ui dev b build clean
+.PHONY: help doctor version bump dist scripts-test preflight check check-fast doc-lint constraint-check adr adr-check hooks ui dev b build clean
 
 help:
 	@$(MKTASK) help
@@ -33,6 +36,15 @@ doctor:
 
 version:
 	@$(MKTASK) version
+
+bump:
+	@$(MKTASK) bump $(V)
+
+dist:
+	@$(MKTASK) dist
+
+scripts-test:
+	@$(MKTASK) scripts-test
 
 preflight:
 	@$(MKTASK) preflight

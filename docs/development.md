@@ -31,11 +31,15 @@ make preflight          # 环境 + 脏工作区 + 快速门禁
 | `make help` | 目标清单 | — |
 | `make doctor` | 工具链体检 | 换机 / CI 异常 |
 | `make preflight` | 开工体检 | 每次开工 |
-| `make check-fast` | 文档 + 约束 + ADR + fmt + clippy | 每轮改完 |
+| `make check-fast` | 文档 + 约束 + ADR + 依赖方向 + fmt + clippy | 每轮改完 |
 | `make check` | `check-fast` + `cargo test --workspace` | 提交前 |
 | `make ui` | 前端类型检查 + 构建 | 改前端 |
 | `make dev` | 桌面开发模式（tauri dev） | 调界面 |
-| `make b` | 打包安装包 | 出产物 |
+| `make b` | 直接 `tauri build`（调试单个平台） | 出产物 |
+| `make dist` | 按交付矩阵打包并归集到 `dist/`（`DRY=1` 只打印计划） | 出正式产物 |
+| `make version` | 打印版本并校验各落点一致 | 发版前 |
+| `make bump` | 升版并同步落点：`make bump V=X.Y.Z` | 发版 |
+| `make scripts-test` | 治理脚本单测 | 改 `scripts/` |
 | `make adr` | 只读查看 ADR 阶段 | 找决策 |
 | `make doc-lint` | 文档门禁 | 改文档 |
 
@@ -100,15 +104,26 @@ npm run tauri dev    # 或直接用 make dev
 
 约定：不引入组件库（H2）；新增端点先加 `src/lib/types.ts`；所有请求走 `src/lib/api.ts`。
 
-## 8. 打包
+## 8. 打包与版本
 
-| 平台 | 目标 | 产物 |
+版本号只有一处真源：仓库根目录的 `VERSION`。
+
+- `make version`：打印版本，并校验 `Cargo.toml`、`apps/desktop/package.json`、
+  `apps/desktop/src-tauri/tauri.conf.json` 与 `VERSION` 一致；不一致退出 1（已并入 `make check-fast`）。
+- `make bump V=X.Y.Z`：先改 `VERSION`，再同步上述落点；只由发布角色执行。
+
+打包统一走 `make dist`，平台取自运行环境，产物归集到 `dist/`：
+
+| 平台 | bundler | 产物名 |
 |---|---|---|
-| Windows | `npm run tauri build -- --bundles nsis` | `.exe` 安装包 + 便携 zip |
-| Linux | `npm run tauri build -- --bundles appimage,deb` | `.AppImage` / `.deb` |
-| macOS | `npm run tauri build -- --bundles dmg` | `.dmg`（x64 / arm64） |
+| Windows | `nsis` | `RimSort-<版本>-windows-<arch>-setup.exe` + `-portable.zip` |
+| Linux | `appimage,deb` | `RimSort-<版本>-linux-<arch>.AppImage` / `.deb` |
+| macOS | `dmg` | `RimSort-<版本>-macos-<arch>.dmg` |
 
-体积预算见 H1；打包后必须记录实际体积到 `docs/specs/0005-migration-roadmap.md` §8。
+- `make dist DRY=1` 只打印计划（版本 / bundler / 产物名 / 预算），桌面壳还没建立时也能校验交付矩阵；
+  CI 对三平台各跑一遍。
+- 体积按 H1 判定：Windows 安装包 > 25 MB 或 AppImage > 35 MB，脚本直接失败，不发版。
+- 实测体积记录到 `docs/specs/0005-migration-roadmap.md` §8。
 
 ## 9. 常见问题
 
@@ -141,8 +156,8 @@ npm run tauri dev    # 或直接用 make dev
 
 | 平台 | 配置 | 作业 |
 |---|---|---|
-| GitHub Actions | `.github/workflows/ci.yml` | `docs`（治理）、`rust`（`Cargo.toml` 存在时启用） |
-| CNB 云原生构建 | `.cnb.yml` | `governance`（node:22）、`rust`（rust:1.100.0，无工作区时跳过）、`ui`（无 `apps/desktop` 时跳过） |
+| GitHub Actions | `.github/workflows/ci.yml` | `docs`（治理）、`scripts`（版本号 / 脚本单测 / 三平台打包计划）、`rust`（`Cargo.toml` 存在时启用） |
+| CNB 云原生构建 | `.cnb.yml` | `governance`、`scripts`、`rust`（无工作区时跳过）、`ui`（无 `apps/desktop` 时跳过） |
 
 - 触发：`main` 的 push 与 `pull_request`；CNB 的构建记录在仓库「云原生构建」页。
 - 不在 CI 里加重试、`--no-verify` 或条件跳过绕过失败：红了修根因（`AGENTS.md` §3.2）。

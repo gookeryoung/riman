@@ -29,6 +29,18 @@
         node scripts/check-adr.mjs
         echo "governance ok"
 
+    # 版本号与打包计划：与 GitHub Actions 的 scripts 作业同口径。
+    - name: scripts
+      timeout: 10m
+      script: |
+        set -eu
+        node scripts/version.mjs --check
+        node --test "scripts/tests/*.test.mjs"
+        node scripts/package.mjs --dry-run --os windows --arch x64
+        node scripts/package.mjs --dry-run --os linux --arch x64
+        node scripts/package.mjs --dry-run --os macos --arch x64
+        echo "scripts ok"
+
     - name: rust
       image: rust:1.100.0-bookworm
       timeout: 30m

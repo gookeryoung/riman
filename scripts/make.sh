@@ -82,7 +82,7 @@ RimSort 开发任务入口（make <target>）
   help              显示本帮助
   doctor            检查工具链（rustc / cargo / node / git）
   preflight         开工体检：环境 + 脏工作区 + check-fast
-  check-fast        秒级静态门禁：文档 + 约束 + ADR + fmt + clippy
+  check-fast        秒级静态门禁：文档 + 治理脚本 + 依赖方向 + fmt + clippy
   check             完整门禁：check-fast + cargo test
   ui                前端门禁：svelte-check + 构建
   dev               桌面开发模式（tauri dev），无工作区时提示
@@ -92,11 +92,16 @@ RimSort 开发任务入口（make <target>）
   constraint-check  硬约束台账校验
   adr-check         ADR 落地状态校验
   adr               列出 ADR 及其期状态（只读视图）
+  scripts-test      治理脚本单测（node --test）
+
+交付
+  version           打印版本并校验各落点一致（来源 VERSION）
+  bump              升版并同步落点：make bump V=X.Y.Z
+  dist              按 ADR 0009 交付矩阵打包到 dist/（DRY=1 只打印计划）
+  b | build         构建桌面安装包（tauri build，单平台调试用）
 
 其他
-  version           打印当前版本（Cargo.toml）
   hooks             安装 git 钩子（core.hooksPath = scripts/hooks）
-  b | build         构建桌面安装包（tauri build）
   clean             清理构建产物
 EOF
 }
@@ -117,11 +122,43 @@ cmd_doctor() {
   return $ok
 }
 
-cmd_version() {
-  if [ -f Cargo.toml ]; then
-    sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1
+# 版本号唯一真源是 VERSION（ADR 0009 P0）；这里只取纯值给 preflight 之类的行内输出用。
+version_string() {
+  if [ -n "$NODE" ] && [ -x "$NODE" ] && [ -f scripts/version.mjs ]; then
+    "$NODE" scripts/version.mjs --print
+  elif [ -f VERSION ]; then
+    tr -d '[:space:]' < VERSION
   else
     printf '0.0.0-planning\n'
+  fi
+}
+
+cmd_version() {
+  require_node || return 1
+  "$NODE" scripts/version.mjs
+}
+
+cmd_bump() {
+  require_node || return 1
+  local next="${V:-${1:-}}"
+  if [ -z "$next" ]; then
+    printf '用法：make bump V=X.Y.Z（当前 %s）\n' "$(version_string)" >&2
+    return 2
+  fi
+  "$NODE" scripts/version.mjs bump "$next"
+}
+
+cmd_scripts_test() {
+  require_node || return 1
+  "$NODE" --test "scripts/tests/*.test.mjs"
+}
+
+cmd_dist() {
+  require_node || return 1
+  if [ "${DRY:-}" = "1" ]; then
+    "$NODE" scripts/package.mjs --dry-run
+  else
+    "$NODE" scripts/package.mjs
   fi
 }
 
@@ -162,11 +199,17 @@ cmd_check_fast() {
   run_step "constraints" "$NODE" scripts/check-constraints.mjs
   run_step "adr" "$NODE" scripts/check-adr.mjs
 
+  section "  治理脚本"
+  run_step "version" "$NODE" scripts/version.mjs --check
+  run_step "scripts" "$NODE" --test "scripts/tests/*.test.mjs"
+
   section "  Rust"
   if [ "$CARGO_READY" -eq 1 ]; then
+    run_step "deps" "$NODE" scripts/check-deps.mjs
     run_step "fmt" cargo fmt --all --check
     run_step "clippy" cargo clippy --workspace --all-targets -- -D warnings
   else
+    skip_step "deps" "无 Cargo.toml"
     skip_step "fmt" "无 Cargo.toml"
     skip_step "clippy" "无 Cargo.toml"
   fi
@@ -244,7 +287,7 @@ cmd_hooks() {
 cmd_preflight() {
   printf 'RimSort preflight\n'
   printf '  目录   %s\n' "$ROOT"
-  printf '  版本   %s\n' "$(cmd_version)"
+  printf '  版本   %s\n' "$(version_string)"
   printf '  分支   %s\n' "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '(未初始化 git)')"
 
   local dirty=""
@@ -276,7 +319,10 @@ cmd_clean() {
 case "${1:-help}" in
   help|-h|--help) cmd_help ;;
   doctor) cmd_doctor ;;
-  version) cmd_version ;;
+  version) cmd_version; RC=$? ;;
+  bump) cmd_bump "${2:-}"; RC=$? ;;
+  dist) cmd_dist; RC=$? ;;
+  scripts-test|scripts_test) cmd_scripts_test; RC=$? ;;
   doc-lint|doc_lint) cmd_doc_lint ;;
   constraint-check|constraint_check) cmd_constraint_check ;;
   adr-check|adr_check) cmd_adr_check ;;

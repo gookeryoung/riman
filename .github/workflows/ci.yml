@@ -39,6 +39,25 @@ jobs:
           make constraint-check
           make adr-check
 
+  # 版本号与打包计划不依赖 Cargo / 桌面壳，任何阶段都能跑：
+  # 三平台 dry-run 让「交付矩阵」在还没出产物时就能被校验。
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 版本号一致
+        run: node scripts/version.mjs --check
+      - name: 治理脚本单测
+        run: node --test "scripts/tests/*.test.mjs"
+      - name: 三平台打包计划
+        run: |
+          for os in windows linux macos; do
+            node scripts/package.mjs --dry-run --os "$os" --arch x64
+          done
+
   rust:
     needs: detect
     if: needs.detect.outputs.workspace == 'true'
@@ -50,6 +69,11 @@ jobs:
           toolchain: 1.100.0
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 依赖方向门禁（ADR 0001 D6 / H4）
+        run: node scripts/check-deps.mjs
       - name: 静态门禁
         run: |
           cargo fmt --all --check
