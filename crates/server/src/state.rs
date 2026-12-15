@@ -116,6 +116,8 @@ struct Inner {
     active: RwLock<Vec<PathBuf>>,
     /// 启动时解析的实例；没配置实例时为空（`POST /api/sort/apply` 会拒绝）。
     instance: RwLock<Option<InstanceRuntime>>,
+    /// `Player.log` 的读取位置；`None` 时日志端点返回 `available = false`。
+    player_log: RwLock<Option<PathBuf>>,
     tasks: RwLock<BTreeMap<String, Task>>,
     next_task: AtomicU64,
     events: broadcast::Sender<ServerEvent>,
@@ -147,6 +149,7 @@ impl AppState {
                 mods: RwLock::new(Vec::new()),
                 active: RwLock::new(Vec::new()),
                 instance: RwLock::new(None),
+                player_log: RwLock::new(None),
                 tasks: RwLock::new(BTreeMap::new()),
                 next_task: AtomicU64::new(0),
                 events,
@@ -166,6 +169,15 @@ impl AppState {
 
     pub fn instance(&self) -> Option<InstanceRuntime> {
         read_lock(&self.inner.instance).clone()
+    }
+
+    /// 日志端点读哪个文件；桌面壳启动时按平台目录注入，测试里指到临时文件。
+    pub fn set_player_log(&self, path: Option<PathBuf>) {
+        *write_lock(&self.inner.player_log) = path;
+    }
+
+    pub fn player_log(&self) -> Option<PathBuf> {
+        read_lock(&self.inner.player_log).clone()
     }
 
     /// 启动时读到的设置状态（`/api/settings/health`）。

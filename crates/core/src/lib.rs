@@ -15,6 +15,7 @@ pub mod error;
 pub mod fs;
 pub mod hash;
 pub mod instances;
+pub mod logs;
 pub mod mods;
 pub mod paths;
 pub mod settings;
@@ -25,6 +26,7 @@ pub use aux_db::{AuxEntry, AuxStore};
 pub use db::{DbError, DbResult};
 pub use error::{CoreError, CoreResult};
 pub use instances::Instance;
+pub use logs::{LogLevel, LogLine, LogStats, PlayerLogReport, analyze_player_log};
 pub use mods::{
     AboutOptions, AboutXml, InvalidReason, ListedMod, ModDependency, ModEntry, ModScanner,
     ModSummary, ModType, ModsConfig, PackageId, Rules, ScanOptions, detect_mod_type, scan_mod_dir,

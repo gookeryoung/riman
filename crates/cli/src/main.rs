@@ -80,6 +80,7 @@ async fn serve(port: u16, mods: &[PathBuf]) -> anyhow::Result<ExitCode> {
     let _lock = paths.acquire_instance_lock()?;
 
     let state = AppState::new(paths.clone());
+    state.set_player_log(rimsort_server::default_player_log_path());
     let mut listed = Vec::new();
     for dir in mods {
         let scanned = scan_root(dir, ModType::Local, &ScanOptions::default())?;

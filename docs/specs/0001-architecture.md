@@ -99,10 +99,10 @@ H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表
 - `/api/mods` 查询参数：`list`、`query`、`field`、`sources`、`type`、`tags`、`tag_mode`、`include_no_tags`、`sort`、`desc`、`offset`、`limit`；响应 `{ total, offset, limit, items }`，`items` 为 `ModSummary`。
 - `/api/bootstrap` 响应：`{ version, instance, counts, dbs, read_only, read_only_reason, settings }`，其中 `counts` 含 `active / inactive / total / warnings / errors`。
 - 详情 `ModDetail` 在 `ModSummary` 上增加 `description`、`folder`、`steam_url`、`published_file_id`、`folder_size`、`last_touched`、`filesystem_modified`、`workshop_updated`、`notes`、`dependencies`、`dependents`、`preview_url`。
-- `GET /api/rules/{source}` 的读写已落地（见上），前端规则编辑器可以直接接真数据；`POST /api/dbs/update`、`GET /api/logs/player`、`/api/settings` 仍是待实现契约。
+- `GET /api/logs/player?tail=5000` → `PlayerLogReport = { available, name, size, modified_at, lines, stats }`；`tail` 收敛到 100–20000，`lines[].number` 按整个文件计，`lines[].level` 为 `info / warning / error / exception / keybind / mod_issue / other`，行文本里的绝对路径换成 `<path>`；找不到日志（或没配置路径）时 `available = false` 并返回空 `lines`。分类与脱敏在 `rimsort_core::logs`，判定顺序与前端 `logs.ts` 一致。
+- `GET /api/rules/{source}` 的读写、`GET /api/logs/player` 均已落地（见上）；`POST /api/dbs/update`、`/api/settings` 仍是待实现契约。
 - `POST /api/dbs/update`：body `{ "key": DbKey }`，`DbKey` 为 `steam / community_rules / user_rules / use_this_instead / rimworld_versions`；返回 `202 { task_id }`，任务 `kind = db`，完成后推 `dbs_changed` 并刷新 bootstrap 里的 `dbs`。
-- `GET /api/logs/player?tail=5000`：返回 `PlayerLogReport = { available, name, size, modified_at, lines, stats }`；`tail` 收敛到 100–20000，`lines[].level` 为 `info / warning / error / exception / keybind / mod_issue / other`，行文本里的绝对路径已脱敏；找不到日志时 `available = false`。
-- P2 的数据库与规则面板可以逐步从 `?mock=1` 切到真数据（`/api/dbs`、`/api/rules`）；日志分析仍只有演示数据。
+- P2 的数据库、规则与日志面板可以逐步从 `?mock=1` 切到真数据（`/api/dbs`、`/api/rules`、`/api/logs/player`）。
 - `/api/mods` 目前只实现 `filter / limit / offset` 与 `list` 过滤，bootstrap 也仍是精简版；对齐前桌面界面用 `?mock=1` 的演示数据，类型定义是后端要补齐的契约。
 
 ## 5. 启动与关闭

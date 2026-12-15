@@ -781,3 +781,31 @@ fn rules_backup_name(path: &std::path::Path) -> String {
         .unwrap_or_default();
     format!("{stem}-{nanos}.json")
 }
+
+// ---- Player.log 分析（ADR 0001 P3）----
+
+#[derive(Debug, Deserialize)]
+pub struct PlayerLogQuery {
+    /// 只取最后多少行，收敛到 100–20000（默认 5000）。
+    pub tail: Option<usize>,
+}
+
+/// `GET /api/logs/player?tail=5000`：读日志尾部、按行分类、抹掉绝对路径。
+///
+/// 找不到日志不是错误：返回 `available = false`，界面显示「没有日志」即可。
+pub async fn player_log(
+    State(state): State<AppState>,
+    Query(query): Query<PlayerLogQuery>,
+) -> Result<Json<rimsort_core::PlayerLogReport>, ApiError> {
+    let tail = query.tail.unwrap_or(5000).clamp(100, 20_000);
+    let Some(path) = state.player_log() else {
+        return Ok(Json(rimsort_core::PlayerLogReport::missing(
+            std::path::Path::new("Player.log"),
+        )));
+    };
+    let report = tokio::task::spawn_blocking(move || rimsort_core::analyze_player_log(&path, tail))
+        .await
+        .map_err(|error| ApiError::internal(format!("读取 Player.log 失败：{error}")))?
+        .map_err(|error| ApiError::internal(format!("读取 Player.log 失败：{error}")))?;
+    Ok(Json(report))
+}

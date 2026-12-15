@@ -82,6 +82,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(instance) = boot.instance {
         state.set_instance(instance);
     }
+    state.set_player_log(rimsort_server::default_player_log_path());
     eprintln!("info: 扫描到 {scanned} 个模组，激活 {active} 个");
 
     // 端口 0 由系统分配：同一台机器开两个实例也不会撞端口。

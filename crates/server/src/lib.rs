@@ -9,6 +9,7 @@ mod api;
 mod error;
 mod event;
 pub mod instance;
+pub mod player_log;
 mod state;
 mod task;
 mod token;
@@ -25,6 +26,7 @@ use tokio::net::TcpListener;
 
 pub use error::ApiError;
 pub use event::ServerEvent;
+pub use player_log::default_player_log_path;
 pub use state::{AppState, InstanceRuntime};
 pub use task::{Task, TaskStatus};
 pub use token::Token;
@@ -46,6 +48,7 @@ pub fn router(state: AppState) -> Router {
             "/api/rules/{source}",
             get(api::get_rules).put(api::put_rules),
         )
+        .route("/api/logs/player", get(api::player_log))
         .route("/api/sort", post(api::start_sort))
         .route("/api/sort/apply", post(api::apply_sort))
         .route("/api/tasks", get(api::list_tasks))

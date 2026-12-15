@@ -753,3 +753,68 @@ async fn rules_put_round_trips_stamps_time_and_backs_up() {
         .count();
     assert!(backups >= 1, "覆盖已有规则库前要留备份");
 }
+
+#[tokio::test]
+async fn player_log_is_unavailable_without_a_path() {
+    let root = unique_root("log-none");
+    let state = AppState::with_token(Paths::from_root(root), Token::new(TOKEN));
+    let (status, body) = call(router(state), get_with_token("/api/logs/player?tail=500")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["available"], false);
+    assert_eq!(body["name"], "Player.log");
+    assert_eq!(body["lines"], serde_json::json!([]));
+    assert_eq!(body["stats"]["total"], 0);
+}
+
+#[tokio::test]
+async fn player_log_returns_tail_with_levels_and_scrubbed_paths() {
+    let root = unique_root("log-tail");
+    let log = root.join("Player.log");
+    let mut content = String::new();
+    for index in 1..=115 {
+        content.push_str(&format!("plain line {index}\n"));
+    }
+    content.push_str("[Warning] deprecated field\n");
+    content.push_str("NullReferenceException: boom\n");
+    content.push_str("load C:\\Users\\zhou\\mod.xml failed\n");
+    content.push_str("Key binding conflict: Ctrl+F\n");
+    content.push_str("done loading\n");
+    std::fs::write(&log, content).expect("写日志");
+    let state = AppState::with_token(Paths::from_root(root), Token::new(TOKEN));
+    state.set_player_log(Some(log));
+
+    let (status, body) = call(router(state), get_with_token("/api/logs/player?tail=100")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["available"], true);
+    assert_eq!(body["name"], "Player.log");
+    let lines = body["lines"].as_array().expect("lines 数组");
+    assert_eq!(lines.len(), 100, "tail 收敛到 100 后正好 100 行");
+    assert_eq!(lines[0]["number"], 21, "行号按整个文件计");
+    assert_eq!(lines[95]["number"], 116);
+    assert_eq!(lines[95]["level"], "warning");
+    assert_eq!(lines[96]["level"], "exception");
+    assert_eq!(lines[97]["level"], "error");
+    assert!(
+        !lines[97]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("zhou"),
+        "绝对路径要脱敏：{}",
+        lines[97]["text"]
+    );
+    assert!(
+        lines[97]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("<path>")
+    );
+    assert_eq!(lines[98]["level"], "keybind");
+    assert_eq!(lines[99]["level"], "info");
+    assert_eq!(body["stats"]["total"], 100);
+    assert_eq!(body["stats"]["warning"], 1);
+    assert_eq!(body["stats"]["exception"], 1);
+    assert_eq!(body["stats"]["error"], 1);
+    assert_eq!(body["stats"]["keybind"], 1);
+    assert_eq!(body["stats"]["other"], 95);
+    assert!(body["modified_at"].as_u64().is_some());
+}
