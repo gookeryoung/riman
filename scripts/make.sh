@@ -100,6 +100,10 @@ RimSort 开发任务入口（make <target>）
   dist              按 ADR 0009 交付矩阵打包到 dist/（DRY=1 只打印计划）
   b | build         构建桌面安装包（tauri build，单平台调试用）
 
+性能
+  bench             跑全部基准，结果写 target/bench/*.json（BENCH_RUNS 可调次数）
+  bench-check       跑基准 + 和 docs/benchmarks/baseline.json 比（ADR 0009 D7）
+
 其他
   hooks             安装 git 钩子（core.hooksPath = scripts/hooks）
   clean             清理构建产物
@@ -160,6 +164,40 @@ cmd_dist() {
   else
     "$NODE" scripts/package.mjs
   fi
+}
+
+# 基准：--out 必须是绝对路径。cargo 把 bench 的工作目录设在 crate 目录，
+# 相对路径会悄悄写到 crates/core/target/bench/（见 docs/benchmarks/README.md §3）。
+BENCH_RUNS="${BENCH_RUNS:-3}"
+BENCH_OUT="$ROOT/target/bench"
+
+cmd_bench() {
+  if [ "$CARGO_READY" -eq 0 ]; then
+    echo "没有 Cargo.toml 或 cargo 不可用：基准跳过。"
+    return 0
+  fi
+  local bench rc=0
+  mkdir -p "$BENCH_OUT"
+  for bench in sort scan; do
+    printf '\n基准 %s\n' "$bench"
+    cargo bench -p rimsort-core --bench "$bench" -- \
+      "$@" --out "$BENCH_OUT/$bench.json" --runs "$BENCH_RUNS" || rc=1
+  done
+  return $rc
+}
+
+cmd_bench_check() {
+  require_node || return 1
+  local rc=0
+  cmd_bench --enforce-budget || rc=1
+  # 超预算时基准已经失败，但仍然跑一次比对，把「哪一项、差多少」打全。
+  "$NODE" scripts/check-bench.mjs || rc=1
+  if [ "$rc" -eq 0 ]; then
+    printf '\nbench-check 通过\n'
+  else
+    printf '\nbench-check 失败：修回归或按 ADR 0009 D7 更新基线，别调容差\n'
+  fi
+  return $rc
 }
 
 cmd_doc_lint() {
@@ -322,6 +360,8 @@ case "${1:-help}" in
   version) cmd_version; RC=$? ;;
   bump) cmd_bump "${2:-}"; RC=$? ;;
   dist) cmd_dist; RC=$? ;;
+  bench) cmd_bench; RC=$? ;;
+  bench-check|bench_check) cmd_bench_check; RC=$? ;;
   scripts-test|scripts_test) cmd_scripts_test; RC=$? ;;
   doc-lint|doc_lint) cmd_doc_lint ;;
   constraint-check|constraint_check) cmd_constraint_check ;;

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "recorded_at": "2026-12-15",
+  "platform": "windows-x86_64",
+  "machine": "开发机（Windows 11，release profile，三次取中位数）",
+  "note": "基线只代表一台机器。换机器或换 CI 机型后重录，并在 ADR 0009 交接里写清平台差异；跨平台比较见 docs/benchmarks/README.md。",
+  "metrics": [
+    { "name": "sort.topological.2000", "median_ms": 28.776, "budget_ms": 300.0 },
+    { "name": "sort.alphabetical.2000", "median_ms": 34.428, "budget_ms": 300.0 },
+    { "name": "scan.cold.2000", "median_ms": 143.487, "budget_ms": 2000.0 }
+  ]
+}

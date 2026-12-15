@@ -23,3 +23,12 @@ tracing = "0.1.45"
 
 [dev-dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+
+# 基准用自带 main() 的 harness（ADR 0009 P2）：不引 criterion，避免为基准长出一棵依赖树。
+[[bench]]
+name = "sort"
+harness = false
+
+[[bench]]
+name = "scan"
+harness = false

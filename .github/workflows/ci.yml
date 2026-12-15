@@ -80,3 +80,23 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
       - name: 测试
         run: cargo test --workspace
+
+  # ADR 0009 D7：性能回归门禁。H3 预算在所有平台都判；相对基线退化只在
+  # 与基线同平台时判（基线目前录在 Windows 开发机，见 docs/benchmarks/README.md §5）。
+  bench:
+    needs: detect
+    if: needs.detect.outputs.workspace == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.0
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 基准与回归检查
+        run: |
+          make bench
+          node scripts/check-bench.mjs

@@ -40,6 +40,8 @@ make preflight          # 环境 + 脏工作区 + 快速门禁
 | `make version` | 打印版本并校验各落点一致 | 发版前 |
 | `make bump` | 升版并同步落点：`make bump V=X.Y.Z` | 发版 |
 | `make scripts-test` | 治理脚本单测 | 改 `scripts/` |
+| `make bench` | 跑性能基准，结果写 `target/bench/*.json` | 改排序 / 扫描 |
+| `make bench-check` | 基准 + 与 `docs/benchmarks/baseline.json` 比（退化 > 20% 失败） | 发版前 |
 | `make adr` | 只读查看 ADR 阶段 | 找决策 |
 | `make doc-lint` | 文档门禁 | 改文档 |
 
@@ -68,7 +70,7 @@ rimsort-rs/
 ├── .ide/Dockerfile        # 容器 / 云开发镜像
 ├── crates/                # Rust 工作区（P0 起）
 ├── apps/desktop/          # Svelte + Tauri（P2 起）
-├── packaging/             # 随包脚本与安装器资产（P5 起）
+├── packaging/             # 随包脚本与安装器资产（便携包说明、图标源）
 ├── scripts/               # make.sh 与门禁脚本
 └── docs/                  # adr / specs / 指南
 ```
@@ -124,6 +126,17 @@ npm run tauri dev    # 或直接用 make dev
   CI 对三平台各跑一遍。
 - 体积按 H1 判定：Windows 安装包 > 25 MB 或 AppImage > 35 MB，脚本直接失败，不发版。
 - 实测体积记录到 `docs/specs/0005-migration-roadmap.md` §8。
+- 便携包不是裸 zip：脚本先拼 staging 目录（exe + `resources/` + `packaging/windows/portable/README.txt`
+  + 根 `LICENSE.md` 拷成的 `LICENSE.txt`）再压缩；随包文件的边界见 `packaging/README.md`。
+- 产物目录按 `cargo metadata` 返回的真实 `target_directory` 定位：本仓 `.cargo/config.toml` 把
+  `CARGO_TARGET_DIR` 指到工作区外（`F:\DevCache\cargo-target`），写死 `apps/desktop/src-tauri/target`
+  会「构建成功但脚本找不到包」。
+- Windows 实测（0.1.0）：NSIS 安装包 4.1 MB、便携 zip 1.4 MB；Linux / macOS 由 `release.yml` 在 tag 时构建，
+  本机不出这两个平台的产物。
+
+性能基准与回归门禁（ADR 0009 D7）的入口、口径与基线维护见
+[`docs/benchmarks/README.md`](benchmarks/README.md)：`make bench` 记录、`make bench-check` 与基线比对，
+CI 的 `bench` 作业跑同一组命令。
 
 ## 9. 常见问题
 
@@ -156,9 +169,11 @@ npm run tauri dev    # 或直接用 make dev
 
 | 平台 | 配置 | 作业 |
 |---|---|---|
-| GitHub Actions | `.github/workflows/ci.yml` | `docs`（治理）、`scripts`（版本号 / 脚本单测 / 三平台打包计划）、`rust`（`Cargo.toml` 存在时启用） |
+| GitHub Actions | `.github/workflows/ci.yml` | `docs`（治理）、`scripts`（版本号 / 脚本单测 / 三平台打包计划）、`rust`（`Cargo.toml` 存在时启用）、`bench`（基准 + 回归比对） |
 | CNB 云原生构建 | `.cnb.yml` | `governance`、`scripts`、`rust`（无工作区时跳过）、`ui`（无 `apps/desktop` 时跳过） |
 
 - 触发：`main` 的 push 与 `pull_request`；CNB 的构建记录在仓库「云原生构建」页。
+- tag 构建走 `.github/workflows/release.yml`：先校验 tag 与 `VERSION` 一致，再跑 `make check` / `make ui`，
+  然后三平台矩阵打包并上传 artifact；**不自动创建 GitHub Release**（签名与发布由人执行，ADR 0009 D6）。
 - 不在 CI 里加重试、`--no-verify` 或条件跳过绕过失败：红了修根因（`AGENTS.md` §3.2）。
 - `target`、cargo registry 走 CNB 卷缓存；`Cargo.lock` 提交后 `build` 阶段才可复现。

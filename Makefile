@@ -26,7 +26,7 @@ export DRY
 MKTASK = "$(BASH_BIN)" "scripts/make.sh"
 
 .DEFAULT_GOAL := help
-.PHONY: help doctor version bump dist scripts-test preflight check check-fast doc-lint constraint-check adr adr-check hooks ui dev b build clean
+.PHONY: help doctor version bump dist scripts-test bench bench-check preflight check check-fast doc-lint constraint-check adr adr-check hooks ui dev b build clean
 
 help:
 	@$(MKTASK) help
@@ -45,6 +45,12 @@ dist:
 
 scripts-test:
 	@$(MKTASK) scripts-test
+
+bench:
+	@$(MKTASK) bench
+
+bench-check:
+	@$(MKTASK) bench-check
 
 preflight:
 	@$(MKTASK) preflight
