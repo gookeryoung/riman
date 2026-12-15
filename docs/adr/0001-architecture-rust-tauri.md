@@ -101,7 +101,7 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 | P0 | 已落地 | `crates/core/src/lib.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/xml/mod.rs` | `crates/core/tests/mods_parse.rs`、`crates/core/tests/scan_perf.rs` | `4107ee3`（随整树提交落地） |
 | P1 | 已落地 | `crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/state.rs`、`crates/server/src/task.rs`、`crates/cli/src/cmd/sort.rs` | `crates/server/tests/api_e2e.rs`、`crates/cli/tests/cli_e2e.rs` | `4107ee3`（随整树提交落地） |
 | P2 | 已落地 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`crates/server/src/instance.rs` | `crates/server/tests/instance_bootstrap.rs`（2 例；GUI 壳本身仍靠 `cargo check` / `clippy`） | `4590e3d`（壳）、`cce7376`（实例装配） |
-| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`、`/api/dbs/{key}/verify`、`/api/sort/apply`、`/api/mods/active`、`/api/rules/{source}`、`/api/logs/player`）、`crates/core/src/logs.rs` | `crates/server/tests/api_e2e.rs`、`crates/core/src/logs.rs`（单测） | `103fdc7`（`/api/dbs`）、`cb5b73e`（verify）、`cce7376`（apply）、`95046a8`（mods/active）、`683846a`（rules、五库）、本轮（logs） |
+| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`、`/api/dbs/{key}/verify`、`/api/sort/apply`、`/api/mods/active`、`/api/rules/{source}`、`/api/logs/player`）、`crates/core/src/logs.rs` | `crates/server/tests/api_e2e.rs`、`crates/core/src/logs.rs`（单测） | `103fdc7`（`/api/dbs`）、`cb5b73e`（verify）、`cce7376`（apply）、`95046a8`（mods/active）、`683846a`（rules、五库）、`a827813`（logs） |
 
 ## 交接（会话结束更新）
 
