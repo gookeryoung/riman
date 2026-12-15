@@ -1,6 +1,6 @@
 # ADR 0007: 前端形态——Tauri 2 + Svelte 5，虚拟列表与自研拖拽
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-15
 Related: `docs/specs/0001-architecture.md`、ADR 0001、ADR 0009；Python 原版 `app/views/mods_panel.py`、`app/views/main_content_panel.py`、`app/views/settings_dialog.py`、`app/windows/rule_editor_panel.py`
 
@@ -29,7 +29,7 @@ Qt 版的模组列表是 `QListWidget` + `setItemWidget`：**每一行都是一�
 | D6 | API 访问 | 统一 `api.ts`：fetch + 一次性 token + 错误码映射；类型集中在 `types.ts` | 端点与类型一一对应，便于生成 | 每处直接 fetch：token 与错误处理会散落 | `apps/desktop/src/lib/api.ts` |
 | D7 | 富文本 | Unity 富文本转安全 HTML 子集：`b/i/u`、`color`、`size`、换行；其余标签转义 | 描述来自第三方，必须防注入 | 直接 `{@html}`：XSS 风险 | `apps/desktop/src/lib/richtext.ts` |
 | D8 | i18n | JSON 资源（由 Qt `.ts` 脚本转换），运行时 `t(key)`；语言切换即时生效 | 复用现有翻译资产 | 只做英文：丢失现有社区翻译 | `apps/desktop/src/lib/i18n/` |
-| D9 | 主题 | CSS 变量 + 内置主题（由 QSS 转换）；用户主题目录仍可放 CSS | 保留用户自定义能力 | 只留一套深色：用户迁移阻力大 | `apps/desktop/src/lib/theme/` |
+| D9 | 主题 | CSS 变量 + 内置主题（由 QSS 转换）；用户主题目录仍可放 CSS | 保留用户自定义能力 | 只留一套深色：用户迁移阻力大 | `apps/desktop/src/lib/theme.svelte.ts` |
 | D10 | Steam 页面 | 独立 Tauri 窗口加载 `steamcommunity.com`，不做脚本注入 | 替代 QtWebEngine 的内置浏览器 | 内嵌 CEF：体积与安全维护成本高 | `apps/desktop/src-tauri/src/windows.rs` |
 | D11 | 大列表筛选 | 筛选在 Rust 侧做（一次返回 id 列表），前端只做渲染与本地排序 | 2000 行 × 多条件在 JS 侧会卡 | 全量下发后前端过滤：首次加载与内存都吃亏 | `crates/server/src/routes/mods.rs` |
 
@@ -96,13 +96,15 @@ Qt 版的模组列表是 `QListWidget` + `setItemWidget`：**每一行都是一�
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `apps/desktop/src/App.svelte` | `apps/desktop/src/lib/api.test.ts` | — |
-| P1 | 未开始 | `apps/desktop/src/lib/dnd/session.ts` | `apps/desktop/src/lib/dnd/session.test.ts` | — |
-| P2 | 未开始 | `apps/desktop/src/lib/richtext.ts` | `apps/desktop/src/lib/richtext.test.ts` | — |
+| P0 | 已落地 | `apps/desktop/src/App.svelte`、`apps/desktop/src/lib/api.ts` | `apps/desktop/src/lib/api.test.ts` | aa45ae4 |
+| P1 | 已落地 | `apps/desktop/src/lib/dnd/session.ts`、`apps/desktop/src/lib/list/ModList.svelte` | `apps/desktop/src/lib/dnd/session.test.ts`、`apps/desktop/src/lib/list/windowing.test.ts` | aa45ae4 |
+| P2 | 进行中 | `apps/desktop/src/lib/richtext.ts`、`apps/desktop/src/lib/theme.svelte.ts` | `apps/desktop/src/lib/richtext.test.ts` | — |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 之前（规划）
-- 已完成：页面结构与交互清单
-- 下一步：确认 D1（Svelte 5）与 D4（自研拖拽）的取舍
-- 已知坑：Svelte 5 的 runes 与 store 混用要统一风格，否则状态更新会出现两套写法
+- 当前阶段：P2 进行中；P0（应用骨架、API 客户端、列表 / 详情只读）与 P1（拖拽、筛选、排序、写回、设置）已落地
+- 已完成：三栏工作区、虚拟列表（固定行高 + overscan 10）、跨列表 Pointer Events 拖拽、详情与 Unity 富文本白名单、主题 / 中英切换、设置弹窗、快捷键（Ctrl+F / Ctrl+S / F5）
+- 未做：Tauri 2 壳与 `apps/desktop/src-tauri/src/windows.rs`（D10）；规则编辑器、DB Builder、日志分析（P2 其余）
+- 下一步：把 `apps/desktop/src/lib/types.ts` 里的查询参数、bootstrap 与详情字段落到 `crates/server`，再用真实 server 替换 `?mock=1` 演示数据；随后补 Tauri 壳、打包与三档宽度截图
+- 已知坑：`npm run check` 对 `svelte-check --fail-on-warnings` 是硬门禁；本地变量不要叫 `state`，否则 `$state` 会被当成 store 自动订阅；Vite 的 `$lib` 别名必须与 `tsconfig.json` 的 `paths` 同时维护
+- 验证：`npm test`（57 tests）、`npm run check`、`make ui` 全绿；1440 / 1024 / 760 三档无横向溢出；拖拽在演示数据上实测 320 → 319、1680 → 1681

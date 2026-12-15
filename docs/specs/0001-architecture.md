@@ -1,8 +1,8 @@
 # S0001 架构总览
 
 规格编号：S0001
-来源代码：`crates/core/src/lib.rs`、`crates/server/src/lib.rs`、`apps/desktop/src-tauri/src/main.rs`（规划中）
-最后核对：2026-12-15（规划态，尚未有实现代码）
+来源代码：`crates/core/src/lib.rs`、`crates/server/src/lib.rs`、`crates/cli/src/main.rs`；`apps/desktop/src-tauri/src/main.rs`（规划中）
+最后核对：2026-12-15（P0 已落地：workspace + core 读取链 + server 回环面 + CLI `serve`；桌面壳未建，Svelte 界面 P0/P1 已落地）
 相关 ADR：ADR 0001、ADR 0007、ADR 0009
 相关约束：H4、H5、H11
 
@@ -75,6 +75,13 @@ H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表
 | GET | `/api/events` | SSE：任务进度、库变更、错误 |
 
 约定：写操作返回 `202 + task_id` 或 `200 + 结果`；错误体统一为 `{code, message, details}`。
+
+前端契约以 `apps/desktop/src/lib/types.ts` 为唯一类型源（字段 snake_case），当前是**待实现契约**：
+
+- `/api/mods` 查询参数：`list`、`query`、`field`、`sources`、`type`、`tags`、`tag_mode`、`include_no_tags`、`sort`、`desc`、`offset`、`limit`；响应 `{ total, offset, limit, items }`，`items` 为 `ModSummary`。
+- `/api/bootstrap` 响应：`{ version, instance, counts, dbs, read_only, read_only_reason, settings }`，其中 `counts` 含 `active / inactive / total / warnings / errors`。
+- 详情 `ModDetail` 在 `ModSummary` 上增加 `description`、`folder`、`steam_url`、`published_file_id`、`folder_size`、`last_touched`、`filesystem_modified`、`workshop_updated`、`notes`、`dependencies`、`dependents`、`preview_url`。
+- P0 的 `crates/server` 目前只实现 `filter / limit / offset` 与精简 bootstrap；对齐前桌面界面用 `?mock=1` 的演示数据，类型定义是后端要补齐的契约。
 
 ## 5. 启动与关闭
 
