@@ -97,9 +97,9 @@ Python 版把两者都转成「字典树」再映射到 dataclass：
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 已落地 | `crates/core/src/mods/model.rs`、`crates/core/src/mods/package_id.rs`、`crates/core/src/mods/about.rs`、`crates/core/src/xml/mod.rs` | `crates/core/tests/mods_parse.rs` | `待提交` |
-| P1 | 已落地 | `crates/core/src/mods/mods_config.rs`、`crates/core/src/xml/write.rs` | `crates/core/tests/mods_config_roundtrip.rs` | `待提交` |
-| P2 | 已落地 | `crates/core/src/mods/scan.rs`、`crates/core/src/mods/about.rs` | `crates/core/tests/scan_perf.rs`、`crates/core/tests/mods_parse.rs` | `待提交` |
+| P0 | 已落地 | `crates/core/src/mods/model.rs`、`crates/core/src/mods/package_id.rs`、`crates/core/src/mods/about.rs`、`crates/core/src/xml/mod.rs` | `crates/core/tests/mods_parse.rs` | `e918eaf` |
+| P1 | 已落地 | `crates/core/src/mods/mods_config.rs`、`crates/core/src/xml/write.rs` | `crates/core/tests/mods_config_roundtrip.rs` | `e918eaf` |
+| P2 | 已落地 | `crates/core/src/mods/scan.rs`、`crates/core/src/mods/about.rs` | `crates/core/tests/scan_perf.rs`、`crates/core/tests/mods_parse.rs` | `e918eaf` |
 
 ## 交接（会话结束更新）
 
