@@ -1,0 +1,5 @@
+{
+  "$schema": "https://pi.dev/schemas/settings.schema.json",
+  "defaultThinkingLevel": "high",
+  "defaultTools": ["read", "grep", "find", "ls", "edit", "write", "bash"]
+}

@@ -1,0 +1,13 @@
+# 本仓当前没有需要固定注入的环境变量：更新时间、API 端点等运行期参数一律走
+# `settings.json` 或环境变量（见 docs/development.md §5），不在构建配置里埋默认值。
+#
+# 国内网络下 cargo 拉取慢时，取消下面注释启用 rsproxy 镜像（CI 不依赖本文件）：
+
+# [source.crates-io]
+# replace-with = "rsproxy-sparse"
+#
+# [source.rsproxy-sparse]
+# registry = "sparse+https://rsproxy.cn/index/"
+
+# [net]
+# git-fetch-with-cli = true

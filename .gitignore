@@ -1,0 +1,36 @@
+# Rust
+/target/
+**/target/
+*.rs.bk
+
+# Frontend
+node_modules/
+apps/desktop/dist/
+apps/desktop/.svelte-kit/
+*.tsbuildinfo
+
+# Tauri
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+
+# Local data / scratch
+/data/
+/.dev/
+/.tmp/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Build outputs
+/dist/
+/release-assets/
+/apps/desktop/src-tauri/target/release/bundle/
+
+# Windows 设备名残留：某些 shell 重定向（如 2>nul）会在仓库根留下 nul 文件，
+# Windows 下无法按普通文件删除，忽略以免 git add 卡住。
+nul
+
+# 本地 agent / 编辑器
+.workbuddy/

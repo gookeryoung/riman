@@ -1,0 +1,120 @@
+# ADR 0008: 数据目录与配置迁移——原地兼容、先备份、可回滚
+
+Status: Proposed
+Date: 2026-12-15
+Related: `docs/specs/0002-data-layout-and-settings.md`、ADR 0002、ADR 0004；Python 原版 `app/utils/app_info.py`、`app/models/settings.py`、`app/models/instance.py`
+
+## 背景
+
+Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子目录（`app/utils/app_info.py:117-161`）：
+
+- Windows：`%APPDATA%\RimSort`
+- Linux：`~/.local/share/RimSort`
+- macOS：`~/Library/Application Support/RimSort`
+
+目录内包含 `settings.json`、`dbs/`、`modlists/`、`themes/`、`backups/`、`browser/` 与 `instances/<名字>/`。
+`settings.json` 有近百个字段（`app/models/settings.py`），其中 `instances` 字典保存每个实例的游戏目录、
+配置目录、本地模组目录、SteamCMD 路径与启动参数。
+
+迁移的第一原则：**用户不应该因为换版本而重新配置一遍**；第二原则：**任何自动迁移都必须可撤销**。
+
+## 决策记录
+
+| # | 议题 | 结论 | 依据 | 被否决项（及理由） | 代码落点 |
+|---|---|---|---|---|---|
+| D1 | 目录名 | 沿用 `RimSort`，不新建 `rimsort-rs` 目录 | 用户已有数据与快捷方式（H10） | 新目录 + 首次导入：多一步且容易导入不全 | `crates/core/src/paths.rs` |
+| D2 | 配置文件 | 仍为 `settings.json`；新增 `schema_version`（整数）；保留全部旧字段名 | 字段名是用户脚本与文档的引用锚点（S0002） | 改成 TOML / 数据库：破坏所有外部引用 | `crates/core/src/settings/mod.rs` |
+| D3 | 读取策略 | 先备份 → 只读解析 → 补默认值 → 写回；未知字段原样保留 | 未知字段可能是旧版或未来版写的 | 严格 schema 校验：一次版本错位就无法启动 | `crates/core/src/settings/migrate.rs` |
+| D4 | 备份 | 首次迁移前复制到 `backups/settings/settings-<ts>.json`，保留最近 10 份 | 可回滚（I2） | 只在内存里留副本：进程崩溃即丢 | `crates/core/src/settings/backup.rs` |
+| D5 | 失败策略 | 迁移失败 → 不写回、以只读模式启动、顶部横幅提示「配置未能迁移，原因…」+ 打开备份目录 | 静默重置会毁掉用户配置 | 失败即重置为默认：不可接受 | `crates/server/src/routes/bootstrap.rs` |
+| D6 | 并发 | 单实例锁（`instances.lock`）；检测到已有实例时提示并退出 | 两个进程同时写 `ModsConfig.xml` 会互相覆盖 | 无锁：用户双击两次就复现 | `crates/core/src/paths.rs` |
+| D7 | 旧版共存 | 允许与 Python 版交替运行（读同一目录），不允许同时运行 | 迁移期用户需要回退验证 | 独立数据副本：用户改动会分叉 | `docs/development.md` |
+| D8 | 实例目录 | `instances/<名字>/` 结构与字段名不变；`instance_folder_override` 继续生效 | 已有实例可直接打开 | 换布局 + 迁移：收益为零 | `crates/core/src/instances/mod.rs` |
+| D9 | 导出 / 导入 | 提供 `rimsort settings export <file>` 与 `import <file>`（JSON，含 schema_version） | 用户换机 / 排障需要 | 只靠手工复制：容易漏 dbs | `crates/cli/src/cmd/settings.rs` |
+
+## 不变量
+
+- **I1 幂等**：同一份配置重复迁移，结果一致（第二次运行不产生新备份、不改内容）。
+- **I2 可回滚**：迁移前必有备份，且备份能在不启动新版本的情况下手工还原。
+- **I3 不删用户文件**：迁移只增不删；清理类操作必须显式触发并二次确认。
+- **I4 未知字段存活**：保存后，原有未知字段仍在。
+
+## 方案
+
+### 目录布局（保持不变）
+
+| 路径 | 内容 |
+|---|---|
+| `settings.json` | 全局设置（含 `instances` 字典） |
+| `dbs/` | 元数据库与辅助库（见 S0004） |
+| `modlists/` | 用户保存的模组列表 |
+| `themes/` | 用户主题 |
+| `backups/settings/` | 设置备份 |
+| `backups/saves/` | 存档备份 |
+| `backups/rimsort_installation/` | 安装目录备份 |
+| `instances/<名字>/` | 实例工作区（SteamCMD 内容、临时文件） |
+| `browser/` | 内置浏览器 profile（新版可能不再使用） |
+
+### 迁移步骤
+
+1. 解析 `RIMSORT_HOME`（若有）→ 否则按平台标准目录。
+2. 若 `settings.json` 不存在：按默认值创建，`schema_version = 1`。
+3. 若存在：读原文 → 备份 → 按 `schema_version` 依次执行迁移函数 → 合并未知字段 → 原子写回。
+4. 迁移函数只做「补默认值 / 改形状」，不做破坏性删除；删除类变更必须走 ADR。
+5. 失败：记录错误、保持只读、暴露 `GET /api/settings/health` 供 UI 展示。
+
+### 字段映射（首版）
+
+| 旧字段 | 新字段 | 处理 |
+|---|---|---|
+| 全部现有字段 | 同名保留 | 直接读取 |
+| `steam_apikey` | 同名 | 保留明文（Steam key 非账号凭据），UI 掩码显示 |
+| `github_token` | 同名 + keyring | 迁移到系统凭据库后置空（ADR 0006 D3） |
+| 新增 | `schema_version` | 整数，首版为 1 |
+
+### 兼容与迁移
+
+- 与 Python 版共存：新版只写自己认识的字段，未知字段原样保留；Python 版读到新字段会忽略（`msgspec` 宽松解析）。
+- 回滚：停新版 → 用备份覆盖 `settings.json` → 启旧版。
+
+### 边界与例外
+
+- 路径含非 ASCII：全程 `PathBuf`，不做字符串拼接。
+- 只读介质 / 权限不足：进入只读模式，禁用写操作并提示。
+- 配置里指向不存在的目录：保留字段，启动时标红但不重置。
+
+## 测试清单
+
+- 单测：默认值补齐、未知字段保留、幂等、`schema_version` 递增。
+- 失败注入：只读目录、磁盘满、损坏 JSON → 断言不写回且错误可读。
+- 兼容：用真实的 Python 版 `settings.json`（脱敏）跑迁移，再由 Python 版读回。
+- 手动：备份目录生成、还原流程、单实例锁。
+
+## 分期
+
+| 期 | 内容 | 风险 |
+|---|---|---|
+| **P0** | 路径解析、设置读写、备份、单实例锁 | 中 |
+| **P1** | 迁移框架 + 字段映射 + 只读降级 | 中 |
+| **P2** | export / import、健康检查端点 | 低 |
+
+## 后果
+
+- **正向**：老用户零配置升级；出问题能回退。
+- **负向**：迁移框架本身需要长期维护；每次加字段都要考虑旧版本读取行为。
+- **风险与缓解**：`instances` 字典的结构变更最容易出问题；P1 用真实多实例配置做样本，并保留原始 JSON 的逐字快照。
+
+## 落地状态（随实现更新）
+
+| 期 | 状态 | 代码落点 | 测试 | 提交 |
+|---|---|---|---|---|
+| P0 | 未开始 | `crates/core/src/paths.rs` | `crates/core/tests/settings_io.rs` | — |
+| P1 | 未开始 | `crates/core/src/settings/migrate.rs` | `crates/core/tests/settings_migrate.rs` | — |
+| P2 | 未开始 | `crates/cli/src/cmd/settings.rs` | `crates/cli/tests/cli_e2e.rs` | — |
+
+## 交接（会话结束更新）
+
+- 当前阶段：P0 之前（规划）
+- 已完成：目录与字段兼容口径
+- 下一步：收集 3 份真实 `settings.json`（单实例 / 多实例 / 自定义目录）做样本
+- 已知坑：`settings.json` 里包含 Windows 反斜杠路径，JSON 转义必须逐字保留

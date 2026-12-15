@@ -1,0 +1,12 @@
+# 行尾策略：文本按平台默认，但脚本工具必须固定 LF，
+# 否则 Windows 检出的 bash/make 脚本会因 \r 报 “command not found”。
+* text=auto
+
+Makefile        text eol=lf
+*.sh            text eol=lf
+scripts/hooks/pre-commit text eol=lf
+*.mjs           text eol=lf
+*.yml           text eol=lf
+*.rs            text eol=lf
+*.ps1           text eol=crlf
+*.cmd           text eol=crlf

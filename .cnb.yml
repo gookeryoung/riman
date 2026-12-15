@@ -1,0 +1,72 @@
+# CNB 云原生构建流水线。
+#
+# 与 .github/workflows/ci.yml 跑同一组门禁（治理 → Rust → 前端），两边不要各写一套口径：
+# 治理脚本只有一份（scripts/check-*.mjs），CI 只负责按顺序调用。
+#
+# 约定：
+# - 工作区尚未建立时（无 Cargo.toml / apps/desktop/package.json）对应阶段打印 skip 并成功退出，
+#   这样 P0/P2 之前的提交也能全绿，不会因为「还没写代码」长期红着。
+# - script 用块标量逐行写，不跨行拼 `&&`：CNB Runner 会把列表项拼成同一段 shell，
+#   跨项拼接会报 `Syntax error: "&&" unexpected`。
+# - Rust 阶段换 rust 镜像并挂 cargo registry / target 卷；治理与前端阶段用 node 镜像。
+
+.pipeline_ci: &pipeline_ci
+  name: ci
+  lock:
+    cancel-in-progress: true
+  runner:
+    cpus: 2
+  docker:
+    image: node:22-bookworm
+  stages:
+    # 文档 / 约束台账 / ADR 三条秒级门禁。放在最前：文档漂移不必等编译就能发现。
+    - name: governance
+      timeout: 10m
+      script: |
+        set -eu
+        node scripts/check-docs.mjs
+        node scripts/check-constraints.mjs
+        node scripts/check-adr.mjs
+        echo "governance ok"
+
+    - name: rust
+      image: rust:1.100.0-bookworm
+      timeout: 30m
+      volumes:
+        - /usr/local/cargo/registry:copy-on-write
+        - target:copy-on-write
+      env:
+        CARGO_REGISTRIES_CRATES_IO_PROTOCOL: sparse
+        CARGO_SOURCE_CRATES_IO_REPLACE_WITH: mirror
+        CARGO_SOURCE_MIRROR_REGISTRY: "sparse+https://rsproxy.cn/index/"
+        CARGO_INCREMENTAL: "0"
+        CARGO_TERM_COLOR: always
+      script: |
+        set -eu
+        if [ ! -f Cargo.toml ]; then
+          echo "skip: Cargo.toml 不存在（P0 之前）"
+          exit 0
+        fi
+        cargo fmt --all --check
+        cargo clippy --workspace --all-targets -- -D warnings
+        cargo test --workspace
+        echo "rust ok"
+
+    - name: ui
+      timeout: 20m
+      script: |
+        set -eu
+        if [ ! -f apps/desktop/package.json ]; then
+          echo "skip: apps/desktop 尚未建立（P2 之前）"
+          exit 0
+        fi
+        cd apps/desktop
+        npm ci
+        npm run check
+        echo "ui ok"
+
+main:
+  push:
+    - *pipeline_ci
+  pull_request:
+    - *pipeline_ci
