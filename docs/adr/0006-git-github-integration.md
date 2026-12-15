@@ -105,4 +105,6 @@ Python 版把 Git 与 GitHub 能力用于四件事：从仓库安装 / 更新模
   `PreparedUpdate` 做平台安装（Windows 退出后替换 / AppImage 自替换）；Linux 接 secret-service
 - 已知坑：本地 `file` 传输不支持 shallow，已自动回退完整克隆；Windows 上 `git2` 默认用
   schannel，企业代理环境可能需显式 CA 配置；`git2` + `reqwest` 的体积计入 H1 预算
+- 已知差距：没有单独的「HTTPS 可用性自检」接口；TLS / DNS 失败已由 `git.tls` / `git.dns`
+  分类并带可操作提示（检查系统证书、代理、DNS），由 UI 在首次失败时展示
 - 未执行：需要真实 token 的「手动拉 release 列表 / 对测试仓库提 PR」两项没有在本轮跑
