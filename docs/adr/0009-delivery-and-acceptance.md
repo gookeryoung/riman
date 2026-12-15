@@ -1,6 +1,6 @@
 # ADR 0009: 交付形态、性能预算与验收口径
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-15
 Related: `docs/specs/0005-migration-roadmap.md`、ADR 0001、ADR 0007；Python 原版 `app/utils/update_utils.py`、`packaging/`
 
@@ -88,13 +88,16 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `.github/workflows/ci.yml` | `make check-fast` | — |
-| P1 | 未开始 | `packaging/` | 冒烟清单 | — |
+| P0 | 已落地 | `VERSION`、`scripts/version.mjs`、`scripts/package.mjs`、`.github/workflows/ci.yml` | `make check-fast`、`make dist DRY=1` | 901f1ce |
+| P1 | 未开始 | `packaging/`、`.github/workflows/release.yml` | 冒烟清单 | — |
 | P2 | 未开始 | `crates/core/benches/sort.rs` | `cargo bench` | — |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 之前（规划）
-- 已完成：交付矩阵、预算与验收维度
-- 下一步：确认体积预算（是否允许 libgit2 + rusqlite 后仍 ≤ 25 MB）
-- 已知坑：Tauri 在 Linux 上依赖系统 WebKitGTK，AppImage 需要额外打包策略
+- 当前阶段：P0 已落地；P1 之前（真实三平台产物待桌面壳与 `packaging/` 落地）
+- 已完成：版本号单一来源（`VERSION` + 校验 / 升版脚本）、三平台打包脚本与 H1 体积判定、
+  CI 增加版本一致与三平台打包计划作业（GitHub 与 CNB 同口径）
+- 下一步：P1 —— 接上 Tauri 壳后跑真实三平台构建，落 `release.yml` 与发布前冒烟清单；P2 —— 基准固化与回归门禁
+- 已知坑：`make dist` 的真实构建路径尚未跑通（`apps/desktop/src-tauri` 未接入 tauri CLI）；
+  体积预算也未在真实产物上验证（libgit2 + rusqlite 的影响见 S0005 R7）；
+  Tauri 在 Linux 上依赖系统 WebKitGTK，AppImage 需要额外打包策略
