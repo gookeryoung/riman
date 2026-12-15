@@ -82,14 +82,15 @@ H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表
 已落地的任务与事件（2026-12-15，ADR 0001 P1）：
 
 - `POST /api/sort` → `202 { task_id }`。任务 `kind = sort`，跑完把顺序写进「激活顺序」并推 `mods_changed`；有环时任务 `failed`，同时推 `error`（`code = sort_cycle`）。算法固定 `Topological`，请求体忽略。
+- `POST /api/sort/apply` → `202 { task_id }`（`kind = apply`）。把激活顺序按 packageId 写回实例的 `ModsConfig.xml`：先备份到 `backups/mods_config/`，再原子写；无 packageId 的项跳过并在消息里报数。没有实例上下文时 `400 invalid_request`，`ModsConfig.xml` 不存在或解析失败时任务 `failed`。
 - `GET /api/tasks` → `{ items: Task[] }`，最新在前。`Task = { id, kind, status, progress, message, started_at, finished_at }`，时间为 unix 秒，`progress` 0–100 或 `null`。
 - `POST /api/tasks/{id}/cancel` → `200 + Task`；未知 id 是 `404 not_found`，已结束的任务原样返回（幂等）。取消是协作式的：排序毫秒级，取消只在落状态前生效。
 - `GET /api/events` → SSE，`event:` 名与 `data.type` 一致（`task` / `mods_changed` / `dbs_changed` / `error`），`data:` 是 JSON；落后超过 64 条时丢事件并告警，客户端以 `/api/tasks` 对齐。
 - `GET /api/mods?list=active|inactive`：`active` 按加载顺序返回，`inactive` 是「有效但未激活」，其他取值 `400 invalid_request`。
 - `GET /api/dbs` → `{ items: DbStatus[] }`，只报 `steam` / `community_rules` / `user_rules` 三库：`DbStatus = { key, label, version, entries, updated_at, exists, error? }`；文件不存在时 `exists = false`、其余为零值，单库解析失败只填 `error`，不拖垮整页。`use_this_instead` / `rimworld_versions` 未接。
 - `GET /api/dbs/{key}/verify` → `{ key, label, exists, report?, error? }`，`key` 收 `steam` / `community` / `user`（也收界面口径的 `community_rules` / `user_rules`），其他值 `400 invalid_request`；`report = { entries, duplicate_keys, unknown_fields, empty_package_id, invalid_url, has_issues }`，与 `rimsort db verify` 同源（`rimsort_core::db::verify`）。只读，文件不存在时 `exists = false` 且不带 `error`。
-- 桌面壳（Tauri 2）：`setup` 里解析 `Paths`、取单实例锁、`bind_local(0)`，用 `initialization_script` 注入 `window.__RIMSORT__ = { baseUrl, token }`；关窗先拦下，等 server 收尾（≤ 5 s）再退出。
-- `ModsConfig.xml` 尚未接线：`set_mods` 把「扫描到的有效模组」当作全部启用，`POST /api/mods/active`、`POST /api/sort/apply` 未实现；`/api/mods` 目前返回精简 `ModSummary`。
+- 桌面壳（Tauri 2）：`setup` 里解析 `Paths`、取单实例锁、读 `settings.json` 的 active instance，扫描 `local_folder`（本地模组）与 `workshop_folder`（创意工坊），再按实例的 `ModsConfig.xml` 还原激活顺序；随后 `bind_local(0)`，用 `initialization_script` 注入 `window.__RIMSORT__ = { baseUrl, token }`；关窗先拦下，等 server 收尾（≤ 5 s）再退出。坏目录 / 缺 `ModsConfig.xml` 只记警告，不拦启动。
+- `POST /api/mods/active` 仍未实现：界面改启用项要等这个端点；`/api/mods` 目前返回精简 `ModSummary`。
 
 前端契约以 `apps/desktop/src/lib/types.ts` 为唯一类型源（字段 snake_case），当前是**待实现契约**：
 
@@ -100,7 +101,7 @@ H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表
 - `POST /api/dbs/update`：body `{ "key": DbKey }`，`DbKey` 为 `steam / community_rules / user_rules / use_this_instead / rimworld_versions`；返回 `202 { task_id }`，任务 `kind = db`，完成后推 `dbs_changed` 并刷新 bootstrap 里的 `dbs`。
 - `GET /api/logs/player?tail=5000`：返回 `PlayerLogReport = { available, name, size, modified_at, lines, stats }`；`tail` 收敛到 100–20000，`lines[].level` 为 `info / warning / error / exception / keybind / mod_issue / other`，行文本里的绝对路径已脱敏；找不到日志时 `available = false`。
 - P2 的规则编辑器、数据库面板与日志分析目前只在 `?mock=1` 下可交互；上述规则 / 日志端点仍是待实现契约，`dbs/update` 的 server 实现也尚未接入。
-- P0 的 `crates/server` 目前只实现 `filter / limit / offset` 与精简 bootstrap；对齐前桌面界面用 `?mock=1` 的演示数据，类型定义是后端要补齐的契约。
+- `/api/mods` 目前只实现 `filter / limit / offset` 与 `list` 过滤，bootstrap 也仍是精简版；对齐前桌面界面用 `?mock=1` 的演示数据，类型定义是后端要补齐的契约。
 
 ## 5. 启动与关闭
 

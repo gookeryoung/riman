@@ -1,5 +1,6 @@
 //! HTTP 处理器：只做协议与装配，不写领域规则（H5）。
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 
 use axum::Json;
@@ -9,6 +10,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::{self, Stream};
 use rimsort_core::ListedMod;
 use rimsort_core::ModSummary;
+use rimsort_core::ModsConfig;
 use rimsort_core::sort::{SortAlgorithm, SortWarnings, Sorter};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
@@ -234,6 +236,127 @@ fn warning_count(warnings: &SortWarnings) -> usize {
         + warnings.unknown_active_paths.len()
         + warnings.incompatibilities.len()
         + warnings.ignored_inferred_edges
+}
+
+/// `/api/sort/apply`：把当前激活顺序写回实例的 `ModsConfig.xml`（先备份、再原子写）。
+///
+/// 没有实例上下文时直接 `400`：写回目标不明，起任务只会让用户在任务列表里看一条失败。
+pub async fn apply_sort(
+    State(state): State<AppState>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    if state.instance().is_none() {
+        return Err(ApiError::invalid_request(
+            "没有激活实例：配置实例后排序结果才能写回 ModsConfig.xml",
+        ));
+    }
+    let task = state.create_task("apply");
+    let worker = state.clone();
+    let task_id = task.id.clone();
+    tokio::task::spawn_blocking(move || run_apply(worker, task_id));
+    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+}
+
+fn run_apply(state: AppState, task_id: String) {
+    if state
+        .update_task(&task_id, TaskStatus::Running, Some(0), "读取激活列表")
+        .is_none()
+    {
+        return;
+    }
+
+    let Some(instance) = state.instance() else {
+        state.update_task(&task_id, TaskStatus::Failed, None, "没有激活实例");
+        return;
+    };
+
+    let mods = state.mods();
+    let mut order = state.active_order();
+    if order.is_empty() {
+        // 与排序同口径：没写过回时「启用」= 全部有效模组。
+        order = mods
+            .iter()
+            .filter(|item| item.valid)
+            .map(|item| item.path.clone())
+            .collect();
+    }
+
+    let by_path: HashMap<&std::path::Path, &str> = mods
+        .iter()
+        .filter_map(|item| {
+            item.package_id()
+                .map(|id| (item.path.as_path(), id.as_str()))
+        })
+        .collect();
+    let entries: Vec<&str> = order
+        .iter()
+        .filter_map(|path| by_path.get(path.as_path()).copied())
+        .collect();
+    let skipped = order.len().saturating_sub(entries.len());
+
+    if entries.is_empty() {
+        state.update_task(
+            &task_id,
+            TaskStatus::Failed,
+            None,
+            "激活列表里没有可写回的 packageId",
+        );
+        return;
+    }
+
+    let mut config = match ModsConfig::from_file(&instance.mods_config) {
+        Ok(config) => config,
+        Err(error) => {
+            state.update_task(
+                &task_id,
+                TaskStatus::Failed,
+                None,
+                format!("读取 {} 失败：{error}", instance.mods_config.display()),
+            );
+            return;
+        }
+    };
+    config.set_active_mods(&entries);
+
+    if !state.task_is_active(&task_id) {
+        return;
+    }
+
+    let backup_dir = state.paths().backups_dir().join("mods_config");
+    if let Err(error) = std::fs::create_dir_all(&backup_dir) {
+        state.update_task(
+            &task_id,
+            TaskStatus::Failed,
+            None,
+            format!("创建备份目录 {} 失败：{error}", backup_dir.display()),
+        );
+        return;
+    }
+
+    match config.write_to_with_backup(&instance.mods_config, &backup_dir) {
+        Ok(()) => {
+            if !state.task_is_active(&task_id) {
+                return;
+            }
+            let written = entries.len();
+            state.update_task(
+                &task_id,
+                TaskStatus::Succeeded,
+                Some(100),
+                format!("已写回 {written} 个模组（跳过 {skipped} 个无 packageId）"),
+            );
+            state.emit(ServerEvent::ModsChanged {
+                lists: vec!["active".to_string()],
+            });
+        }
+        Err(error) => {
+            state.update_task(
+                &task_id,
+                TaskStatus::Failed,
+                None,
+                format!("写回 {} 失败：{error}", instance.mods_config.display()),
+            );
+        }
+    }
 }
 
 /// `/api/tasks`：任务列表，最新在前。

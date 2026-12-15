@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rimsort_core::{InstanceLock, Paths};
-use rimsort_server::{AppState, bind_local, serve_with_shutdown};
+use rimsort_server::{AppState, bind_local, instance, serve_with_shutdown};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::oneshot;
 
@@ -65,7 +65,24 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let paths = Paths::resolve()?;
     paths.ensure_layout()?;
     let lock = paths.acquire_instance_lock()?;
-    let state = AppState::new(paths);
+    let state = AppState::new(paths.clone());
+
+    // 首屏数据：读 settings.json 的 active instance，扫本地 / 创意工坊目录，
+    // 再按 ModsConfig.xml 还原启用顺序（ADR 0001 P2）。坏一块只记警告，不拦启动。
+    let boot = instance::bootstrap(&paths);
+    for warning in &boot.warnings {
+        eprintln!("warning: {warning}");
+    }
+    let scanned = boot.mods.len();
+    let active = boot.active.len();
+    state.set_mods(boot.mods);
+    if active > 0 {
+        state.set_active_order(boot.active);
+    }
+    if let Some(instance) = boot.instance {
+        state.set_instance(instance);
+    }
+    eprintln!("info: 扫描到 {scanned} 个模组，激活 {active} 个");
 
     // 端口 0 由系统分配：同一台机器开两个实例也不会撞端口。
     let listener = tauri::async_runtime::block_on(bind_local(0))?;

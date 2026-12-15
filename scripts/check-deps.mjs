@@ -115,8 +115,13 @@ for (const name of members) {
 // 领域层禁止的运行时栈还要看「是不是通过 workspace 依赖间接带进来」吗？
 // 不需要：间接依赖由 Cargo 自己保证方向，这一层查的是「直接 use 了谁」。
 const cargoToml = readFileSync(join(root, "Cargo.toml"), "utf8");
-if (!cargoToml.includes('exclude = ["apps/desktop/src-tauri"]')) {
-  fail("Cargo.toml 的 workspace.exclude 必须排除 apps/desktop/src-tauri（tauri 不进工作区）");
+// 按数组解析，不按字面串匹配：exclude 里还会排 steamworks-ffi 这类窄例外。
+const excludeMatch = cargoToml.match(/^\s*exclude\s*=\s*\[([^\]]*)\]/m);
+const excluded = excludeMatch
+  ? [...excludeMatch[1].matchAll(/"([^"]+)"/g)].map((match) => match[1])
+  : [];
+if (!excluded.includes("apps/desktop/src-tauri")) {
+  fail("Cargo.toml 的 workspace.exclude 必须包含 apps/desktop/src-tauri（tauri 不进工作区）");
 }
 
 log(`依赖方向校验: ${members.size} 个 crate / ${edges} 条工作区内依赖边`);

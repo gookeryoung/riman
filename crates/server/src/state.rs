@@ -45,6 +45,18 @@ pub struct SettingsWarning {
     pub detail: String,
 }
 
+/// 启动时解析出来的实例上下文：扫描根与 `ModsConfig.xml` 的位置。
+///
+/// 只有装配层用：路径来自 `settings.json` 的 active instance，领域层不读设置（I3）。
+#[derive(Debug, Clone)]
+pub struct InstanceRuntime {
+    pub name: String,
+    pub config_folder: PathBuf,
+    pub mods_config: PathBuf,
+    pub local_folder: Option<PathBuf>,
+    pub workshop_folder: Option<PathBuf>,
+}
+
 impl SettingsHealth {
     fn from_loaded(loaded: rimsort_core::LoadedSettings) -> Self {
         let status = match loaded.status {
@@ -102,6 +114,8 @@ struct Inner {
     mods: RwLock<Vec<ListedMod>>,
     /// 激活顺序即加载顺序（排序结果落这里）。
     active: RwLock<Vec<PathBuf>>,
+    /// 启动时解析的实例；没配置实例时为空（`POST /api/sort/apply` 会拒绝）。
+    instance: RwLock<Option<InstanceRuntime>>,
     tasks: RwLock<BTreeMap<String, Task>>,
     next_task: AtomicU64,
     events: broadcast::Sender<ServerEvent>,
@@ -132,6 +146,7 @@ impl AppState {
                 settings: health,
                 mods: RwLock::new(Vec::new()),
                 active: RwLock::new(Vec::new()),
+                instance: RwLock::new(None),
                 tasks: RwLock::new(BTreeMap::new()),
                 next_task: AtomicU64::new(0),
                 events,
@@ -142,6 +157,15 @@ impl AppState {
 
     pub fn paths(&self) -> &Paths {
         &self.inner.paths
+    }
+
+    /// 记下启动时解析的实例，`POST /api/sort/apply` 靠它找 `ModsConfig.xml`。
+    pub fn set_instance(&self, instance: InstanceRuntime) {
+        *write_lock(&self.inner.instance) = Some(instance);
+    }
+
+    pub fn instance(&self) -> Option<InstanceRuntime> {
+        read_lock(&self.inner.instance).clone()
     }
 
     /// 启动时读到的设置状态（`/api/settings/health`）。

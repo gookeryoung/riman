@@ -8,7 +8,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use rimsort_core::{AboutXml, ListedMod, ModType, PackageId, Paths, Rules};
-use rimsort_server::{AppState, ServerEvent, TaskStatus, Token, router};
+use rimsort_server::{AppState, InstanceRuntime, ServerEvent, TaskStatus, Token, router};
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -544,4 +544,63 @@ async fn db_verify_returns_report_for_existing_steam_db() {
     assert!(report["duplicate_keys"].is_array());
     assert!(report["unknown_fields"].is_array());
     assert!(report["has_issues"].is_boolean());
+}
+
+#[tokio::test]
+async fn apply_requires_instance() {
+    let state = AppState::with_token(
+        Paths::from_root(unique_root("apply-no-instance")),
+        Token::new(TOKEN),
+    );
+    let (status, body) = call(router(state), post_with_token("/api/sort/apply")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_request");
+}
+
+#[tokio::test]
+async fn apply_writes_active_order_with_backup() {
+    let root = unique_root("apply-writes");
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    std::fs::write(
+        &mods_config,
+        include_str!("../../core/tests/fixtures/mods_config/ModsConfig.xml"),
+    )
+    .expect("写 ModsConfig.xml");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true),
+        listed("C:/mods/Carol.Core", "Carol.Core", "Core", true),
+    ]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/mods/Carol.Core"),
+        PathBuf::from("C:/mods/Bob.Tools"),
+    ]);
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config: mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+    });
+
+    let app = router(state);
+    let (status, body) = call(app.clone(), post_with_token("/api/sort/apply")).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let task_id = body["task_id"].as_str().expect("task_id").to_string();
+    let task = wait_for_task(app, &task_id).await;
+    assert_eq!(task["status"], "succeeded");
+    assert_eq!(task["kind"], "apply");
+
+    let text = std::fs::read_to_string(&mods_config).expect("读回 ModsConfig.xml");
+    let carol = text.find("Carol.Core").expect("写回 Carol.Core");
+    let bob = text.find("Bob.Tools").expect("写回 Bob.Tools");
+    assert!(carol < bob, "激活顺序应写回成 Carol 在前：\n{text}");
+
+    let backups = std::fs::read_dir(root.join("backups").join("mods_config"))
+        .expect("备份目录应存在")
+        .count();
+    assert!(backups >= 1, "改写前应留下备份");
 }

@@ -8,6 +8,7 @@
 mod api;
 mod error;
 mod event;
+pub mod instance;
 mod state;
 mod task;
 mod token;
@@ -24,7 +25,7 @@ use tokio::net::TcpListener;
 
 pub use error::ApiError;
 pub use event::ServerEvent;
-pub use state::AppState;
+pub use state::{AppState, InstanceRuntime};
 pub use task::{Task, TaskStatus};
 pub use token::Token;
 
@@ -41,6 +42,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/dbs", get(api::list_dbs))
         .route("/api/dbs/{key}/verify", get(api::verify_db))
         .route("/api/sort", post(api::start_sort))
+        .route("/api/sort/apply", post(api::apply_sort))
         .route("/api/tasks", get(api::list_tasks))
         .route("/api/tasks/{id}/cancel", post(api::cancel_task))
         .route("/api/events", get(api::events))
