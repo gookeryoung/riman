@@ -73,7 +73,7 @@ Qt 版的模组列表是 `QListWidget` + `setItemWidget`：**每一行都是一�
 
 ## 测试清单
 
-- 单元：`richtext.ts` 的标签白名单与转义、`api.ts` 的错误映射。
+- 单元：`richtext.ts` 的标签白名单与转义、`api.ts` 的错误映射、`rules.ts` 的规则增删与额外字段保留、`logs.ts` 的分类 / 统计 / 路径脱敏。
 - 组件：列表 windowing 计算、拖拽会话状态机（Vitest）。
 - E2E（可选）：Playwright 连 `rimsort serve` 的固定端口，跑「排序 → 写回」主路径。
 - 手动：三档宽度截图；2000 行列表滚动录屏；拖拽跨列表。
@@ -98,13 +98,13 @@ Qt 版的模组列表是 `QListWidget` + `setItemWidget`：**每一行都是一�
 |---|---|---|---|---|
 | P0 | 已落地 | `apps/desktop/src/App.svelte`、`apps/desktop/src/lib/api.ts` | `apps/desktop/src/lib/api.test.ts` | aa45ae4 |
 | P1 | 已落地 | `apps/desktop/src/lib/dnd/session.ts`、`apps/desktop/src/lib/list/ModList.svelte` | `apps/desktop/src/lib/dnd/session.test.ts`、`apps/desktop/src/lib/list/windowing.test.ts` | aa45ae4 |
-| P2 | 进行中 | `apps/desktop/src/lib/richtext.ts`、`apps/desktop/src/lib/theme.svelte.ts` | `apps/desktop/src/lib/richtext.test.ts` | — |
+| P2 | 已落地 | `apps/desktop/src/lib/rules.ts`、`logs.ts`、`components/tools/` | `apps/desktop/src/lib/rules.test.ts`、`logs.test.ts`、`api.test.ts` | 39ec7cf |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P2 进行中；P0（应用骨架、API 客户端、列表 / 详情只读）与 P1（拖拽、筛选、排序、写回、设置）已落地
-- 已完成：三栏工作区、虚拟列表（固定行高 + overscan 10）、跨列表 Pointer Events 拖拽、详情与 Unity 富文本白名单、主题 / 中英切换、设置弹窗、快捷键（Ctrl+F / Ctrl+S / F5）
-- 未做：Tauri 2 壳与 `apps/desktop/src-tauri/src/windows.rs`（D10）；规则编辑器、DB Builder、日志分析（P2 其余）
-- 下一步：把 `apps/desktop/src/lib/types.ts` 里的查询参数、bootstrap 与详情字段落到 `crates/server`，再用真实 server 替换 `?mock=1` 演示数据；随后补 Tauri 壳、打包与三档宽度截图
-- 已知坑：`npm run check` 对 `svelte-check --fail-on-warnings` 是硬门禁；本地变量不要叫 `state`，否则 `$state` 会被当成 store 自动订阅；Vite 的 `$lib` 别名必须与 `tsconfig.json` 的 `paths` 同时维护
-- 验证：`npm test`（57 tests）、`npm run check`、`make ui` 全绿；1440 / 1024 / 760 三档无横向溢出；拖拽在演示数据上实测 320 → 319、1680 → 1681
+- 当前阶段：P2 已落地（对 `?mock=1` 演示数据）；P0（应用骨架、API 客户端、列表 / 详情只读）、P1（拖拽、筛选、排序、写回、设置）与 P2（规则编辑器、数据库面板、日志分析、主题 / i18n）均已完成；Tauri 2 壳已由并行工作建起（内嵌 server + token 注入）
+- 已完成：三栏工作区、虚拟列表（固定行高 + overscan 10）、跨列表 Pointer Events 拖拽、详情与 Unity 富文本白名单、主题 / 中英切换、设置弹窗、快捷键（Ctrl+F / Ctrl+S / F5）；「工具」弹窗内的规则编辑器（community / user 两库，loadAfter / loadBefore / loadTop / loadBottom）、数据库状态与更新任务、Player.log 分析（统计 / 搜索 / 级别着色 / 路径脱敏 / 导出）；server 已提供只读 `/api/dbs`
+- 未做：`crates/server` 的 `/api/rules/{source}`、`/api/logs/player` 与 `/api/dbs/update` 仍未接线，P2 只在 `?mock=1` 下可交互；数据库面板目前只做状态展示与更新任务，不包含从本地模组完整重建 steamDB；规则编辑器不编辑 `incompatibilities`
+- 下一步：按 S0001 §4 的 P2 契约补 server 端点并把演示数据换成真实数据；随后接 P3 的后端扩展面（Steam / Git / 日志）与打包
+- 已知坑：`npm run check` 对 `svelte-check --fail-on-warnings` 是硬门禁；本地变量不要叫 `state`，否则 `$state` 会被当成 store 自动订阅；Vite 的 `$lib` 别名必须与 `tsconfig.json` 的 `paths` 同时维护；工具面板的新类名要避开详情面板已有的 `.db-row` / `.db-name`
+- 验证：`npm test`（74 tests / 7 files）、`npm run check`（0 errors / 0 warnings）、`make ui` 全绿；1440 / 1024 / 760 三档工具弹窗无横向溢出；演示下规则新增目标并保存成功，数据库版本 3 → 4，日志 400 行且 error 过滤 26 行、mod issue 37 行
