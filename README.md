@@ -52,9 +52,9 @@ npm run dev
 |---|---|
 | agent 规则与角色卡 | 已迁移 |
 | 工程门禁（文档 / 约束 / ADR / 依赖方向 / fmt / clippy） | 已就位 |
-| 架构与迁移决策 | ADR 0002 / 0006 已实现；ADR 0001 落地 P0–P2（P3 起步）、ADR 0004 / 0005 / 0007 / 0008 已接受并落地 P0/P1；ADR 0003 已接受；ADR 0009 待评审 |
+| 架构与迁移决策 | ADR 0002 / 0006 已实现；ADR 0001 落地 P0–P2（P3 起步）、ADR 0004 / 0005 / 0007 / 0008 已接受并落地 P0–P2；ADR 0003 已接受；ADR 0009 待评审 |
 | Rust 工作区 | P0–P2 已落地（core 读取链 + ModsConfig 保真写回 + server 回环面/排序任务/SSE/`/api/dbs` + CLI `serve`/`sort` + Steam WebAPI/ACF/SteamCMD 适配 + Git/GitHub 集成 + 设置读写与 0→1 迁移） |
-| 桌面壳与界面 | Svelte 界面 P0/P1/P2 已落地（列表 / 详情 / 拖拽 / 筛选 / 设置 / 规则编辑器 / 数据库 / 日志分析，`?mock=1` 演示）；Tauri 2 壳已建（内嵌 server + token 注入，编译通过）；P2 后端契约（`ModSummary` 全字段、`/api/settings`）未开始 |
+| 桌面壳与界面 | Svelte 界面 P0/P1/P2 已落地（列表 / 详情 / 拖拽 / 筛选 / 设置 / 规则编辑器 / 数据库 / 日志分析，`?mock=1` 演示）；Tauri 2 壳已建（内嵌 server + token 注入，编译通过）；P2 后端契约（`ModSummary` 全字段、`/api/settings`、`/api/rules`、`/api/logs`、`/api/dbs/update`）未开始 |
 
 ## 与原版的关系
 

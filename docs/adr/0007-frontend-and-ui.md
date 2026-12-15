@@ -98,11 +98,11 @@ Qt 版的模组列表是 `QListWidget` + `setItemWidget`：**每一行都是一�
 |---|---|---|---|---|
 | P0 | 已落地 | `apps/desktop/src/App.svelte`、`apps/desktop/src/lib/api.ts` | `apps/desktop/src/lib/api.test.ts` | aa45ae4 |
 | P1 | 已落地 | `apps/desktop/src/lib/dnd/session.ts`、`apps/desktop/src/lib/list/ModList.svelte` | `apps/desktop/src/lib/dnd/session.test.ts`、`apps/desktop/src/lib/list/windowing.test.ts` | aa45ae4 |
-| P2 | 已落地 | `apps/desktop/src/lib/rules.ts`、`logs.ts`、`components/tools/` | `apps/desktop/src/lib/rules.test.ts`、`logs.test.ts`、`api.test.ts` | 39ec7cf |
+| P2 | 已落地 | `apps/desktop/src/lib/rules.ts`、`logs.ts`、`theme.svelte.ts`、`i18n/`、`components/tools/` | `apps/desktop/src/lib/rules.test.ts`、`logs.test.ts`、`api.test.ts`、`richtext.test.ts` | 39ec7cf |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P2 已落地（对 `?mock=1` 演示数据）；P0（应用骨架、API 客户端、列表 / 详情只读）、P1（拖拽、筛选、排序、写回、设置）与 P2（规则编辑器、数据库面板、日志分析、主题 / i18n）均已完成；Tauri 2 壳已由并行工作建起（内嵌 server + token 注入）
+- 当前阶段：P2 已落地（对 `?mock=1` 演示数据）；P0（应用骨架、API 客户端、列表 / 详情只读）、P1（拖拽、筛选、排序、写回、设置）与 P2（规则编辑器、数据库面板、日志分析、主题 / i18n）均已完成；Tauri 2 壳已建（内嵌 server + token 注入）
 - 已完成：三栏工作区、虚拟列表（固定行高 + overscan 10）、跨列表 Pointer Events 拖拽、详情与 Unity 富文本白名单、主题 / 中英切换、设置弹窗、快捷键（Ctrl+F / Ctrl+S / F5）；「工具」弹窗内的规则编辑器（community / user 两库，loadAfter / loadBefore / loadTop / loadBottom）、数据库状态与更新任务、Player.log 分析（统计 / 搜索 / 级别着色 / 路径脱敏 / 导出）；server 已提供只读 `/api/dbs`
 - 未做：`crates/server` 的 `/api/rules/{source}`、`/api/logs/player` 与 `/api/dbs/update` 仍未接线，P2 只在 `?mock=1` 下可交互；数据库面板目前只做状态展示与更新任务，不包含从本地模组完整重建 steamDB；规则编辑器不编辑 `incompatibilities`
 - 下一步：按 S0001 §4 的 P2 契约补 server 端点并把演示数据换成真实数据；随后接 P3 的后端扩展面（Steam / Git / 日志）与打包
