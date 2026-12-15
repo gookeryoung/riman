@@ -1,6 +1,6 @@
 # ADR 0005: Steam 集成——WebAPI 取元数据、SteamCMD 下内容、Steamworks 可选
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-15
 Related: `docs/specs/0002-data-layout-and-settings.md`、ADR 0004、ADR 0008；Python 原版 `app/utils/steam/webapi/wrapper.py`、`app/utils/steam/steamcmd/wrapper.py`、`app/utils/steam/steamworks/wrapper.py`、`app/utils/acf_utils.py`
 
@@ -71,7 +71,8 @@ Python 版走三条通道：
 - 单测：限流器、退避序列、VDF 解析（嵌套 / 转义引号 / 空值）、合集展开（含嵌套）。
 - 离线契约：`webapi` 客户端用 mock server（`wiremock`）覆盖 200 / 429 / 500 / 超时。
 - 缓存：命中、过期、损坏缓存文件。
-- 手动：真实 key 跑一次 `rimsort build-db --limit 50`，核对库条目字段。
+- P2 降级契约：默认关闭、未初始化、非法 pfid、DLC 依赖不伪造空表。
+- 手动：真实 key 跑一次 `rimsort build-db --limit 50`，核对库条目字段；启用 `--features steamworks` 后在 Steam 客户端里验证订阅 / 取消订阅 / 重订阅与 DLC 依赖结果。
 
 ## 分期
 
@@ -93,12 +94,13 @@ Python 版走三条通道：
 |---|---|---|---|---|
 | P0 | 已落地 | `crates/integrations/src/steam/webapi.rs`、`crates/integrations/src/http/client.rs`、`crates/integrations/src/http/limit.rs`、`crates/integrations/src/steam/cache.rs`、`crates/integrations/src/steam/acf.rs` | `crates/integrations/tests/webapi_mock.rs` | `e918eaf`、`6619624` |
 | P1 | 已落地 | `crates/integrations/src/steam/cmd.rs`、`crates/integrations/src/steam/collection.rs`、`crates/integrations/src/steam/launch.rs`、`crates/integrations/src/steam/client.rs` | `crates/integrations/tests/steamcmd_parse.rs` | `e918eaf`、`6619624` |
-| P2 | 进行中 | `crates/integrations/src/steam/steamworks.rs`、`crates/integrations/src/steam/client.rs` | `crates/integrations/tests/steamworks.rs` | `670566e` |
+| P2 | 已落地 | `crates/integrations/src/steam/steamworks.rs`、`crates/integrations/src/steam/client.rs`、`crates/steamworks-ffi/src/lib.rs` | `crates/integrations/tests/steamworks.rs` | `670566e`、`a4fcb3d` |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 / P1 已落地（`e918eaf`；`6619624` 补 SteamCMD 失败判定）；P2 部分落地（`670566e`）：订阅 / 取消订阅 / 重订阅与 DLC 安装态查询已接，`GetAppDependencies` 仍缺安全绑定；P2 整体未完成
+- 当前阶段：P0 / P1 / P2 已落地（P0/P1 `e918eaf`、`6619624`；P2 `670566e`、`a4fcb3d`）。P2 的订阅 / 取消订阅 / 重订阅、DLC 安装态查询、`GetAppDependencies` 软依赖查询都已接通；默认发行仍关闭 Steamworks（D4）。
 - 已完成：WebAPI（QueryFiles / GetDetails / GetCollectionDetails）、令牌桶与退避、按 pfid 的缓存、ACF/VDF、SteamCMD 下载与 staging 落盘、嵌套合集展开、`steam://` 启动
-- P2 已知限制：`steamworks 0.13` 未暴露 `ISteamUGC::GetAppDependencies`，而 H6 禁止 `unsafe`，DLC 软依赖查询只能回退 About.xml / WebAPI；启用 feature 后发行包还需携带 `steam_api64.dll`（Windows，约 310 KB）并遵守 Steamworks SDK 许可
-- 下一步：补 `GetAppDependencies` 的安全绑定（或评审是否放宽 H6）；把 `steam_api64.dll` 纳入 feature 打包；把 `SteamClient` 接入 CLI / server 的建库链路（`build-db` 尚未落地）
+- P2 的 H6 例外：`GetAppDependencies` 没有 `steamworks 0.13` 安全绑定，新增 `crates/steamworks-ffi` 只封装这一个调用；该 crate 排除出 workspace、只在 `--features steamworks` 时编译，`unsafe_code = "allow"` 仅限此 crate。安全边界：`SteamAPI_SteamUGC_v021()` 判空后再用；回调结构体用 `read_unaligned` 按值复制；不保存任何原生指针；回调句柄在等待期间保持存活。
+- P2 打包限制：启用 `feature = "steamworks"` 的发行包仍需把 `steam_api64.dll`（Windows，约 310 KB）放到 exe 旁并遵守 Steamworks SDK 许可；`scripts/package.mjs` 尚未接入这一步。默认发行不启用该 feature，因此 H1 体积不受影响。
+- 下一步：把 `SteamClient` 接入 CLI / server 的建库链路（`build-db` 尚未落地）；若要发布启用 Steamworks 的变体，再把 DLL 纳入打包与许可声明。
 - 已知坑：`GetCollectionDetails` 子项只有 `filetype=2` 才是合集；SteamCMD 输出没有版本契约，解析认不出时降级为原始输出；下载 / 详情进度已有事件回调，SSE 端点尚未接入 server
