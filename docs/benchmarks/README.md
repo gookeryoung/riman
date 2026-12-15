@@ -18,6 +18,8 @@ H3 的三条预算里，扫描与排序由这里的自动化基准守，冷启�
 | `scan.cold.2000` | 临时目录里 2000 个模组（每 3 个带 `PublishedFileId.txt`），冷扫描 | 2000 ms | 143.49 ms |
 
 合成数据是刻意的：不依赖 Steam、不依赖真实游戏目录、不联网（H14），因此在 CI 与本地都能跑。
+Linux（WSL Ubuntu / ext4）实测值见 `docs/specs/0005-migration-roadmap.md` §8：扫描 6.9 ms、排序 14.9 / 23.3 ms——
+比 Windows 快一个量级，差异来自文件系统，不是算法。
 
 ## 3. 怎么跑
 

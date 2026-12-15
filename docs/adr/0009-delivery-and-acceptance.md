@@ -104,13 +104,16 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
   - P2：`crates/core/benches/`（sort / scan，自写 harness，三次取中位数）、`docs/benchmarks/`（口径 + 基线）、
     `scripts/check-bench.mjs`（超 H3 预算失败；同平台相对基线退化 > 20% 失败）、`make bench` /
     `make bench-check`、CI `bench` 作业、`docs/releases/README.md`（灰度三阶段 / 回退演练 / 发布说明模板）。
-- 实测数字（Windows x64 开发机，2000 模组合成数据）：排序 28.5 / 35.1 ms（预算 300 ms）、
-  扫描 147.3 ms（预算 2000 ms）；安装包 4.1 MB（预算 25 MB）、便携 zip 1.4 MB。
+- 实测数字（2000 模组合成数据，三次取中位数）：Windows x64 排序 28.5 / 35.1 ms、扫描 147.3 ms、
+  安装包 4.1 MB、便携 zip 1.4 MB；Linux x64（WSL Ubuntu 26.04，ext4）排序 14.9 / 23.3 ms、扫描 6.9 ms、
+  deb 6.68 MB。扫描差约 20 倍来自文件系统（NTFS vs ext4）——这也是「跨平台只判预算、不比相对退化」的实证理由。
 - 下一步（首个 tag 之前）：
-  1. 推 tag 触发 `release.yml`，确认 Linux（AppImage / deb）与 macOS（x64 / arm64 dmg）真实出包并检查 AppImage ≤ 35 MB；
+  1. 推 tag 触发 `release.yml`，确认 AppImage（本地因 GitHub 下载 linuxdeploy 不可达未能出包）与
+     macOS（x64 / arm64 dmg）真实出包，并检查 AppImage ≤ 35 MB；
   2. 冒烟清单在 Windows 上先跑一遍并留记录（`docs/releases/`），macOS / Linux 各补一份；
   3. 在 Linux CI 上录一份稳定基线，再把该平台的相对退化判定打开（当前只有 Windows 判 20% 退化）；
   4. 冷启动到首屏 ≤ 1.2 s 仍是手工项（冒烟第 1 项），没有自动化基准。
 - 已知坑：`CARGO_TARGET_DIR` 被指到工作区外，任何「按默认 `target/` 找产物」的脚本都会静默找不到包；
+  Linux 的 AppImage 打包要现下 `linuxdeploy`，本机到 GitHub 不通，只能在 CI 出包（deb 不受影响）；
   Tauri 在 Linux 依赖系统 WebKitGTK（`release.yml` 已装依赖，但发行版差异仍需实机验证）；
   macOS 未签名，Gatekeeper 需手动放行；`release.yml` 只上传 artifact，不建 Release。
