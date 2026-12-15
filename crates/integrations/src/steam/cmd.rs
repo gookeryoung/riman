@@ -332,6 +332,14 @@ impl SteamCmd {
                 tail: report.raw_tail.join(" | "),
             });
         }
+        // SteamCMD 有时以 0 退出但仍打印 ERROR!（例如 app 无订阅）；没有成功条目时按失败处理。
+        let had_error = report.raw_tail.iter().any(|line| line.contains("ERROR!"));
+        if report.completed.is_empty() && report.failed.is_empty() && had_error {
+            return Err(Error::SteamCmdFailed {
+                code: report.exit_code,
+                tail: report.raw_tail.join(" | "),
+            });
+        }
         let success = status.success() || !report.completed.is_empty();
         if !success {
             return Err(Error::SteamCmdFailed {
