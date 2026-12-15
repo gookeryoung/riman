@@ -1,0 +1,213 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  ApiError,
+  SseParser,
+  buildUrl,
+  createApi,
+  encodeModQuery,
+  mapError,
+  resolveMediaUrl,
+  TOKEN_HEADER,
+} from "./api";
+import type { ModQuery, ServerEvent } from "./types";
+
+const query: ModQuery = {
+  list: "inactive",
+  query: "  vanilla  ",
+  field: "name",
+  sources: ["workshop", "local"],
+  type: "csharp",
+  tags: ["QoL", "UI"],
+  tag_mode: "all",
+  include_no_tags: true,
+  sort: "modified_time",
+  desc: true,
+  offset: 40,
+  limit: 200,
+};
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("buildUrl", () => {
+  it("拼接 baseUrl 与路径，兼容尾斜杠", () => {
+    expect(buildUrl("http://127.0.0.1:1/", "/api/health")).toBe("http://127.0.0.1:1/api/health");
+    expect(buildUrl("http://127.0.0.1:1", "api/health")).toBe("http://127.0.0.1:1/api/health");
+  });
+
+  it("有查询参数时带 ?，空参数不带", () => {
+    expect(buildUrl("http://x", "/api/mods", new URLSearchParams({ a: "1" }))).toBe(
+      "http://x/api/mods?a=1",
+    );
+    expect(buildUrl("http://x", "/api/mods", new URLSearchParams())).toBe("http://x/api/mods");
+  });
+});
+
+describe("encodeModQuery", () => {
+  it("覆盖全部筛选字段，并保留空来源语义", () => {
+    const params = encodeModQuery(query);
+    expect(params.get("list")).toBe("inactive");
+    expect(params.get("query")).toBe("vanilla");
+    expect(params.get("sources")).toBe("workshop,local");
+    expect(params.get("type")).toBe("csharp");
+    expect(params.get("tags")).toBe("QoL,UI");
+    expect(params.get("tag_mode")).toBe("all");
+    expect(params.get("include_no_tags")).toBe("true");
+    expect(params.get("sort")).toBe("modified_time");
+    expect(params.get("desc")).toBe("true");
+    expect(params.get("offset")).toBe("40");
+    expect(params.get("limit")).toBe("200");
+  });
+
+  it("空白搜索不发送 query，空来源发送空串而不是省略", () => {
+    const params = encodeModQuery({ ...query, query: "   ", sources: [] });
+    expect(params.has("query")).toBe(false);
+    expect(params.get("sources")).toBe("");
+  });
+});
+
+describe("mapError", () => {
+  it("优先使用错误体里的 code", () => {
+    const err = mapError(422, { code: "sort_cycle", message: "环", details: ["a -> b"] });
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.code).toBe("sort_cycle");
+    expect(err.status).toBe(422);
+    expect(err.details).toEqual(["a -> b"]);
+  });
+
+  it("没有错误体时按状态码回退", () => {
+    expect(mapError(401, null).code).toBe("unauthorized");
+    expect(mapError(404, null).code).toBe("not_found");
+    expect(mapError(500, "oops").code).toBe("internal");
+  });
+});
+
+describe("createApi", () => {
+  it("带 token 头并解析 JSON", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ status: "ok", version: "0.1.0" }),
+    ) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://127.0.0.1:9", token: "secret", fetchImpl });
+
+    await expect(api.health()).resolves.toEqual({ status: "ok", version: "0.1.0" });
+    const init = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[1] as RequestInit;
+    const headers = new Headers(init.headers);
+    expect(headers.get(TOKEN_HEADER)).toBe("secret");
+    expect(headers.get("Accept")).toBe("application/json");
+  });
+
+  it("非 2xx 抛 ApiError，保留 server 错误码", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ code: "not_found", message: "没有这个模组" }, 404),
+    ) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "", fetchImpl });
+
+    await expect(api.getMod("abc")).rejects.toMatchObject({
+      code: "not_found",
+      status: 404,
+      message: "没有这个模组",
+    });
+  });
+
+  it("200 但不是 JSON 时抛 invalid_response", async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response("<html>oops</html>", { status: 200 }),
+    ) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "", fetchImpl });
+
+    await expect(api.bootstrap()).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
+  it("网络失败收敛成 network_error", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError("fetch failed");
+    }) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "", fetchImpl });
+
+    await expect(api.health()).rejects.toMatchObject({ code: "network_error" });
+  });
+
+  it("setActive 用 POST 提交完整活动顺序", async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 204 })) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await api.setActive(["a", "b"]);
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("http://x/api/mods/active");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ active: ["a", "b"] });
+  });
+});
+
+describe("resolveMediaUrl", () => {
+  it("相对地址拼 baseUrl，绝对地址原样返回", () => {
+    expect(resolveMediaUrl("http://127.0.0.1:1", "/api/mods/x/preview")).toBe(
+      "http://127.0.0.1:1/api/mods/x/preview",
+    );
+    expect(resolveMediaUrl("http://127.0.0.1:1", "https://cdn.example/a.png")).toBe(
+      "https://cdn.example/a.png",
+    );
+    expect(resolveMediaUrl("http://127.0.0.1:1", null)).toBeNull();
+  });
+});
+
+describe("SseParser", () => {
+  it("跨 chunk 的事件能正确拼起来", () => {
+    const parser = new SseParser();
+    const first = parser.push('event: task\ndata: {"type":"task","task":{"id":"1"');
+    expect(first).toEqual([]);
+    const second = parser.push(
+      ',"kind":"sort","status":"running","progress":10,"message":"","started_at":1,"finished_at":null}}\n\n',
+    );
+    expect(second).toHaveLength(1);
+    expect(second[0]).toMatchObject({ type: "task", task: { id: "1", progress: 10 } });
+  });
+
+  it("支持多行 data、注释行与无 type 时回退 event 名", () => {
+    const parser = new SseParser();
+    const events = parser.push(
+      ': keep-alive\n\nevent: mods_changed\ndata: {"lists":["active"]}\n\n',
+    );
+    expect(events).toEqual([{ type: "mods_changed", lists: ["active"] }] as ServerEvent[]);
+  });
+
+  it("坏 JSON 与空事件被忽略，不打断后续事件", () => {
+    const parser = new SseParser();
+    const events = parser.push('data: {oops\n\ndata: {"type":"dbs_changed"}\n\n');
+    expect(events).toEqual([{ type: "dbs_changed" }]);
+  });
+});
+
+describe("subscribeEvents", () => {
+  it("用 fetch 流式读取并带上 token 头", async () => {
+    const payload = 'data: {"type":"dbs_changed"}\n\n';
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(payload));
+        controller.close();
+      },
+    });
+    const fetchImpl = vi.fn(async () => new Response(stream, { status: 200 })) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    const seen: ServerEvent[] = [];
+    await api.subscribeEvents((event) => seen.push(event));
+
+    expect(seen).toEqual([{ type: "dbs_changed" }]);
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("http://x/api/events");
+    expect(new Headers(init.headers).get(TOKEN_HEADER)).toBe("secret");
+    expect(new Headers(init.headers).get("Accept")).toBe("text/event-stream");
+  });
+});

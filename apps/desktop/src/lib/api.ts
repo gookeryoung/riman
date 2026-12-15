@@ -1,0 +1,283 @@
+import type {
+  ApiErrorBody,
+  ApiErrorCode,
+  Bootstrap,
+  Health,
+  ModDetail,
+  ModListResponse,
+  ModQuery,
+  ServerEvent,
+  SettingsPatch,
+  SettingsSummary,
+  Task,
+  TaskRef,
+} from "./types";
+
+export const TOKEN_HEADER = "X-RimSort-Token";
+
+export interface ApiOptions {
+  /** 例如 http://127.0.0.1:34117；末尾斜杠可有可无。 */
+  baseUrl: string;
+  token: string;
+  fetchImpl?: typeof fetch;
+}
+
+export class ApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+  readonly details: unknown;
+
+  constructor(code: string, message: string, status = 0, details: unknown = null) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+    this.details = details;
+  }
+}
+
+const STATUS_TO_CODE: Record<number, ApiErrorCode> = {
+  400: "invalid_request",
+  401: "unauthorized",
+  403: "unauthorized",
+  404: "not_found",
+  409: "conflict",
+  422: "parse_error",
+  500: "internal",
+  502: "upstream_error",
+  503: "upstream_error",
+};
+
+/** 把 HTTP 状态码与错误体收敛成前端可分支的 `ApiError`。 */
+export function mapError(status: number, body: unknown): ApiError {
+  const parsed = isErrorBody(body) ? body : null;
+  const code = parsed?.code || STATUS_TO_CODE[status] || "internal";
+  const message = parsed?.message || `HTTP ${status}`;
+  return new ApiError(code, message, status, parsed?.details ?? null);
+}
+
+export function isErrorBody(value: unknown): value is ApiErrorBody {
+  if (typeof value !== "object" || value === null) return false;
+  const body = value as Record<string, unknown>;
+  return typeof body.code === "string" && typeof body.message === "string";
+}
+
+/** 拼接 baseUrl 与路径；baseUrl 允许带或不带尾斜杠。 */
+export function buildUrl(baseUrl: string, path: string, query?: URLSearchParams): string {
+  const base = baseUrl.replace(/\/+$/, "");
+  const suffix = path.startsWith("/") ? path : `/${path}`;
+  const search = query && query.size > 0 ? `?${query.toString()}` : "";
+  return `${base}${suffix}${search}`;
+}
+
+export function encodeModQuery(query: ModQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  params.set("list", query.list);
+  if (query.query.trim()) params.set("query", query.query.trim());
+  params.set("field", query.field);
+  params.set("sources", query.sources.join(","));
+  params.set("type", query.type);
+  if (query.tags.length > 0) params.set("tags", query.tags.join(","));
+  params.set("tag_mode", query.tag_mode);
+  params.set("include_no_tags", String(query.include_no_tags));
+  params.set("sort", query.sort);
+  params.set("desc", String(query.desc));
+  params.set("offset", String(query.offset));
+  params.set("limit", String(query.limit));
+  return params;
+}
+
+export interface ApiClient {
+  health(): Promise<Health>;
+  bootstrap(): Promise<Bootstrap>;
+  listMods(query: ModQuery, signal?: AbortSignal): Promise<ModListResponse>;
+  getMod(id: string): Promise<ModDetail>;
+  /** 用完整的活动列表顺序替换服务端活动列表（拖拽 / 启用禁用后调用）。 */
+  setActive(active: string[]): Promise<void>;
+  startSort(): Promise<TaskRef>;
+  applySort(): Promise<TaskRef>;
+  getSettings(): Promise<SettingsSummary>;
+  patchSettings(patch: SettingsPatch): Promise<SettingsSummary>;
+  listTasks(): Promise<{ items: Task[] }>;
+  cancelTask(id: string): Promise<void>;
+  subscribeEvents(onEvent: (event: ServerEvent) => void, signal?: AbortSignal): Promise<void>;
+}
+
+export function createApi(options: ApiOptions): ApiClient {
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+
+  async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const headers = new Headers(init.headers);
+    headers.set("Accept", "application/json");
+    if (options.token) headers.set(TOKEN_HEADER, options.token);
+    if (init.body !== undefined) headers.set("Content-Type", "application/json");
+
+    let response: Response;
+    try {
+      response = await fetchImpl(buildUrl(options.baseUrl, path), { ...init, headers });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") throw error;
+      throw new ApiError(
+        "network_error",
+        error instanceof Error ? error.message : "网络请求失败",
+      );
+    }
+
+    if (response.status === 204) return undefined as T;
+
+    const text = await response.text();
+    let body: unknown = null;
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        if (!response.ok) throw mapError(response.status, null);
+        throw new ApiError("invalid_response", "服务端返回了非 JSON 响应", response.status);
+      }
+    }
+
+    if (!response.ok) throw mapError(response.status, body);
+    return body as T;
+  }
+
+  return {
+    health: () => request<Health>("/api/health"),
+    bootstrap: () => request<Bootstrap>("/api/bootstrap"),
+    listMods: (query, signal) =>
+      request<ModListResponse>(`/api/mods?${encodeModQuery(query).toString()}`, { signal }),
+    getMod: (id) => request<ModDetail>(`/api/mods/${encodeURIComponent(id)}`),
+    setActive: (active) =>
+      request<void>("/api/mods/active", { method: "POST", body: JSON.stringify({ active }) }),
+    startSort: () => request<TaskRef>("/api/sort", { method: "POST", body: "{}" }),
+    applySort: () => request<TaskRef>("/api/sort/apply", { method: "POST", body: "{}" }),
+    getSettings: () => request<SettingsSummary>("/api/settings"),
+    patchSettings: (patch) =>
+      request<SettingsSummary>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+    listTasks: () => request<{ items: Task[] }>("/api/tasks"),
+    cancelTask: (id) =>
+      request<void>(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" }),
+    subscribeEvents: (onEvent, signal) => streamEvents(options, onEvent, signal),
+  };
+}
+
+/** 把可能相对的预览图地址按 baseUrl 解析成可直接用的绝对地址。 */
+export function resolveMediaUrl(baseUrl: string, url: string | null): string | null {
+  if (!url) return null;
+  if (/^(https?|data|blob):/i.test(url)) return url;
+  return buildUrl(baseUrl, url);
+}
+
+/**
+ * SSE 解析器：按行缓冲，遇到空行派发一个事件。
+ *
+ * 不用 `EventSource` 是因为它不能带 `X-RimSort-Token` 头；
+ * token 放 query 会进 server 访问日志，违反 H12 的凭据不落日志口径。
+ */
+export class SseParser {
+  private buffer = "";
+  private dataLines: string[] = [];
+  private eventName = "";
+
+  push(chunk: string): ServerEvent[] {
+    this.buffer += chunk.replace(/\r\n/g, "\n");
+    const events: ServerEvent[] = [];
+
+    let newline = this.buffer.indexOf("\n");
+    while (newline >= 0) {
+      const line = this.buffer.slice(0, newline);
+      this.buffer = this.buffer.slice(newline + 1);
+      const event = this.consumeLine(line);
+      if (event) events.push(event);
+      newline = this.buffer.indexOf("\n");
+    }
+    return events;
+  }
+
+  private consumeLine(line: string): ServerEvent | null {
+    if (line === "") {
+      return this.dispatch();
+    }
+    if (line.startsWith(":")) return null;
+
+    const colon = line.indexOf(":");
+    const field = colon >= 0 ? line.slice(0, colon) : line;
+    let value = colon >= 0 ? line.slice(colon + 1) : "";
+    if (value.startsWith(" ")) value = value.slice(1);
+
+    if (field === "data") this.dataLines.push(value);
+    else if (field === "event") this.eventName = value;
+    return null;
+  }
+
+  private dispatch(): ServerEvent | null {
+    if (this.dataLines.length === 0) {
+      this.eventName = "";
+      return null;
+    }
+    const raw = this.dataLines.join("\n");
+    const name = this.eventName;
+    this.dataLines = [];
+    this.eventName = "";
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== "object" || parsed === null) return null;
+      const record = parsed as Record<string, unknown>;
+      if (typeof record.type !== "string" && name) record.type = name;
+      if (typeof record.type !== "string") return null;
+      return record as unknown as ServerEvent;
+    } catch {
+      return null;
+    }
+  }
+}
+
+async function streamEvents(
+  options: ApiOptions,
+  onEvent: (event: ServerEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const headers: Record<string, string> = { Accept: "text/event-stream" };
+  if (options.token) headers[TOKEN_HEADER] = options.token;
+
+  let response: Response;
+  try {
+    response = await fetchImpl(buildUrl(options.baseUrl, "/api/events"), { headers, signal });
+  } catch (error) {
+    if (signal?.aborted) return;
+    throw new ApiError("network_error", error instanceof Error ? error.message : "事件流连接失败");
+  }
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    let body: unknown = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = null;
+    }
+    throw mapError(response.status, body);
+  }
+  if (!response.body) {
+    throw new ApiError("invalid_response", "事件流没有响应体", response.status);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const parser = new SseParser();
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      for (const event of parser.push(decoder.decode(value, { stream: true }))) {
+        onEvent(event);
+      }
+    }
+  } catch (error) {
+    if (signal?.aborted) return;
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+}

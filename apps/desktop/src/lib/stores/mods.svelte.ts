@@ -1,0 +1,272 @@
+import { getApi } from "../client";
+import { errorMessage } from "../errors";
+import { t } from "../i18n/index.svelte";
+import type { DropPayload } from "../dnd/session";
+import { insertAt, moveWithin, removeIds } from "../dnd/session";
+import { ALL_SOURCES, type ListId, type ModDetail, type ModQuery, type ModSummary } from "../types";
+import { toasts } from "./toast.svelte";
+import { status } from "./status.svelte";
+
+const PAGE_LIMIT = 10_000;
+const SEARCH_DEBOUNCE_MS = 160;
+
+export function defaultQuery(list: ListId): ModQuery {
+  return {
+    list,
+    query: "",
+    field: "name",
+    sources: [...ALL_SOURCES],
+    type: "all",
+    tags: [],
+    tag_mode: "any",
+    include_no_tags: false,
+    sort: list === "inactive" ? "modified_time" : "name",
+    desc: list === "inactive",
+    offset: 0,
+    limit: PAGE_LIMIT,
+  };
+}
+
+export function hasActiveFilters(query: ModQuery): boolean {
+  return (
+    query.query.trim().length > 0 ||
+    query.sources.length !== ALL_SOURCES.length ||
+    query.type !== "all" ||
+    query.tags.length > 0 ||
+    query.include_no_tags
+  );
+}
+
+export class ModListState {
+  readonly list: ListId;
+  items = $state<ModSummary[]>([]);
+  total = $state(0);
+  loading = $state(false);
+  error = $state<string | null>(null);
+  query = $state<ModQuery>(defaultQuery("inactive"));
+  /** 列表行尾是否显示用户标签；与设置里的默认值解耦，切换是临时的。 */
+  showTags = $state(false);
+  onLoaded: ((items: ModSummary[]) => void) | null = null;
+
+  private controller: AbortController | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(list: ListId) {
+    this.list = list;
+    this.query = defaultQuery(list);
+  }
+
+  setQuery(patch: Partial<ModQuery>): void {
+    this.query = { ...this.query, ...patch, offset: 0 };
+    this.schedule();
+  }
+
+  resetFilters(): void {
+    const base = defaultQuery(this.list);
+    this.query = {
+      ...this.query,
+      query: "",
+      field: "name",
+      sources: [...ALL_SOURCES],
+      type: "all",
+      tags: [],
+      tag_mode: "any",
+      include_no_tags: false,
+      offset: 0,
+    };
+    this.query.sort = base.sort;
+    this.query.desc = base.desc;
+    this.schedule();
+  }
+
+  schedule(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.load();
+    }, SEARCH_DEBOUNCE_MS);
+  }
+
+  async load(quiet = false): Promise<void> {
+    this.controller?.abort();
+    const controller = new AbortController();
+    this.controller = controller;
+    if (!quiet) this.loading = true;
+    this.error = null;
+
+    try {
+      const response = await getApi().listMods($state.snapshot(this.query), controller.signal);
+      if (controller.signal.aborted) return;
+      this.items = response.items;
+      this.total = response.total;
+      this.onLoaded?.(response.items);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      this.error = errorMessage(error);
+    } finally {
+      if (this.controller === controller) {
+        this.loading = false;
+        this.controller = null;
+      }
+    }
+  }
+}
+
+class ModsStore {
+  readonly active = new ModListState("active");
+  readonly inactive = new ModListState("inactive");
+  details = $state<Record<string, ModDetail>>({});
+  selectedId = $state<string | null>(null);
+  detailLoading = $state(false);
+  detailError = $state<string | null>(null);
+  knownTags = $state<string[]>([]);
+  /** 移动后通知外层刷新 bootstrap 计数；由 App 注入，避免 store 之间循环依赖。 */
+  onChanged: (() => void) | null = null;
+
+  constructor() {
+    this.active.onLoaded = (items) => this.rememberTags(items);
+    this.inactive.onLoaded = (items) => this.rememberTags(items);
+  }
+
+  get selectedDetail(): ModDetail | null {
+    return this.selectedId ? (this.details[this.selectedId] ?? null) : null;
+  }
+
+  rememberTags(items: readonly ModSummary[]): void {
+    const merged = new Set(this.knownTags);
+    for (const item of items) for (const tag of item.tags) merged.add(tag);
+    const next = [...merged].sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
+    if (next.length !== this.knownTags.length) this.knownTags = next;
+  }
+
+  async loadAll(): Promise<void> {
+    await Promise.all([this.active.load(), this.inactive.load()]);
+  }
+
+  async refreshAll(): Promise<void> {
+    await Promise.all([this.active.load(true), this.inactive.load(true)]);
+  }
+
+  async select(id: string | null): Promise<void> {
+    if (!id) {
+      this.selectedId = null;
+      this.detailError = null;
+      return;
+    }
+    this.selectedId = id;
+    this.detailError = null;
+    if (this.details[id]) {
+      this.detailLoading = false;
+      return;
+    }
+    this.detailLoading = true;
+    try {
+      const detail = await getApi().getMod(id);
+      this.details = { ...this.details, [id]: detail };
+    } catch (error) {
+      if (this.selectedId === id) this.detailError = errorMessage(error);
+    } finally {
+      if (this.selectedId === id) this.detailLoading = false;
+    }
+  }
+
+  async toggleActive(id: string): Promise<void> {
+    const source: ListId = this.active.items.some((item) => item.id === id) ? "active" : "inactive";
+    const target: ListId = source === "active" ? "inactive" : "active";
+    const targetLength = target === "active" ? this.active.items.length : this.inactive.items.length;
+    await this.move({ ids: [id], source, target: { list: target, index: targetLength } });
+  }
+
+  async clearActive(): Promise<void> {
+    try {
+      status.set(t("status.loading"), "info", 0);
+      await getApi().setActive([]);
+      this.active.items = [];
+      this.active.total = 0;
+      await this.refreshAll();
+      this.onChanged?.();
+      status.set(t("status.cleared"));
+    } catch (error) {
+      const message = errorMessage(error);
+      status.set(t("status.failed", { message }), "error");
+      toasts.push(message, "error");
+    }
+  }
+
+  /**
+   * 应用一次拖拽结果：
+   * 1. 乐观更新两个列表，界面立即响应；
+   * 2. 活动列表顺序变化时提交完整顺序（筛选生效时先取全量 id，避免把隐藏项丢掉）；
+   * 3. 后台重载，以 server 为准。
+   */
+  async move(payload: DropPayload): Promise<void> {
+    if (payload.ids.length === 0) return;
+    const sourceState = payload.source === "active" ? this.active : this.inactive;
+    const targetState = payload.target.list === "active" ? this.active : this.inactive;
+    const moving = sourceState.items.filter((item) => payload.ids.includes(item.id));
+    if (moving.length === 0) return;
+
+    const flagged = moving.map((item) => ({ ...item, active: payload.target.list === "active" }));
+
+    const touchesActive = payload.source === "active" || payload.target.list === "active";
+    // 先取锚点与全量顺序，再做乐观更新：锚点必须来自更新前的列表。
+    const anchorId =
+      payload.target.list === "active"
+        ? (this.active.items[payload.target.index]?.id ?? null)
+        : null;
+    const orderPromise = touchesActive ? this.computeActiveOrder(payload, anchorId) : null;
+
+    if (sourceState === targetState) {
+      sourceState.items = moveWithin(sourceState.items, payload.ids, payload.target.index);
+    } else {
+      sourceState.items = removeIds(sourceState.items, payload.ids);
+      targetState.items = insertAt(targetState.items, payload.target.index, flagged);
+    }
+    for (const id of payload.ids) delete this.details[id];
+
+    if (!orderPromise) {
+      status.set(t("status.moved", { count: payload.ids.length }));
+      return;
+    }
+
+    try {
+      const nextOrder = await orderPromise;
+      await getApi().setActive(nextOrder);
+      await this.refreshAll();
+      this.onChanged?.();
+      status.set(t("status.moved", { count: payload.ids.length }));
+    } catch (error) {
+      const message = errorMessage(error);
+      status.set(t("status.failed", { message }), "error");
+      toasts.push(message, "error");
+      await this.refreshAll();
+    }
+  }
+
+  private async computeActiveOrder(payload: DropPayload, anchorId: string | null): Promise<string[]> {
+    const all = await getApi().listMods({
+      ...defaultQuery("active"),
+      limit: PAGE_LIMIT,
+    });
+    const base = all.items.map((item) => item.id).filter((id) => !payload.ids.includes(id));
+    if (payload.target.list !== "active") return base;
+
+    let index = payload.target.index;
+    if (hasActiveFilters(this.active.query)) {
+      let anchor = anchorId;
+      if (anchor && payload.ids.includes(anchor)) {
+        const visible = this.active.items.filter((item) => !payload.ids.includes(item.id));
+        anchor = visible[payload.target.index]?.id ?? null;
+      }
+      if (anchor) {
+        const position = base.indexOf(anchor);
+        index = position >= 0 ? position : base.length;
+      } else {
+        index = base.length;
+      }
+    }
+    return insertAt(base, index, payload.ids);
+  }
+}
+
+export const mods = new ModsStore();

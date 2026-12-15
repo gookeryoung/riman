@@ -1,0 +1,329 @@
+import type {
+  DbStatus,
+  DependencyRef,
+  ModDetail,
+  ModQuery,
+  ModSource,
+  ModSummary,
+  ModKind,
+} from "../types";
+
+/**
+ * 开发用固定语料：与真实 server 无关，只为在没有后端时能看界面与量滚动。
+ * 生成过程完全确定（同 seed 同结果），便于截图对比与手工复现。
+ */
+
+const NAMES = [
+  "Vanilla Expanded Framework",
+  "Harmony",
+  "HugsLib",
+  "RimHUD",
+  "Colony Manager",
+  "Prepare Carefully",
+  "Dubs Bad Hygiene",
+  "Rimatomics",
+  "Combat Extended",
+  "Hospitality",
+  "RimFridge",
+  "Allow Tool",
+  "Pick Up And Haul",
+  "Work Tab",
+  "Numbers",
+  "Character Editor",
+  "EdB Prepare Carefully",
+  "Better Workbench Management",
+  "Simple Sidearms",
+  "Trading Spot",
+  "Power++",
+  "Geothermal Expanded",
+  "SRTS Expanded",
+  "Medieval Overhaul",
+];
+
+const AUTHORS = [
+  "Oskar Potocki",
+  "brrainz",
+  "UnlimitedHugs",
+  "Dubs",
+  "Mehni",
+  "Fluffy",
+  "Mlie",
+  "erdelf",
+  "Jecrell",
+  "syrus",
+  "kayu",
+  "Trisscar",
+];
+
+const TAGS = [
+  "QoL",
+  "UI",
+  "Combat",
+  "Graphics",
+  "Furniture",
+  "Performance",
+  "Library",
+  "中文",
+  "Audio",
+  "Factions",
+];
+
+const SOURCES: ModSource[] = [
+  "workshop",
+  "workshop",
+  "workshop",
+  "workshop",
+  "local",
+  "local",
+  "steamcmd",
+  "git",
+  "expansion",
+];
+
+function mulberry32(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pick<T>(random: () => number, items: readonly T[]): T {
+  return items[Math.floor(random() * items.length)] ?? items[0]!;
+}
+
+export interface Fixture {
+  mods: ModSummary[];
+  detail(id: string): ModDetail | null;
+  dbs: DbStatus[];
+}
+
+export function createFixture(count = 2000, seed = 20261215): Fixture {
+  const random = mulberry32(seed);
+  const mods: ModSummary[] = [];
+  const byId = new Map<string, ModSummary>();
+  const usedNames = new Set<string>();
+
+  for (let i = 0; i < count; i += 1) {
+    const base = NAMES[i % NAMES.length] ?? "Mod";
+    let name = i < NAMES.length ? base : `${base} ${String(i).padStart(4, "0")}`;
+    if (usedNames.has(name)) name = `${name} (${i})`;
+    usedNames.add(name);
+
+    const source = i % 97 === 0 ? "expansion" : pick(random, SOURCES);
+    const kind: ModKind = random() < 0.22 ? "csharp" : "xml";
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    if (i % 401 === 0) errors.push("About.xml 缺少 packageId");
+    if (i % 137 === 0) warnings.push("支持版本与当前游戏版本不一致");
+    if (i % 211 === 0) warnings.push("依赖的模组未启用");
+
+    const tags: string[] = [];
+    if (random() < 0.55) {
+      const tagCount = 1 + Math.floor(random() * 2);
+      for (let t = 0; t < tagCount; t += 1) {
+        const tag = pick(random, TAGS);
+        if (!tags.includes(tag)) tags.push(tag);
+      }
+    }
+
+    const mod: ModSummary = {
+      id: `mod-${String(i).padStart(5, "0")}`,
+      name,
+      package_id: `${pick(random, AUTHORS).toLowerCase().replace(/\s+/g, "")}.${name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "")
+        .slice(0, 18)}`,
+      authors: [pick(random, AUTHORS)],
+      version: `${1 + Math.floor(random() * 4)}.${Math.floor(random() * 10)}.${Math.floor(
+        random() * 20,
+      )}`,
+      supported_versions: random() < 0.15 ? ["1.4"] : ["1.5", "1.6"],
+      source,
+      kind,
+      valid: errors.length === 0,
+      active: i < 320,
+      color: i % 53 === 0 ? "#4c9aff" : null,
+      tags,
+      warnings,
+      errors,
+      updated_at: source === "workshop" ? 1_760_000_000 + i * 3600 : null,
+    };
+    mods.push(mod);
+    byId.set(mod.id, mod);
+  }
+
+  // 活动列表默认按名称排，避免演示时看起来是随机顺序。
+  mods.sort((a, b) => (a.active === b.active ? a.name.localeCompare(b.name) : a.active ? -1 : 1));
+
+  const details = new Map<string, ModDetail>();
+
+  function detail(id: string): ModDetail | null {
+    const cached = details.get(id);
+    if (cached) return cached;
+    const mod = byId.get(id);
+    if (!mod) return null;
+
+    const randomDetail = mulberry32(Number(id.slice(4)) + 7);
+    const dependencies: DependencyRef[] = [];
+    const dependencyCount = Math.floor(randomDetail() * 4);
+    for (let d = 0; d < dependencyCount; d += 1) {
+      const candidate = mods[Math.floor(randomDetail() * Math.min(400, mods.length))];
+      if (!candidate || candidate.id === id) continue;
+      dependencies.push({
+        id: candidate.id,
+        name: candidate.name,
+        package_id: candidate.package_id,
+        present: true,
+      });
+    }
+    if (randomDetail() < 0.18) {
+      dependencies.push({
+        id: null,
+        name: "Missing Dependency Example",
+        package_id: "example.missing.dependency",
+        present: false,
+      });
+    }
+
+    const dependents: DependencyRef[] = [];
+    if (mod.name.startsWith("Harmony")) {
+      for (const candidate of mods.slice(0, 24)) {
+        dependents.push({
+          id: candidate.id,
+          name: candidate.name,
+          package_id: candidate.package_id,
+          present: true,
+        });
+      }
+    }
+
+    const description = [
+      `[b]${mod.name}[/b]`,
+      "",
+      `由 [i]${mod.authors.join(", ")}[/i] 制作，支持 RimWorld ${mod.supported_versions.join(" / ")}。`,
+      "",
+      `<color=#8ab4f8>这是一个用于界面验证的演示描述。</color> 真实内容来自模组的 About.xml。`,
+      "",
+      "特性：",
+      "· 与真实数据同形的字段布局",
+      "· 长描述在面板内部滚动，不撑开三栏布局",
+      "· Unity 富文本只放行 b / i / u / color / size",
+      "",
+      `<size=18>字号也会被限制在安全范围内。</size>`,
+      "",
+      "A very long paragraph follows so the detail pane has something to scroll. ".repeat(8),
+    ].join("\n");
+
+    const built: ModDetail = {
+      ...mod,
+      description,
+      folder: `${mod.package_id.replace(/\./g, "_")}_${mod.version}`,
+      steam_url:
+        mod.source === "workshop" ? `https://steamcommunity.com/sharedfiles/filedetails/?id=${3000000000 + Number(id.slice(4))}` : null,
+      published_file_id: mod.source === "workshop" ? String(3000000000 + Number(id.slice(4))) : null,
+      folder_size: 1024 * (200 + Math.floor(randomDetail() * 60000)),
+      last_touched: 1_763_000_000 + Math.floor(randomDetail() * 1_000_000),
+      filesystem_modified: 1_763_000_000 + Math.floor(randomDetail() * 1_000_000),
+      workshop_updated: mod.updated_at,
+      notes: Number(id.slice(4)) % 19 === 0 ? "个人备注：等 1.6 稳定后再启用。" : "",
+      dependencies,
+      dependents,
+      preview_url: null,
+    };
+    details.set(id, built);
+    return built;
+  }
+
+  const dbs: DbStatus[] = [
+    { key: "steam", label: "Steam Workshop", version: 3, entries: 184_212, updated_at: 1_763_500_000 },
+    { key: "community_rules", label: "Community Rules", version: 2, entries: 6_402, updated_at: 1_763_400_000 },
+    { key: "user_rules", label: "User Rules", version: 1, entries: 42, updated_at: 1_763_300_000 },
+    { key: "use_this_instead", label: "Use This Instead", version: 1, entries: 1_204, updated_at: 1_763_200_000 },
+    { key: "rimworld_versions", label: "RimWorld Versions", version: 1, entries: 87, updated_at: 1_763_100_000 },
+  ];
+
+  return { mods, detail, dbs };
+}
+
+export function filterAndSort(
+  mods: readonly ModSummary[],
+  query: ModQuery,
+  activeOrder?: readonly string[],
+): ModSummary[] {
+  const needle = query.query.trim().toLowerCase();
+  const filtered = mods.filter((mod) => {
+    if (needle) {
+      const value = searchValue(mod, query.field).toLowerCase();
+      if (!value.includes(needle)) return false;
+    }
+    if (!query.sources.includes(mod.source)) return false;
+    if (query.type !== "all" && mod.kind !== query.type) return false;
+
+    const tagFilterActive = query.tags.length > 0 || query.include_no_tags;
+    if (tagFilterActive) {
+      const matchesTags =
+        query.tags.length > 0 &&
+        (query.tag_mode === "all"
+          ? query.tags.every((tag) => mod.tags.includes(tag))
+          : query.tags.some((tag) => mod.tags.includes(tag)));
+      const matchesNoTags = query.include_no_tags && mod.tags.length === 0;
+      if (!matchesTags && !matchesNoTags) return false;
+    }
+    return true;
+  });
+
+  if (activeOrder) {
+    const rank = new Map(activeOrder.map((id, index) => [id, index]));
+    return [...filtered].sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
+  }
+
+  const direction = query.desc ? -1 : 1;
+  const sorted = [...filtered].sort((a, b) => {
+    const cmp = compareBy(a, b, query.sort);
+    return cmp !== 0 ? cmp * direction : a.id.localeCompare(b.id);
+  });
+  return sorted;
+}
+
+function searchValue(mod: ModSummary, field: ModQuery["field"]): string {
+  switch (field) {
+    case "authors":
+      return mod.authors.join(" ");
+    case "tags":
+      return mod.tags.join(" ");
+    case "package_id":
+      return mod.package_id;
+    case "version":
+      return mod.version;
+    case "notes":
+      return "";
+    case "published_file_id":
+      return "";
+    default:
+      return mod.name;
+  }
+}
+
+function compareBy(a: ModSummary, b: ModSummary, key: ModQuery["sort"]): number {
+  switch (key) {
+    case "author":
+      return (a.authors[0] ?? "").localeCompare(b.authors[0] ?? "");
+    case "modified_time":
+    case "updated":
+      return (a.updated_at ?? 0) - (b.updated_at ?? 0);
+    case "version":
+      return a.version.localeCompare(b.version, undefined, { numeric: true });
+    case "package_id":
+      return a.package_id.localeCompare(b.package_id);
+    case "color":
+      return (a.color ?? "").localeCompare(b.color ?? "");
+    case "tags":
+      return a.tags.join(",").localeCompare(b.tags.join(","));
+    default:
+      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+  }
+}
