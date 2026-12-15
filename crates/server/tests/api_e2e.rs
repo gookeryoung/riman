@@ -257,6 +257,16 @@ fn post_json_with_token(path: &str, body: &str) -> Request<Body> {
         .expect("构造请求")
 }
 
+fn put_json_with_token(path: &str, body: &str) -> Request<Body> {
+    Request::builder()
+        .method("PUT")
+        .uri(path)
+        .header("x-rimsort-token", TOKEN)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("构造请求")
+}
+
 /// 带 `loadAfter` 的两模组状态：扫描顺序是 Bob → Carol，排序后必须反过来。
 fn sortable_state() -> AppState {
     let paths = Paths::from_root(std::env::temp_dir().join("rimsort-api-sort"));
@@ -459,10 +469,10 @@ async fn dbs_report_missing_files_as_absent() {
     let (status, body) = call(router(state), get_with_token("/api/dbs")).await;
     assert_eq!(status, StatusCode::OK);
     let items = body["items"].as_array().expect("items 是数组");
-    assert_eq!(items.len(), 3);
+    assert_eq!(items.len(), 5);
     assert!(
         items.iter().all(|item| item["exists"] == false),
-        "空 dbs 目录下三个库都应标不存在"
+        "空 dbs 目录下五个库都应标不存在"
     );
     assert_eq!(items[0]["key"], "steam");
     assert!(items[0]["updated_at"].is_null());
@@ -507,6 +517,38 @@ async fn dbs_read_version_and_entries_from_files() {
     );
     assert_eq!(items[2]["key"], "user_rules");
     assert_eq!(items[2]["exists"], false);
+}
+
+#[tokio::test]
+async fn dbs_report_replacements_and_versions_files() {
+    let root = unique_root("dbs-extra");
+    let paths = Paths::from_root(root);
+    let dbs_dir = paths.dbs_dir();
+    std::fs::create_dir_all(dbs_dir.join("UseThisInstead")).expect("建 UseThisInstead");
+    std::fs::create_dir_all(dbs_dir.join("rimworld-versions")).expect("建版本库目录");
+    std::fs::write(
+        dbs_dir.join("UseThisInstead").join("replacements.json.gz"),
+        br#"{"A.B":{"newPackageId":"C.D","newName":"Renamed"}}"#,
+    )
+    .expect("写 replacements");
+    std::fs::write(
+        dbs_dir
+            .join("rimworld-versions")
+            .join("rimworld_versions.json"),
+        br#"{"1.5":["A.B"],"1.6":["A.B","C.D"]}"#,
+    )
+    .expect("写版本库");
+
+    let state = AppState::with_token(paths, Token::new(TOKEN));
+    let (status, body) = call(router(state), get_with_token("/api/dbs")).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = body["items"].as_array().expect("items 是数组");
+    assert_eq!(items.len(), 5);
+    assert_eq!(items[3]["key"], "use_this_instead");
+    assert_eq!(items[3]["exists"], true);
+    assert_eq!(items[3]["entries"], 1);
+    assert_eq!(items[4]["key"], "rimworld_versions");
+    assert_eq!(items[4]["entries"], 2);
 }
 
 #[tokio::test]
@@ -649,4 +691,65 @@ async fn set_active_rejects_unknown_path_hash() {
     // 拒绝时不能改动已有顺序：Bob 仍然在前。
     let (_, list) = call(app, get_with_token("/api/mods?list=active")).await;
     assert_eq!(list["items"][0]["package_id"], "Bob.Tools");
+}
+
+#[tokio::test]
+async fn rules_for_missing_user_library_return_empty_document() {
+    let root = unique_root("rules-empty");
+    let state = AppState::with_token(Paths::from_root(root), Token::new(TOKEN));
+    let (status, body) = call(router(state), get_with_token("/api/rules/user")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["timestamp"], 0);
+    assert_eq!(body["rules"], serde_json::json!({}));
+}
+
+#[tokio::test]
+async fn rules_reject_unknown_source() {
+    let root = unique_root("rules-bad");
+    let state = AppState::with_token(Paths::from_root(root), Token::new(TOKEN));
+    let (status, body) = call(router(state), get_with_token("/api/rules/other")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_request");
+}
+
+#[tokio::test]
+async fn rules_put_round_trips_stamps_time_and_backs_up() {
+    let root = unique_root("rules-put");
+    let paths = Paths::from_root(root.clone());
+    let dbs_dir = paths.dbs_dir();
+    std::fs::create_dir_all(&dbs_dir).expect("建 dbs 目录");
+    std::fs::write(
+        dbs_dir.join("communityRules.json"),
+        include_str!("../../core/tests/fixtures/community-rules-sample.json"),
+    )
+    .expect("预置社区规则");
+    let state = AppState::with_token(paths, Token::new(TOKEN));
+    let app = router(state);
+
+    let body = include_str!("../../core/tests/fixtures/community-rules-sample.json");
+    let (status, saved) = call(
+        app.clone(),
+        put_json_with_token("/api/rules/community", body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(
+        saved["timestamp"].as_i64().unwrap_or(0) > 1_700_000_000,
+        "timestamp 应换成服务端当前时间：{saved}"
+    );
+    assert_eq!(saved["rules"].as_object().map(|rules| rules.len()), Some(2));
+    assert_eq!(saved["futureTop"]["keep"], true, "未知顶层字段要保留");
+
+    let (status, fetched) = call(app.clone(), get_with_token("/api/rules/community")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fetched["timestamp"], saved["timestamp"]);
+    assert_eq!(
+        fetched["rules"]["test.test1"]["loadBefore"]["a.a"]["name"],
+        "AA"
+    );
+
+    let backups = std::fs::read_dir(root.join("backups").join("rules"))
+        .expect("备份目录应存在")
+        .count();
+    assert!(backups >= 1, "覆盖已有规则库前要留备份");
 }

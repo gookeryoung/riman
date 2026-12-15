@@ -17,7 +17,7 @@ use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
 
 use axum::Router;
-use axum::extract::Request;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -42,11 +42,17 @@ pub fn router(state: AppState) -> Router {
         .route("/api/mods/{path_hash}", get(api::get_mod))
         .route("/api/dbs", get(api::list_dbs))
         .route("/api/dbs/{key}/verify", get(api::verify_db))
+        .route(
+            "/api/rules/{source}",
+            get(api::get_rules).put(api::put_rules),
+        )
         .route("/api/sort", post(api::start_sort))
         .route("/api/sort/apply", post(api::apply_sort))
         .route("/api/tasks", get(api::list_tasks))
         .route("/api/tasks/{id}/cancel", post(api::cancel_task))
         .route("/api/events", get(api::events))
+        // 规则库整份写回可能上 MB；默认 2 MB 的 body 限制会 413。
+        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_token));
 
     Router::new()

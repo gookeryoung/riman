@@ -88,7 +88,8 @@ H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表
 - `GET /api/events` → SSE，`event:` 名与 `data.type` 一致（`task` / `mods_changed` / `dbs_changed` / `error`），`data:` 是 JSON；落后超过 64 条时丢事件并告警，客户端以 `/api/tasks` 对齐。
 - `POST /api/mods/active` → `200 { active: path_hash[] }`，body `{ "active": string[] }` 是完整的启用顺序；未知 `path_hash` 一律 `400 invalid_request`（不静默丢弃），只改内存并推 `mods_changed`，写盘仍走 `/api/sort/apply`。
 - `GET /api/mods?list=active|inactive`：`active` 按加载顺序返回，`inactive` 是「有效但未激活」，其他取值 `400 invalid_request`。
-- `GET /api/dbs` → `{ items: DbStatus[] }`，只报 `steam` / `community_rules` / `user_rules` 三库：`DbStatus = { key, label, version, entries, updated_at, exists, error? }`；文件不存在时 `exists = false`、其余为零值，单库解析失败只填 `error`，不拖垮整页。`use_this_instead` / `rimworld_versions` 未接。
+- `GET /api/dbs` → `{ items: DbStatus[] }`，按 `steam` / `community_rules` / `user_rules` / `use_this_instead` / `rimworld_versions` 顺序报五库：`DbStatus = { key, label, version, entries, updated_at, exists, error? }`；前三个库报版本号（steam 的 `version`、规则库的 `timestamp`），后两个只报条目数（`replacements.json.gz` 与 `rimworld-versions/rimworld_versions.json` 没有版本字段）。文件不存在时 `exists = false`、其余为零值，单库解析失败只填 `error`，不拖垮整页。
+- `GET /api/rules/{source}` → `RulesDocument = { timestamp, rules }`，`source` 只收 `community` / `user`（其他值 `400 invalid_request`）；文件不存在时返回空文档（`timestamp = 0`）。`PUT /api/rules/{source}` 接收同形文档：server 把 `timestamp` 换成当前时间、原文件先备份到 `backups/rules/`、再原子写，未知字段原样保留，成功后推 `dbs_changed`；规则库整份写回上限 64 MB。
 - `GET /api/dbs/{key}/verify` → `{ key, label, exists, report?, error? }`，`key` 收 `steam` / `community` / `user`（也收界面口径的 `community_rules` / `user_rules`），其他值 `400 invalid_request`；`report = { entries, duplicate_keys, unknown_fields, empty_package_id, invalid_url, has_issues }`，与 `rimsort db verify` 同源（`rimsort_core::db::verify`）。只读，文件不存在时 `exists = false` 且不带 `error`。
 - 桌面壳（Tauri 2）：`setup` 里解析 `Paths`、取单实例锁、读 `settings.json` 的 active instance，扫描 `local_folder`（本地模组）与 `workshop_folder`（创意工坊），再按实例的 `ModsConfig.xml` 还原激活顺序；随后 `bind_local(0)`，用 `initialization_script` 注入 `window.__RIMSORT__ = { baseUrl, token }`；关窗先拦下，等 server 收尾（≤ 5 s）再退出。坏目录 / 缺 `ModsConfig.xml` 只记警告，不拦启动。
 - `/api/mods` 目前返回精简 `ModSummary`（只含 `path_hash / name / package_id / mod_type / valid / invalid_reason`），前端完整契约未对齐。
@@ -98,10 +99,10 @@ H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表
 - `/api/mods` 查询参数：`list`、`query`、`field`、`sources`、`type`、`tags`、`tag_mode`、`include_no_tags`、`sort`、`desc`、`offset`、`limit`；响应 `{ total, offset, limit, items }`，`items` 为 `ModSummary`。
 - `/api/bootstrap` 响应：`{ version, instance, counts, dbs, read_only, read_only_reason, settings }`，其中 `counts` 含 `active / inactive / total / warnings / errors`。
 - 详情 `ModDetail` 在 `ModSummary` 上增加 `description`、`folder`、`steam_url`、`published_file_id`、`folder_size`、`last_touched`、`filesystem_modified`、`workshop_updated`、`notes`、`dependencies`、`dependents`、`preview_url`。
-- `GET /api/rules/{source}`：`source` 只接受 `community` / `user`，返回 `RulesDocument = { timestamp, rules }`，`rules` 的键是大小写不敏感的 packageId；`PUT` 接收同形文档，server 负责备份、原子替换并回写 `timestamp`，返回保存后的文档。
+- `GET /api/rules/{source}` 的读写已落地（见上），前端规则编辑器可以直接接真数据；`POST /api/dbs/update`、`GET /api/logs/player`、`/api/settings` 仍是待实现契约。
 - `POST /api/dbs/update`：body `{ "key": DbKey }`，`DbKey` 为 `steam / community_rules / user_rules / use_this_instead / rimworld_versions`；返回 `202 { task_id }`，任务 `kind = db`，完成后推 `dbs_changed` 并刷新 bootstrap 里的 `dbs`。
 - `GET /api/logs/player?tail=5000`：返回 `PlayerLogReport = { available, name, size, modified_at, lines, stats }`；`tail` 收敛到 100–20000，`lines[].level` 为 `info / warning / error / exception / keybind / mod_issue / other`，行文本里的绝对路径已脱敏；找不到日志时 `available = false`。
-- P2 的规则编辑器、数据库面板与日志分析目前只在 `?mock=1` 下可交互；上述规则 / 日志端点仍是待实现契约，`dbs/update` 的 server 实现也尚未接入。
+- P2 的数据库与规则面板可以逐步从 `?mock=1` 切到真数据（`/api/dbs`、`/api/rules`）；日志分析仍只有演示数据。
 - `/api/mods` 目前只实现 `filter / limit / offset` 与 `list` 过滤，bootstrap 也仍是精简版；对齐前桌面界面用 `?mock=1` 的演示数据，类型定义是后端要补齐的契约。
 
 ## 5. 启动与关闭

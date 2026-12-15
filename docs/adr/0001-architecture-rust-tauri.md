@@ -101,18 +101,18 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 | P0 | 已落地 | `crates/core/src/lib.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/xml/mod.rs` | `crates/core/tests/mods_parse.rs`、`crates/core/tests/scan_perf.rs` | `4107ee3`（随整树提交落地） |
 | P1 | 已落地 | `crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/state.rs`、`crates/server/src/task.rs`、`crates/cli/src/cmd/sort.rs` | `crates/server/tests/api_e2e.rs`、`crates/cli/tests/cli_e2e.rs` | `4107ee3`（随整树提交落地） |
 | P2 | 已落地 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`crates/server/src/instance.rs` | `crates/server/tests/instance_bootstrap.rs`（2 例；GUI 壳本身仍靠 `cargo check` / `clippy`） | `4590e3d`（壳）、`cce7376`（实例装配） |
-| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`、`/api/dbs/{key}/verify`、`/api/sort/apply`、`/api/mods/active`） | `crates/server/tests/api_e2e.rs` | `103fdc7`（`/api/dbs`）、`cb5b73e`（verify）、`cce7376`（apply）、`95046a8`（mods/active） |
+| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`、`/api/dbs/{key}/verify`、`/api/sort/apply`、`/api/mods/active`、`/api/rules/{source}`） | `crates/server/tests/api_e2e.rs` | `103fdc7`（`/api/dbs`）、`cb5b73e`（verify）、`cce7376`（apply）、`95046a8`（mods/active）、本轮（rules） |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0–P2 完成（壳已按实例扫描并还原激活顺序）；P3 已接数据库只读面（`/api/dbs`、`/api/dbs/{key}/verify`）、排序写回（`/api/sort/apply`）与启用列表（`/api/mods/active`）；`/api/dbs/update`、Steam / Git / 日志面未接
+- 当前阶段：P0–P2 完成（壳已按实例扫描并还原激活顺序）；P3 已接数据库面（五库状态、体检、规则库读 / 写回）、排序写回（`/api/sort/apply`）与启用列表（`/api/mods/active`）；`/api/dbs/update`、Steam / Git / 日志面未接
 - 已完成：
 
 | 层 | 落地内容 |
 |---|---|
 | workspace | `Cargo.toml` 四个成员 + 排除 `apps/desktop/src-tauri`；`unsafe_code = "forbid"`（H6） |
 | core | `error`（thiserror 领域错误）、`xml`（quick-xml 事件流 → `XmlNode`）、`mods`（`PackageId` / About 解析 / 扫描）、`paths`（数据根 + 单实例文件锁）、`fs`（原子写）、`hash`（path_hash） |
-| server | 只绑 `127.0.0.1`、一次性 token、`/api/health`（免鉴权）、`/api/bootstrap`、`/api/mods`（含 `list` = active / inactive）、`POST /api/mods/active`（完整顺序替换激活列表）、`/api/mods/{path_hash}`、`POST /api/sort`（202 + task_id）、`POST /api/sort/apply`（按 packageId 写回 `ModsConfig.xml`，先备份）、`/api/tasks`、`/api/tasks/{id}/cancel`、`/api/events`（SSE）、`/api/dbs`（三库版本 / 条目 / 修改时间）、`/api/dbs/{key}/verify`（只读体检，与 `rimsort db verify` 同源）、`{code,message,details}` 错误体 |
+| server | 只绑 `127.0.0.1`、一次性 token、`/api/health`（免鉴权）、`/api/bootstrap`、`/api/mods`（含 `list` = active / inactive）、`POST /api/mods/active`（完整顺序替换激活列表）、`/api/mods/{path_hash}`、`POST /api/sort`（202 + task_id）、`POST /api/sort/apply`（按 packageId 写回 `ModsConfig.xml`，先备份）、`/api/tasks`、`/api/tasks/{id}/cancel`、`/api/events`（SSE）、`/api/dbs`（五库版本 / 条目 / 修改时间）、`/api/dbs/{key}/verify`（只读体检，与 `rimsort db verify` 同源）、`/api/rules/{source}` GET / PUT（备份 + 原子写 + 服务端时间戳）、`{code,message,details}` 错误体 |
 | 实例装配 | `crates/server/src/instance.rs`：读 `settings.json` 的 active instance，扫 `local_folder`（Local）与 `workshop_folder`（SteamWorkshop）并按 `path_hash` 去重，再按实例 `ModsConfig.xml` 还原激活顺序；缺配置 / 坏目录只记警告 |
 | 任务系统 | `AppState` 持 `broadcast` 事件总线与内存任务表；排序在 `spawn_blocking` 里跑，落状态前复查取消标记；终态不被迟到结果覆盖 |
 | 桌面壳 | `apps/desktop/src-tauri`：`setup` 里解析 `Paths`、取单实例锁、按实例扫描并还原激活顺序、`bind_local(0)`、`initialization_script` 注入 `window.__RIMSORT__`；关窗先 `prevent_close`，等 server 收尾（≤ 5 s）再退出；`bundle.active = false`（还没出安装包） |
@@ -129,7 +129,7 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
   本 ADR 自己的切片已逐项验证通过（2026-12-15）：
   `cargo test -p rimsort-core --test mods_parse`（11 passed）、`cargo test -p rimsort-core --test scan_perf`
   （2000 模组 0.091 s，debug 构建、机器相关，仅作 H3 的本地回归信号）、
-  `cargo test -p rimsort-server`（9 个状态 / 装配单测 + 28 个 HTTP E2E + 2 个实例装配用例，含排序任务、`/api/tasks`、SSE 头与事件总线、`/api/dbs`、`/api/dbs/{key}/verify`、`/api/mods/active` 顺序替换、`/api/sort/apply` 写回与备份、`/api/settings/health`）、
+  `cargo test -p rimsort-server`（9 个状态 / 装配单测 + 32 个 HTTP E2E + 2 个实例装配用例，含排序任务、`/api/tasks`、SSE 头与事件总线、`/api/dbs` 五库、`/api/dbs/{key}/verify`、`/api/mods/active` 顺序替换、`/api/rules` 读写与备份、`/api/sort/apply` 写回与备份、`/api/settings/health`）、
   `cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --all --check` 通过；
   壳自己 `cargo check` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 通过（独立 Cargo 项目，不进工作区）；
   文档与治理门禁 `check-docs` / `check-constraints` / `check-adr` / `check-deps` / `version --check` 全绿；
@@ -138,7 +138,8 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
   - 实例装配只认 `settings.json` 的 active instance：没有实例 / 目录空时首屏就是空列表；CLI `serve` 用 `--mods` 直扫，不读实例，也不接受写回。
   - 壳只做了 `cargo check` / `clippy` 与编译验证，没有启动冒烟（会弹窗，留给人工或 CI 的 GUI 任务）；首次 `make dev` 需 `npm install` 装好 `@tauri-apps/cli`。
   - `bundle.active = false`：还没出安装包，H1（≤ 25 MB）未测；图标沿用 Python 版 `AppIcon.ico`，许可证核对留给发布期。
-  - `/api/dbs` 只报 steam / community / user 三库，`use_this_instead` 与 `rimworld_versions` 未接；每次请求全量解析（50 MB 库约 0.4 s），后续加 ETag / 缓存。
+  - `/api/dbs` 五库中 `use_this_instead` 与 `rimworld_versions` 没有版本字段，`version` 恒 0，只报条目数；每次请求全量解析（50 MB 库约 0.4 s），后续加 ETag / 缓存。
+  - `/api/rules` 的 `timestamp` 一律由服务端写当前时间，客户端传什么都不算；备份落在 `backups/rules/`，没有清理策略，也没有并发写锁（单实例锁已覆盖多进程，但同进程两个 PUT 仍可能交叠）。
   - `/api/sort/apply` 只按 packageId 写 `<activeMods>`：未知 `packageId`、`knownExpansions`、`modListVersion` 等其余字段原样保留（`ModsConfig` 保真）；备份落在 `backups/mods_config/`，没有清理策略。
   - `/api/mods/active` 只改内存：界面改完启用项要再调 `/api/sort/apply` 才落盘；不调就退出会丢改动。
   - 排序任务是「尽力取消」：排序本身是毫秒级，取消只在落状态前生效，已提交的顺序不会回滚。

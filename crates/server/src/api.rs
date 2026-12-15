@@ -11,6 +11,7 @@ use futures_util::stream::{self, Stream};
 use rimsort_core::ListedMod;
 use rimsort_core::ModSummary;
 use rimsort_core::ModsConfig;
+use rimsort_core::db::{DbKind, ExternalRules, db_path, load_external_rules, save_external_rules};
 use rimsort_core::sort::{SortAlgorithm, SortWarnings, Sorter};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
@@ -477,10 +478,10 @@ pub struct DbList {
     pub items: Vec<DbStatus>,
 }
 
-/// `/api/dbs`：`dbs/` 下三个核心库的状态（只读，不联网）。
+/// `/api/dbs`：`dbs/` 下五个元数据库的状态（只读，不联网）。
 ///
 /// 读取整份文件才能拿到条目数与版本号，所以扔进 blocking 池；
-/// `use_this_instead` 与 `rimworld_versions` 尚未接线（S0004 §2 / §4）。
+/// steam / community / user 报版本号，`use_this_instead` 与 `rimworld_versions` 只报条目数。
 pub async fn list_dbs(State(state): State<AppState>) -> Result<Json<DbList>, ApiError> {
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
     let items = tokio::task::spawn_blocking(move || collect_db_statuses(&dbs_dir))
@@ -504,7 +505,43 @@ fn collect_db_statuses(dbs_dir: &std::path::Path) -> Vec<DbStatus> {
             "user_rules",
             "用户规则",
         ),
+        replacements_db_status(dbs_dir),
+        rimworld_versions_db_status(dbs_dir),
     ]
+}
+
+/// `UseThisInstead/replacements.json.gz`：没有版本号，只报条目数与修改时间。
+fn replacements_db_status(dbs_dir: &std::path::Path) -> DbStatus {
+    let path = rimsort_core::db::replacements_path(dbs_dir);
+    let mut status = base_db_status("use_this_instead", "Use This Instead", &path);
+    if status.exists {
+        match rimsort_core::db::load_replacements(&path) {
+            Ok(replacements) => status.entries = replacements.len(),
+            Err(error) => status.error = Some(error.to_string()),
+        }
+    }
+    status
+}
+
+/// `rimworld-versions/rimworld_versions.json`：结构由上游维护，只按顶层对象 / 数组计条目。
+fn rimworld_versions_db_status(dbs_dir: &std::path::Path) -> DbStatus {
+    let path = dbs_dir
+        .join("rimworld-versions")
+        .join("rimworld_versions.json");
+    let mut status = base_db_status("rimworld_versions", "版本兼容库", &path);
+    if status.exists {
+        match rimsort_core::db::read_json_value(&path) {
+            Ok(value) => {
+                status.entries = match value {
+                    serde_json::Value::Object(map) => map.len(),
+                    serde_json::Value::Array(items) => items.len(),
+                    _ => 0,
+                };
+            }
+            Err(error) => status.error = Some(error.to_string()),
+        }
+    }
+    status
 }
 
 fn steam_db_status(dbs_dir: &std::path::Path) -> DbStatus {
@@ -663,4 +700,84 @@ fn verify_one_db(
             error: Some(error.to_string()),
         },
     }
+}
+
+// ---- 社区 / 用户规则库（ADR 0004 的数据、ADR 0001 P3 的 server 接线）----
+
+/// `source` 只接受 `community` / `user`（与前端 `RulesSource` 一致）。
+fn rules_kind(source: &str) -> Option<DbKind> {
+    match source {
+        "community" => Some(DbKind::CommunityRules),
+        "user" => Some(DbKind::UserRules),
+        _ => None,
+    }
+}
+
+fn unknown_rules_source(source: &str) -> ApiError {
+    ApiError::invalid_request(format!("未知的规则库：{source}，可用 community / user"))
+}
+
+/// `GET /api/rules/{source}` → `RulesDocument`（`{ timestamp, rules }`）。
+///
+/// 文件不存在时返回空文档（`timestamp = 0`）：用户还没建自己的规则库是常态，
+/// 404 只会逼界面多写一条分支。
+pub async fn get_rules(
+    State(state): State<AppState>,
+    Path(source): Path<String>,
+) -> Result<Json<ExternalRules>, ApiError> {
+    let kind = rules_kind(&source).ok_or_else(|| unknown_rules_source(&source))?;
+    let path = db_path(&state.paths().dbs_dir(), kind);
+    if !path.exists() {
+        return Ok(Json(ExternalRules::default()));
+    }
+    let rules = tokio::task::spawn_blocking(move || load_external_rules(&path))
+        .await
+        .map_err(|error| ApiError::internal(format!("读取规则库失败：{error}")))?
+        .map_err(|error| ApiError::internal(format!("解析规则库失败：{error}")))?;
+    Ok(Json(rules))
+}
+
+/// `PUT /api/rules/{source}`：整份写回，server 负责备份、`timestamp` 与原子写（H9）。
+pub async fn put_rules(
+    State(state): State<AppState>,
+    Path(source): Path<String>,
+    Json(mut rules): Json<ExternalRules>,
+) -> Result<Json<ExternalRules>, ApiError> {
+    let kind = rules_kind(&source).ok_or_else(|| unknown_rules_source(&source))?;
+    let path = db_path(&state.paths().dbs_dir(), kind);
+    let backup_dir = state.paths().backups_dir().join("rules");
+    // 写回一律以服务端时间为准：客户端时钟不可信，也不该由它决定库的版本号。
+    rules.timestamp = crate::task::now_secs() as i64;
+    let saved = rules.clone();
+
+    tokio::task::spawn_blocking(move || -> Result<(), String> {
+        std::fs::create_dir_all(&backup_dir)
+            .map_err(|error| format!("创建备份目录失败：{error}"))?;
+        if path.is_file() {
+            let original =
+                std::fs::read(&path).map_err(|error| format!("读取原规则库失败：{error}"))?;
+            let backup = backup_dir.join(rules_backup_name(&path));
+            std::fs::write(&backup, original).map_err(|error| format!("写备份失败：{error}"))?;
+        }
+        save_external_rules(&path, &saved).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("保存规则库失败：{error}")))?
+    .map_err(|error| ApiError::internal(format!("保存规则库失败：{error}")))?;
+
+    state.emit(ServerEvent::DbsChanged);
+    Ok(Json(rules))
+}
+
+/// 备份名带纳秒后缀：同一秒内连按两次保存也不会互相覆盖。
+fn rules_backup_name(path: &std::path::Path) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("rules");
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    format!("{stem}-{nanos}.json")
 }
