@@ -1,6 +1,6 @@
 # ADR 0004: 元数据库与本地存储——保持文件格式兼容，辅助数据留在 SQLite
 
-Status: Implemented（2026-12-15，P0–P2 已落地，代码待提交）
+Status: Implemented（2026-12-15，P0–P2 已落地）
 Date: 2026-12-15
 Related: `docs/specs/0004-database-formats.md`、ADR 0008；Python 原版 `app/models/metadata/metadata_structure.py`、`app/utils/db_builder_core.py`、`app/models/metadata/metadata_db.py`、`app/utils/json_utils.py`
 
@@ -106,9 +106,9 @@ RimSort 的数据分成两类：**社区协作的 JSON 库**与**本机辅助数
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 已落地 | `crates/core/src/db/model.rs`、`crates/core/src/db/io.rs`、`crates/core/src/db/write.rs`、`crates/core/src/aux_db/mod.rs` | `crates/core/tests/db_roundtrip.rs`、`crates/core/tests/db_atomic.rs`、`crates/core/tests/aux_compat.rs` | `待提交` |
-| P1 | 已落地 | `crates/core/src/db/merge.rs`、`crates/core/src/db/verify.rs`、`crates/cli/src/cmd/db.rs` | `crates/core/tests/db_merge.rs`、`crates/cli/tests/db_verify_e2e.rs` | `待提交` |
-| P2 | 已落地 | `crates/core/src/db/stream.rs` | `crates/core/tests/db_large.rs` | `待提交` |
+| P0 | 已落地 | `crates/core/src/db/model.rs`、`crates/core/src/db/io.rs`、`crates/core/src/db/write.rs`、`crates/core/src/aux_db/mod.rs` | `crates/core/tests/db_roundtrip.rs`、`crates/core/tests/db_atomic.rs`、`crates/core/tests/aux_compat.rs` | `e918eaf` |
+| P1 | 已落地 | `crates/core/src/db/merge.rs`、`crates/core/src/db/verify.rs`、`crates/cli/src/cmd/db.rs` | `crates/core/tests/db_merge.rs`、`crates/cli/tests/db_verify_e2e.rs` | `e918eaf` |
+| P2 | 已落地 | `crates/core/src/db/stream.rs` | `crates/core/tests/db_large.rs` | `e918eaf` |
 
 ## 交接（会话结束更新）
 
