@@ -1,0 +1,23 @@
+[package]
+name = "rimsort-desktop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+description = "RimSort 桌面壳（Tauri 2）：起内嵌 server、注入 baseUrl + token、管窗口生命周期"
+
+# 独立 Cargo 项目（AGENTS.md §4）：不进 crates/ 的工作区，tauri 不能进领域层依赖图。
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+rimsort-core = { path = "../../../crates/core" }
+rimsort-server = { path = "../../../crates/server" }
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"

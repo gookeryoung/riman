@@ -1,6 +1,6 @@
 # ADR 0001: 用 Rust 工作区 + Tauri 2 重建 RimSort，并保留本地 HTTP 面
 
-Status: Proposed
+Status: Accepted（2026-12-15，按用户指令开始落地）
 Date: 2026-12-15
 Related: `docs/specs/0001-architecture.md`、ADR 0002、ADR 0007、ADR 0009；Python 原版 `app/__main__.py`、`app/controllers/`
 
@@ -98,14 +98,49 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/lib.rs` | `crates/core/tests/models.rs` | — |
-| P1 | 未开始 | `crates/server/src/lib.rs` | `crates/server/tests/api_e2e.rs` | — |
-| P2 | 未开始 | `apps/desktop/src-tauri/src/main.rs` | `apps/desktop/src/lib/api.test.ts` | — |
-| P3 | 未开始 | `crates/integrations/src/lib.rs` | `crates/integrations/tests/` | — |
+| P0 | 已落地 | `crates/core/src/lib.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/xml/mod.rs` | `crates/core/tests/mods_parse.rs`、`crates/core/tests/scan_perf.rs` | `待提交` |
+| P1 | 已落地 | `crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/state.rs`、`crates/server/src/task.rs`、`crates/cli/src/cmd/sort.rs` | `crates/server/tests/api_e2e.rs`、`crates/cli/tests/cli_e2e.rs` | `待提交` |
+| P2 | 已落地 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml` | —（GUI 壳没有自动化用例，靠 `cargo check` / `clippy` 与真实启动把关） | `待提交` |
+| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`） | `crates/server/tests/api_e2e.rs` | `待提交` |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 之前（规划）
-- 已完成：分层与依赖方向定稿；crate 职责表
-- 下一步：评审本 ADR 的 D1 / D3，确认后再落 workspace 骨架
-- 已知坑：Windows 上 Tauri 需要 WebView2；Linux 需 `webkit2gtk-4.1`，见 `.ide/Dockerfile`
+- 当前阶段：P0–P2 完成；P3 起步（`GET /api/dbs` 只读状态已接；`/api/dbs/update`、Steam / Git / 日志面未接）
+- 已完成：
+
+| 层 | 落地内容 |
+|---|---|
+| workspace | `Cargo.toml` 四个成员 + 排除 `apps/desktop/src-tauri`；`unsafe_code = "forbid"`（H6） |
+| core | `error`（thiserror 领域错误）、`xml`（quick-xml 事件流 → `XmlNode`）、`mods`（`PackageId` / About 解析 / 扫描）、`paths`（数据根 + 单实例文件锁）、`fs`（原子写）、`hash`（path_hash） |
+| server | 只绑 `127.0.0.1`、一次性 token、`/api/health`（免鉴权）、`/api/bootstrap`、`/api/mods`（含 `list` = active / inactive）、`/api/mods/{path_hash}`、`POST /api/sort`（202 + task_id）、`/api/tasks`、`/api/tasks/{id}/cancel`、`/api/events`（SSE）、`/api/dbs`（三库版本 / 条目 / 修改时间）、`{code,message,details}` 错误体 |
+| 任务系统 | `AppState` 持 `broadcast` 事件总线与内存任务表；排序在 `spawn_blocking` 里跑，落状态前复查取消标记；终态不被迟到结果覆盖 |
+| 桌面壳 | `apps/desktop/src-tauri`：`setup` 里解析 `Paths`、取单实例锁、`bind_local(0)`、`initialization_script` 注入 `window.__RIMSORT__`；关窗先 `prevent_close`，等 server 收尾（≤ 5 s）再退出；`bundle.active = false`（还没出安装包） |
+| cli | `rimsort serve`（扫描 `--mods` 并打印 api/token）、`rimsort version`、`rimsort sort`（ADR 0003 落地） |
+| 门禁 | `scripts/check-deps.mjs` 读 `cargo metadata` 校验依赖方向，接入 `make check-fast` |
+
+- 下一步：P3 继续——`POST /api/dbs/update` 任务（接 ADR 0005 的 `SteamClient` 与 ADR 0004 的 `update_steam_db`）、`/api/settings` GET / PATCH（等 ADR 0008 补 theme / locale 字段）、`POST /api/sort/apply` 写回 `ModsConfig.xml`；壳接实例（`settings.json` 的 active instance → `game_folder` / `workshop_folder`）后首屏才有真实数据
+- 提交状态：本轮（P2 壳 + `/api/dbs`）未提交，按 §6.2 只 `git add` 本次路径，等统一整理。
+  历史里已经有一次把整棵树扫进去的提交 `4107ee3`（消息写的是 ADR 0002，实际包含全部 `crates/` 与
+  `apps/`），上一轮的 `68a2921` 之后被 `git reset` 撤掉——内容还在 `4107ee3` 里，但提交粒度与消息都对不上，
+  多会话共用工作树时这个问题会重复出现；整理历史不在本 ADR 的写入边界内，只记录事实。
+  本 ADR 自己的切片已逐项验证通过（2026-12-15）：
+  `cargo test -p rimsort-core --test mods_parse`（11 passed）、`cargo test -p rimsort-core --test scan_perf`
+  （2000 模组 0.091 s，debug 构建、机器相关，仅作 H3 的本地回归信号）、
+  `cargo test -p rimsort-server`（7 个状态单测 + 18 个 HTTP E2E，含排序任务、`/api/tasks`、SSE 头与事件总线、`/api/dbs`）、
+  `cargo clippy -p rimsort-server --all-targets -- -D warnings` 通过；
+  壳自己 `cargo check` / `cargo clippy --all-targets -- -D warnings` 通过（独立 Cargo 项目，不进工作区）；
+  文档与治理门禁 `check-docs` / `check-constraints` / `check-adr` / `check-deps` / `version --check` 全绿；
+  `rimsort serve` 做过真实端口冒烟（`/api/health`、`/api/mods`、`/api/bootstrap`、`/api/sort`、`/api/events` 均符合预期）。
+- 已知坑：
+  - 桌面壳不扫描模组：实例接线（`settings.json` 的 active instance → `game_folder` / `workshop_folder`）未做，真实模式首屏是空列表；数据要靠 `?mock=1` 或 `rimsort serve --mods`。
+  - 壳只做了 `cargo check` / `clippy` 与编译验证，没有启动冒烟（会弹窗，留给人工或 CI 的 GUI 任务）；首次 `make dev` 需 `npm install` 装好 `@tauri-apps/cli`。
+  - `bundle.active = false`：还没出安装包，H1（≤ 25 MB）未测；图标沿用 Python 版 `AppIcon.ico`，许可证核对留给发布期。
+  - `/api/dbs` 只报 steam / community / user 三库，`use_this_instead` 与 `rimworld_versions` 未接；每次请求全量解析（50 MB 库约 0.4 s），后续加 ETag / 缓存。
+  - `ModsConfig.xml` 还没接：`AppState::set_mods` 把「扫描到的有效模组」当成全部启用，`POST /api/mods/active` 与 `POST /api/sort/apply` 留到写回期；在那之前「激活列表」只是进程内顺序。
+  - 排序任务是「尽力取消」：排序本身是毫秒级，取消只在落状态前生效，已提交的顺序不会回滚。
+  - 算法固定 `Topological`：读 `settings.json` 的 `sorting_algorithm` 等设置接线（ADR 0008 的 store 已可用）。
+  - `/api/mods` 仍返回精简 `ModSummary`（无 `active` / `authors` / `version` / `tags`），与前端 `types.ts` 的完整契约在 P2 对齐；`?mock=1` 期间界面用演示数据。
+  - `name` 缺失时不判无效，回落到 packageId：Python 版如此，官方 DLC 的 About.xml 也没有 `<name>`，判无效会误伤；ADR 0002 D7 里的「名称缺失」原因暂未启用。
+  - 官方 DLC 的 `steamAppId` / 内置名称表未建，DLC 目前只能靠 packageId 展示。
+  - `rimsort-integrations` 与 `rimsort-server` 之间还没有真实调用点，`server` 尚未依赖 `integrations`；第一个适配器（SteamDB 拉取）落地时再接上，规则已在 `scripts/check-deps.mjs` 里允许。
+  - Windows 上 Tauri 需要 WebView2；Linux 需 `webkit2gtk-4.1`，见 `.ide/Dockerfile`。

@@ -1,0 +1,120 @@
+//! RimSort 桌面壳（ADR 0001 P2）：内嵌 server + 主窗口 + 关窗收尾。
+//!
+//! 三条边界：
+//! - 只绑回环 `127.0.0.1`（H11），端口由系统分配，token 一次性；
+//! - token 只经 initialization script 注入 webview，不写日志、不进命令行（H12）；
+//! - 壳不做领域计算：扫描 / 排序 / 落盘都在 `rimsort-core` 与 `rimsort-server`（H5）。
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use rimsort_core::{InstanceLock, Paths};
+use rimsort_server::{AppState, bind_local, serve_with_shutdown};
+use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tokio::sync::oneshot;
+
+/// 关窗时给 server 的收尾预算（S0001 §5：≤ 5 s）。
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+struct Shell {
+    /// 单实例锁必须活到进程结束：两个进程同时写 `ModsConfig.xml` 会互相覆盖（ADR 0001 D7）。
+    _lock: InstanceLock,
+    shutdown: Mutex<Option<oneshot::Sender<()>>>,
+    server_done: Mutex<Option<oneshot::Receiver<()>>>,
+}
+
+impl Shell {
+    /// 通知 server 关闭并等它退出；超时就交给进程退出兜底。
+    async fn stop(&self) {
+        if let Some(sender) = take(&self.shutdown) {
+            let _ = sender.send(());
+        }
+        if let Some(done) = take(&self.server_done)
+            && tokio::time::timeout(SHUTDOWN_GRACE, done).await.is_err()
+        {
+            eprintln!("warning: rimsort server 未在 {SHUTDOWN_GRACE:?} 内退出，直接结束进程");
+        }
+    }
+}
+
+/// 取走 Mutex 里的值；锁中毒时用内部值继续（这里只放 Option，没有半写状态）。
+fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
+    match slot.lock() {
+        Ok(mut guard) => guard.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    }
+}
+
+fn main() {
+    let app = match tauri::Builder::default()
+        .setup(setup)
+        .build(tauri::generate_context!())
+    {
+        Ok(app) => app,
+        Err(error) => {
+            eprintln!("error: 桌面壳初始化失败：{error}");
+            std::process::exit(1);
+        }
+    };
+
+    // 收尾已经在 CloseRequested 里做完；进程退出即释放文件锁。
+    app.run(|_app, _event| {});
+}
+
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let paths = Paths::resolve()?;
+    paths.ensure_layout()?;
+    let lock = paths.acquire_instance_lock()?;
+    let state = AppState::new(paths);
+
+    // 端口 0 由系统分配：同一台机器开两个实例也不会撞端口。
+    let listener = tauri::async_runtime::block_on(bind_local(0))?;
+    let base_url = format!("http://{}", listener.local_addr()?);
+    let token = state.token().as_str().to_string();
+
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let (done_tx, done_rx) = oneshot::channel();
+    let server_state = state.clone();
+    tauri::async_runtime::spawn(async move {
+        let served = serve_with_shutdown(listener, server_state, async {
+            let _ = shutdown_rx.await;
+        })
+        .await;
+        if let Err(error) = served {
+            eprintln!("error: rimsort server 退出：{error}");
+        }
+        let _ = done_tx.send(());
+    });
+
+    // S0001 §5 第 5 步：把 baseUrl 与 token 注入 webview，前端从 window.__RIMSORT__ 读。
+    let script = format!("window.__RIMSORT__ = {{ baseUrl: {base_url:?}, token: {token:?} }};");
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("RimSort")
+        .inner_size(1280.0, 800.0)
+        .min_inner_size(960.0, 640.0)
+        .initialization_script(&script)
+        .build()?;
+
+    let shell = Arc::new(Shell {
+        _lock: lock,
+        shutdown: Mutex::new(Some(shutdown_tx)),
+        server_done: Mutex::new(Some(done_rx)),
+    });
+    app.manage(shell);
+
+    let handle = app.handle().clone();
+    window.on_window_event(move |event| {
+        // 先拦下关闭：等 server 收尾（最多 5 s）再退出，避免写任务被硬切（S0001 §5）。
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let handle = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                let shell = handle.state::<Arc<Shell>>().inner().clone();
+                shell.stop().await;
+                handle.exit(0);
+            });
+        }
+    });
+
+    Ok(())
+}

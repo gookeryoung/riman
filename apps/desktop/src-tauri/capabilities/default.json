@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "主窗口只拿 core 的默认权限：本壳不注册自定义命令，数据全走内嵌 HTTP 面。",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

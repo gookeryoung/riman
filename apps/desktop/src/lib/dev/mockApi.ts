@@ -184,8 +184,10 @@ export function createMockApi(): ApiClient {
 
     async putRules(source, document) {
       await wait(DELAY_MS * 2);
-      rules[source] = clone(document);
-      return clone(rules[source]);
+      const next = clone(document);
+      next.timestamp = Math.floor(Date.now() / 1000);
+      rules[source] = next;
+      return clone(next);
     },
 
     async updateDb(key: DbKey) {

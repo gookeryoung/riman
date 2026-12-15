@@ -157,7 +157,21 @@ class RulesStore {
   }
 
   discard(): void {
-    void this.loadRules();
+    void this.reloadSource(this.source);
+  }
+
+  private async reloadSource(source: RulesSource): Promise<void> {
+    this.loading = true;
+    this.error = null;
+    try {
+      const document = await getApi().getRules(source);
+      this.documents = { ...this.documents, [source]: document };
+      this.dirty = { ...this.dirty, [source]: false };
+    } catch (error) {
+      this.error = errorMessage(error);
+    } finally {
+      this.loading = false;
+    }
   }
 
   async save(): Promise<boolean> {

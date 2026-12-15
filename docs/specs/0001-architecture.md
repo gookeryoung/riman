@@ -2,7 +2,7 @@
 
 规格编号：S0001
 来源代码：`crates/core/src/lib.rs`、`crates/server/src/lib.rs`、`crates/cli/src/main.rs`；`apps/desktop/src-tauri/src/main.rs`（规划中）
-最后核对：2026-12-15（P0 已落地：workspace + core 读取链 + server 回环面 + CLI `serve`；桌面壳未建，Svelte 界面 P0/P1 已落地）
+最后核对：2026-12-15（P0–P2 已落地：workspace + core 读取链 + server 回环面、排序任务与 SSE、`/api/dbs` + CLI `serve` / `sort` + Tauri 2 壳；P3 的数据库更新与 Steam / Git 面未接，Svelte 界面 P0/P1 已落地）
 相关 ADR：ADR 0001、ADR 0007、ADR 0009
 相关约束：H4、H5、H11
 
@@ -68,6 +68,9 @@ H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表
 | POST | `/api/sort/apply` | 写回 `ModsConfig.xml` |
 | GET | `/api/dbs` | 数据库状态（版本、条目数、更新时间） |
 | POST | `/api/dbs/update` | 更新指定库（任务） |
+| GET | `/api/rules/{source}` | 读取社区 / 用户规则库 |
+| PUT | `/api/rules/{source}` | 整份写回规则库 |
+| GET | `/api/logs/player` | 读取 Player.log 尾部并分类 |
 | GET | `/api/settings` | 读取设置（凭据掩码） |
 | PATCH | `/api/settings` | 修改设置（白名单字段） |
 | GET | `/api/tasks` | 任务列表 |
@@ -76,11 +79,26 @@ H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表
 
 约定：写操作返回 `202 + task_id` 或 `200 + 结果`；错误体统一为 `{code, message, details}`。
 
+已落地的任务与事件（2026-12-15，ADR 0001 P1）：
+
+- `POST /api/sort` → `202 { task_id }`。任务 `kind = sort`，跑完把顺序写进「激活顺序」并推 `mods_changed`；有环时任务 `failed`，同时推 `error`（`code = sort_cycle`）。算法固定 `Topological`，请求体忽略。
+- `GET /api/tasks` → `{ items: Task[] }`，最新在前。`Task = { id, kind, status, progress, message, started_at, finished_at }`，时间为 unix 秒，`progress` 0–100 或 `null`。
+- `POST /api/tasks/{id}/cancel` → `200 + Task`；未知 id 是 `404 not_found`，已结束的任务原样返回（幂等）。取消是协作式的：排序毫秒级，取消只在落状态前生效。
+- `GET /api/events` → SSE，`event:` 名与 `data.type` 一致（`task` / `mods_changed` / `dbs_changed` / `error`），`data:` 是 JSON；落后超过 64 条时丢事件并告警，客户端以 `/api/tasks` 对齐。
+- `GET /api/mods?list=active|inactive`：`active` 按加载顺序返回，`inactive` 是「有效但未激活」，其他取值 `400 invalid_request`。
+- `GET /api/dbs` → `{ items: DbStatus[] }`，只报 `steam` / `community_rules` / `user_rules` 三库：`DbStatus = { key, label, version, entries, updated_at, exists, error? }`；文件不存在时 `exists = false`、其余为零值，单库解析失败只填 `error`，不拖垮整页。`use_this_instead` / `rimworld_versions` 未接。
+- 桌面壳（Tauri 2）：`setup` 里解析 `Paths`、取单实例锁、`bind_local(0)`，用 `initialization_script` 注入 `window.__RIMSORT__ = { baseUrl, token }`；关窗先拦下，等 server 收尾（≤ 5 s）再退出。
+- `ModsConfig.xml` 尚未接线：`set_mods` 把「扫描到的有效模组」当作全部启用，`POST /api/mods/active`、`POST /api/sort/apply` 未实现；`/api/mods` 目前返回精简 `ModSummary`。
+
 前端契约以 `apps/desktop/src/lib/types.ts` 为唯一类型源（字段 snake_case），当前是**待实现契约**：
 
 - `/api/mods` 查询参数：`list`、`query`、`field`、`sources`、`type`、`tags`、`tag_mode`、`include_no_tags`、`sort`、`desc`、`offset`、`limit`；响应 `{ total, offset, limit, items }`，`items` 为 `ModSummary`。
 - `/api/bootstrap` 响应：`{ version, instance, counts, dbs, read_only, read_only_reason, settings }`，其中 `counts` 含 `active / inactive / total / warnings / errors`。
 - 详情 `ModDetail` 在 `ModSummary` 上增加 `description`、`folder`、`steam_url`、`published_file_id`、`folder_size`、`last_touched`、`filesystem_modified`、`workshop_updated`、`notes`、`dependencies`、`dependents`、`preview_url`。
+- `GET /api/rules/{source}`：`source` 只接受 `community` / `user`，返回 `RulesDocument = { timestamp, rules }`，`rules` 的键是大小写不敏感的 packageId；`PUT` 接收同形文档，server 负责备份、原子替换并回写 `timestamp`，返回保存后的文档。
+- `POST /api/dbs/update`：body `{ "key": DbKey }`，`DbKey` 为 `steam / community_rules / user_rules / use_this_instead / rimworld_versions`；返回 `202 { task_id }`，任务 `kind = db`，完成后推 `dbs_changed` 并刷新 bootstrap 里的 `dbs`。
+- `GET /api/logs/player?tail=5000`：返回 `PlayerLogReport = { available, name, size, modified_at, lines, stats }`；`tail` 收敛到 100–20000，`lines[].level` 为 `info / warning / error / exception / keybind / mod_issue / other`，行文本里的绝对路径已脱敏；找不到日志时 `available = false`。
+- P2 的规则编辑器、数据库面板与日志分析目前只在 `?mock=1` 下可交互；上述规则 / 日志端点仍是待实现契约，`dbs/update` 的 server 实现也尚未接入。
 - P0 的 `crates/server` 目前只实现 `filter / limit / offset` 与精简 bootstrap；对齐前桌面界面用 `?mock=1` 的演示数据，类型定义是后端要补齐的契约。
 
 ## 5. 启动与关闭
