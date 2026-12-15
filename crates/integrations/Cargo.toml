@@ -15,6 +15,9 @@ default = ["keyring-store"]
 # 系统凭据库后端（ADR 0006 D3）。关掉后只剩 settings.json / 环境变量两条来源，
 # 用于没有 secret-service 的 Linux 环境与安装包体积核算。
 keyring-store = ["dep:keyring"]
+# 可选 Steamworks 通道（ADR 0005 P2 / D4）：默认不编译，避免 ABI 与打包硬依赖。
+# 打开后增加约 310 KB 的 steam_api64.dll（Windows）并需要 Steam 客户端运行。
+steamworks = ["dep:steamworks"]
 
 [dependencies]
 base64 = "0.22"
@@ -24,6 +27,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10"
+steamworks = { version = "0.13.1", optional = true }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["rt", "macros", "time", "sync", "fs", "io-util", "process"] }

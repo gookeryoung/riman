@@ -1,7 +1,8 @@
-//! Steam 通道：WebAPI 元数据、内容缓存、ACF、SteamCMD 与 `steam://` 启动。
+//! Steam 通道：WebAPI 元数据、内容缓存、ACF、SteamCMD、`steam://` 启动与可选 Steamworks。
 //!
 //! 三条通道互相独立，任何一条不可用都不应拖垮其余功能（ADR 0005 I1）：
 //! 没有 key 仍可读 ACF；没有 SteamCMD 仍可浏览与排序；没有网络仍可读缓存。
+//! Steamworks 额外受 `feature = "steamworks"` 与 `enable_steamworks` 双重开关控制（D4）。
 
 pub mod acf;
 pub mod cache;
@@ -9,7 +10,10 @@ pub mod client;
 pub mod cmd;
 pub mod collection;
 pub mod launch;
+pub mod steamworks;
 pub mod webapi;
+
+pub use steamworks::{ResubscribeReport, Steamworks, SteamworksStatus, SubscriptionOutcome};
 
 use std::fmt;
 

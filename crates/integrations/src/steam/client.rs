@@ -13,6 +13,7 @@ use super::cache::{self, SteamCache};
 use super::cmd::{DownloadEvent, DownloadReport, SteamCmd, SteamCmdConfig};
 use super::collection::{self, CollectionExpansion};
 use super::launch;
+use super::steamworks::{ResubscribeReport, Steamworks, SubscriptionOutcome};
 use super::webapi::{PublishedFileDetails, SteamWebApi, WebApiConfig};
 use super::{ApiKey, RIMWORLD_APP_ID, validate_published_file_id};
 use crate::cancel::CancelToken;
@@ -39,6 +40,8 @@ pub struct SteamClientConfig {
     pub validate_downloads: bool,
     /// 更新前是否删除旧内容。
     pub delete_before_update: bool,
+    /// 是否启用可选 Steamworks 通道（ADR 0005 D4，默认关闭）。
+    pub enable_steamworks: bool,
     /// 游戏 AppID。
     pub app_id: u32,
 }
@@ -55,6 +58,7 @@ impl Default for SteamClientConfig {
             workshop_acf: None,
             validate_downloads: true,
             delete_before_update: false,
+            enable_steamworks: false,
             app_id: RIMWORLD_APP_ID,
         }
     }
@@ -74,6 +78,7 @@ impl fmt::Debug for SteamClientConfig {
             .field("workshop_acf", &self.workshop_acf)
             .field("validate_downloads", &self.validate_downloads)
             .field("delete_before_update", &self.delete_before_update)
+            .field("enable_steamworks", &self.enable_steamworks)
             .field("app_id", &self.app_id)
             .finish()
     }
@@ -90,6 +95,8 @@ pub struct SteamCapabilities {
     pub download: bool,
     /// ACF 文件存在。
     pub acf: bool,
+    /// 可选 Steamworks 已编译并初始化成功。
+    pub steamworks: bool,
 }
 
 /// 一批详情的来源统计。
@@ -110,6 +117,7 @@ pub struct SteamClient {
     cache: Option<SteamCache>,
     cmd: Option<SteamCmd>,
     acf_path: Option<PathBuf>,
+    steamworks: Steamworks,
     app_id: u32,
     cancel: CancelToken,
 }
@@ -153,11 +161,18 @@ impl SteamClient {
             _ => None,
         };
 
+        let steamworks = if config.enable_steamworks {
+            Steamworks::init(config.app_id)
+        } else {
+            Steamworks::disabled()
+        };
+
         Ok(Self {
             api,
             cache,
             cmd,
             acf_path: config.workshop_acf,
+            steamworks,
             app_id: config.app_id,
             cancel,
         })
@@ -170,6 +185,7 @@ impl SteamClient {
             cache: self.cache.is_some(),
             download: self.cmd.as_ref().is_some_and(SteamCmd::is_available),
             acf: self.acf_path.as_ref().is_some_and(|path| path.is_file()),
+            steamworks: self.steamworks.is_available(),
         }
     }
 
@@ -186,6 +202,44 @@ impl SteamClient {
     /// SteamCMD（未配置时为 `None`）。
     pub fn cmd(&self) -> Option<&SteamCmd> {
         self.cmd.as_ref()
+    }
+
+    /// 可选 Steamworks 通道；未启用时所有方法明确返回不可用（D4）。
+    pub fn steamworks(&self) -> &Steamworks {
+        &self.steamworks
+    }
+
+    /// 批量订阅；阻塞操作放进 `spawn_blocking`，避免卡住异步执行器。
+    pub async fn subscribe_mods(&self, pfids: &[String]) -> Result<Vec<SubscriptionOutcome>> {
+        let steamworks = self.steamworks.clone();
+        let pfids = pfids.to_vec();
+        tokio::task::spawn_blocking(move || steamworks.subscribe_items(&pfids))
+            .await
+            .map_err(|error| Error::Steamworks {
+                message: format!("订阅任务失败：{error}"),
+            })?
+    }
+
+    /// 批量取消订阅。
+    pub async fn unsubscribe_mods(&self, pfids: &[String]) -> Result<Vec<SubscriptionOutcome>> {
+        let steamworks = self.steamworks.clone();
+        let pfids = pfids.to_vec();
+        tokio::task::spawn_blocking(move || steamworks.unsubscribe_items(&pfids))
+            .await
+            .map_err(|error| Error::Steamworks {
+                message: format!("取消订阅任务失败：{error}"),
+            })?
+    }
+
+    /// 重订阅（取消 → 等待 → 订阅 → 等待）。
+    pub async fn resubscribe_mods(&self, pfids: &[String]) -> Result<ResubscribeReport> {
+        let steamworks = self.steamworks.clone();
+        let pfids = pfids.to_vec();
+        tokio::task::spawn_blocking(move || steamworks.resubscribe_items(&pfids))
+            .await
+            .map_err(|error| Error::Steamworks {
+                message: format!("重订阅任务失败：{error}"),
+            })?
     }
 
     /// 取消令牌。

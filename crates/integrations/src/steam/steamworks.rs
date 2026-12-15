@@ -1,0 +1,359 @@
+//! 可选 Steamworks 通道（ADR 0005 P2 / D4）。
+//!
+//! 默认不编译（`feature = "steamworks"`），因为原生 SDK 会带来 ABI、打包与
+//! “Steam 未运行”三类硬依赖。打开后只封装安全 API：
+//!
+//! - 订阅 / 取消订阅 / 重订阅（`ISteamUGC::SubscribeItem` / `UnsubscribeItem`）；
+//! - 已安装 DLC 查询（`ISteamApps::BIsDlcInstalled`）。
+//!
+//! **已知限制**：`steamworks 0.13` 没有暴露 `ISteamUGC::GetAppDependencies`，
+//! 而本仓库又禁止 `unsafe`（H6），所以 DLC 软依赖查询继续走 About.xml / WebAPI
+//! 的降级路径；[`Steamworks::app_dependencies`] 会明确返回不可用，而不是伪造空表。
+//!
+//! 所有方法都是阻塞的：内部要泵 Steam 回调，最长等 30 秒。异步调用方应放进
+//! `spawn_blocking`（[`super::client::SteamClient`] 的 `subscribe_mods` 等已封装）。
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use crate::{Error, Result};
+
+/// 单条订阅操作的默认回调超时；与 Python 版 `STEAMWORKS_TIMEOUT` 对齐。
+pub const CALLBACK_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// 连续调用 Steamworks 之间的间隔；与 Python 版 `OPERATION_INTERVAL` 对齐。
+pub const OPERATION_INTERVAL: Duration = Duration::from_millis(100);
+
+/// 重订阅两个阶段之间的等待；与 Python 版 `RESUBSCRIBE_STAGE_WAIT` 对齐。
+pub const RESUBSCRIBE_STAGE_WAIT: Duration = Duration::from_secs(1);
+
+/// Steamworks 通道状态。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SteamworksStatus {
+    /// 没有打开 `steamworks` feature，或配置里没有启用。
+    Disabled,
+    /// 已编译 / 已启用，但初始化失败（Steam 未运行、未登录、没有 RimWorld 许可等）。
+    Unavailable(String),
+    /// 初始化成功。
+    Ready,
+}
+
+/// 单条订阅 / 取消订阅的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubscriptionOutcome {
+    /// Workshop id，保持调用方传入的字符串形式。
+    pub published_file_id: String,
+    /// Steamworks 是否接受并完成了这次操作。
+    pub ok: bool,
+    /// 失败原因；成功时为 `None`。
+    pub error: Option<String>,
+}
+
+/// 重订阅报告：先全部取消，再全部订阅。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ResubscribeReport {
+    /// 取消订阅阶段的结果。
+    pub unsubscribed: Vec<SubscriptionOutcome>,
+    /// 重新订阅阶段的结果。
+    pub subscribed: Vec<SubscriptionOutcome>,
+}
+
+/// Steamworks 门面。
+///
+/// `Clone` 只复制句柄与锁，不会重复初始化 SDK。
+#[derive(Clone, Default)]
+pub struct Steamworks {
+    #[cfg(feature = "steamworks")]
+    inner: Option<Inner>,
+    #[cfg(feature = "steamworks")]
+    init_error: Option<String>,
+    #[cfg(not(feature = "steamworks"))]
+    _private: (),
+}
+
+impl std::fmt::Debug for Steamworks {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Steamworks")
+            .field("status", &self.status())
+            .finish()
+    }
+}
+
+#[cfg(feature = "steamworks")]
+#[derive(Clone)]
+struct Inner {
+    client: steamworks::Client,
+    /// 串行化“发请求 + 泵回调”，避免同一时刻有多个操作抢回调。
+    lock: std::sync::Arc<std::sync::Mutex<()>>,
+}
+
+impl Steamworks {
+    /// 明确禁用（配置未开启）。
+    pub fn disabled() -> Self {
+        Self::default()
+    }
+
+    /// 尝试初始化；失败不 panic，只把原因放进 [`SteamworksStatus::Unavailable`]。
+    ///
+    /// 只在 `enable_steamworks` 为真时调用；默认构建里它是空操作。
+    pub fn init(app_id: u32) -> Self {
+        #[cfg(feature = "steamworks")]
+        {
+            match steamworks::Client::init_app(app_id) {
+                Ok(client) => Self {
+                    inner: Some(Inner {
+                        client,
+                        lock: std::sync::Arc::new(std::sync::Mutex::new(())),
+                    }),
+                    init_error: None,
+                },
+                Err(error) => Self {
+                    inner: None,
+                    init_error: Some(error.to_string()),
+                },
+            }
+        }
+        #[cfg(not(feature = "steamworks"))]
+        {
+            let _ = app_id;
+            Self::disabled()
+        }
+    }
+
+    /// SDK 是否初始化成功。
+    pub fn is_available(&self) -> bool {
+        #[cfg(feature = "steamworks")]
+        {
+            self.inner.is_some()
+        }
+        #[cfg(not(feature = "steamworks"))]
+        {
+            false
+        }
+    }
+
+    /// 当前状态。
+    pub fn status(&self) -> SteamworksStatus {
+        #[cfg(feature = "steamworks")]
+        {
+            if self.inner.is_some() {
+                SteamworksStatus::Ready
+            } else if let Some(error) = &self.init_error {
+                SteamworksStatus::Unavailable(error.clone())
+            } else {
+                SteamworksStatus::Disabled
+            }
+        }
+        #[cfg(not(feature = "steamworks"))]
+        {
+            SteamworksStatus::Disabled
+        }
+    }
+
+    /// 批量订阅；返回逐条结果，单条失败不会中断后续条目。
+    pub fn subscribe_items(&self, pfids: &[String]) -> Result<Vec<SubscriptionOutcome>> {
+        if pfids.is_empty() {
+            return Ok(Vec::new());
+        }
+        validate_all(pfids)?;
+        self.change_items(pfids, Change::Subscribe)
+    }
+
+    /// 批量取消订阅；返回逐条结果。
+    pub fn unsubscribe_items(&self, pfids: &[String]) -> Result<Vec<SubscriptionOutcome>> {
+        if pfids.is_empty() {
+            return Ok(Vec::new());
+        }
+        validate_all(pfids)?;
+        self.change_items(pfids, Change::Unsubscribe)
+    }
+
+    /// 重订阅：先全部取消，等 1 秒，再全部订阅，再等 1 秒。
+    ///
+    /// 这个顺序对应 Python 版修复“订阅了但没下载”的时序（issue #1460）。
+    pub fn resubscribe_items(&self, pfids: &[String]) -> Result<ResubscribeReport> {
+        let unsubscribed = self.unsubscribe_items(pfids)?;
+        std::thread::sleep(RESUBSCRIBE_STAGE_WAIT);
+        let subscribed = self.subscribe_items(pfids)?;
+        std::thread::sleep(RESUBSCRIBE_STAGE_WAIT);
+        Ok(ResubscribeReport {
+            unsubscribed,
+            subscribed,
+        })
+    }
+
+    /// 查询给定 app id 中哪些 DLC 已安装。
+    ///
+    /// 这是安全 API（`BIsDlcInstalled`），不依赖 `GetAppDependencies`。
+    pub fn installed_dlc(&self, app_ids: &[u32]) -> Result<Vec<u32>> {
+        #[cfg(feature = "steamworks")]
+        {
+            let inner = self.require_inner()?;
+            Ok(app_ids
+                .iter()
+                .copied()
+                .filter(|app_id| {
+                    inner
+                        .client
+                        .apps()
+                        .is_dlc_installed(steamworks::AppId(*app_id))
+                })
+                .collect())
+        }
+        #[cfg(not(feature = "steamworks"))]
+        {
+            let _ = app_ids;
+            Err(Error::Unavailable(
+                "Steamworks 支持未编译（feature = \"steamworks\"）",
+            ))
+        }
+    }
+
+    /// DLC 软依赖查询。
+    ///
+    /// `steamworks 0.13` 没有暴露 `ISteamUGC::GetAppDependencies`，本仓库又禁止
+    /// `unsafe`（H6），因此这里明确返回不可用；调用方应回退 About.xml / WebAPI。
+    pub fn app_dependencies(&self, pfids: &[String]) -> Result<BTreeMap<String, Vec<u32>>> {
+        if pfids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        validate_all(pfids)?;
+        Err(Error::Unavailable(
+            "steamworks 0.13 未暴露 ISteamUGC::GetAppDependencies；请回退 About.xml / WebAPI",
+        ))
+    }
+
+    #[cfg(feature = "steamworks")]
+    fn require_inner(&self) -> Result<&Inner> {
+        self.inner.as_ref().ok_or_else(|| Error::Steamworks {
+            message: self
+                .init_error
+                .clone()
+                .unwrap_or_else(|| "Steamworks 未初始化".to_string()),
+        })
+    }
+
+    #[cfg(feature = "steamworks")]
+    fn change_items(&self, pfids: &[String], change: Change) -> Result<Vec<SubscriptionOutcome>> {
+        let inner = self.require_inner()?;
+        let _guard = inner.lock.lock().map_err(|_| Error::Steamworks {
+            message: "Steamworks 操作锁已损坏".to_string(),
+        })?;
+
+        let mut outcomes = Vec::with_capacity(pfids.len());
+        for (index, pfid) in pfids.iter().enumerate() {
+            let id = pfid
+                .parse::<u64>()
+                .map_err(|_| Error::InvalidPublishedFileId(pfid.clone()))?;
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let callback = move |result: std::result::Result<(), steamworks::SteamError>| {
+                let _ = sender.send(result);
+            };
+            let file_id = steamworks::PublishedFileId(id);
+            match change {
+                Change::Subscribe => inner.client.ugc().subscribe_item(file_id, callback),
+                Change::Unsubscribe => inner.client.ugc().unsubscribe_item(file_id, callback),
+            }
+            let result = wait_for_callback(&inner.client, receiver);
+            outcomes.push(SubscriptionOutcome {
+                published_file_id: pfid.clone(),
+                ok: result.is_ok(),
+                error: result.err().map(|error| error.to_string()),
+            });
+            if index + 1 < pfids.len() {
+                std::thread::sleep(OPERATION_INTERVAL);
+            }
+        }
+        Ok(outcomes)
+    }
+
+    #[cfg(not(feature = "steamworks"))]
+    fn change_items(&self, _pfids: &[String], _change: Change) -> Result<Vec<SubscriptionOutcome>> {
+        Err(Error::Unavailable(
+            "Steamworks 支持未编译（feature = \"steamworks\"）",
+        ))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Change {
+    Subscribe,
+    Unsubscribe,
+}
+
+fn validate_all(pfids: &[String]) -> Result<()> {
+    for pfid in pfids {
+        super::validate_published_file_id(pfid)?;
+    }
+    Ok(())
+}
+
+#[cfg(feature = "steamworks")]
+fn wait_for_callback(
+    client: &steamworks::Client,
+    receiver: std::sync::mpsc::Receiver<std::result::Result<(), steamworks::SteamError>>,
+) -> Result<()> {
+    use std::sync::mpsc::TryRecvError;
+    use std::time::Instant;
+
+    let deadline = Instant::now() + CALLBACK_TIMEOUT;
+    loop {
+        client.run_callbacks();
+        match receiver.try_recv() {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(error)) => {
+                return Err(Error::Steamworks {
+                    message: error.to_string(),
+                });
+            }
+            Err(TryRecvError::Disconnected) => {
+                return Err(Error::Steamworks {
+                    message: "Steamworks 回调通道已断开".to_string(),
+                });
+            }
+            Err(TryRecvError::Empty) => {}
+        }
+        if Instant::now() >= deadline {
+            return Err(Error::Steamworks {
+                message: format!(
+                    "等待 Steamworks 回调超时（{} 秒）",
+                    CALLBACK_TIMEOUT.as_secs()
+                ),
+            });
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disabled_reports_unavailable() {
+        let steamworks = Steamworks::disabled();
+        assert!(!steamworks.is_available());
+        assert_eq!(steamworks.status(), SteamworksStatus::Disabled);
+        assert!(steamworks.subscribe_items(&["123".to_string()]).is_err());
+        assert!(steamworks.unsubscribe_items(&["123".to_string()]).is_err());
+    }
+
+    #[test]
+    fn invalid_ids_are_rejected_before_native_calls() {
+        let steamworks = Steamworks::disabled();
+        let error = steamworks
+            .subscribe_items(&["../escape".to_string()])
+            .expect_err("非法 id 必须拒绝");
+        assert!(matches!(error, Error::InvalidPublishedFileId(_)));
+    }
+
+    #[test]
+    fn app_dependencies_is_explicitly_unavailable() {
+        let steamworks = Steamworks::disabled();
+        let error = steamworks
+            .app_dependencies(&["123".to_string()])
+            .expect_err("当前绑定不支持 GetAppDependencies");
+        assert!(matches!(error, Error::Unavailable(_)));
+    }
+}

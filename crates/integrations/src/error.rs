@@ -87,6 +87,10 @@ pub enum Error {
     #[error("{0}")]
     Unavailable(&'static str),
 
+    /// 可选 Steamworks 通道失败；message 不含凭据。
+    #[error("Steamworks 失败：{message}")]
+    Steamworks { message: String },
+
     /// `steam://` 协议拉起失败。
     #[error("启动游戏失败：{message}")]
     Launch { message: String },
