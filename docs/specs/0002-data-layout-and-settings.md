@@ -231,6 +231,11 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 `schema_version`）；`rimsort settings import --file <路径>` 先备份当前设置再导入，未知字段保留。
 两者都尊重 `--data-dir` 与环境变量优先级。
 
+**HTTP**：`GET /api/settings/health`（需 token）返回 `schema_version`、`status`
+（`created` / `unchanged` / `migrated` / `normalized` / `error`）、`read_only`、`reason`、
+`settings_file`、`backup_dir`、`warnings`。载荷在启动时读一次，之后不随文件变化；读取失败
+也返回 `200`，由 `status = "error"` 与 `reason` 表达，启动不被坏配置阻断。
+
 ## 7. 边界
 
 - `settings.json` 中未知字段原样保留；删除字段必须走 ADR。
