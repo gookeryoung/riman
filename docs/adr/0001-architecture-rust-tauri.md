@@ -100,8 +100,8 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 |---|---|---|---|---|
 | P0 | 已落地 | `crates/core/src/lib.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/xml/mod.rs` | `crates/core/tests/mods_parse.rs`、`crates/core/tests/scan_perf.rs` | `4107ee3`（随整树提交落地） |
 | P1 | 已落地 | `crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/state.rs`、`crates/server/src/task.rs`、`crates/cli/src/cmd/sort.rs` | `crates/server/tests/api_e2e.rs`、`crates/cli/tests/cli_e2e.rs` | `4107ee3`（随整树提交落地） |
-| P2 | 已落地 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`crates/server/src/instance.rs` | `crates/server/tests/instance_bootstrap.rs`（2 例；GUI 壳本身仍靠 `cargo check` / `clippy`） | `4590e3d`（壳）、本轮的实例装配提交 |
-| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`、`/api/dbs/{key}/verify`、`/api/sort/apply`） | `crates/server/tests/api_e2e.rs` | `103fdc7`（`/api/dbs`）、`cb5b73e`（verify）、本轮的 apply 提交 |
+| P2 | 已落地 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`crates/server/src/instance.rs` | `crates/server/tests/instance_bootstrap.rs`（2 例；GUI 壳本身仍靠 `cargo check` / `clippy`） | `4590e3d`（壳）、`cce7376`（实例装配） |
+| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`、`/api/dbs/{key}/verify`、`/api/sort/apply`） | `crates/server/tests/api_e2e.rs` | `103fdc7`（`/api/dbs`）、`cb5b73e`（verify）、`cce7376`（apply） |
 
 ## 交接（会话结束更新）
 
@@ -121,9 +121,11 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 
 - 下一步：P3 继续——`POST /api/dbs/update` 任务（接 ADR 0005 的 `SteamClient` 与 ADR 0004 的 `update_steam_db`）、`/api/settings` GET / PATCH（等 ADR 0008 补 theme / locale 字段）、`POST /api/mods/active`（界面改启用项）、`/api/bootstrap` 对齐前端完整契约；CLI `serve` 还没有 `--instance`，写回只能走桌面壳或测试注入。
 - 提交状态：P0 / P1 的代码随 `4107ee3`（消息写的是 ADR 0002、实际含整棵树）落地；P2 壳见 `4590e3d`；
-  P3 的 `/api/dbs` 被并行会话的 `103fdc7`（设置快照）一起带进历史。共用一个工作树时提交边界会互相吞并：
-  `4590e3d` 里也混进了 `apps/desktop/src/lib` 下两处他人在途的界面改动，`103fdc7` 里含本 ADR 的 `/api/dbs`。
-  历史整理不在本 ADR 的写入边界内，只记录事实。
+  P3 的 `/api/dbs` 被并行会话的 `103fdc7`（设置快照）一起带进历史；实例装配与 `/api/sort/apply` 见 `cce7376`。
+  共用一个工作树时提交边界会互相吞并：`4590e3d` 里混进了 `apps/desktop/src/lib` 下两处他人在途的界面改动，
+  `103fdc7` 里含本 ADR 的 `/api/dbs`。历史整理不在本 ADR 的写入边界内，只记录事实。
+  另一个并行改动（a4fcb3d 把 `crates/steamworks-ffi` 加进 `workspace.exclude`）让 `check-deps` 的字面串匹配失效，
+  红在别人提交上；`cce7376` 把它改成按数组解析（不放宽规则，只修脆弱的匹配方式）。
   本 ADR 自己的切片已逐项验证通过（2026-12-15）：
   `cargo test -p rimsort-core --test mods_parse`（11 passed）、`cargo test -p rimsort-core --test scan_perf`
   （2000 模组 0.091 s，debug 构建、机器相关，仅作 H3 的本地回归信号）、
