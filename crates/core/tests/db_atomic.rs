@@ -50,26 +50,34 @@ fn failed_replace_keeps_old_file_on_windows() {
     set_readonly(&path, false);
 }
 
+/// 制造「临时文件创建失败」时，旧文件必须原样保留，也不能残留临时文件。
+///
+/// 不用 chmod 0555 目录：测试可能以 root 跑（WSL、容器化 CI），root 无视目录写权限位，
+/// 那样「不可写」的前提不成立，断言会失真。改用文件名长度的确定性失败：
+/// 正式名取 250 字节，临时名还要拼 `.{name}.{pid}.{seq}.tmp`，必然超过 NAME_MAX（255），
+/// 与 uid、文件系统权限无关。
 #[cfg(unix)]
 #[test]
 fn failed_temp_creation_keeps_old_file_on_unix() {
-    use std::os::unix::fs::PermissionsExt;
-
     let temp = TempDir::new("atomic-unix");
-    let path = temp.join("steamDB.json");
+    let path = temp.join(&format!("{}.json", "a".repeat(245)));
     std::fs::write(&path, b"old").expect("写旧文件");
 
-    let dir = temp.path().to_path_buf();
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("去掉写权限");
     let result = save_steam_db(&path, &SteamDb::new());
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("恢复写权限");
 
-    assert!(result.is_err(), "目录不可写时应失败");
+    assert!(result.is_err(), "临时文件创建失败时应报错");
     assert_eq!(
         std::fs::read(&path).expect("读"),
         b"old",
         "旧文件必须保持完整"
     );
+
+    let leftovers = std::fs::read_dir(temp.path())
+        .expect("列目录")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp"))
+        .count();
+    assert_eq!(leftovers, 0, "失败后不应留下临时文件");
 }
 
 #[cfg(windows)]
