@@ -15,7 +15,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::error::ApiError;
 use crate::event::ServerEvent;
-use crate::state::AppState;
+use crate::state::{AppState, SettingsHealth};
 use crate::task::{Task, TaskStatus};
 
 /// `/api/health`：存活与版本，唯一免鉴权端点（S0001 §4）。
@@ -37,6 +37,14 @@ pub struct ModStats {
     pub total: usize,
     pub valid: usize,
     pub invalid: usize,
+}
+
+/// `/api/settings/health`：设置迁移结果与只读降级原因（ADR 0008 D5 / P2）。
+///
+/// 载荷在启动时定下，不实时读盘：设置改了要重启才反映，符合「文件是真值、
+/// 内存是快照」的口径；也避免健康检查本身触发迁移写盘。
+pub async fn settings_health(State(state): State<AppState>) -> Json<SettingsHealth> {
+    Json(state.settings_health().clone())
 }
 
 /// `/api/bootstrap`：首屏一次拿齐的摘要。
@@ -276,4 +284,111 @@ pub async fn events(
         }
     });
     Sse::new(stream).keep_alive(KeepAlive::default())
+}
+
+// ---- 元数据库（ADR 0004 的数据、ADR 0001 P3 的 server 接线）----
+
+/// 一个库的状态。`exists = false` 时其余字段是零值；解析失败时 `error` 带原因，
+/// 不影响其他库——坏一份不该让设置页整页报错。
+#[derive(Debug, Serialize)]
+pub struct DbStatus {
+    pub key: &'static str,
+    pub label: &'static str,
+    pub version: i64,
+    pub entries: usize,
+    /// unix 秒；文件不存在或取不到修改时间为 `null`。
+    pub updated_at: Option<u64>,
+    pub exists: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DbList {
+    pub items: Vec<DbStatus>,
+}
+
+/// `/api/dbs`：`dbs/` 下三个核心库的状态（只读，不联网）。
+///
+/// 读取整份文件才能拿到条目数与版本号，所以扔进 blocking 池；
+/// `use_this_instead` 与 `rimworld_versions` 尚未接线（S0004 §2 / §4）。
+pub async fn list_dbs(State(state): State<AppState>) -> Result<Json<DbList>, ApiError> {
+    let dbs_dir = state.paths().dbs_dir().to_path_buf();
+    let items = tokio::task::spawn_blocking(move || collect_db_statuses(&dbs_dir))
+        .await
+        .map_err(|error| ApiError::internal(format!("读取元数据库状态失败：{error}")))?;
+    Ok(Json(DbList { items }))
+}
+
+fn collect_db_statuses(dbs_dir: &std::path::Path) -> Vec<DbStatus> {
+    vec![
+        steam_db_status(dbs_dir),
+        rules_db_status(
+            dbs_dir,
+            rimsort_core::db::DbKind::CommunityRules,
+            "community_rules",
+            "社区规则",
+        ),
+        rules_db_status(
+            dbs_dir,
+            rimsort_core::db::DbKind::UserRules,
+            "user_rules",
+            "用户规则",
+        ),
+    ]
+}
+
+fn steam_db_status(dbs_dir: &std::path::Path) -> DbStatus {
+    let path = rimsort_core::db::db_path(dbs_dir, rimsort_core::db::DbKind::Steam);
+    let mut status = base_db_status("steam", "Steam 元数据", &path);
+    if status.exists {
+        match rimsort_core::db::load_steam_db(&path) {
+            Ok(db) => {
+                status.version = db.version;
+                status.entries = db.database.len();
+            }
+            Err(error) => status.error = Some(error.to_string()),
+        }
+    }
+    status
+}
+
+fn rules_db_status(
+    dbs_dir: &std::path::Path,
+    kind: rimsort_core::db::DbKind,
+    key: &'static str,
+    label: &'static str,
+) -> DbStatus {
+    let path = rimsort_core::db::db_path(dbs_dir, kind);
+    let mut status = base_db_status(key, label, &path);
+    if status.exists {
+        match rimsort_core::db::load_external_rules(&path) {
+            Ok(rules) => {
+                status.version = rules.timestamp;
+                status.entries = rules.rules.len();
+            }
+            Err(error) => status.error = Some(error.to_string()),
+        }
+    }
+    status
+}
+
+fn base_db_status(key: &'static str, label: &'static str, path: &std::path::Path) -> DbStatus {
+    DbStatus {
+        key,
+        label,
+        version: 0,
+        entries: 0,
+        updated_at: modified_secs(path),
+        exists: path.exists(),
+        error: None,
+    }
+}
+
+fn modified_secs(path: &std::path::Path) -> Option<u64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    modified
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|elapsed| elapsed.as_secs())
 }

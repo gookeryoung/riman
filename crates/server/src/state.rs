@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
-use rimsort_core::{ListedMod, ModSummary, Paths};
+use rimsort_core::{ListedMod, LoadStatus, ModSummary, Paths, SettingsStore};
+use serde::Serialize;
 use tokio::sync::broadcast;
 
 use crate::event::ServerEvent;
@@ -25,9 +26,79 @@ pub struct AppState {
     inner: Arc<Inner>,
 }
 
+/// `/api/settings/health` 的载荷：只报状态与路径，不回传设置值（H12）。
+#[derive(Debug, Clone, Serialize)]
+pub struct SettingsHealth {
+    pub schema_version: u32,
+    pub status: &'static str,
+    pub read_only: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub settings_file: String,
+    pub backup_dir: String,
+    pub warnings: Vec<SettingsWarning>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SettingsWarning {
+    pub field: String,
+    pub detail: String,
+}
+
+impl SettingsHealth {
+    fn from_loaded(loaded: rimsort_core::LoadedSettings) -> Self {
+        let status = match loaded.status {
+            LoadStatus::Created => "created",
+            LoadStatus::Unchanged => "unchanged",
+            LoadStatus::Migrated { .. } => "migrated",
+            LoadStatus::Normalized => "normalized",
+        };
+        let (read_only, reason) = match loaded.read_only {
+            Some(read_only) => (true, Some(read_only.reason)),
+            None => (false, None),
+        };
+        Self {
+            schema_version: loaded.schema_version,
+            status,
+            read_only,
+            reason,
+            settings_file: String::new(),
+            backup_dir: String::new(),
+            warnings: loaded
+                .warnings
+                .into_iter()
+                .map(|warning| SettingsWarning {
+                    field: warning.field,
+                    detail: warning.detail,
+                })
+                .collect(),
+        }
+    }
+
+    /// 读取设置失败（JSON 损坏 / 未来版本 / IO）：仍然给出可展示的状态，不阻断启动。
+    fn unavailable(paths: &Paths, reason: String) -> Self {
+        Self {
+            schema_version: 0,
+            status: "error",
+            read_only: true,
+            reason: Some(reason),
+            settings_file: paths.settings_file().display().to_string(),
+            backup_dir: paths.settings_backups_dir().display().to_string(),
+            warnings: Vec::new(),
+        }
+    }
+
+    fn with_paths(mut self, paths: &Paths) -> Self {
+        self.settings_file = paths.settings_file().display().to_string();
+        self.backup_dir = paths.settings_backups_dir().display().to_string();
+        self
+    }
+}
+
 struct Inner {
     paths: Paths,
     token: Token,
+    settings: SettingsHealth,
     mods: RwLock<Vec<ListedMod>>,
     /// 激活顺序即加载顺序（排序结果落这里）。
     active: RwLock<Vec<PathBuf>>,
@@ -44,12 +115,21 @@ impl AppState {
     }
 
     /// 指定 token（CLI 打印 / 测试注入）。
+    ///
+    /// 启动时读一次设置快照：迁移与只读降级都发生在 `SettingsStore::load` 里，
+    /// HTTP 面只负责把结果报给 UI（ADR 0008 D5 / P2）。读取失败不阻断启动，
+    /// 记成 `status = "error"` 交给前端提示。
     pub fn with_token(paths: Paths, token: Token) -> Self {
+        let health = match SettingsStore::new(paths.clone()).load() {
+            Ok(loaded) => SettingsHealth::from_loaded(loaded).with_paths(&paths),
+            Err(error) => SettingsHealth::unavailable(&paths, error.to_string()),
+        };
         let (events, _receiver) = broadcast::channel(EVENT_BUFFER);
         Self {
             inner: Arc::new(Inner {
                 paths,
                 token,
+                settings: health,
                 mods: RwLock::new(Vec::new()),
                 active: RwLock::new(Vec::new()),
                 tasks: RwLock::new(BTreeMap::new()),
@@ -62,6 +142,11 @@ impl AppState {
 
     pub fn paths(&self) -> &Paths {
         &self.inner.paths
+    }
+
+    /// 启动时读到的设置状态（`/api/settings/health`）。
+    pub fn settings_health(&self) -> &SettingsHealth {
+        &self.inner.settings
     }
 
     pub fn token(&self) -> &Token {

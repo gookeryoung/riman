@@ -35,8 +35,10 @@ pub const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/api/bootstrap", get(api::bootstrap))
+        .route("/api/settings/health", get(api::settings_health))
         .route("/api/mods", get(api::list_mods))
         .route("/api/mods/{path_hash}", get(api::get_mod))
+        .route("/api/dbs", get(api::list_dbs))
         .route("/api/sort", post(api::start_sort))
         .route("/api/tasks", get(api::list_tasks))
         .route("/api/tasks/{id}/cancel", post(api::cancel_task))

@@ -47,6 +47,19 @@ fn state() -> AppState {
     state
 }
 
+/// 每次调用都换一个新目录：需要预置坏文件的用例不能污染共享临时目录。
+fn unique_root(tag: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("系统时间应晚于 UNIX_EPOCH")
+        .as_nanos();
+    let dir =
+        std::env::temp_dir().join(format!("rimsort-api-{tag}-{}-{nanos}", std::process::id()));
+    std::fs::create_dir_all(dir.join("instances")).expect("建实例目录");
+    std::fs::create_dir_all(dir.join("backups").join("settings")).expect("建备份目录");
+    dir
+}
+
 async fn call(app: Router, request: Request<Body>) -> (StatusCode, Value) {
     let response = app.oneshot(request).await.expect("路由应返回响应");
     let status = response.status();
@@ -81,6 +94,63 @@ async fn health_is_public_and_reports_version() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["status"], "ok");
     assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
+}
+
+#[tokio::test]
+async fn settings_health_reports_schema_and_writable_state() {
+    let (status, body) = call(router(state()), get_with_token("/api/settings/health")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["schema_version"], 1);
+    // 共享临时目录时，文件可能已由前一次 `state()` 创建；只要求是已知状态之一。
+    assert!(
+        matches!(
+            body["status"].as_str(),
+            Some("created" | "unchanged" | "migrated" | "normalized")
+        ),
+        "unexpected status: {}",
+        body["status"]
+    );
+    assert_eq!(body["read_only"], false);
+    assert!(body["warnings"].as_array().is_some_and(Vec::is_empty));
+    let file = body["settings_file"].as_str().expect("settings_file");
+    assert!(file.ends_with("settings.json"), "实际：{file}");
+    let backup = body["backup_dir"].as_str().expect("backup_dir");
+    assert!(backup.ends_with("backups\\settings") || backup.ends_with("backups/settings"));
+}
+
+#[tokio::test]
+async fn settings_health_requires_token() {
+    let (status, body) = call(router(state()), get("/api/settings/health")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(body["code"], "unauthorized");
+}
+
+#[tokio::test]
+async fn settings_health_reports_unreadable_config_instead_of_crashing() {
+    let root = unique_root("settings-error");
+    std::fs::write(
+        root.join("settings.json"),
+        "{\"schema_version\": 99, \"unknown\": true}",
+    )
+    .expect("预置未来版本配置");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (status, body) = call(router(state), get_with_token("/api/settings/health")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "error");
+    assert_eq!(body["read_only"], true);
+    let reason = body["reason"].as_str().expect("reason");
+    assert!(
+        reason.contains("99") || reason.contains("schema"),
+        "实际：{reason}"
+    );
+    assert_eq!(body["schema_version"], 0);
+    // 失败时绝不改写文件（ADR 0008 D5）。
+    let on_disk = std::fs::read_to_string(root.join("settings.json")).expect("文件仍在");
+    assert!(on_disk.contains("\"schema_version\": 99"));
+
+    std::fs::remove_dir_all(&root).ok();
 }
 
 #[tokio::test]
@@ -368,4 +438,63 @@ async fn list_filters_split_active_from_invalid() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["total"], 1);
     assert_eq!(body["items"][0]["package_id"], "Bob.Tools");
+}
+
+#[tokio::test]
+async fn dbs_report_missing_files_as_absent() {
+    let root = std::env::temp_dir().join("rimsort-api-dbs-empty");
+    let _ = std::fs::remove_dir_all(&root);
+    let state = AppState::with_token(Paths::from_root(root), Token::new(TOKEN));
+
+    let (status, body) = call(router(state), get_with_token("/api/dbs")).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = body["items"].as_array().expect("items 是数组");
+    assert_eq!(items.len(), 3);
+    assert!(
+        items.iter().all(|item| item["exists"] == false),
+        "空 dbs 目录下三个库都应标不存在"
+    );
+    assert_eq!(items[0]["key"], "steam");
+    assert!(items[0]["updated_at"].is_null());
+    assert_eq!(items[0]["entries"], 0);
+}
+
+#[tokio::test]
+async fn dbs_read_version_and_entries_from_files() {
+    let root = std::env::temp_dir().join("rimsort-api-dbs-filled");
+    let _ = std::fs::remove_dir_all(&root);
+    let paths = Paths::from_root(root);
+    let dbs_dir = paths.dbs_dir();
+    std::fs::create_dir_all(&dbs_dir).expect("创建 dbs 目录");
+    std::fs::write(
+        dbs_dir.join("steamDB.json"),
+        include_str!("../../core/tests/fixtures/steamdb-sample.json"),
+    )
+    .expect("写入 steamDB.json");
+    std::fs::write(
+        dbs_dir.join("communityRules.json"),
+        include_str!("../../core/tests/fixtures/community-rules-sample.json"),
+    )
+    .expect("写入 communityRules.json");
+
+    let state = AppState::with_token(paths, Token::new(TOKEN));
+    let (status, body) = call(router(state), get_with_token("/api/dbs")).await;
+    assert_eq!(status, StatusCode::OK);
+    let items = body["items"].as_array().expect("items 是数组");
+    assert_eq!(items[0]["key"], "steam");
+    assert!(
+        items[0]["entries"].as_u64().unwrap_or(0) > 0,
+        "steamDB 应有条目"
+    );
+    assert!(
+        items[0]["updated_at"].as_u64().is_some(),
+        "存在的库要带修改时间"
+    );
+    assert_eq!(items[1]["key"], "community_rules");
+    assert!(
+        items[1]["entries"].as_u64().unwrap_or(0) > 0,
+        "社区规则应有条目"
+    );
+    assert_eq!(items[2]["key"], "user_rules");
+    assert_eq!(items[2]["exists"], false);
 }
