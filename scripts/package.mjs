@@ -18,7 +18,7 @@
 //   node scripts/package.mjs --out dist --dry-run
 //
 // 退出码：0 成功 / 1 构建失败、产物缺失或超预算 / 2 用法错误
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
@@ -147,35 +147,85 @@ function printPlan(plan, outDir) {
   console.log(`  输出目录 ${outDir}`);
   for (const a of plan.artifacts) {
     const budget = typeof a.budgetMb === "number" ? `≤ ${a.budgetMb} MB` : "仅记录体积";
-    const from = a.bundleDir ? `bundle/${a.bundleDir}/*${a.ext}` : "target/release → zip";
+    const from = a.bundleDir ? `bundle/${a.bundleDir}/*${a.ext}` : "target/release → zip（README + LICENSE）";
     console.log(`  ${padDisplay(a.name, 48)} ${padDisplay(budget, 12)} ← ${from}`);
   }
 }
 
+/**
+ * 产物目录不能写死成 `target/`：本仓把 CARGO_TARGET_DIR 指到了工作区外（见 `.cargo/config.toml`），
+ * 写死会让「构建成功但脚本找不到包」。问 cargo 要真实路径，顺带兼容 CI 的自定义缓存目录。
+ */
+let cachedTargetDir = null;
+
+function tauriTargetDir() {
+  if (cachedTargetDir) return cachedTargetDir;
+  const manifest = join(ROOT, "apps/desktop/src-tauri/Cargo.toml");
+  const result = spawnSync(
+    "cargo",
+    ["metadata", "--no-deps", "--format-version", "1", "--manifest-path", manifest],
+    { cwd: ROOT, encoding: "utf8", shell: process.platform === "win32" },
+  );
+  if (result.status !== 0 || !result.stdout) {
+    throw new Error(`cargo metadata 失败：${(result.stderr || "").trim() || "无输出"}`);
+  }
+  cachedTargetDir = JSON.parse(result.stdout).target_directory;
+  return cachedTargetDir;
+}
+
 function tauriReleaseDir() {
-  return join(ROOT, "apps/desktop/src-tauri/target/release");
+  return join(tauriTargetDir(), "release");
+}
+
+function tauriCrateName() {
+  const manifest = join(ROOT, "apps/desktop/src-tauri/Cargo.toml");
+  if (!existsSync(manifest)) return null;
+  return /^name\s*=\s*"([^"]+)"/m.exec(readFileSync(manifest, "utf8"))?.[1] ?? null;
+}
+
+/**
+ * 便携包里除 exe 之外必须带的随包文本。许可从仓库根拷，不在 packaging/ 留副本，
+ * 避免两处 GPL 正文漂移；说明进 zip 后必须叫 README.txt（用户第一眼找的名字）。
+ */
+export function portablePlan() {
+  return [
+    { from: "packaging/windows/portable/README.txt", to: "README.txt" },
+    { from: "LICENSE.md", to: "LICENSE.txt" },
+  ];
 }
 
 function makePortableZip(artifact, outFile) {
   const release = tauriReleaseDir();
   const conf = join(ROOT, "apps/desktop/src-tauri/tauri.conf.json");
   const productName = existsSync(conf) ? readJson(conf).productName : null;
-  const exe = productName && existsSync(join(release, `${productName}.exe`))
-    ? join(release, `${productName}.exe`)
-    : newestWithExt(release, ".exe");
+  const crateName = tauriCrateName();
+  const named = [productName, crateName]
+    .filter(Boolean)
+    .map((name) => join(release, `${name}.exe`))
+    .find((candidate) => existsSync(candidate));
+  const exe = named ?? newestWithExt(release, ".exe");
   if (!exe) throw new Error(`找不到可便携打包的 exe（${release}）：先确认 tauri 构建产物名`);
 
-  const entries = [exe];
+  // 先拼 staging 目录再整目录压缩：直接压多个绝对路径会把目录层级带进 zip。
+  const staging = join(ROOT, "target/portable-staging");
+  rmSync(staging, { recursive: true, force: true });
+  mkdirSync(staging, { recursive: true });
+  cpSync(exe, join(staging, exe.split(/[\\/]/).pop()));
+
   for (const extra of ["resources", "WebView2Loader.dll"]) {
     const p = join(release, extra);
-    if (existsSync(p)) entries.push(p);
+    if (existsSync(p)) cpSync(p, join(staging, extra), { recursive: true });
+  }
+  for (const item of portablePlan()) {
+    const source = join(ROOT, item.from);
+    if (!existsSync(source)) throw new Error(`便携包缺少随包文件：${item.from}`);
+    cpSync(source, join(staging, item.to));
   }
 
-  const quoted = entries.map((p) => `'${p.replace(/'/g, "''")}'`).join(",");
   run("powershell", [
     "-NoProfile",
     "-Command",
-    `Compress-Archive -Path ${quoted} -DestinationPath '${outFile.replace(/'/g, "''")}' -Force`,
+    `Compress-Archive -Path '${staging.replace(/'/g, "''")}\\*' -DestinationPath '${outFile.replace(/'/g, "''")}' -Force`,
   ], ROOT);
   return artifact;
 }
@@ -187,7 +237,7 @@ function collect(plan, outDir) {
     if (artifact.kind === "portable") {
       makePortableZip(artifact, target);
     } else {
-      const source = newestWithExt(join(ROOT, "apps/desktop/src-tauri/target/release/bundle", artifact.bundleDir), artifact.ext);
+      const source = newestWithExt(join(tauriReleaseDir(), "bundle", artifact.bundleDir), artifact.ext);
       if (!source) throw new Error(`tauri 没有产出 ${artifact.kind} 包（找 ${artifact.ext}）：检查 --bundles 与构建日志`);
       cpSync(source, target);
     }

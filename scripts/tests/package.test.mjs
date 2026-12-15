@@ -6,7 +6,10 @@
 //   3. 体积超 H1 却没人拦，用户装完发现安装包又回到 Python 版的量级。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BUDGET_MB, budgetVerdict, buildCommand, currentTarget, formatMb, megabytes, padDisplay, planFor } from "../package.mjs";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "../version.mjs";
+import { BUDGET_MB, budgetVerdict, buildCommand, currentTarget, formatMb, megabytes, padDisplay, planFor, portablePlan } from "../package.mjs";
 
 test("Windows：NSIS 安装包 + 便携 zip，安装包受 25 MB 预算约束", () => {
   const plan = planFor({ os: "windows", arch: "x64", version: "0.1.0" });
@@ -61,6 +64,14 @@ test("padDisplay 按显示宽度补齐：中文占两列", () => {
   assert.equal(padDisplay("abc", 6), "abc   ");
   assert.equal(padDisplay("中文", 6), "中文  ");
   assert.equal(padDisplay("超过宽度", 4), "超过宽度");
+});
+
+test("portablePlan：便携包带使用说明与许可证，且源文件真实存在", () => {
+  const plan = portablePlan();
+  assert.deepEqual(plan.map((p) => p.to), ["README.txt", "LICENSE.txt"]);
+  for (const item of plan) {
+    assert.ok(existsSync(join(ROOT, item.from)), `随包文件不存在：${item.from}`);
+  }
 });
 
 test("打包命令：优先 package.json 脚本，其次本地 CLI，都没有则返回 null", () => {

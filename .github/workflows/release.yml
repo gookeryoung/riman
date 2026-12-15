@@ -1,0 +1,96 @@
+name: release
+
+# 只在打 tag 时触发：打 tag 是人工动作（AGENTS.md §8），CI 只负责把可复现的产物做出来。
+# 不在 tag 上做「失败重试到绿」：红了就是这次 tag 不成立，修完重新打版本号（H15）。
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # 先证明这棵 tag 指向的树是自洽的，再花四个 runner 去构建。
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: tag 与 VERSION 一致
+        run: |
+          version="$(node scripts/version.mjs --print)"
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$version" != "$tag" ]; then
+            echo "::error::tag $GITHUB_REF_NAME 与 VERSION $version 不一致：先 make bump V=$tag 再打 tag"
+            exit 1
+          fi
+          echo "版本 $version"
+      - name: 三平台打包计划（dry-run）
+        run: |
+          for os in windows linux macos; do
+            node scripts/package.mjs --dry-run --os "$os" --arch x64
+          done
+      - name: 完整门禁
+        run: |
+          make check
+          make ui
+
+  build:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+          - os: ubuntu-latest
+            target: linux-x64
+          - os: macos-13
+            target: macos-x64
+          - os: macos-14
+            target: macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # 桌面壳是独立 Cargo 项目（AGENTS.md §4），缓存要指到它自己的 target。
+          workspaces: apps/desktop/src-tauri -> target
+      - name: Linux 系统依赖
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf libxdo-dev libssl-dev
+      - name: 构建并校验体积（H1）
+        run: node scripts/package.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RimSort-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  # 产物不做自动发布：签名与 Release 文案是人工步骤，见 docs/releases/README.md。
+  summary:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: 列出本次 tag 的产物
+        run: |
+          find artifacts -type f -printf '%p  %s bytes\n' | sort
