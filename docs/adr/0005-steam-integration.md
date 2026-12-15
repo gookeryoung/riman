@@ -1,6 +1,6 @@
 # ADR 0005: Steam 集成——WebAPI 取元数据、SteamCMD 下内容、Steamworks 可选
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-15
 Related: `docs/specs/0002-data-layout-and-settings.md`、ADR 0004、ADR 0008；Python 原版 `app/utils/steam/webapi/wrapper.py`、`app/utils/steam/steamcmd/wrapper.py`、`app/utils/steam/steamworks/wrapper.py`、`app/utils/acf_utils.py`
 
@@ -91,13 +91,13 @@ Python 版走三条通道：
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/integrations/src/steam/webapi.rs` | `crates/integrations/tests/webapi_mock.rs` | — |
-| P1 | 未开始 | `crates/integrations/src/steam/cmd.rs` | `crates/integrations/tests/steamcmd_parse.rs` | — |
+| P0 | 已落地 | `crates/integrations/src/steam/webapi.rs`、`crates/integrations/src/http/client.rs`、`crates/integrations/src/http/limit.rs`、`crates/integrations/src/steam/cache.rs`、`crates/integrations/src/steam/acf.rs` | `crates/integrations/tests/webapi_mock.rs` | `e918eaf`、`6619624` |
+| P1 | 已落地 | `crates/integrations/src/steam/cmd.rs`、`crates/integrations/src/steam/collection.rs`、`crates/integrations/src/steam/launch.rs`、`crates/integrations/src/steam/client.rs` | `crates/integrations/tests/steamcmd_parse.rs` | `e918eaf`、`6619624` |
 | P2 | 未开始 | `crates/integrations/src/steam/client.rs` | `crates/integrations/tests/steamworks.rs` | — |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 之前（规划）
-- 已完成：三通道职责划分与降级矩阵
-- 下一步：确认 D4（Steamworks 延后）是否影响首发功能清单
-- 已知坑：WebAPI key 是 32 位十六进制，Python 版按长度校验，Rust 侧沿用该口径
+- 当前阶段：P0 / P1 已落地（`e918eaf`；`6619624` 补 SteamCMD 失败判定）；P2（Steamworks）未开始
+- 已完成：WebAPI（QueryFiles / GetDetails / GetCollectionDetails）、令牌桶与退避、按 pfid 的缓存、ACF/VDF、SteamCMD 下载与 staging 落盘、嵌套合集展开、`steam://` 启动
+- 下一步：把 `SteamClient` 接入 CLI / server 的建库链路（`build-db` 尚未落地），再用真实 key 做一次端到端核对；确认 D4（Steamworks 是否进首发）
+- 已知坑：`GetCollectionDetails` 子项只有 `filetype=2` 才是合集；SteamCMD 输出没有版本契约，解析认不出时降级为原始输出；下载 / 详情进度已有事件回调，SSE 端点尚未接入 server
