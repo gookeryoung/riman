@@ -102,18 +102,17 @@ golden 语料由 Python 版对真实 modlist 生成（见 S0003），比对分�
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 已落地 | `crates/core/src/sort/compile.rs`、`crates/core/src/sort/topological.rs`、`crates/core/src/sort/cycle.rs` | `crates/core/tests/sort_topo.rs` | `待提交` |
-| P1 | 已落地 | `crates/core/src/sort/alphabetical.rs`、`crates/core/src/sort/tiers.rs` | `crates/core/tests/sort_golden.rs` | `待提交` |
-| P2 | 已落地 | `crates/core/src/sort/mod.rs` | `crates/core/tests/sort_perf.rs` | `待提交` |
+| P0 | 已落地 | `crates/core/src/sort/compile.rs`、`crates/core/src/sort/topological.rs`、`crates/core/src/sort/cycle.rs` | `crates/core/tests/sort_topo.rs` | `4107ee3` |
+| P1 | 已落地 | `crates/core/src/sort/alphabetical.rs`、`crates/core/src/sort/tiers.rs` | `crates/core/tests/sort_golden.rs` | `4107ee3` |
+| P2 | 已落地 | `crates/core/src/sort/mod.rs` | `crates/core/tests/sort_perf.rs` | `4107ee3` |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0–P2 全部落地；排序入口为 `sort::Sorter`，规则编译 / tier / 两种算法 / 环检测各自独立可测。
-  代码已在主仓工作区跑通，但同期还有其它 ADR 的改动在途，按 `AGENTS.md` §6.2 停在提交前，
-  落地表的「提交」列先写 `待提交`，提交后替换为真实 sha。
+- 当前阶段：P0–P2 全部落地并已提交（`4107ee3`）；排序入口为 `sort::Sorter`，规则编译 / tier / 两种算法 / 环检测各自独立可测。
 - 已完成：三层规则合并、tier0–3 扩展与重叠去重、Topological 分层、Alphabetical 递归插入、SCC 环检测、缺失依赖与不兼容报告；51 份 golden 语料（含 12 组确定性随机 DAG）逐条对齐 Python 版。
 - 已完成（真实数据）：Steam 创意工坊 294100 的 321 个目录（去重后 319 个 packageId）两种算法与 Python 版逐条一致；
   `rimsort sort --mods <DIR> [--config ModsConfig.xml] [--algorithm ...] [--time]` 已接入，stdout 每行一个 packageId，有环退出 4。
-- 下一步：接 `crates/server` 的 `POST /api/sort`（另一路改动正在做）；CLI `--time` 的 release 数字在接完后补测，
-  进程内实测已写进 S0005 §8（拓扑 39.8 ms / 字母 50.9 ms，2000 模组）。
+- 已完成（性能）：S0005 §8 记录 2000 模组进程内 39.8 / 50.9 ms（release），真实 319 模组 CLI 5.0 / 4.8 ms。
+- 下一步：`crates/server` 的 `POST /api/sort` 已由 `68a2921` 接入（当前固定 Topological、未读 `sorting_algorithm`），
+  补一条 HTTP E2E 覆盖正常顺序与环的 422；设置接线后改成读 `settings.json`。
 - 已知坑：Python 的 `toposort` 会丢弃自依赖，自环在基线里被静默忽略，本实现按 D6 报环；Alphabetical 在 Python 侧不检测环，本实现两种算法都先统一判环。
