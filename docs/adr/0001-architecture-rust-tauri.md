@@ -101,11 +101,12 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 | P0 | 已落地 | `crates/core/src/lib.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/xml/mod.rs` | `crates/core/tests/mods_parse.rs`、`crates/core/tests/scan_perf.rs` | `4107ee3`（随整树提交落地） |
 | P1 | 已落地 | `crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/state.rs`、`crates/server/src/task.rs`、`crates/cli/src/cmd/sort.rs` | `crates/server/tests/api_e2e.rs`、`crates/cli/tests/cli_e2e.rs` | `4107ee3`（随整树提交落地） |
 | P2 | 已落地 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`crates/server/src/instance.rs` | `crates/server/tests/instance_bootstrap.rs`（2 例；GUI 壳本身仍靠 `cargo check` / `clippy`） | `4590e3d`（壳）、`cce7376`（实例装配） |
-| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`、`/api/dbs/{key}/verify`、`/api/sort/apply`、`/api/mods/active`、`/api/rules/{source}`、`/api/logs/player`、`/api/dbs/update`）、`crates/core/src/logs.rs` | `crates/server/tests/api_e2e.rs`、`crates/core/src/logs.rs`（单测） | `103fdc7`（`/api/dbs`）、`cb5b73e`（verify）、`cce7376`（apply）、`95046a8`（mods/active）、`683846a`（rules、五库）、`a827813`（logs）、`b74b66c`（dbs/update）、`6bec7d3`（Steam 公开详情） |
+| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`、`/api/dbs/{key}/verify`、`/api/sort/apply`、`/api/mods/active`、`/api/rules/{source}`、`/api/logs/player`、`/api/dbs/update`）、`crates/core/src/logs.rs` | `crates/server/tests/api_e2e.rs`、`crates/integrations/src/steam/public_api.rs`（单测）、`crates/core/src/logs.rs`（单测） | `103fdc7`（`/api/dbs`）、`cb5b73e`（verify）、`cce7376`（apply）、`95046a8`（mods/active）、`683846a`（rules、五库）、`a827813`（logs）、`b74b66c`（dbs/update）、`6bec7d3`（Steam 公开详情） |
 
 ## 交接（会话结束更新）
 
 - 当前阶段：P0–P2 完成（壳已按实例扫描并还原激活顺序）；P3 已接数据库面（五库状态、体检、规则库读 / 写回）、排序写回（`/api/sort/apply`）、启用列表（`/api/mods/active`）、日志分析（`/api/logs/player`）与数据库更新（`/api/dbs/update`：本地文件 + Steam 公开详情，无需 API key）；Steam 全量发现 / SteamCMD / Git 面未接
+- 落地核对（2026-12-15）：P0–P2 的代码落点、测试与提交都可对上；P3 见上表。方案里**尚未落地**的承诺：`rimsort build-db`、`rimsort serve --open`、server 静态资源托管、TODDS / rentry 适配、`/api/settings`、bootstrap / `ModSummary` 完整契约。
 - 已完成：
 
 | 层 | 落地内容 |
@@ -116,11 +117,11 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 | 日志分析 | `crates/core/src/logs.rs`：`PlayerLogReport` / `LogLine` / `LogStats`、`classify_line`（exception > error > warning > keybind > mod_issue > info > other）、`scrub_paths`（Windows 盘符与 `/Users /home /tmp /var /opt`）、`analyze_player_log(path, tail)`；平台路径在 `crates/server/src/player_log.rs`，可用 `RIMSORT_PLAYER_LOG` 覆盖 |
 | 实例装配 | `crates/server/src/instance.rs`：读 `settings.json` 的 active instance，扫 `local_folder`（Local）与 `workshop_folder`（SteamWorkshop）并按 `path_hash` 去重，再按实例 `ModsConfig.xml` 还原激活顺序；缺配置 / 坏目录只记警告 |
 | 任务系统 | `AppState` 持 `broadcast` 事件总线与内存任务表；排序在 `spawn_blocking` 里跑，落状态前复查取消标记；终态不被迟到结果覆盖 |
-| 桌面壳 | `apps/desktop/src-tauri`：`setup` 里解析 `Paths`、取单实例锁、按实例扫描并还原激活顺序、`bind_local(0)`、`initialization_script` 注入 `window.__RIMSORT__`；关窗先 `prevent_close`，等 server 收尾（≤ 5 s）再退出；`bundle.active = false`（还没出安装包） |
+| 桌面壳 | `apps/desktop/src-tauri`：`setup` 里解析 `Paths`、取单实例锁、按实例扫描并还原激活顺序、`bind_local(0)`、`initialization_script` 注入 `window.__RIMSORT__`；关窗先 `prevent_close`，等 server 收尾（≤ 5 s）再退出；`bundle.active = true`（ADR 0009 P1 接上三平台产物，见 `0ddde64`） |
 | cli | `rimsort serve`（扫描 `--mods` 并打印 api/token）、`rimsort version`、`rimsort sort`（ADR 0003 落地） |
 | 门禁 | `scripts/check-deps.mjs` 读 `cargo metadata` 校验依赖方向，接入 `make check-fast` |
 
-- 下一步：P3 继续——`/api/dbs/update` 的网络来源（接 ADR 0005 的 `SteamClient`，需 API key 与联网）、`/api/settings` GET / PATCH（等 ADR 0008 补 theme / locale 字段）、`/api/bootstrap` 对齐前端完整契约；CLI `serve` 还没有 `--instance`，写回只能走桌面壳或测试注入。
+- 下一步：P3 继续——Steam 全量发现（`QueryFiles` + `steam_apikey`）、SteamCMD / Steamworks、Git / GitHub 面；`/api/settings` GET / PATCH（等 ADR 0008 补 theme / locale 字段）、`/api/bootstrap` 与 `ModSummary` 对齐前端完整契约；CLI `serve` 还没有 `--instance` / `--open`，`build-db` 子命令也还没写。
 - 提交状态：P0 / P1 的代码随 `4107ee3`（消息写的是 ADR 0002、实际含整棵树）落地；P2 壳见 `4590e3d`；
   P3 的 `/api/dbs` 被并行会话的 `103fdc7`（设置快照）一起带进历史；实例装配与 `/api/sort/apply` 见 `cce7376`。
   共用一个工作树时提交边界会互相吞并：`4590e3d` 里混进了 `apps/desktop/src/lib` 下两处他人在途的界面改动，
@@ -130,7 +131,7 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
   本 ADR 自己的切片已逐项验证通过（2026-12-15）：
   `cargo test -p rimsort-core --test mods_parse`（11 passed）、`cargo test -p rimsort-core --test scan_perf`
   （2000 模组 0.091 s，debug 构建、机器相关，仅作 H3 的本地回归信号）、
-  `cargo test -p rimsort-server`（9 个状态 / 装配单测 + 40 个 HTTP E2E + 2 个实例装配用例，含排序任务、`/api/tasks`、SSE 头与事件总线、`/api/dbs` 五库、`/api/dbs/{key}/verify`、`/api/dbs/update` 本地源更新、`/api/mods/active` 顺序替换、`/api/rules` 读写与备份、`/api/logs/player` 尾行与脱敏、`/api/sort/apply` 写回与备份、`/api/settings/health`）、
+  `cargo test -p rimsort-server`（9 个状态 / 装配单测 + 40 个 HTTP E2E + 2 个实例装配用例，含排序任务、`/api/tasks`、SSE 头与事件总线、`/api/dbs` 五库、`/api/dbs/{key}/verify`、`/api/dbs/update` 本地源与 Steam 公开详情更新、`/api/mods/active` 顺序替换、`/api/rules` 读写与备份、`/api/logs/player` 尾行与脱敏、`/api/sort/apply` 写回与备份、`/api/settings/health`）、
   `cargo test -p rimsort-core --lib logs`（4 例：分类优先级、Windows / Unix 路径脱敏、缺文件、行号与统计）、
   `cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --all --check` 通过；
   壳自己 `cargo check` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 通过（独立 Cargo 项目，不进工作区）；
@@ -139,7 +140,7 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 - 已知坑：
   - 实例装配只认 `settings.json` 的 active instance：没有实例 / 目录空时首屏就是空列表；CLI `serve` 用 `--mods` 直扫，不读实例，也不接受写回。
   - 壳只做了 `cargo check` / `clippy` 与编译验证，没有启动冒烟（会弹窗，留给人工或 CI 的 GUI 任务）；首次 `make dev` 需 `npm install` 装好 `@tauri-apps/cli`。
-  - `bundle.active = false`：还没出安装包，H1（≤ 25 MB）未测；图标沿用 Python 版 `AppIcon.ico`，许可证核对留给发布期。
+  - `bundle.active = true`（`0ddde64`）：三平台产物与安装包实测见 ADR 0009；图标沿用 Python 版 `AppIcon.ico`，许可证核对留给发布期。
   - `/api/dbs` 五库中 `use_this_instead` 与 `rimworld_versions` 没有版本字段，`version` 恒 0，只报条目数；每次请求全量解析（50 MB 库约 0.4 s），后续加 ETag / 缓存。
   - `/api/dbs/update` 的 Steam 网络面只刷新**已知** pfid（现有库 + 已装模组）：公开端点不需要 API key，但也不会发现库里没有的新模组；全量发现要 `QueryFiles` + `steam_apikey`，尚未接。`community_rules` 仍只读本地文件，URL / GitHub 下载未接；`user_rules` 没有外部源，直接 400。
   - `/api/rules` 的 `timestamp` 一律由服务端写当前时间，客户端传什么都不算；备份落在 `backups/rules/`，没有清理策略，也没有并发写锁（单实例锁已覆盖多进程，但同进程两个 PUT 仍可能交叠）。
@@ -152,5 +153,5 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
   - `/api/mods` 仍返回精简 `ModSummary`（无 `active` / `authors` / `version` / `tags`），与前端 `types.ts` 的完整契约在 P2 对齐；`?mock=1` 期间界面用演示数据。
   - `name` 缺失时不判无效，回落到 packageId：Python 版如此，官方 DLC 的 About.xml 也没有 `<name>`，判无效会误伤；ADR 0002 D7 里的「名称缺失」原因暂未启用。
   - 官方 DLC 的 `steamAppId` / 内置名称表未建，DLC 目前只能靠 packageId 展示。
-  - `rimsort-integrations` 与 `rimsort-server` 之间还没有真实调用点，`server` 尚未依赖 `integrations`；第一个适配器（SteamDB 拉取）落地时再接上，规则已在 `scripts/check-deps.mjs` 里允许。
+  - `rimsort-server` 已依赖 `rimsort-integrations`（`/api/dbs/update` 的 Steam 公开详情，`6bec7d3`）；`check-deps` 允许的 `server → integrations` 边已变成真实调用。
   - Windows 上 Tauri 需要 WebView2；Linux 需 `webkit2gtk-4.1`，见 `.ide/Dockerfile`。
