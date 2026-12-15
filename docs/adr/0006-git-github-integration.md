@@ -96,7 +96,8 @@ Python 版把 Git 与 GitHub 能力用于四件事：从仓库安装 / 更新模
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0–P2 全部落地（集成层），代码在 `4107ee3`（并行批次提交，含 integrations 全部模块）
+- 当前阶段：P0–P2 全部落地（集成层），代码主体在 `4107ee3`（并行批次提交，含
+  integrations 全部模块），克隆失败清理见 `4299ff4`
 - 已完成：git2 打开 / 克隆 / fetch / pull / push / 提交 / 状态 / 分歧比较；20 类错误码与脱敏；
   可取消与超时；GitHub REST 六类端点、限速与重试、release 资产下载；凭据解析（keyring →
   settings → 环境变量）与明文迁移；数据库仓库 fast-forward 同步；模组 git / zip 安装；
