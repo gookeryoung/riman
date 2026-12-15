@@ -38,6 +38,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/bootstrap", get(api::bootstrap))
         .route("/api/settings/health", get(api::settings_health))
         .route("/api/mods", get(api::list_mods))
+        .route("/api/mods/active", post(api::set_active_mods))
         .route("/api/mods/{path_hash}", get(api::get_mod))
         .route("/api/dbs", get(api::list_dbs))
         .route("/api/dbs/{key}/verify", get(api::verify_db))

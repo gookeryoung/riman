@@ -247,6 +247,16 @@ fn post_with_token(path: &str) -> Request<Body> {
         .expect("构造请求")
 }
 
+fn post_json_with_token(path: &str, body: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("x-rimsort-token", TOKEN)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("构造请求")
+}
+
 /// 带 `loadAfter` 的两模组状态：扫描顺序是 Bob → Carol，排序后必须反过来。
 fn sortable_state() -> AppState {
     let paths = Paths::from_root(std::env::temp_dir().join("rimsort-api-sort"));
@@ -603,4 +613,40 @@ async fn apply_writes_active_order_with_backup() {
         .expect("备份目录应存在")
         .count();
     assert!(backups >= 1, "改写前应留下备份");
+}
+
+#[tokio::test]
+async fn set_active_replaces_order_and_returns_it() {
+    let app = router(sortable_state());
+    let body = r#"{"active":["C:-mods-Carol.Core","C:-mods-Bob.Tools"]}"#;
+    let (status, reply) = call(app.clone(), post_json_with_token("/api/mods/active", body)).await;
+    assert_eq!(status, StatusCode::OK, "响应体：{reply}");
+    assert_eq!(
+        reply["active"],
+        serde_json::json!(["C:-mods-Carol.Core", "C:-mods-Bob.Tools"])
+    );
+
+    let (status, list) = call(app, get_with_token("/api/mods?list=active")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["items"][0]["package_id"], "Carol.Core");
+    assert_eq!(list["items"][1]["package_id"], "Bob.Tools");
+}
+
+#[tokio::test]
+async fn set_active_rejects_unknown_path_hash() {
+    let app = router(sortable_state());
+    let body = r#"{"active":["C:-mods-Carol.Core","C:-mods-Nope"]}"#;
+    let (status, reply) = call(app.clone(), post_json_with_token("/api/mods/active", body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        reply["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("C:-mods-Nope"),
+        "错误消息应指出未知的 path_hash：{reply}"
+    );
+
+    // 拒绝时不能改动已有顺序：Bob 仍然在前。
+    let (_, list) = call(app, get_with_token("/api/mods?list=active")).await;
+    assert_eq!(list["items"][0]["package_id"], "Bob.Tools");
 }

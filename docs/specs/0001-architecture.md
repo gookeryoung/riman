@@ -86,11 +86,12 @@ H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表
 - `GET /api/tasks` → `{ items: Task[] }`，最新在前。`Task = { id, kind, status, progress, message, started_at, finished_at }`，时间为 unix 秒，`progress` 0–100 或 `null`。
 - `POST /api/tasks/{id}/cancel` → `200 + Task`；未知 id 是 `404 not_found`，已结束的任务原样返回（幂等）。取消是协作式的：排序毫秒级，取消只在落状态前生效。
 - `GET /api/events` → SSE，`event:` 名与 `data.type` 一致（`task` / `mods_changed` / `dbs_changed` / `error`），`data:` 是 JSON；落后超过 64 条时丢事件并告警，客户端以 `/api/tasks` 对齐。
+- `POST /api/mods/active` → `200 { active: path_hash[] }`，body `{ "active": string[] }` 是完整的启用顺序；未知 `path_hash` 一律 `400 invalid_request`（不静默丢弃），只改内存并推 `mods_changed`，写盘仍走 `/api/sort/apply`。
 - `GET /api/mods?list=active|inactive`：`active` 按加载顺序返回，`inactive` 是「有效但未激活」，其他取值 `400 invalid_request`。
 - `GET /api/dbs` → `{ items: DbStatus[] }`，只报 `steam` / `community_rules` / `user_rules` 三库：`DbStatus = { key, label, version, entries, updated_at, exists, error? }`；文件不存在时 `exists = false`、其余为零值，单库解析失败只填 `error`，不拖垮整页。`use_this_instead` / `rimworld_versions` 未接。
 - `GET /api/dbs/{key}/verify` → `{ key, label, exists, report?, error? }`，`key` 收 `steam` / `community` / `user`（也收界面口径的 `community_rules` / `user_rules`），其他值 `400 invalid_request`；`report = { entries, duplicate_keys, unknown_fields, empty_package_id, invalid_url, has_issues }`，与 `rimsort db verify` 同源（`rimsort_core::db::verify`）。只读，文件不存在时 `exists = false` 且不带 `error`。
 - 桌面壳（Tauri 2）：`setup` 里解析 `Paths`、取单实例锁、读 `settings.json` 的 active instance，扫描 `local_folder`（本地模组）与 `workshop_folder`（创意工坊），再按实例的 `ModsConfig.xml` 还原激活顺序；随后 `bind_local(0)`，用 `initialization_script` 注入 `window.__RIMSORT__ = { baseUrl, token }`；关窗先拦下，等 server 收尾（≤ 5 s）再退出。坏目录 / 缺 `ModsConfig.xml` 只记警告，不拦启动。
-- `POST /api/mods/active` 仍未实现：界面改启用项要等这个端点；`/api/mods` 目前返回精简 `ModSummary`。
+- `/api/mods` 目前返回精简 `ModSummary`（只含 `path_hash / name / package_id / mod_type / valid / invalid_reason`），前端完整契约未对齐。
 
 前端契约以 `apps/desktop/src/lib/types.ts` 为唯一类型源（字段 snake_case），当前是**待实现契约**：
 

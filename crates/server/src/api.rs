@@ -73,6 +73,52 @@ pub async fn bootstrap(State(state): State<AppState>) -> Json<Bootstrap> {
 }
 
 #[derive(Debug, Deserialize)]
+pub struct SetActiveBody {
+    /// 完整的启用顺序，元素是 `path_hash`（界面拖拽 / 勾选后的结果）。
+    pub active: Vec<String>,
+}
+
+/// `POST /api/mods/active`：用完整顺序替换「激活列表」（只改内存，写盘走 `/api/sort/apply`）。
+///
+/// 未知 `path_hash` 一律拒绝：静默丢弃会让界面以为改动生效，实际顺序已经和显示不一致。
+pub async fn set_active_mods(
+    State(state): State<AppState>,
+    Json(body): Json<SetActiveBody>,
+) -> Result<Json<ActiveList>, ApiError> {
+    let mut order = Vec::with_capacity(body.active.len());
+    let mut unknown = Vec::new();
+    for path_hash in &body.active {
+        match state.find_mod(path_hash) {
+            Some(item) => order.push(item.path),
+            None => unknown.push(path_hash.clone()),
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(ApiError::invalid_request(format!(
+            "未知的 path_hash：{}",
+            unknown.join(", ")
+        )));
+    }
+
+    state.set_active_order(order);
+    state.emit(ServerEvent::ModsChanged {
+        lists: vec!["active".to_string()],
+    });
+    Ok(Json(ActiveList {
+        active: state
+            .mods_in_active_order()
+            .iter()
+            .map(|item| item.path_hash.clone())
+            .collect(),
+    }))
+}
+
+#[derive(Debug, Serialize)]
+pub struct ActiveList {
+    pub active: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
 pub struct ModListQuery {
     /// 名称或 packageId 的大小写不敏感子串。
     pub filter: Option<String>,
