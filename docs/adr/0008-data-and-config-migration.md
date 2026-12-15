@@ -1,6 +1,6 @@
 # ADR 0008: 数据目录与配置迁移——原地兼容、先备份、可回滚
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-15
 Related: `docs/specs/0002-data-layout-and-settings.md`、ADR 0002、ADR 0004；Python 原版 `app/utils/app_info.py`、`app/models/settings.py`、`app/models/instance.py`
 
@@ -108,13 +108,21 @@ Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/paths.rs` | `crates/core/tests/settings_io.rs` | — |
-| P1 | 未开始 | `crates/core/src/settings/migrate.rs` | `crates/core/tests/settings_migrate.rs` | — |
-| P2 | 未开始 | `crates/cli/src/cmd/settings.rs` | `crates/cli/tests/cli_e2e.rs` | — |
+| P0 | 已落地 | `crates/core/src/paths.rs`、`crates/core/src/settings/mod.rs`、`crates/core/src/settings/backup.rs` | `crates/core/tests/settings_io.rs` | `e918eaf` |
+| P1 | 已落地 | `crates/core/src/settings/migrate.rs`、`crates/core/src/instances/mod.rs` | `crates/core/tests/settings_migrate.rs` | `e918eaf` |
+| P2 | 进行中 | `crates/cli/src/cmd/settings.rs` | `crates/cli/tests/settings_e2e.rs` | `e918eaf` |
+
+P2 的 `export / import` 已落地；`GET /api/settings/health` 还没接——它要求 `AppState` 持有
+启动时的 `LoadedSettings`，得连同设置界面的只读横幅一起做，单开一轮更干净。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 之前（规划）
-- 已完成：目录与字段兼容口径
-- 下一步：收集 3 份真实 `settings.json`（单实例 / 多实例 / 自定义目录）做样本
-- 已知坑：`settings.json` 里包含 Windows 反斜杠路径，JSON 转义必须逐字保留
+- 当前阶段：P0 / P1 已落地（`e918eaf`），P2 完成命令行部分
+- 已完成：目录解析与单实例锁（复用既有 `Paths`）、全字段模型、未知字段与键序保留、
+  4 空格 JSON、原子写、10 份备份与保留策略、`schema_version` 0→1、旧版扁平字段 → `Default`
+  实例、`run_args` 四种历史形态归一化、当前实例失效修复、只读降级、`settings export|import`
+- 下一步：把 `LoadedSettings.read_only` 注入 `AppState`，补 `GET /api/settings/health` 与顶部
+  横幅；收集 3 份真实 `settings.json`（单实例 / 多实例 / 自定义目录）做回归样本
+- 已知坑：旧版顶层 `steamcmd_install_path` 是**父目录**语义（下面还有 `SteamCMD/`、`steam/`），
+  不能直接当成实例目录，迁移只保留原字段并给实例补默认目录；类型不符的字段运行时用默认值、
+  磁盘原值不动；Python 的 Steam 集成自愈会静默清空 `workshop_folder`，违反 I3，未移植（归 ADR 0005）
