@@ -15,6 +15,7 @@ axum = "0.8.9"
 # SSE：把 broadcast 的 Receiver 折成 Stream；futures-util 已在 axum 的依赖图里（0.3.34），不新增 crate。
 futures-util = "0.3"
 rimsort-core.workspace = true
+rimsort-integrations.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }

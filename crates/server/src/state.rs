@@ -11,6 +11,7 @@ use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use rimsort_core::{ListedMod, LoadStatus, ModSummary, Paths, SettingsStore};
+use rimsort_integrations::steam::webapi::DEFAULT_BASE_URL;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
@@ -118,6 +119,8 @@ struct Inner {
     instance: RwLock<Option<InstanceRuntime>>,
     /// `Player.log` 的读取位置；`None` 时日志端点返回 `available = false`。
     player_log: RwLock<Option<PathBuf>>,
+    /// Steam 公开详情端点的根地址；测试指向本地 stub，生产用官方地址。
+    steam_public_base: RwLock<String>,
     tasks: RwLock<BTreeMap<String, Task>>,
     next_task: AtomicU64,
     events: broadcast::Sender<ServerEvent>,
@@ -150,6 +153,7 @@ impl AppState {
                 active: RwLock::new(Vec::new()),
                 instance: RwLock::new(None),
                 player_log: RwLock::new(None),
+                steam_public_base: RwLock::new(DEFAULT_BASE_URL.to_string()),
                 tasks: RwLock::new(BTreeMap::new()),
                 next_task: AtomicU64::new(0),
                 events,
@@ -178,6 +182,15 @@ impl AppState {
 
     pub fn player_log(&self) -> Option<PathBuf> {
         read_lock(&self.inner.player_log).clone()
+    }
+
+    /// 覆盖 Steam 公开详情端点（只给测试 / 代理用）。
+    pub fn set_steam_public_base(&self, base: impl Into<String>) {
+        *write_lock(&self.inner.steam_public_base) = base.into();
+    }
+
+    pub fn steam_public_base(&self) -> String {
+        read_lock(&self.inner.steam_public_base).clone()
     }
 
     /// 启动时读到的设置状态（`/api/settings/health`）。

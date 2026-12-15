@@ -794,34 +794,57 @@ pub struct DbUpdateBody {
     pub key: String,
 }
 
-/// 找出这个库的本地元数据文件。
+/// 数据库更新的取数方式。
+enum DbSource {
+    /// 设置里的本地 JSON。
+    Local(std::path::PathBuf),
+    /// Steam 公开详情端点：只刷新已知 pfid（现有库 + 已装模组），不做全量发现。
+    SteamOnline,
+}
+
+/// 决定这次更新从哪取数。
 ///
-/// 只接 `Configured Path` 这一种离线来源：网络下载（Steam WebAPI / GitHub / URL）
-/// 还没接，配置缺失就明确报错，别起一个注定失败的任务。
-fn local_db_source(paths: &Paths, key: &str) -> Result<std::path::PathBuf, String> {
+/// `steam` 看 `external_steam_metadata_source`：`Configured Path` 读本地文件，
+/// 其余值（默认 `Configured URL`）走公开端点。`community_rules` 目前只支持本地文件。
+fn resolve_db_source(paths: &Paths, key: &str) -> Result<DbSource, String> {
     let loaded = SettingsStore::new(paths.clone())
         .load()
         .map_err(|error| format!("读取设置失败：{error}"))?;
     let settings = loaded.settings;
-    let value = match key {
-        "steam" => &settings.external_steam_metadata_file_path,
-        "community_rules" => &settings.external_community_rules_file_path,
-        _ => return Err(format!("未知的数据库：{key}")),
-    };
-    let trimmed = value.trim();
+    match key {
+        "community_rules" => Ok(DbSource::Local(local_metadata_file(
+            &settings.external_community_rules_file_path,
+            "社区规则",
+        )?)),
+        "steam" => {
+            if settings.external_steam_metadata_source.trim() == "Configured Path" {
+                Ok(DbSource::Local(local_metadata_file(
+                    &settings.external_steam_metadata_file_path,
+                    "Steam 元数据",
+                )?))
+            } else {
+                Ok(DbSource::SteamOnline)
+            }
+        }
+        _ => Err(format!("未知的数据库：{key}")),
+    }
+}
+
+fn local_metadata_file(raw: &str, label: &str) -> Result<std::path::PathBuf, String> {
+    let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(format!(
-            "设置里没有配置 {key} 的本地元数据文件（external_*_metadata_file_path 为空）"
+            "设置里没有配置{label}文件（external_*_file_path 为空）"
         ));
     }
     let path = std::path::PathBuf::from(trimmed);
     if !path.is_file() {
-        return Err(format!("元数据文件不存在：{}", path.display()));
+        return Err(format!("{label}文件不存在：{}", path.display()));
     }
     Ok(path)
 }
 
-/// `POST /api/dbs/update`：从设置里的本地元数据文件更新 `steam` / `community_rules`。
+/// `POST /api/dbs/update`：按设置里的来源更新 `steam` / `community_rules`。
 ///
 /// 配置问题在起任务前就 `400`；真正读写库放进任务，进度和结果走 `/api/tasks` 与 SSE。
 pub async fn update_db(
@@ -831,22 +854,70 @@ pub async fn update_db(
     let key = body.key.trim().to_string();
     if !matches!(key.as_str(), "steam" | "community_rules") {
         return Err(ApiError::invalid_request(format!(
-            "暂不支持更新 {key}：当前只接 steam / community_rules 的本地元数据文件"
+            "暂不支持更新 {key}：当前只接 steam / community_rules"
         )));
     }
 
     let paths = state.paths().clone();
     let source_key = key.clone();
-    let source = tokio::task::spawn_blocking(move || local_db_source(&paths, &source_key))
+    let source = tokio::task::spawn_blocking(move || resolve_db_source(&paths, &source_key))
         .await
         .map_err(|error| ApiError::internal(format!("读取设置失败：{error}")))?
         .map_err(ApiError::invalid_request)?;
 
-    let task = state.create_task("db");
-    let worker = state.clone();
-    let task_id = task.id.clone();
-    tokio::task::spawn_blocking(move || run_db_update(worker, task_id, key, source));
-    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+    match source {
+        DbSource::Local(path) => {
+            let task = state.create_task("db");
+            let worker = state.clone();
+            let task_id = task.id.clone();
+            tokio::task::spawn_blocking(move || run_db_update(worker, task_id, key, path));
+            Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+        }
+        DbSource::SteamOnline => {
+            let mods = state.mods();
+            let paths = state.paths().clone();
+            let pfids = tokio::task::spawn_blocking(move || known_steam_pfids(&paths, &mods))
+                .await
+                .map_err(|error| ApiError::internal(format!("读取 Steam 库失败：{error}")))?
+                .map_err(ApiError::internal)?;
+            if pfids.is_empty() {
+                return Err(ApiError::invalid_request(
+                    "没有可更新的 Workshop 条目：先装模组或导入 steamDB.json，或把来源改成 Configured Path",
+                ));
+            }
+
+            let task = state.create_task("db");
+            let worker = state.clone();
+            let task_id = task.id.clone();
+            tokio::spawn(async move {
+                run_steam_online_update(worker, task_id, pfids).await;
+            });
+            Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+        }
+    }
+}
+
+/// 现有 steamDB 的 key + 已扫描模组的 `published_file_id`，去重排序。
+fn known_steam_pfids(paths: &Paths, mods: &[ListedMod]) -> Result<Vec<String>, String> {
+    let mut ids = std::collections::BTreeSet::new();
+    for item in mods {
+        if let Some(pfid) = item.published_file_id.as_deref()
+            && !pfid.is_empty()
+            && pfid.bytes().all(|byte| byte.is_ascii_digit())
+        {
+            ids.insert(pfid.to_string());
+        }
+    }
+
+    let target = db_path(&paths.dbs_dir(), DbKind::Steam);
+    if target.is_file() {
+        rimsort_core::db::for_each_steam_entry(&target, |pfid, _| {
+            ids.insert(pfid.to_string());
+            Ok(())
+        })
+        .map_err(|error| format!("读取 Steam 库失败：{error}"))?;
+    }
+    Ok(ids.into_iter().collect())
 }
 
 fn run_db_update(state: AppState, task_id: String, key: String, source: std::path::PathBuf) {
@@ -890,13 +961,138 @@ fn run_db_update(state: AppState, task_id: String, key: String, source: std::pat
         _ => Err(format!("未知的数据库：{key}")),
     };
 
+    finish_db_update(&state, &task_id, outcome);
+}
+
+/// 公开端点刷新：拉详情 → 转成只含 `steamName / url / tags / dependencies / unpublished`
+/// 的补丁 → 与本地库流式合并（Python `_process_mod_details` 的同口径）。
+async fn run_steam_online_update(state: AppState, task_id: String, pfids: Vec<String>) {
+    if state
+        .update_task(
+            &task_id,
+            TaskStatus::Running,
+            Some(5),
+            format!("从 Steam 拉取 {} 个条目", pfids.len()),
+        )
+        .is_none()
+    {
+        return;
+    }
+
+    let api = match rimsort_integrations::steam::public_api::SteamPublicApi::new(
+        state.steam_public_base(),
+        rimsort_integrations::http::HttpClientConfig::default(),
+        rimsort_integrations::CancelToken::new(),
+    ) {
+        Ok(api) => api,
+        Err(error) => {
+            finish_db_update(
+                &state,
+                &task_id,
+                Err(format!("初始化 Steam 客户端失败：{error}")),
+            );
+            return;
+        }
+    };
+
+    let details = match api.get_details(&pfids).await {
+        Ok(details) => details,
+        Err(error) => {
+            finish_db_update(
+                &state,
+                &task_id,
+                Err(format!("拉取 Steam 详情失败：{error}")),
+            );
+            return;
+        }
+    };
+
+    state.update_task(&task_id, TaskStatus::Running, Some(60), "合并 Steam 库");
+    let patch = steam_db_patch(&details, crate::task::now_secs() as i64 + 86_400);
+    let fetched = details.len();
+    let dbs_dir = state.paths().dbs_dir();
+    let backup_dir = state.paths().backups_dir().join("db");
+
+    let outcome = tokio::task::spawn_blocking(move || {
+        let target = db_path(&dbs_dir, DbKind::Steam);
+        backup_db(&target, &backup_dir)?;
+        let merged = update_steam_db(&target, &patch, &MergeOptions::default())
+            .map_err(|error| format!("写入 Steam 库失败：{error}"))?;
+        Ok(format!(
+            "Steam 库已刷新 {fetched} 条（新增 {}，更新 {}）",
+            merged.added, merged.updated
+        ))
+    })
+    .await;
+
+    let result = match outcome {
+        Ok(result) => result,
+        Err(error) => Err(format!("写入 Steam 库失败：{error}")),
+    };
+    finish_db_update(&state, &task_id, result);
+}
+
+/// 把公开详情转成 `steamDB.json` 的补丁。
+///
+/// 只写远端能提供的字段：`packageId` 来自本地 About.xml，已有条目在合并时保留；
+/// 新增条目暂时没有 `packageId`（与 Python 的更新流程一致，等扫描回填）。
+fn steam_db_patch(
+    details: &[rimsort_integrations::steam::webapi::PublishedFileDetails],
+    version: i64,
+) -> rimsort_core::db::SteamDb {
+    use rimsort_core::db::{Dependency, SteamDb, SteamDbEntry, Tag};
+    use rimsort_integrations::steam::webapi::SteamWebApi;
+
+    let titles: HashMap<&str, &str> = details
+        .iter()
+        .map(|detail| (detail.publishedfileid.as_str(), detail.title.as_str()))
+        .collect();
+    let mut db = SteamDb {
+        version,
+        ..SteamDb::default()
+    };
+    for detail in details {
+        let mut entry = SteamDbEntry::default();
+        if detail.is_published() {
+            entry.steam_name = detail.title.clone();
+            entry.url = SteamWebApi::workshop_url(&detail.publishedfileid);
+            entry.tags = detail
+                .tags
+                .iter()
+                .filter(|tag| !tag.tag.is_empty())
+                .map(|tag| Tag {
+                    tag: tag.tag.clone(),
+                    ..Tag::default()
+                })
+                .collect();
+            entry.tags.sort_by(|left, right| left.tag.cmp(&right.tag));
+            for child in &detail.children {
+                if let Some(title) = titles.get(child.publishedfileid.as_str()) {
+                    entry.dependencies.insert(
+                        child.publishedfileid.clone(),
+                        Dependency::Ids(vec![
+                            (*title).to_string(),
+                            SteamWebApi::workshop_url(&child.publishedfileid),
+                        ]),
+                    );
+                }
+            }
+        } else {
+            entry.unpublished = true;
+        }
+        db.database.insert(detail.publishedfileid.clone(), entry);
+    }
+    db
+}
+
+fn finish_db_update(state: &AppState, task_id: &str, outcome: Result<String, String>) {
     match outcome {
         Ok(message) => {
-            state.update_task(&task_id, TaskStatus::Succeeded, Some(100), &message);
+            state.update_task(task_id, TaskStatus::Succeeded, Some(100), &message);
             state.emit(ServerEvent::DbsChanged);
         }
         Err(message) => {
-            state.update_task(&task_id, TaskStatus::Failed, None, &message);
+            state.update_task(task_id, TaskStatus::Failed, None, &message);
         }
     }
 }

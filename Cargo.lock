@@ -1384,6 +1384,7 @@ dependencies = [
  "futures-util",
  "http-body-util",
  "rimsort-core",
+ "rimsort-integrations",
  "serde",
  "serde_json",
  "tokio",

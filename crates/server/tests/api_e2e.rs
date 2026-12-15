@@ -831,7 +831,7 @@ async fn db_update_rejects_unconfigured_source() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["code"], "invalid_request");
     let message = body["message"].as_str().unwrap_or_default();
-    assert!(message.contains("元数据文件"), "实际：{message}");
+    assert!(message.contains("没有可更新"), "实际：{message}");
 
     std::fs::remove_dir_all(&root).ok();
 }
@@ -947,6 +947,140 @@ async fn db_update_community_from_configured_file() {
         rules["timestamp"].as_i64().unwrap_or(0) > 1_715_795_801,
         "服务端要盖新版本号：{rules}"
     );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+async fn steam_details_stub() -> String {
+    use axum::extract::Form;
+    use axum::routing::post;
+    use std::collections::HashMap;
+
+    async fn details(Form(form): Form<HashMap<String, String>>) -> axum::Json<Value> {
+        let count: usize = form
+            .get("itemcount")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        let mut items = Vec::new();
+        for index in 0..count {
+            let pfid = form
+                .get(&format!("publishedfileids[{index}]"))
+                .cloned()
+                .unwrap_or_default();
+            let title = match pfid.as_str() {
+                "111" => "Alpha Title",
+                "222" => "Beta Title",
+                _ => "Other Title",
+            };
+            items.push(serde_json::json!({
+                "publishedfileid": pfid,
+                "result": 1,
+                "title": title,
+                "tags": [{"tag": "1.5"}, {"tag": "1.4"}],
+                "children": []
+            }));
+        }
+        axum::Json(serde_json::json!({
+            "response": {
+                "resultcount": items.len(),
+                "publishedfiledetails": items
+            }
+        }))
+    }
+
+    let app = Router::new().route(
+        "/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
+        post(details),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定 stub 端口");
+    let addr = listener.local_addr().expect("stub 地址");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("stub 服务");
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn db_update_steam_online_refreshes_known_pfids() {
+    let root = unique_root("db-update-online");
+    std::fs::create_dir_all(root.join("dbs")).expect("建 dbs");
+    let seeded = serde_json::json!({
+        "version": 1,
+        "database": {
+            "111": {"packageId": "Alpha.Mod", "steamName": "old alpha"},
+            "222": {"packageId": "Beta.Mod"}
+        }
+    });
+    std::fs::write(root.join("dbs").join("steamDB.json"), seeded.to_string()).expect("写种子库");
+    std::fs::write(
+        root.join("settings.json"),
+        serde_json::json!({
+            "schema_version": 1,
+            "external_steam_metadata_source": "Configured URL"
+        })
+        .to_string(),
+    )
+    .expect("写设置");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_public_base(steam_details_stub().await);
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"steam"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let task = wait_for_task(app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("2 条"),
+        "实际：{task}"
+    );
+
+    let saved: Value = serde_json::from_slice(
+        &std::fs::read(root.join("dbs").join("steamDB.json")).expect("读回库"),
+    )
+    .expect("库是 JSON");
+    assert!(saved["version"].as_i64().unwrap_or(0) > 1_797_000_000);
+    assert_eq!(saved["database"]["111"]["packageId"], "Alpha.Mod");
+    assert_eq!(saved["database"]["111"]["steamName"], "Alpha Title");
+    assert_eq!(
+        saved["database"]["111"]["url"],
+        "https://steamcommunity.com/sharedfiles/filedetails/?id=111"
+    );
+    assert_eq!(saved["database"]["111"]["tags"][0]["tag"], "1.4");
+    assert_eq!(saved["database"]["222"]["packageId"], "Beta.Mod");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn db_update_steam_online_without_known_pfids_is_rejected() {
+    let root = unique_root("db-update-empty");
+    std::fs::write(
+        root.join("settings.json"),
+        serde_json::json!({
+            "schema_version": 1,
+            "external_steam_metadata_source": "Configured URL"
+        })
+        .to_string(),
+    )
+    .expect("写设置");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (status, body) = call(
+        router(state),
+        post_json_with_token("/api/dbs/update", r#"{"key":"steam"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("没有可更新"), "实际：{message}");
 
     std::fs::remove_dir_all(&root).ok();
 }

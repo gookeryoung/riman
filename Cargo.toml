@@ -15,6 +15,7 @@ publish = false
 
 [workspace.dependencies]
 rimsort-core = { path = "crates/core" }
+rimsort-integrations = { path = "crates/integrations" }
 rimsort-server = { path = "crates/server" }
 
 [workspace.lints.rust]

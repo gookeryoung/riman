@@ -10,6 +10,7 @@ pub mod client;
 pub mod cmd;
 pub mod collection;
 pub mod launch;
+pub mod public_api;
 pub mod steamworks;
 pub mod webapi;
 

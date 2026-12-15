@@ -111,11 +111,11 @@ pub struct PublishedFileDetails {
     /// 合集的子项（普通模组为空）。
     #[serde(default)]
     pub children: Vec<SteamChild>,
-    /// 上次更新时间（Unix 秒）。
-    #[serde(default)]
+    /// 上次更新时间（Unix 秒）。公开端点会把它序列化成字符串，两种都收。
+    #[serde(default, deserialize_with = "de_u64_or_string")]
     pub time_updated: u64,
-    /// 文件大小（字节）。
-    #[serde(default)]
+    /// 文件大小（字节）。同上，公开端点用字符串。
+    #[serde(default, deserialize_with = "de_u64_or_string")]
     pub file_size: u64,
     /// 作者 SteamID。
     #[serde(default)]
@@ -131,6 +131,24 @@ impl PublishedFileDetails {
     /// 标签名，保持服务端顺序。
     pub fn tag_names(&self) -> impl Iterator<Item = &str> {
         self.tags.iter().map(|tag| tag.tag.as_str())
+    }
+}
+
+/// 公开端点把数字写成字符串；两种形态都收到 `u64`。
+fn de_u64_or_string<'de, D>(deserializer: D) -> std::result::Result<u64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum NumberOrText {
+        Number(u64),
+        Text(String),
+    }
+
+    match NumberOrText::deserialize(deserializer)? {
+        NumberOrText::Number(value) => Ok(value),
+        NumberOrText::Text(text) => text.parse().map_err(serde::de::Error::custom),
     }
 }
 
