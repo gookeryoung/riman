@@ -1,6 +1,6 @@
 # ADR 0006: Git 与 GitHub 集成——libgit2 做本地操作，REST 只做必要的六件事
 
-Status: Proposed
+Status: Implemented
 Date: 2026-12-15
 Related: ADR 0005、ADR 0008；Python 原版 `app/utils/git_utils.py`、`app/utils/git_worker.py`、`app/utils/github/provider.py`、`app/utils/github/installer.py`、`app/utils/github/updater.py`
 
@@ -61,7 +61,8 @@ Python 版把 Git 与 GitHub 能力用于四件事：从仓库安装 / 更新模
 ### 边界与例外
 
 - 私有仓库：支持 token；SSH 凭据交给系统 `ssh-agent`，不自建密钥管理。
-- 浅克隆：默认 `depth=1`，需要历史时由用户显式选择完整克隆。
+- 浅克隆：默认 `depth=1`，需要历史时由用户显式选择完整克隆。libgit2 的本地 `file` 传输不支持
+  shallow，此时自动回退为完整克隆（`CloneOutcome::shallow = false`），不把本地仓库源判死。
 - 仓库体积超限（> 2 GB）：拒绝并提示改用 SteamCMD / 手动安装。
 
 ## 测试清单
@@ -89,13 +90,19 @@ Python 版把 Git 与 GitHub 能力用于四件事：从仓库安装 / 更新模
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/integrations/src/git/mod.rs` | `crates/integrations/tests/git_local.rs` | — |
-| P1 | 未开始 | `crates/integrations/src/github/mod.rs` | `crates/integrations/tests/github_mock.rs` | — |
-| P2 | 未开始 | `crates/integrations/src/git/sync.rs` | `crates/integrations/tests/git_sync.rs` | — |
+| P0 | 已落地 | `crates/integrations/src/git/mod.rs`、`crates/integrations/src/git/error.rs`、`crates/integrations/src/cancel.rs` | `crates/integrations/tests/git_local.rs` | `4107ee3` |
+| P1 | 已落地 | `crates/integrations/src/github/mod.rs`、`crates/integrations/src/github/auth.rs`、`crates/integrations/src/secret.rs`、`crates/integrations/src/update.rs` | `crates/integrations/tests/github_mock.rs` | `4107ee3` |
+| P2 | 已落地 | `crates/integrations/src/git/sync.rs`、`crates/integrations/src/git/install.rs`、`crates/integrations/src/github/mod.rs` | `crates/integrations/tests/git_sync.rs`、`crates/integrations/tests/git_local.rs` | `4107ee3` |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 之前（规划）
-- 已完成：端点与凭据策略定稿
-- 下一步：确认 `keyring` 在三大平台的后端可用性（Linux 需要 secret-service）
-- 已知坑：Windows 上 `git2` 默认用 schannel，企业代理环境可能需显式 CA 配置
+- 当前阶段：P0–P2 全部落地（集成层），代码在 `4107ee3`（并行批次提交，含 integrations 全部模块）
+- 已完成：git2 打开 / 克隆 / fetch / pull / push / 提交 / 状态 / 分歧比较；20 类错误码与脱敏；
+  可取消与超时；GitHub REST 六类端点、限速与重试、release 资产下载；凭据解析（keyring →
+  settings → 环境变量）与明文迁移；数据库仓库 fast-forward 同步；模组 git / zip 安装；
+  应用更新检查与 sha256 校验。测试：`cargo test -p rimsort-integrations` 全绿
+- 下一步：设置模块在迁移成功后清空 `github_token` 并写 `token_migrated_at`；桌面壳消费
+  `PreparedUpdate` 做平台安装（Windows 退出后替换 / AppImage 自替换）；Linux 接 secret-service
+- 已知坑：本地 `file` 传输不支持 shallow，已自动回退完整克隆；Windows 上 `git2` 默认用
+  schannel，企业代理环境可能需显式 CA 配置；`git2` + `reqwest` 的体积计入 H1 预算
+- 未执行：需要真实 token 的「手动拉 release 列表 / 对测试仓库提 PR」两项没有在本轮跑
