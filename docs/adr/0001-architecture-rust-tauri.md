@@ -98,10 +98,10 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 已落地 | `crates/core/src/lib.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/xml/mod.rs` | `crates/core/tests/mods_parse.rs`、`crates/core/tests/scan_perf.rs` | `待提交` |
-| P1 | 已落地 | `crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/state.rs`、`crates/server/src/task.rs`、`crates/cli/src/cmd/sort.rs` | `crates/server/tests/api_e2e.rs`、`crates/cli/tests/cli_e2e.rs` | `待提交` |
-| P2 | 已落地 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml` | —（GUI 壳没有自动化用例，靠 `cargo check` / `clippy` 与真实启动把关） | `待提交` |
-| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`） | `crates/server/tests/api_e2e.rs` | `待提交` |
+| P0 | 已落地 | `crates/core/src/lib.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/xml/mod.rs` | `crates/core/tests/mods_parse.rs`、`crates/core/tests/scan_perf.rs` | `4107ee3`（随整树提交落地） |
+| P1 | 已落地 | `crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/state.rs`、`crates/server/src/task.rs`、`crates/cli/src/cmd/sort.rs` | `crates/server/tests/api_e2e.rs`、`crates/cli/tests/cli_e2e.rs` | `4107ee3`（随整树提交落地） |
+| P2 | 已落地 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml` | —（GUI 壳没有自动化用例，靠 `cargo check` / `clippy` 与真实启动把关） | `4590e3d` |
+| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`） | `crates/server/tests/api_e2e.rs` | `103fdc7`（`/api/dbs` 随该提交落地） |
 
 ## 交接（会话结束更新）
 
@@ -119,16 +119,16 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 | 门禁 | `scripts/check-deps.mjs` 读 `cargo metadata` 校验依赖方向，接入 `make check-fast` |
 
 - 下一步：P3 继续——`POST /api/dbs/update` 任务（接 ADR 0005 的 `SteamClient` 与 ADR 0004 的 `update_steam_db`）、`/api/settings` GET / PATCH（等 ADR 0008 补 theme / locale 字段）、`POST /api/sort/apply` 写回 `ModsConfig.xml`；壳接实例（`settings.json` 的 active instance → `game_folder` / `workshop_folder`）后首屏才有真实数据
-- 提交状态：本轮（P2 壳 + `/api/dbs`）未提交，按 §6.2 只 `git add` 本次路径，等统一整理。
-  历史里已经有一次把整棵树扫进去的提交 `4107ee3`（消息写的是 ADR 0002，实际包含全部 `crates/` 与
-  `apps/`），上一轮的 `68a2921` 之后被 `git reset` 撤掉——内容还在 `4107ee3` 里，但提交粒度与消息都对不上，
-  多会话共用工作树时这个问题会重复出现；整理历史不在本 ADR 的写入边界内，只记录事实。
+- 提交状态：P0 / P1 的代码随 `4107ee3`（消息写的是 ADR 0002、实际含整棵树）落地；P2 壳见 `4590e3d`；
+  P3 的 `/api/dbs` 被并行会话的 `103fdc7`（设置快照）一起带进历史。共用一个工作树时提交边界会互相吞并：
+  `4590e3d` 里也混进了 `apps/desktop/src/lib` 下两处他人在途的界面改动，`103fdc7` 里含本 ADR 的 `/api/dbs`。
+  历史整理不在本 ADR 的写入边界内，只记录事实。
   本 ADR 自己的切片已逐项验证通过（2026-12-15）：
   `cargo test -p rimsort-core --test mods_parse`（11 passed）、`cargo test -p rimsort-core --test scan_perf`
   （2000 模组 0.091 s，debug 构建、机器相关，仅作 H3 的本地回归信号）、
-  `cargo test -p rimsort-server`（7 个状态单测 + 18 个 HTTP E2E，含排序任务、`/api/tasks`、SSE 头与事件总线、`/api/dbs`）、
-  `cargo clippy -p rimsort-server --all-targets -- -D warnings` 通过；
-  壳自己 `cargo check` / `cargo clippy --all-targets -- -D warnings` 通过（独立 Cargo 项目，不进工作区）；
+  `cargo test -p rimsort-server`（7 个状态单测 + 21 个 HTTP E2E，含排序任务、`/api/tasks`、SSE 头与事件总线、`/api/dbs`、`/api/settings/health`）、
+  `cargo clippy --workspace --all-targets -- -D warnings` 与 `cargo fmt --all --check` 通过；
+  壳自己 `cargo check` / `cargo clippy --all-targets -- -D warnings` / `cargo fmt --check` 通过（独立 Cargo 项目，不进工作区）；
   文档与治理门禁 `check-docs` / `check-constraints` / `check-adr` / `check-deps` / `version --check` 全绿；
   `rimsort serve` 做过真实端口冒烟（`/api/health`、`/api/mods`、`/api/bootstrap`、`/api/sort`、`/api/events` 均符合预期）。
 - 已知坑：
