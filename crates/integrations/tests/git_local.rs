@@ -141,6 +141,36 @@ fn clones_commits_and_pushes_to_local_bare_repo() {
 }
 
 #[test]
+fn failed_clone_leaves_no_partial_directory() {
+    let temp = TempDir::new().expect("tempdir");
+    let missing = temp.path().join("missing-origin");
+
+    let dest = temp.path().join("clone");
+    clone_repo(
+        missing.to_str().expect("utf8"),
+        &dest,
+        &CloneOptions::default(),
+    )
+    .expect_err("源不存在时克隆应失败");
+    assert!(!dest.exists(), "失败后不应留下半成品目录");
+
+    let existing = temp.path().join("existing");
+    fs::create_dir(&existing).expect("建空目录");
+    clone_repo(
+        missing.to_str().expect("utf8"),
+        &existing,
+        &CloneOptions::default(),
+    )
+    .expect_err("源不存在时克隆应失败");
+    assert!(existing.exists(), "调用方预先建的空目录应保留");
+    assert_eq!(
+        fs::read_dir(&existing).expect("读目录").count(),
+        0,
+        "目录内容应被清理干净"
+    );
+}
+
+#[test]
 fn commit_without_changes_reports_no_changes() {
     let temp = TempDir::new().expect("tempdir");
     let origin = seed_origin(temp.path(), &[("README.md", "hello")]);

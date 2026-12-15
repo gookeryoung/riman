@@ -251,6 +251,7 @@ pub fn clone_repo(
 
     let deadline = Deadline::from_options(&options.git);
     deadline.check()?;
+    let dest_existed = dest.exists();
 
     let mut builder = RepoBuilder::new();
     if let Some(branch) = &options.branch {
@@ -275,11 +276,19 @@ pub fn clone_repo(
             }
             retry.fetch_options(fetch_options_for(options, None)?);
             shallow = false;
-            retry
-                .clone(url, dest)
-                .map_err(|err| map_operation_error(err, &deadline))?
+            match retry.clone(url, dest) {
+                Ok(repo) => repo,
+                Err(err) => {
+                    cleanup_partial_clone(dest, dest_existed);
+                    return Err(map_operation_error(err, &deadline));
+                }
+            }
         }
-        Err(err) => return Err(map_operation_error(err, &deadline)),
+        Err(err) => {
+            // I3：取消 / 失败不留半成品目录。目标若是调用方预先建好的空目录，只清内容不删目录。
+            cleanup_partial_clone(dest, dest_existed);
+            return Err(map_operation_error(err, &deadline));
+        }
     };
     let head = head_commit(&repo)?;
     Ok(CloneOutcome {
@@ -307,6 +316,45 @@ fn fetch_options_for(
 fn is_shallow_unsupported(err: &git2::Error) -> bool {
     let message = err.message().to_ascii_lowercase();
     message.contains("shallow") && message.contains("not supported")
+}
+
+/// 克隆失败后的清理：目标原本不存在就整个删掉；原本是空目录就只清内容。
+///
+/// 清理失败只记日志：调用方已经拿到主错误，不能再用清洁错误盖掉它。
+fn cleanup_partial_clone(dest: &Path, existed: bool) {
+    let outcome = if existed {
+        let entries = match std::fs::read_dir(dest) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+            Err(err) => {
+                tracing::warn!(%err, path = %dest.display(), "读取失败的克隆目录时出错");
+                return;
+            }
+        };
+        let mut outcome = Ok(());
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let result = if path.is_dir() {
+                std::fs::remove_dir_all(&path)
+            } else {
+                std::fs::remove_file(&path)
+            };
+            if result.is_err() {
+                outcome = result;
+            }
+        }
+        outcome
+    } else {
+        match std::fs::remove_dir_all(dest) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err),
+        }
+    };
+
+    if let Err(err) = outcome {
+        tracing::warn!(%err, path = %dest.display(), "清理失败的克隆目录时出错");
+    }
 }
 
 /// fetch 指定远端。用于「先 fetch 再比较」的同步流程。
