@@ -1,14 +1,13 @@
 //! 可选 Steamworks 通道（ADR 0005 P2 / D4）。
 //!
 //! 默认不编译（`feature = "steamworks"`），因为原生 SDK 会带来 ABI、打包与
-//! “Steam 未运行”三类硬依赖。打开后只封装安全 API：
+//! “Steam 未运行”三类硬依赖。打开后封装：
 //!
 //! - 订阅 / 取消订阅 / 重订阅（`ISteamUGC::SubscribeItem` / `UnsubscribeItem`）；
-//! - 已安装 DLC 查询（`ISteamApps::BIsDlcInstalled`）。
-//!
-//! **已知限制**：`steamworks 0.13` 没有暴露 `ISteamUGC::GetAppDependencies`，
-//! 而本仓库又禁止 `unsafe`（H6），所以 DLC 软依赖查询继续走 About.xml / WebAPI
-//! 的降级路径；[`Steamworks::app_dependencies`] 会明确返回不可用，而不是伪造空表。
+//! - 已安装 DLC 查询（`ISteamApps::BIsDlcInstalled`）；
+//! - DLC 软依赖查询（`ISteamUGC::GetAppDependencies`）。`steamworks 0.13` 没有
+//!   安全封装，本仓库用一个独立 FFI crate 补这一个调用，安全边界见
+//!   `crates/steamworks-ffi/src/lib.rs` 与 ADR 0005。
 //!
 //! 所有方法都是阻塞的：内部要泵 Steam 回调，最长等 30 秒。异步调用方应放进
 //! `spawn_blocking`（[`super::client::SteamClient`] 的 `subscribe_mods` 等已封装）。
@@ -212,16 +211,58 @@ impl Steamworks {
 
     /// DLC 软依赖查询。
     ///
-    /// `steamworks 0.13` 没有暴露 `ISteamUGC::GetAppDependencies`，本仓库又禁止
-    /// `unsafe`（H6），因此这里明确返回不可用；调用方应回退 About.xml / WebAPI。
+    /// 逐条调用 `ISteamUGC::GetAppDependencies`；单条失败只记日志并跳过，让调用方
+    /// 按“缺失”回退 About.xml / WebAPI，不会因为一个坏条目丢掉整批结果。
     pub fn app_dependencies(&self, pfids: &[String]) -> Result<BTreeMap<String, Vec<u32>>> {
         if pfids.is_empty() {
             return Ok(BTreeMap::new());
         }
         validate_all(pfids)?;
-        Err(Error::Unavailable(
-            "steamworks 0.13 未暴露 ISteamUGC::GetAppDependencies；请回退 About.xml / WebAPI",
-        ))
+
+        #[cfg(feature = "steamworks")]
+        {
+            let inner = self.require_inner()?;
+            let _guard = inner.lock.lock().map_err(|_| Error::Steamworks {
+                message: "Steamworks 操作锁已损坏".to_string(),
+            })?;
+
+            let mut dependencies = BTreeMap::new();
+            for (index, pfid) in pfids.iter().enumerate() {
+                let id = pfid
+                    .parse::<u64>()
+                    .map_err(|_| Error::InvalidPublishedFileId(pfid.clone()))?;
+                match rimsort_steamworks_ffi::get_app_dependencies(
+                    &inner.client,
+                    id,
+                    CALLBACK_TIMEOUT,
+                ) {
+                    Ok(result) => {
+                        if result.total as usize > result.app_ids.len() {
+                            tracing::debug!(
+                                pfid,
+                                total = result.total,
+                                returned = result.app_ids.len(),
+                                "GetAppDependencies 结果被 SDK 截断"
+                            );
+                        }
+                        dependencies.insert(pfid.clone(), result.app_ids);
+                    }
+                    Err(message) => {
+                        tracing::warn!(pfid, error = %message, "GetAppDependencies 失败，回退 About.xml / WebAPI");
+                    }
+                }
+                if index + 1 < pfids.len() {
+                    std::thread::sleep(OPERATION_INTERVAL);
+                }
+            }
+            Ok(dependencies)
+        }
+        #[cfg(not(feature = "steamworks"))]
+        {
+            Err(Error::Unavailable(
+                "Steamworks 支持未编译（feature = \"steamworks\"）",
+            ))
+        }
     }
 
     #[cfg(feature = "steamworks")]
@@ -349,11 +390,23 @@ mod tests {
     }
 
     #[test]
-    fn app_dependencies_is_explicitly_unavailable() {
+    fn app_dependencies_requires_initialized_steamworks() {
         let steamworks = Steamworks::disabled();
         let error = steamworks
             .app_dependencies(&["123".to_string()])
-            .expect_err("当前绑定不支持 GetAppDependencies");
+            .expect_err("未初始化时不能查 DLC 依赖");
+        #[cfg(feature = "steamworks")]
+        assert!(matches!(error, Error::Steamworks { .. }));
+        #[cfg(not(feature = "steamworks"))]
         assert!(matches!(error, Error::Unavailable(_)));
+    }
+
+    #[test]
+    fn app_dependencies_rejects_invalid_ids_before_native_calls() {
+        let steamworks = Steamworks::disabled();
+        let error = steamworks
+            .app_dependencies(&["not-a-number".to_string()])
+            .expect_err("非法 id 必须拒绝");
+        assert!(matches!(error, Error::InvalidPublishedFileId(_)));
     }
 }

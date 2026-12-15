@@ -17,13 +17,14 @@ default = ["keyring-store"]
 keyring-store = ["dep:keyring"]
 # 可选 Steamworks 通道（ADR 0005 P2 / D4）：默认不编译，避免 ABI 与打包硬依赖。
 # 打开后增加约 310 KB 的 steam_api64.dll（Windows）并需要 Steam 客户端运行。
-steamworks = ["dep:steamworks"]
+steamworks = ["dep:steamworks", "dep:rimsort-steamworks-ffi"]
 
 [dependencies]
 base64 = "0.22"
 git2 = "0.21"
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"], optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+rimsort-steamworks-ffi = { path = "../steamworks-ffi", optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10"

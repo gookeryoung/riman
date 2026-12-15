@@ -1362,6 +1362,7 @@ dependencies = [
  "git2",
  "keyring",
  "reqwest",
+ "rimsort-steamworks-ffi",
  "serde",
  "serde_json",
  "sha2",
@@ -1388,6 +1389,14 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+]
+
+[[package]]
+name = "rimsort-steamworks-ffi"
+version = "0.1.0"
+dependencies = [
+ "steamworks",
+ "steamworks-sys",
 ]
 
 [[package]]

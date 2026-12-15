@@ -2,7 +2,9 @@
 resolver = "3"
 members = ["crates/core", "crates/integrations", "crates/server", "crates/cli"]
 # 桌面壳是独立 Cargo 项目（AGENTS.md §4）：它依赖 tauri，不能把 tauri 带进工作区依赖图。
-exclude = ["apps/desktop/src-tauri"]
+# steamworks-ffi 是 H6 的窄例外，只在 `--features steamworks` 时被 integrations 拉起；
+# 排除出 workspace，保证默认构建不编译它、也不把 unsafe 带进默认门禁。
+exclude = ["apps/desktop/src-tauri", "crates/steamworks-ffi"]
 
 [workspace.package]
 version = "0.1.0"

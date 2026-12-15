@@ -1,0 +1,19 @@
+[package]
+name = "rimsort-steamworks-ffi"
+description = "RimSort 的 Steamworks 原生补充绑定（仅 GetAppDependencies）"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[dependencies]
+steamworks = "0.13.1"
+# `steamworks` 没有公开 re-export `sys`，直接依赖同一版本的 raw bindings。
+steamworks-sys = "0.13.0"
+
+# H6 的例外只落在本 crate：`steamworks 0.13` 没有暴露 ISteamUGC::GetAppDependencies，
+# 而 P2 的 DLC 软依赖查询明确需要它。安全边界见 lib.rs 顶部注释与 ADR 0005。
+# 工作区其他 crate 仍由根 Cargo.toml 的 `unsafe_code = "forbid"` 约束。
+[lints.rust]
+unsafe_code = "allow"

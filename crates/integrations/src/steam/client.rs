@@ -3,7 +3,7 @@
 //! 缺 key、缺缓存目录、缺 SteamCMD 都不是构造错误：对应方法返回
 //! [`Error::Unavailable`]，调用方据此隐藏入口，而不是让整个应用起不来。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -239,6 +239,19 @@ impl SteamClient {
             .await
             .map_err(|error| Error::Steamworks {
                 message: format!("重订阅任务失败：{error}"),
+            })?
+    }
+
+    /// 批量查 DLC 软依赖；阻塞的 Steamworks 回调泵放进 `spawn_blocking`。
+    ///
+    /// 返回成功查到的条目；失败条目不会伪造空表，调用方按缺失回退 About.xml / WebAPI。
+    pub async fn app_dependencies(&self, pfids: &[String]) -> Result<BTreeMap<String, Vec<u32>>> {
+        let steamworks = self.steamworks.clone();
+        let pfids = pfids.to_vec();
+        tokio::task::spawn_blocking(move || steamworks.app_dependencies(&pfids))
+            .await
+            .map_err(|error| Error::Steamworks {
+                message: format!("DLC 依赖任务失败：{error}"),
             })?
     }
 
