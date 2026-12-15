@@ -2,7 +2,7 @@
 
 规格编号：S0001
 来源代码：`crates/core/src/lib.rs`、`crates/server/src/lib.rs`、`crates/cli/src/main.rs`；`apps/desktop/src-tauri/src/main.rs`（规划中）
-最后核对：2026-12-15（P0–P2 已落地：workspace + core 读取链 + server 回环面、排序任务与 SSE、`/api/dbs` + CLI `serve` / `sort` + Tauri 2 壳；P3 已接规则库、日志与本地元数据更新，Steam / Git 网络面未接，Svelte 界面 P0/P1 已落地）
+最后核对：2026-12-15（P0–P2 已落地：workspace + core 读取链 + server 回环面、排序任务与 SSE、`/api/dbs` + CLI `serve` / `sort` + Tauri 2 壳；P3 已接规则库、日志、本地元数据与 Steam 公开详情刷新，Steam 全量发现 / Git 网络面未接，Svelte 界面 P0/P1 已落地）
 相关 ADR：ADR 0001、ADR 0007、ADR 0009
 相关约束：H4、H5、H11
 
@@ -100,7 +100,7 @@ H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表
 - `/api/bootstrap` 响应：`{ version, instance, counts, dbs, read_only, read_only_reason, settings }`，其中 `counts` 含 `active / inactive / total / warnings / errors`。
 - 详情 `ModDetail` 在 `ModSummary` 上增加 `description`、`folder`、`steam_url`、`published_file_id`、`folder_size`、`last_touched`、`filesystem_modified`、`workshop_updated`、`notes`、`dependencies`、`dependents`、`preview_url`。
 - `GET /api/logs/player?tail=5000` → `PlayerLogReport = { available, name, size, modified_at, lines, stats }`；`tail` 收敛到 100–20000，`lines[].number` 按整个文件计，`lines[].level` 为 `info / warning / error / exception / keybind / mod_issue / other`，行文本里的绝对路径换成 `<path>`；找不到日志（或没配置路径）时 `available = false` 并返回空 `lines`。分类与脱敏在 `rimsort_core::logs`，判定顺序与前端 `logs.ts` 一致。
-- `POST /api/dbs/update`：body `{ key }`，当前接 `steam` / `community_rules`，只从设置里的本地文件读（`external_steam_metadata_file_path`、`external_community_rules_file_path`）：steam 走 `update_steam_db` 流式合并并在覆盖前备份到 `backups/db/`，社区规则整份覆盖并盖服务端 `timestamp`。配置缺失 / 文件不存在直接 `400`；其余 key 与网络来源暂不支持。返回 `202 { task_id }`，任务 `kind = db`，完成后推 `dbs_changed`。
+- `POST /api/dbs/update`：body `{ key }`，当前接 `steam` / `community_rules`。`steam` 按 `external_steam_metadata_source` 分流：`Configured Path` 读 `external_steam_metadata_file_path`，其余值走无需 API key 的 `ISteamRemoteStorage/GetPublishedFileDetails`，只刷新已知 pfid（现有库 + 已装模组的 `published_file_id`），补丁只写 `steamName / url / tags / dependencies / unpublished`，`packageId` 等本地字段在 `update_steam_db` 流式合并时保留。`community_rules` 只读 `external_community_rules_file_path`，整份覆盖并盖服务端 `timestamp`。写库前都备份到 `backups/db/`；配置缺失 / 文件不存在 / 没有已知 pfid 直接 `400`；其余 key 暂不支持。返回 `202 { task_id }`，任务 `kind = db`，完成后推 `dbs_changed`。
 - `GET /api/rules/{source}` 的读写、`GET /api/logs/player`、`POST /api/dbs/update` 均已落地（见上）；`/api/settings` 仍是待实现契约。
 - P2 的数据库、规则与日志面板可以逐步从 `?mock=1` 切到真数据（`/api/dbs`、`/api/rules`、`/api/logs/player`）。
 - `/api/mods` 目前只实现 `filter / limit / offset` 与 `list` 过滤，bootstrap 也仍是精简版；对齐前桌面界面用 `?mock=1` 的演示数据，类型定义是后端要补齐的契约。
