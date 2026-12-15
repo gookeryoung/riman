@@ -102,13 +102,13 @@ golden 语料由 Python 版对真实 modlist 生成（见 S0003），比对分�
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 已落地 | `crates/core/src/sort/compile.rs`、`crates/core/src/sort/topological.rs`、`crates/core/src/sort/cycle.rs` | `crates/core/tests/sort_topo.rs` | `4107ee3` |
-| P1 | 已落地 | `crates/core/src/sort/alphabetical.rs`、`crates/core/src/sort/tiers.rs` | `crates/core/tests/sort_golden.rs` | `4107ee3` |
-| P2 | 已落地 | `crates/core/src/sort/mod.rs` | `crates/core/tests/sort_perf.rs` | `4107ee3` |
+| P0 | 已落地 | `crates/core/src/sort/compile.rs`、`crates/core/src/sort/topological.rs`、`crates/core/src/sort/cycle.rs` | `crates/core/tests/sort_topo.rs` | `e918eaf` |
+| P1 | 已落地 | `crates/core/src/sort/alphabetical.rs`、`crates/core/src/sort/tiers.rs` | `crates/core/tests/sort_golden.rs` | `e918eaf` |
+| P2 | 已落地 | `crates/core/src/sort/mod.rs` | `crates/core/tests/sort_perf.rs` | `e918eaf` |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0–P2 全部落地并已提交（`4107ee3`）；排序入口为 `sort::Sorter`，规则编译 / tier / 两种算法 / 环检测各自独立可测。
+- 当前阶段：P0–P2 全部落地并已提交（`e918eaf`）；排序入口为 `sort::Sorter`，规则编译 / tier / 两种算法 / 环检测各自独立可测。
 - 已完成：三层规则合并、tier0–3 扩展与重叠去重、Topological 分层、Alphabetical 递归插入、SCC 环检测、缺失依赖与不兼容报告；51 份 golden 语料（含 12 组确定性随机 DAG）逐条对齐 Python 版。
 - 已完成（真实数据）：Steam 创意工坊 294100 的 321 个目录（去重后 319 个 packageId）两种算法与 Python 版逐条一致；
   `rimsort sort --mods <DIR> [--config ModsConfig.xml] [--algorithm ...] [--time]` 已接入，stdout 每行一个 packageId，有环退出 4。
