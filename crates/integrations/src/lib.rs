@@ -16,6 +16,7 @@ pub mod error;
 pub mod git;
 pub mod github;
 pub mod http;
+pub mod launch;
 pub mod rentry;
 pub mod secret;
 pub mod steam;

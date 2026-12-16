@@ -4,15 +4,12 @@
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
   import { t } from "$lib/i18n/index.svelte";
-  import { app } from "$lib/stores/app.svelte";
-  import { mods } from "$lib/stores/mods.svelte";
   import { settings } from "$lib/stores/settings.svelte";
   import { status } from "$lib/stores/status.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
   import type {
     GitHubPullRequestResult,
     GitHubStatus,
-    SteamCollectionImportResult,
     SteamStatus,
     ToddsAction,
     ToddsStatus,
@@ -31,9 +28,6 @@
   let busy = $state<string | null>(null);
 
   let pfids = $state("");
-  let collectionInput = $state("");
-  let collectionResult = $state<SteamCollectionImportResult | null>(null);
-
   let gitUrl = $state("");
   let gitBranch = $state("");
 
@@ -50,7 +44,6 @@
   let prResult = $state<GitHubPullRequestResult | null>(null);
 
   const canDownload = $derived(Boolean(steam?.download));
-  const canImport = $derived(Boolean(steam?.metadata));
   const canCheckUpdate = $derived(Boolean(github?.update_check_enabled));
   const canCreatePr = $derived(Boolean(github?.token_configured));
   const canRunTodds = $derived(Boolean(todds?.available));
@@ -89,30 +82,6 @@
     try {
       await getApi().downloadSteam(ids);
       const message = t("integrations.steam.download.queued", { count: ids.length });
-      toasts.push(message, "success");
-      status.set(message, "info", 4000);
-    } catch (error) {
-      steamError = errorMessage(error);
-      toasts.push(steamError, "error");
-    } finally {
-      busy = null;
-    }
-  }
-
-  async function submitCollection(): Promise<void> {
-    steamError = null;
-    const value = collectionInput.trim();
-    if (!value) {
-      steamError = t("integrations.steam.collection.empty");
-      return;
-    }
-    busy = "steam-collection";
-    try {
-      const result = await getApi().importSteamCollection(value);
-      collectionResult = result;
-      if (result.appended.length > 0) mods.dirty = true;
-      await Promise.all([mods.refreshAll(), app.refreshBootstrap()]);
-      const message = t("integrations.steam.collection.done", { count: result.appended.length });
       toasts.push(message, "success");
       status.set(message, "info", 4000);
     } catch (error) {
@@ -251,43 +220,6 @@
       </div>
       {#if steam && !steam.download}
         <p class="field-hint">{t("integrations.steam.download.unavailable")}</p>
-      {/if}
-
-      <div class="row">
-        <input
-          type="text"
-          spellcheck="false"
-          autocomplete="off"
-          aria-label={t("integrations.steam.collection.placeholder")}
-          placeholder={t("integrations.steam.collection.placeholder")}
-          bind:value={collectionInput}
-          disabled={busy !== null || settings.readOnly || !canImport}
-        />
-        <button
-          class="btn"
-          onclick={() => void submitCollection()}
-          disabled={busy !== null || settings.readOnly || !canImport}
-        >
-          {t("integrations.steam.collection.action")}
-        </button>
-      </div>
-      {#if steam && !steam.metadata}
-        <p class="field-hint">{t("integrations.steam.collection.unavailable")}</p>
-      {/if}
-      {#if collectionResult}
-        <div class="result" role="status">
-          <p class="result-title">{t("integrations.steam.collection.result_title")}</p>
-          <p>
-            {t("integrations.steam.collection.summary", {
-              collections: collectionResult.collections.length,
-              members: collectionResult.members.length,
-              appended: collectionResult.appended.length,
-              already_active: collectionResult.already_active.length,
-              not_installed: collectionResult.not_installed.length,
-              skipped_invalid: collectionResult.skipped_invalid.length,
-            })}
-          </p>
-        </div>
       {/if}
       {#if steamError}
         <p class="error" role="alert">{steamError}</p>

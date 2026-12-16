@@ -61,6 +61,13 @@ export function createMockApi(): ApiClient {
     prefer_versioned_about_tags: true,
     case_insensitive_about_xml_lookup: false,
     check_dependencies_on_sort: true,
+    run_args: "",
+    launch_via_steam_protocol: false,
+    auto_run_todds_before_launch: false,
+    backup_saves_on_launch: false,
+    auto_backup_retention_count: 10,
+    max_backups: 3,
+    clear_moves_dlc: false,
   };
   const tasks: Task[] = [];
   const dbs = fixture.dbs.map((db) => ({ ...db }));
@@ -216,6 +223,77 @@ export function createMockApi(): ApiClient {
       };
       tasks.unshift(task);
       return { task_id: task.id };
+    },
+
+    async launchGame() {
+      await wait(DELAY_MS * 2);
+      const task = demoTask(
+        "launch",
+        settings.launch_via_steam_protocol
+          ? "Demo launch sent via Steam protocol"
+          : "Demo launch sent directly",
+      );
+      const stored = tasks.find((item) => item.id === task.task_id);
+      if (stored) {
+        stored.detail = {
+          via_protocol: settings.launch_via_steam_protocol,
+          backup: { status: "disabled" },
+          todds: { status: "disabled" },
+        };
+      }
+      return task;
+    },
+
+    async importModList(format, content) {
+      await wait(DELAY_MS);
+      if (format !== "modsconfig" && format !== "save") {
+        throw new ApiError("invalid_request", "format 只接受 modsconfig / save", 400);
+      }
+      const ids: string[] = [];
+      const sectionPattern =
+        format === "modsconfig"
+          ? /<activeMods>([\s\S]*?)<\/activeMods>/
+          : /<modIds>([\s\S]*?)<\/modIds>/;
+      const section = sectionPattern.exec(content)?.[1] ?? "";
+      const pattern = /<li>\s*([^<]+?)\s*<\/li>/g;
+      for (const match of section.matchAll(pattern)) {
+        const value = match[1];
+        if (value) ids.push(value);
+      }
+      const active: string[] = [];
+      const missing: string[] = [];
+      const skipped: string[] = [];
+      for (const raw of ids) {
+        const lower = raw.toLowerCase();
+        const candidates = mods.filter((mod) => mod.package_id.toLowerCase() === lower);
+        if (candidates.length === 0) {
+          if (!missing.some((item) => item.toLowerCase() === lower)) missing.push(raw);
+          continue;
+        }
+        const valid = candidates.find((mod) => mod.valid);
+        if (!valid) {
+          if (!skipped.some((item) => item.toLowerCase() === lower)) skipped.push(raw);
+          continue;
+        }
+        if (!active.includes(valid.id)) active.push(valid.id);
+      }
+      activeOrder = active;
+      return {
+        active,
+        inactive: mods.filter((mod) => !active.includes(mod.id)).map((mod) => mod.id),
+        missing,
+        skipped,
+      };
+    },
+
+    async exportModList() {
+      await wait(DELAY_MS / 2);
+      const lis = activeMods()
+        .map((mod) => `    <li>${mod.package_id}</li>`)
+        .join("\n");
+      return {
+        content: `<?xml version="1.0" encoding="utf-8"?>\n<ModsConfigData>\n  <version>1.5</version>\n  <activeMods>\n${lis}\n  </activeMods>\n  <knownExpansions />\n</ModsConfigData>\n`,
+      };
     },
 
     async getSettings() {

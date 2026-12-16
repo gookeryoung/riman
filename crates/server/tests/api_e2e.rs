@@ -1,6 +1,7 @@
 //! HTTP 面 E2E：用 `tower::ServiceExt::oneshot` 直接打路由，不起真实端口（ADR 0001 测试清单）。
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -8,7 +9,9 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use rimsort_core::{AboutXml, ListedMod, ModType, PackageId, Paths, Rules};
-use rimsort_server::{AppState, InstanceRuntime, ServerEvent, TaskStatus, Token, router};
+use rimsort_server::{
+    AppState, InstanceRuntime, LaunchHandler, LaunchRequest, ServerEvent, TaskStatus, Token, router,
+};
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -221,6 +224,13 @@ async fn settings_get_returns_frontend_summary() {
         cfg!(target_os = "linux")
     );
     assert_eq!(body["check_dependencies_on_sort"], true);
+    assert_eq!(body["run_args"], "");
+    assert_eq!(body["launch_via_steam_protocol"], false);
+    assert_eq!(body["auto_run_todds_before_launch"], false);
+    assert_eq!(body["backup_saves_on_launch"], false);
+    assert_eq!(body["auto_backup_retention_count"], 10);
+    assert_eq!(body["max_backups"], 3);
+    assert_eq!(body["clear_moves_dlc"], false);
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -1532,6 +1542,7 @@ async fn apply_writes_active_order_with_backup() {
         mods_config: mods_config.clone(),
         local_folder: None,
         workshop_folder: None,
+        game_folder: None,
     });
 
     let app = router(state);
@@ -4366,6 +4377,7 @@ async fn rentry_upload_builds_report_fetches_preview_and_returns_url_without_sec
         mods_config,
         local_folder: None,
         workshop_folder: None,
+        game_folder: None,
     });
     state.set_mods(vec![
         listed_full(
@@ -4940,4 +4952,509 @@ async fn settings_scan_switch_rescans_instance_and_preserves_active_mods() {
     assert_eq!(detail["dependencies"][0]["package_id"], "Versioned.Dep");
 
     std::fs::remove_dir_all(&root).ok();
+}
+
+// ---- ADR 0012 P1：启动、备份轮转、设置扩面、导入导出 ----
+
+fn launch_base_settings(root: &std::path::Path) -> Value {
+    serde_json::json!({
+        "schema_version": 1,
+        "current_instance": "Default",
+        "instances": {
+            "Default": {
+                "name": "Default",
+                "game_folder": root.join("game").display().to_string(),
+                "config_folder": root.join("Config").display().to_string(),
+                "local_folder": "",
+                "workshop_folder": "",
+                "run_args": "",
+                "launch_via_steam_protocol": false
+            }
+        }
+    })
+}
+
+fn launch_app(root: &std::path::Path, settings: Value) -> AppState {
+    let game = fake_game_dir(&root.join("game"));
+    let config = root.join("Config");
+    std::fs::create_dir_all(&config).expect("建配置目录");
+    let saves = root.join("Saves");
+    std::fs::create_dir_all(&saves).expect("建存档目录");
+    std::fs::write(saves.join("s1.rws"), b"<savegame/>").expect("写假存档");
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写 settings.json");
+
+    let state = AppState::with_token(Paths::from_root(root.to_path_buf()), Token::new(TOKEN));
+    state.set_mods(vec![listed(
+        "C:/mods/Bob.Tools",
+        "Bob.Tools",
+        "Tools",
+        true,
+    )]);
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config.clone(),
+        mods_config: config.join("ModsConfig.xml"),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: Some(game),
+    });
+    state
+}
+
+fn recording_launcher() -> (Arc<Mutex<Vec<LaunchRequest>>>, LaunchHandler) {
+    let recorded: Arc<Mutex<Vec<LaunchRequest>>> = Arc::new(Mutex::new(Vec::new()));
+    let log = recorded.clone();
+    let handler: LaunchHandler = Arc::new(move |request| {
+        log.lock().expect("锁").push(request);
+        Box::pin(async { Ok::<(), String>(()) })
+    });
+    (recorded, handler)
+}
+
+#[tokio::test]
+async fn launch_direct_backs_up_saves_rotates_and_forwards_run_args() {
+    let root = unique_root("launch-direct");
+    let backup_root = root.join("backups").join("saves");
+    std::fs::create_dir_all(backup_root.join("2020-01-01_00-00-00")).expect("建旧备份 1");
+    std::fs::create_dir_all(backup_root.join("2020-01-02_00-00-00")).expect("建旧备份 2");
+
+    let mut settings = launch_base_settings(&root);
+    settings["backup_saves_on_launch"] = Value::Bool(true);
+    settings["auto_backup_retention_count"] = Value::from(2);
+    settings["instances"]["Default"]["run_args"] = Value::String("-logfile launch.log".to_string());
+    settings["instances"]["Default"]["launch_via_steam_protocol"] = Value::Bool(false);
+    let state = launch_app(&root, settings);
+    let (recorded, handler) = recording_launcher();
+    state.set_launch_handler(Some(handler));
+
+    let app = router(state);
+    let (status, body) = call(app.clone(), post_with_token("/api/launch")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id").to_string();
+    let task = wait_for_task(app, &task_id).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["kind"], "launch");
+    assert_eq!(task["detail"]["via_protocol"], false);
+    assert_eq!(task["detail"]["todds"]["status"], "disabled");
+    assert_eq!(task["detail"]["backup"]["status"], "created");
+    assert_eq!(task["detail"]["backup"]["files"], 1);
+    assert_eq!(task["detail"]["backup"]["removed"], 1);
+
+    // 新备份含存档文件，旧备份按 retention 清理到 2 份。
+    let entries: Vec<PathBuf> = std::fs::read_dir(&backup_root)
+        .expect("列备份")
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(entries.len(), 2, "应保留最近 2 份：{entries:?}");
+    assert!(entries.iter().any(|dir| dir.join("s1.rws").is_file()));
+    assert!(!backup_root.join("2020-01-01_00-00-00").exists());
+
+    let calls = recorded.lock().expect("锁").clone();
+    assert_eq!(
+        calls,
+        vec![LaunchRequest::Direct {
+            game_folder: root.join("game"),
+            args: "-logfile launch.log".to_string(),
+        }]
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn launch_protocol_runs_todds_failure_without_blocking() {
+    let root = unique_root("launch-protocol");
+    let mut settings = launch_base_settings(&root);
+    settings["auto_run_todds_before_launch"] = Value::Bool(true);
+    settings["instances"]["Default"]["run_args"] = Value::String("-quicktest".to_string());
+    settings["instances"]["Default"]["launch_via_steam_protocol"] = Value::Bool(true);
+    let state = launch_app(&root, settings);
+    let (recorded, handler) = recording_launcher();
+    state.set_launch_handler(Some(handler));
+
+    let app = router(state);
+    let (status, body) = call(app.clone(), post_with_token("/api/launch")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id").to_string();
+    let task = wait_for_task(app, &task_id).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["detail"]["via_protocol"], true);
+    assert_eq!(task["detail"]["backup"]["status"], "disabled");
+    assert_eq!(task["detail"]["todds"]["status"], "failed");
+    let reason = task["detail"]["todds"]["reason"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(reason.contains("TODDS"), "失败原因应记录：{task}");
+    assert!(
+        !reason.contains(&root.display().to_string()),
+        "任务详情不得包含绝对路径：{reason}"
+    );
+
+    let calls = recorded.lock().expect("锁").clone();
+    assert_eq!(
+        calls,
+        vec![LaunchRequest::SteamProtocol {
+            app_id: 294_100,
+            args: "-quicktest".to_string(),
+        }]
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn launch_failure_reports_reason_in_message_and_detail() {
+    let root = unique_root("launch-fail");
+    let state = launch_app(&root, launch_base_settings(&root));
+    let handler: LaunchHandler =
+        Arc::new(|_| Box::pin(async { Err::<(), String>("模拟启动失败".to_string()) }));
+    state.set_launch_handler(Some(handler));
+
+    let app = router(state);
+    let (status, body) = call(app.clone(), post_with_token("/api/launch")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id").to_string();
+    let task = wait_for_task(app, &task_id).await;
+    assert_eq!(task["status"], "failed", "{task}");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("模拟启动失败"),
+        "{task}"
+    );
+    assert_eq!(task["detail"]["reason"], "模拟启动失败");
+    assert_eq!(task["detail"]["via_protocol"], false);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn launch_rejects_missing_instance_and_read_only_settings() {
+    let root = unique_root("launch-precheck");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (status, body) = call(router(state), post_with_token("/api/launch")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_request");
+
+    std::fs::write(root.join("settings.json"), r#"{"schema_version": 99}"#).expect("未来版本设置");
+    let future = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    future.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: root.clone(),
+        mods_config: root.join("ModsConfig.xml"),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let (status, body) = call(router(future), post_with_token("/api/launch")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "conflict");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn settings_patch_persists_p1_fields_and_validates_ranges() {
+    let root = unique_root("settings-p1");
+    std::fs::write(
+        root.join("settings.json"),
+        r#"{"schema_version":1,"current_instance":"Default","instances":{"Default":{"name":"Default","game_folder":"C:/Game","config_folder":"C:/Config","local_folder":"C:/Mods","workshop_folder":"C:/Workshop"}}}"#,
+    )
+    .expect("预置设置");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        patch_json_with_token(
+            r#"{"run_args":"-logfile p1.log","launch_via_steam_protocol":true,"auto_run_todds_before_launch":true,"backup_saves_on_launch":true,"auto_backup_retention_count":-1,"max_backups":5,"clear_moves_dlc":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["run_args"], "-logfile p1.log");
+    assert_eq!(body["launch_via_steam_protocol"], true);
+    assert_eq!(body["auto_run_todds_before_launch"], true);
+    assert_eq!(body["backup_saves_on_launch"], true);
+    assert_eq!(body["auto_backup_retention_count"], -1);
+    assert_eq!(body["max_backups"], 5);
+    assert_eq!(body["clear_moves_dlc"], true);
+
+    let saved: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("settings.json")).expect("读 settings.json"),
+    )
+    .expect("设置是 JSON");
+    assert_eq!(saved["instances"]["Default"]["run_args"], "-logfile p1.log");
+    assert_eq!(
+        saved["instances"]["Default"]["launch_via_steam_protocol"],
+        true
+    );
+    assert_eq!(saved["auto_run_todds_before_launch"], true);
+    assert_eq!(saved["backup_saves_on_launch"], true);
+    assert_eq!(saved["auto_backup_retention_count"], -1);
+    assert_eq!(saved["max_backups"], 5);
+    assert_eq!(saved["clear_moves_dlc"], true);
+
+    let before = std::fs::read_to_string(root.join("settings.json")).expect("设置仍在");
+    for bad in [
+        r#"{"auto_backup_retention_count":-2}"#,
+        r#"{"auto_backup_retention_count":1000}"#,
+        r#"{"max_backups":0}"#,
+        r#"{"max_backups":11}"#,
+        r#"{"backup_saves_on_launch":"yes"}"#,
+        r#"{"run_args":123}"#,
+    ] {
+        let (status, response) = call(app.clone(), patch_json_with_token(bad)).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "body={bad} 响应：{response}"
+        );
+        assert_eq!(response["code"], "invalid_request");
+    }
+    assert_eq!(
+        std::fs::read_to_string(root.join("settings.json")).expect("设置仍在"),
+        before,
+        "非法请求不得改盘"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn apply_rotates_mods_config_backups_by_max_backups() {
+    let root = unique_root("apply-rotate");
+    std::fs::write(
+        root.join("settings.json"),
+        r#"{"schema_version":1,"max_backups":2}"#,
+    )
+    .expect("预置 max_backups");
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    std::fs::write(
+        &mods_config,
+        include_str!("../../core/tests/fixtures/mods_config/ModsConfig.xml"),
+    )
+    .expect("写 ModsConfig.xml");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true),
+        listed("C:/mods/Carol.Core", "Carol.Core", "Core", true),
+    ]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/mods/Carol.Core"),
+        PathBuf::from("C:/mods/Bob.Tools"),
+    ]);
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config: mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let app = router(state);
+
+    for round in 0..3 {
+        let (status, body) = call(app.clone(), post_with_token("/api/sort/apply")).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "round={round} {body}");
+        let task_id = body["task_id"].as_str().expect("task_id").to_string();
+        let task = wait_for_task(app.clone(), &task_id).await;
+        assert_eq!(task["status"], "succeeded", "round={round} {task}");
+    }
+
+    let backups = std::fs::read_dir(root.join("backups").join("mods_config"))
+        .expect("备份目录应存在")
+        .count();
+    assert_eq!(backups, 2, "max_backups=2 应只保留最近 2 份备份");
+    let text = std::fs::read_to_string(&mods_config).expect("读回 ModsConfig.xml");
+    assert!(text.find("Carol.Core") < text.find("Bob.Tools"));
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn apply_with_empty_active_fails_instead_of_writing_all_mods() {
+    let root = unique_root("apply-empty");
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    let original = include_str!("../../core/tests/fixtures/mods_config/ModsConfig.xml");
+    std::fs::write(&mods_config, original).expect("写 ModsConfig.xml");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true),
+        listed("C:/mods/Carol.Core", "Carol.Core", "Core", true),
+    ]);
+    state.set_active_order(Vec::new());
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config: mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let app = router(state);
+    let (status, body) = call(app.clone(), post_with_token("/api/sort/apply")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id").to_string();
+    let task = wait_for_task(app, &task_id).await;
+    assert_eq!(task["status"], "failed", "{task}");
+    assert_eq!(
+        std::fs::read_to_string(&mods_config).expect("文件仍在"),
+        original,
+        "空激活列表不得把全部模组写回磁盘"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn mods_import_parses_modsconfig_and_save_without_writing_disk() {
+    let root = unique_root("mods-import");
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    let original = r#"<ModsConfigData><version>1.5</version><activeMods><li>Bob.Tools</li></activeMods><knownExpansions/></ModsConfigData>"#;
+    std::fs::write(&mods_config, original).expect("写 ModsConfig.xml");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let mut broken = listed("C:/mods/Broken.Mod", "Broken.Mod", "Broken", false);
+    broken.invalid_reason = Some(rimsort_core::InvalidReason::MissingName);
+    state.set_mods(vec![
+        listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true),
+        listed("C:/mods/Carol.Core", "Carol.Core", "Core", true),
+        broken,
+    ]);
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config: mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let app = router(state);
+
+    let body = serde_json::json!({
+        "format": "modsconfig",
+        "content": "<ModsConfigData><version>1.5</version><activeMods><li>Bob.Tools</li><li>Broken.Mod</li><li>Missing.Mod</li></activeMods><knownExpansions/></ModsConfigData>"
+    })
+    .to_string();
+    let (status, summary) =
+        call(app.clone(), post_json_with_token("/api/mods/import", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(summary["active"], serde_json::json!(["C:-mods-Bob.Tools"]));
+    assert_eq!(
+        summary["inactive"],
+        serde_json::json!(["C:-mods-Carol.Core", "C:-mods-Broken.Mod"])
+    );
+    assert_eq!(summary["missing"], serde_json::json!(["Missing.Mod"]));
+    assert_eq!(summary["skipped"], serde_json::json!(["Broken.Mod"]));
+    assert_eq!(
+        std::fs::read_to_string(&mods_config).expect("文件仍在"),
+        original,
+        "导入只改内存激活顺序，不写 ModsConfig.xml"
+    );
+
+    let save_body = serde_json::json!({
+        "format": "save",
+        "content": "<savegame><meta><modIds><li>Carol.Core</li><li>Broken.Mod</li></modIds></meta></savegame>"
+    })
+    .to_string();
+    let (status, summary) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/import", &save_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(summary["active"], serde_json::json!(["C:-mods-Carol.Core"]));
+    assert_eq!(summary["skipped"], serde_json::json!(["Broken.Mod"]));
+    let (_, active) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    assert_eq!(active["items"][0]["package_id"], "Carol.Core");
+
+    for bad in [
+        r#"{"format":"zip","content":"x"}"#,
+        r#"{"format":"save","content":"<savegame><meta>"}"#,
+        r#"{"format":"modsconfig"}"#,
+        r#"[]"#,
+    ] {
+        let (status, response) =
+            call(app.clone(), post_json_with_token("/api/mods/import", bad)).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "body={bad} 响应：{response}"
+        );
+        assert_eq!(response["code"], "invalid_request");
+    }
+    assert_eq!(
+        std::fs::read_to_string(&mods_config).expect("文件仍在"),
+        original
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn mods_export_renders_active_order_without_rewriting_file() {
+    let root = unique_root("mods-export");
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    let original = r#"<?xml version="1.0" encoding="utf-8"?>
+<ModsConfigData><version>1.5.4104 rev1105</version><activeMods><li>Old.Mod</li></activeMods><knownExpansions><li>ludeon.rimworld.royalty</li></knownExpansions></ModsConfigData>"#;
+    std::fs::write(&mods_config, original).expect("写 ModsConfig.xml");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true),
+        listed("C:/mods/Carol.Core", "Carol.Core", "Core", true),
+    ]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/mods/Carol.Core"),
+        PathBuf::from("C:/mods/Bob.Tools"),
+    ]);
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config: mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let app = router(state);
+    let (status, body) = call(app, get_with_token("/api/mods/export")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let content = body["content"].as_str().expect("content");
+    assert!(content.contains("1.5.4104 rev1105"), "{content}");
+    assert!(content.contains("ludeon.rimworld.royalty"), "{content}");
+    assert!(
+        content.contains("Carol.Core") && content.contains("Bob.Tools"),
+        "{content}"
+    );
+    assert!(
+        content.find("Carol.Core") < content.find("Bob.Tools"),
+        "{content}"
+    );
+    assert!(!content.contains("Old.Mod"), "{content}");
+    assert_eq!(
+        std::fs::read_to_string(&mods_config).expect("文件仍在"),
+        original,
+        "导出不得改写实例 ModsConfig.xml"
+    );
+
+    // 无实例 / 文件时也能从当前激活顺序生成最小配置。
+    let fallback_root = unique_root("mods-export-fallback");
+    let fallback = AppState::with_token(Paths::from_root(fallback_root.clone()), Token::new(TOKEN));
+    fallback.set_mods(vec![listed(
+        "C:/mods/Bob.Tools",
+        "Bob.Tools",
+        "Tools",
+        true,
+    )]);
+    let (status, body) = call(router(fallback), get_with_token("/api/mods/export")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let content = body["content"].as_str().expect("content");
+    assert!(content.contains("<version>1.5</version>"), "{content}");
+    assert!(content.contains("Bob.Tools"), "{content}");
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&fallback_root).ok();
 }

@@ -14,6 +14,8 @@ mod git;
 mod github;
 pub mod instance;
 mod instance_paths;
+mod launch;
+mod mods_io;
 mod mods_view;
 pub mod player_log;
 pub mod rentry;
@@ -39,7 +41,7 @@ use tokio::net::TcpListener;
 pub use error::ApiError;
 pub use event::ServerEvent;
 pub use player_log::default_player_log_path;
-pub use state::{AppState, InstanceRuntime};
+pub use state::{AppState, InstanceRuntime, LaunchHandler, LaunchRequest};
 pub use steam::{STEAMCMD_ENV, resolve_steamcmd, steamcmd_from_env};
 pub use task::{Task, TaskStatus};
 pub use todds::{
@@ -71,6 +73,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/instances/switch", post(api::switch_instance))
         .route("/api/mods", get(api::list_mods))
         .route("/api/mods/active", post(api::set_active_mods))
+        .route("/api/mods/import", post(mods_io::import_mods))
+        .route("/api/mods/export", get(mods_io::export_mods))
+        .route("/api/launch", post(launch::start))
         .route("/api/mods/{path_hash}", get(api::get_mod))
         .route("/api/mods/{path_hash}/aux", patch(api::patch_mod_aux))
         .route("/api/dbs", get(api::list_dbs))

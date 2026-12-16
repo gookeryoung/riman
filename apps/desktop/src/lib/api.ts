@@ -14,6 +14,10 @@ import type {
   InstancePathsPatch,
   ModAuxPatch,
   ModDetail,
+  ModListFormat,
+  ModListImportRequest,
+  ModListImportResult,
+  ModListExportResult,
   ModListResponse,
   ModQuery,
   PlayerLogReport,
@@ -119,6 +123,12 @@ export interface ApiClient {
   setActive(active: string[]): Promise<void>;
   startSort(): Promise<TaskRef>;
   applySort(): Promise<TaskRef>;
+  /** 创建启动游戏任务（202 + task_id，kind = launch）。 */
+  launchGame(): Promise<TaskRef>;
+  /** 导入 ModsConfig.xml / `.rws` 存档里的模组列表（只替换内存激活顺序）。 */
+  importModList(format: ModListFormat, content: string): Promise<ModListImportResult>;
+  /** 按当前激活顺序导出 ModsConfig.xml 文本（不改写实例文件）。 */
+  exportModList(): Promise<ModListExportResult>;
   getSettings(): Promise<SettingsSummary>;
   patchSettings(patch: SettingsPatch): Promise<SettingsSummary>;
   /** 当前实例的 4 个路径字段（与 `PATCH /api/settings` 分开）。 */
@@ -218,6 +228,13 @@ export function createApi(options: ApiOptions): ApiClient {
       request<void>("/api/mods/active", { method: "POST", body: JSON.stringify({ active }) }),
     startSort: () => request<TaskRef>("/api/sort", { method: "POST", body: "{}" }),
     applySort: () => request<TaskRef>("/api/sort/apply", { method: "POST", body: "{}" }),
+    launchGame: () => request<TaskRef>("/api/launch", { method: "POST", body: "{}" }),
+    importModList: (format, content) =>
+      request<ModListImportResult>("/api/mods/import", {
+        method: "POST",
+        body: JSON.stringify({ format, content } satisfies ModListImportRequest),
+      }),
+    exportModList: () => request<ModListExportResult>("/api/mods/export"),
     getSettings: () => request<SettingsSummary>("/api/settings"),
     patchSettings: (patch) =>
       request<SettingsSummary>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),

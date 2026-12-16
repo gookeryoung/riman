@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<savegame>
+  <meta>
+    <gameVersion>1.5.4069</gameVersion>
+    <modIds>
+      <li>ludeon.rimworld</li>
+      <li>brrainz.harmony</li>
+      <li>erdelf.humanoidalienraces</li>
+    </modIds>
+    <modSteamIds>
+      <li>2009463077</li>
+    </modSteamIds>
+  </meta>
+  <game />
+</savegame>

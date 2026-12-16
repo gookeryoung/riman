@@ -15,7 +15,7 @@ use crate::settings::Warning;
 
 mod executable;
 
-pub use executable::has_rimworld_executable;
+pub use executable::{has_rimworld_executable, rimworld_executable};
 
 pub const DEFAULT_INSTANCE_NAME: &str = "Default";
 

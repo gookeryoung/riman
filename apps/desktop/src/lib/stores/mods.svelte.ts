@@ -1,4 +1,5 @@
 import { getApi } from "../client";
+import { clearKeepModIds } from "../clear";
 import { errorMessage } from "../errors";
 import { t } from "../i18n/index.svelte";
 import type { DropPayload } from "../dnd/session";
@@ -206,13 +207,19 @@ class ModsStore {
     await this.move({ ids: [id], source, target: { list: "active", index } });
   }
 
-  async clearActive(): Promise<void> {
+  async clearActive(clearMovesDlc = false): Promise<void> {
     try {
       status.set(t("status.loading"), "info", 0);
-      await getApi().setActive([]);
+      // 取全量列表（含筛选隐藏项）再按本体 / DLC 规则决定保留项。
+      const [activePage, inactivePage] = await Promise.all([
+        getApi().listMods(defaultQuery("active")),
+        getApi().listMods(defaultQuery("inactive")),
+      ]);
+      const activeAll = await this.collectAll("active", activePage);
+      const inactiveAll = await this.collectAll("inactive", inactivePage);
+      const keep = clearKeepModIds([...activeAll, ...inactiveAll], clearMovesDlc);
+      await getApi().setActive(keep);
       this.dirty = true;
-      this.active.items = [];
-      this.active.total = 0;
       await this.refreshAll();
       this.onChanged?.();
       status.set(t("status.cleared"));
@@ -221,6 +228,23 @@ class ModsStore {
       status.set(t("status.failed", { message }), "error");
       toasts.push(message, "error");
     }
+  }
+
+  private async collectAll(
+    list: ListId,
+    first: { total: number; items: ModSummary[] },
+  ): Promise<ModSummary[]> {
+    const items = [...first.items];
+    while (items.length < first.total) {
+      const page = await getApi().listMods({
+        ...defaultQuery(list),
+        offset: items.length,
+        limit: PAGE_LIMIT,
+      });
+      if (page.items.length === 0) break;
+      items.push(...page.items);
+    }
+    return items;
   }
 
   /**

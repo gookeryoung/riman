@@ -3,27 +3,26 @@
 //! 只回答「这个目录像不像 RimWorld 的游戏目录」，供设置页保存路径前校验；
 //! 不负责启动游戏。
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// 游戏目录是否含当前平台可用的 RimWorld 可执行文件。
-///
-/// - Windows：`RimWorldWin64.exe` 或 `RimWorldWin.exe`；
-/// - Linux：`RimWorldLinux`（要求可执行位）或任一 Windows 可执行文件（Proton / Wine 兼容）；
-/// - macOS：目录本身是 `*.app` 包（与 Python 版一致：选中的应是 `RimWorldMac.app` 自身）。
-pub fn has_rimworld_executable(game_folder: &Path) -> bool {
+/// 找出当前平台可用的 RimWorld 可执行文件（或 macOS `.app` 目录）。
+pub fn rimworld_executable(game_folder: &Path) -> Option<PathBuf> {
     if !game_folder.is_dir() {
-        return false;
+        return None;
     }
     #[cfg(windows)]
     {
-        game_folder.join("RimWorldWin64.exe").is_file()
-            || game_folder.join("RimWorldWin.exe").is_file()
+        ["RimWorldWin64.exe", "RimWorldWin.exe"]
+            .into_iter()
+            .map(|name| game_folder.join(name))
+            .find(|path| path.is_file())
     }
     #[cfg(target_os = "macos")]
     {
         game_folder
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+            .then(|| game_folder.to_path_buf())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
@@ -33,14 +32,28 @@ pub fn has_rimworld_executable(game_folder: &Path) -> bool {
                 .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
                 .unwrap_or(false)
         };
-        executable(&game_folder.join("RimWorldLinux"))
-            || executable(&game_folder.join("RimWorldWin64.exe"))
-            || executable(&game_folder.join("RimWorldWin.exe"))
+        let linux = game_folder.join("RimWorldLinux");
+        if executable(&linux) {
+            return Some(linux);
+        }
+        ["RimWorldWin64.exe", "RimWorldWin.exe"]
+            .into_iter()
+            .map(|name| game_folder.join(name))
+            .find(|path| executable(path))
     }
     #[cfg(not(any(windows, unix)))]
     {
-        false
+        None
     }
+}
+
+/// 游戏目录是否含当前平台可用的 RimWorld 可执行文件。
+///
+/// - Windows：`RimWorldWin64.exe` 或 `RimWorldWin.exe`；
+/// - Linux：`RimWorldLinux`（要求可执行位）或任一 Windows 可执行文件（Proton / Wine 兼容）；
+/// - macOS：目录本身是 `*.app` 包（与 Python 版一致：选中的应是 `RimWorldMac.app` 自身）。
+pub fn has_rimworld_executable(game_folder: &Path) -> bool {
+    rimworld_executable(game_folder).is_some()
 }
 
 #[cfg(test)]

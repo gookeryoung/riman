@@ -444,3 +444,42 @@ describe("模组 aux 端点", () => {
     });
   });
 });
+
+describe("启动与模组列表导入导出端点", () => {
+  it("launch / import / export 使用约定的方法、路径与请求体", async () => {
+    const responses = [
+      jsonResponse({ task_id: "launch-1" }, 202),
+      jsonResponse({ active: ["h1"], inactive: [], missing: [], skipped: [] }),
+      jsonResponse({ content: "<ModsConfigData />" }),
+    ];
+    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    await expect(api.launchGame()).resolves.toEqual({ task_id: "launch-1" });
+    await expect(api.importModList("save", "<savegame />")).resolves.toEqual({
+      active: ["h1"],
+      inactive: [],
+      missing: [],
+      skipped: [],
+    });
+    await expect(api.exportModList()).resolves.toEqual({ content: "<ModsConfigData />" });
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/launch",
+      "http://x/api/mods/import",
+      "http://x/api/mods/export",
+    ]);
+    expect(calls[0]?.[1].method).toBe("POST");
+    expect(JSON.parse(String(calls[0]?.[1].body))).toEqual({});
+    expect(calls[1]?.[1].method).toBe("POST");
+    expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({
+      format: "save",
+      content: "<savegame />",
+    });
+    expect(calls[2]?.[1].method).toBeUndefined();
+  });
+});

@@ -15,6 +15,13 @@ const DEFAULTS: SettingsSummary = {
   prefer_versioned_about_tags: true,
   case_insensitive_about_xml_lookup: false,
   check_dependencies_on_sort: true,
+  run_args: "",
+  launch_via_steam_protocol: false,
+  auto_run_todds_before_launch: false,
+  backup_saves_on_launch: false,
+  auto_backup_retention_count: 10,
+  max_backups: 3,
+  clear_moves_dlc: false,
 };
 
 class SettingsStore {

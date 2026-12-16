@@ -144,6 +144,14 @@ export interface SettingsSummary {
   prefer_versioned_about_tags: boolean;
   case_insensitive_about_xml_lookup: boolean;
   check_dependencies_on_sort: boolean;
+  /** P1（ADR 0012 D7）：启动、备份与清除语义。 */
+  run_args: string;
+  launch_via_steam_protocol: boolean;
+  auto_run_todds_before_launch: boolean;
+  backup_saves_on_launch: boolean;
+  auto_backup_retention_count: number;
+  max_backups: number;
+  clear_moves_dlc: boolean;
 }
 
 export type SettingsPatch = Partial<SettingsSummary>;
@@ -210,10 +218,60 @@ export interface Task {
   /** 0–100；未知进度为 null。 */
   progress: number | null;
   message: string;
-  /** 结构化结果；排序任务成功时为脱敏后的 SortWarnings 视图。 */
-  detail?: SortWarningsDetail | null;
+  /** 结构化结果；排序任务成功时为脱敏后的 SortWarnings 视图，启动任务为 LaunchTaskDetail。 */
+  detail?: TaskDetail | null;
   started_at: number;
   finished_at: number | null;
+}
+
+export type TaskDetail = SortWarningsDetail | LaunchTaskDetail;
+
+export function isSortWarningsDetail(
+  detail: TaskDetail | null | undefined,
+): detail is SortWarningsDetail {
+  return Boolean(detail && "total" in detail);
+}
+
+/** `kind = "launch"` 任务的 `Task.detail`（不含绝对路径）。 */
+export interface LaunchTaskDetail {
+  via_protocol?: boolean;
+  backup?: LaunchBackupDetail;
+  todds?: LaunchToddsDetail;
+  /** 启动失败原因（失败时）。 */
+  reason?: string;
+}
+
+export interface LaunchBackupDetail {
+  status: "disabled" | "created" | "skipped" | "failed";
+  files?: number;
+  removed?: number;
+  reason?: string;
+}
+
+export interface LaunchToddsDetail {
+  status: "disabled" | "succeeded" | "failed";
+  reason?: string;
+}
+
+/** `POST /api/mods/import` 支持的导入格式。 */
+export type ModListFormat = "modsconfig" | "save";
+
+export interface ModListImportRequest {
+  format: ModListFormat;
+  content: string;
+}
+
+/** `POST /api/mods/import` 响应（`active` / `inactive` 为 `path_hash`）。 */
+export interface ModListImportResult {
+  active: string[];
+  inactive: string[];
+  missing: string[];
+  skipped: string[];
+}
+
+/** `GET /api/mods/export` 响应。 */
+export interface ModListExportResult {
+  content: string;
 }
 
 /** 排序任务成功时 `Task.detail` 的形状（没有真实路径，只有 packageId / name / path_hash / 数量）。 */

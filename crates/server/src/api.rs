@@ -297,6 +297,13 @@ pub async fn switch_instance(
     if let Some(instance) = boot.instance {
         state.set_instance(instance);
     }
+    // 实例切换会换 `run_args` / `launch_via_steam_protocol`：同步设置快照。
+    let summary_paths = state.paths().clone();
+    if let Ok(summary) =
+        tokio::task::spawn_blocking(move || crate::settings::load_summary(&summary_paths)).await
+    {
+        state.set_settings_summary(summary);
+    }
     state.emit(ServerEvent::ModsChanged {
         lists: vec!["active".to_string(), "inactive".to_string()],
     });
@@ -617,15 +624,9 @@ fn run_sort(state: AppState, task_id: String) {
     }
 
     let mods = state.mods();
-    let mut active = state.active_set();
-    if active.is_empty() {
-        // 还没接 `ModsConfig.xml` 时，「启用」= 全部有效模组（S0001 §4 的口径）。
-        active = mods
-            .iter()
-            .filter(|item| item.valid)
-            .map(|item| item.path.clone())
-            .collect();
-    }
+    // 激活列表可以为空：用户「清除」或导入空列表后语义就是没有启用模组，
+    // 不再回落为全部有效模组（否则清空后排序 / 保存会把全部模组写回）。
+    let active = state.active_set();
 
     // 排序相关设置读快照（`PATCH /api/settings` 可改）：算法越界值回落 Topological。
     let summary = state.settings_summary();
@@ -768,15 +769,8 @@ fn run_apply(state: AppState, task_id: String) {
     };
 
     let mods = state.mods();
-    let mut order = state.active_order();
-    if order.is_empty() {
-        // 与排序同口径：没写过回时「启用」= 全部有效模组。
-        order = mods
-            .iter()
-            .filter(|item| item.valid)
-            .map(|item| item.path.clone())
-            .collect();
-    }
+    // 激活列表为空就是「没有启用模组」，不回落为全部有效模组。
+    let order = state.active_order();
 
     let by_path: HashMap<&std::path::Path, &str> = mods
         .iter()
@@ -834,6 +828,10 @@ fn run_apply(state: AppState, task_id: String) {
         Ok(()) => {
             if !state.task_is_active(&task_id) {
                 return;
+            }
+            let max_backups = state.settings_summary().max_backups;
+            if let Err(error) = rimsort_core::backups::prune_files(&backup_dir, max_backups) {
+                tracing::warn!(%error, "清理旧 ModsConfig 备份失败");
             }
             let written = entries.len();
             state.update_task(

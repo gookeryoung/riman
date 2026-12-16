@@ -10,6 +10,7 @@
 //! 排序落在 ADR 0003：规则编译、tier 0–3 划分、两种算法与环检测（S0003）。
 
 pub mod aux_db;
+pub mod backups;
 pub mod db;
 pub mod error;
 pub mod fs;
@@ -25,12 +26,13 @@ pub mod xml;
 pub use aux_db::{AuxEntry, AuxStore};
 pub use db::{DbError, DbResult};
 pub use error::{CoreError, CoreResult};
-pub use instances::{Instance, has_rimworld_executable};
+pub use instances::{Instance, has_rimworld_executable, rimworld_executable};
 pub use logs::{LogLevel, LogLine, LogStats, PlayerLogReport, analyze_player_log};
 pub use mods::{
-    AboutOptions, AboutXml, InvalidReason, ListedMod, ModDependency, ModEntry, ModScanner,
-    ModSummary, ModType, ModsConfig, PackageId, Rules, ScanOptions, detect_mod_type, find_preview,
-    is_csharp_mod, scan_mod_dir, scan_root,
+    AboutOptions, AboutXml, InvalidReason, ListedMod, ModDependency, ModEntry, ModImportPlan,
+    ModImportSummary, ModScanner, ModSummary, ModType, ModsConfig, PackageId, Rules, ScanOptions,
+    detect_mod_type, find_preview, is_csharp_mod, parse_save_mod_ids, resolve_import, scan_mod_dir,
+    scan_root,
 };
 pub use paths::{InstanceLock, Paths};
 pub use settings::{LoadStatus, LoadedSettings, Settings, SettingsStore};

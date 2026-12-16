@@ -205,6 +205,85 @@
         <span>{t("settings.case_insensitive_about_xml_lookup")}</span>
       </label>
       <p class="field-hint">{t("settings.sort_hint.case_insensitive_about_xml_lookup")}</p>
+      <label class="check-row toggle-row">
+        <input type="checkbox" bind:checked={draft.clear_moves_dlc} />
+        <span>{t("settings.clear_moves_dlc")}</span>
+      </label>
+      <p class="field-hint">{t("settings.clear_moves_dlc_hint")}</p>
+    </section>
+
+    <section class="page-card settings-card">
+      <h2 class="card-title">{t("settings.section.launch")}</h2>
+      <div class="field">
+        <label for="settings-run-args">{t("settings.run_args")}</label>
+        <input
+          id="settings-run-args"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          maxlength="4096"
+          bind:value={draft.run_args}
+          disabled={saving || settings.readOnly}
+        />
+        <p class="field-hint">{t("settings.run_args_hint")}</p>
+      </div>
+      <label class="check-row toggle-row">
+        <input
+          type="checkbox"
+          bind:checked={draft.launch_via_steam_protocol}
+          disabled={saving || settings.readOnly}
+        />
+        <span>{t("settings.launch_via_steam_protocol")}</span>
+      </label>
+      <p class="field-hint">{t("settings.launch_via_steam_protocol_hint")}</p>
+      <label class="check-row toggle-row">
+        <input
+          type="checkbox"
+          bind:checked={draft.auto_run_todds_before_launch}
+          disabled={saving || settings.readOnly}
+        />
+        <span>{t("settings.auto_run_todds_before_launch")}</span>
+      </label>
+      <p class="field-hint">{t("settings.auto_run_todds_before_launch_hint")}</p>
+    </section>
+
+    <section class="page-card settings-card">
+      <h2 class="card-title">{t("settings.section.backup")}</h2>
+      <label class="check-row toggle-row">
+        <input
+          type="checkbox"
+          bind:checked={draft.backup_saves_on_launch}
+          disabled={saving || settings.readOnly}
+        />
+        <span>{t("settings.backup_saves_on_launch")}</span>
+      </label>
+      <p class="field-hint">{t("settings.backup_saves_on_launch_hint")}</p>
+      <div class="field">
+        <label for="settings-auto-backup-retention">{t("settings.auto_backup_retention_count")}</label>
+        <input
+          id="settings-auto-backup-retention"
+          type="number"
+          min="-1"
+          max="999"
+          step="1"
+          bind:value={draft.auto_backup_retention_count}
+          disabled={saving || settings.readOnly}
+        />
+        <p class="field-hint">{t("settings.auto_backup_retention_count_hint")}</p>
+      </div>
+      <div class="field">
+        <label for="settings-max-backups">{t("settings.max_backups")}</label>
+        <input
+          id="settings-max-backups"
+          type="number"
+          min="1"
+          max="10"
+          step="1"
+          bind:value={draft.max_backups}
+          disabled={saving || settings.readOnly}
+        />
+        <p class="field-hint">{t("settings.max_backups_hint")}</p>
+      </div>
     </section>
 
     <section class="page-card settings-card wide">
@@ -281,3 +360,9 @@
     </button>
   </div>
 </div>
+
+<style>
+  .settings-card .field input[type="number"] {
+    max-width: 160px;
+  }
+</style>

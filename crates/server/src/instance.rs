@@ -259,12 +259,14 @@ fn bootstrap_instance(
         }
     };
 
+    let game = optional_dir(&instance.game_folder);
     result.instance = Some(InstanceRuntime {
         name: instance.name.clone(),
         config_folder,
         mods_config,
         local_folder: local,
         workshop_folder: workshop,
+        game_folder: game,
     });
     result
 }

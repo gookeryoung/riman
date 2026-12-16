@@ -4,15 +4,19 @@
 //! 保真口径见 [`mods_config`]（ADR 0002 D4 / H8）。
 
 mod about;
+mod import;
 mod kind;
 mod model;
 mod mods_config;
 mod package_id;
+mod save_list;
 mod scan;
 
 pub use about::{AboutOptions, ParsedAbout, parse as parse_about};
+pub use import::{ModImportPlan, ModImportSummary, resolve_import};
 pub use kind::is_csharp_mod;
 pub use model::{AboutXml, InvalidReason, ListedMod, ModDependency, ModSummary, ModType, Rules};
 pub use mods_config::{ModEntry, ModsConfig};
 pub use package_id::{MISSING_PACKAGE_ID, PackageId};
+pub use save_list::parse_save_mod_ids;
 pub use scan::{ModScanner, ScanOptions, detect_mod_type, find_preview, scan_mod_dir, scan_root};

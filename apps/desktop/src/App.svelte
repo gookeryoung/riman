@@ -23,12 +23,16 @@
   import { tasks } from "$lib/stores/tasks.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
   import type { ListId, PageId, ServerEvent, Task } from "$lib/types";
+  import { isSortWarningsDetail } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
 
   let page = $state<PageId>("mods");
   let searchScope = $state<ListId>("active");
   let warningTask = $state<Task | null>(null);
-  const warningDetail = $derived(warningTask?.detail ?? null);
+  const warningDetail = $derived(
+    warningTask && isSortWarningsDetail(warningTask.detail) ? warningTask.detail : null,
+  );
+  let launching = $state(false);
 
   let disposed = false;
   let pumping = false;
@@ -107,13 +111,16 @@
     }
 
     const kind = task.kind.toLowerCase();
-    if (kind.includes("apply") || kind.includes("save")) {
+    if (kind.includes("launch")) {
+      status.set(t("status.launched"));
+      toasts.push(t("status.launched"), "success");
+    } else if (kind.includes("apply") || kind.includes("save")) {
       mods.dirty = false;
       status.set(t("status.saved"));
     } else if (kind.includes("sort")) {
       mods.dirty = true;
       status.set(t("status.sorted"));
-      if (task.detail && task.detail.total > 0) warningTask = task;
+      if (isSortWarningsDetail(task.detail) && task.detail.total > 0) warningTask = task;
     } else status.set(task.message || t("status.ready"));
   }
 
@@ -173,6 +180,31 @@
       const message = errorMessage(error);
       status.set(t("status.failed", { message }), "error");
       toasts.push(message, "error");
+    }
+  }
+
+  async function launch(): Promise<void> {
+    if (settings.readOnly) {
+      toasts.push(t("settings.read_only", { reason: settings.readOnlyReason ?? "" }), "error");
+      return;
+    }
+    if (launching || tasks.running.length > 0) return;
+    launching = true;
+    try {
+      status.set(t("status.launching"), "info", 0);
+      const result = await getApi().launchGame();
+      await tasks.load();
+      if (app.demo) {
+        const task = tasks.items.find((item) => item.id === result.task_id);
+        if (task) await onTaskFinished(task);
+        else status.set(t("status.launched"));
+      }
+    } catch (error) {
+      const message = errorMessage(error);
+      status.set(t("status.failed", { message }), "error");
+      toasts.push(message, "error");
+    } finally {
+      launching = false;
     }
   }
 
@@ -259,6 +291,8 @@
         <ModsPage
           onsort={() => void sort()}
           onsave={() => void save()}
+          onrun={() => void launch()}
+          launching={launching}
           onrestore={() => void restore()}
           onfocuslist={(list) => (searchScope = list)}
         />

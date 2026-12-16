@@ -337,6 +337,107 @@ async fn run_todds(
     }
 }
 
+/// 启动游戏前的 TODDS 结果；写入 launch 任务 `detail.todds`（ADR 0012 P1）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LaunchToddsOutcome {
+    pub status: &'static str,
+    pub reason: Option<String>,
+}
+
+impl LaunchToddsOutcome {
+    pub fn succeeded() -> Self {
+        Self {
+            status: "succeeded",
+            reason: None,
+        }
+    }
+
+    pub fn failed(reason: impl Into<String>) -> Self {
+        Self {
+            status: "failed",
+            reason: Some(reason.into()),
+        }
+    }
+
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut value = serde_json::json!({ "status": self.status });
+        if let Some(reason) = &self.reason {
+            value["reason"] = serde_json::Value::String(reason.clone());
+        }
+        value
+    }
+}
+
+/// 按当前设置跑一次 TODDS optimize（启动前钩子）；失败只返回原因，不中断启动。
+///
+/// 错误文案不包含绝对路径（H12）。
+pub(crate) async fn run_for_launch(state: &AppState) -> LaunchToddsOutcome {
+    let Some(executable) = state.todds() else {
+        return LaunchToddsOutcome::failed(
+            "TODDS 不可用：未配置 TODDS 路径（用 `rimsort serve --todds <路径>` 或环境变量 RIMSORT_TODDS 指定）",
+        );
+    };
+    if !executable.is_file() {
+        return LaunchToddsOutcome::failed("TODDS 不可用：可执行文件不存在");
+    }
+    let paths = state.paths().clone();
+    let settings = match tokio::task::spawn_blocking(move || load_todds_settings(&paths)).await {
+        Ok(Ok(settings)) => settings,
+        Ok(Err(_)) | Err(_) => return LaunchToddsOutcome::failed("读取 TODDS 设置失败"),
+    };
+    let candidates: Vec<PathBuf> = if settings.active_mods_target {
+        state.active_order()
+    } else {
+        settings
+            .local_folder
+            .iter()
+            .chain(settings.workshop_folder.iter())
+            .cloned()
+            .collect()
+    };
+    let targets = existing_absolute_dirs(candidates);
+    if targets.is_empty() {
+        let reason = if settings.active_mods_target {
+            "当前激活列表里没有已存在的模组目录"
+        } else {
+            "当前实例未配置可用的本地 / 创意工坊模组目录"
+        };
+        return LaunchToddsOutcome::failed(reason);
+    }
+    let runner = ToddsRunner::new(ToddsConfig {
+        executable,
+        preset: settings.preset,
+        dry_run: settings.dry_run,
+        overwrite: settings.overwrite,
+        custom_command: settings.custom_command,
+    });
+    if runner
+        .command_args(ToddsMode::Optimize, Path::new("todds.txt"))
+        .is_err()
+    {
+        return LaunchToddsOutcome::failed("自定义 TODDS 命令无法解析");
+    }
+    let path_list = state.paths().cache_dir().join("todds.txt");
+    if write_path_list(&path_list, &targets).is_err() {
+        return LaunchToddsOutcome::failed("写入 TODDS 目录列表失败");
+    }
+    let cancel = CancelToken::new();
+    match runner.run(ToddsMode::Optimize, &path_list, &cancel).await {
+        Ok(_) => LaunchToddsOutcome::succeeded(),
+        Err(ToddsError::InvalidCustomCommand { .. }) => {
+            LaunchToddsOutcome::failed("自定义 TODDS 命令无法解析")
+        }
+        Err(ToddsError::Failed { code, .. }) => {
+            LaunchToddsOutcome::failed(format!("TODDS 执行失败（退出码 {code}）"))
+        }
+        Err(ToddsError::Cancelled) => LaunchToddsOutcome::failed("TODDS 已取消"),
+        Err(ToddsError::Unavailable { .. }) => {
+            LaunchToddsOutcome::failed("TODDS 不可用：可执行文件不存在")
+        }
+        Err(ToddsError::Io { .. }) => LaunchToddsOutcome::failed("TODDS 文件操作失败"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

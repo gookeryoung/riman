@@ -4,6 +4,7 @@
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import DetailDrawer from "../DetailDrawer.svelte";
   import FilterCard from "../FilterCard.svelte";
+  import ModListIoDialog from "../ModListIoDialog.svelte";
   import RentryDialog from "../RentryDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
   import ModList from "$lib/list/ModList.svelte";
@@ -17,11 +18,13 @@
   interface Props {
     onsort: () => void;
     onsave: () => void;
+    onrun: () => void;
+    launching?: boolean;
     onrestore: () => void;
     onfocuslist?: (list: ListId) => void;
   }
 
-  let { onsort, onsave, onrestore, onfocuslist }: Props = $props();
+  let { onsort, onsave, onrun, launching = false, onrestore, onfocuslist }: Props = $props();
 
   const LISTS: readonly ListId[] = ["active", "inactive"];
 
@@ -30,6 +33,7 @@
   let detailOpen = $state(false);
   let confirmClear = $state(false);
   let rentryOpen = $state(false);
+  let ioOpen = $state(false);
   let narrowList = $state<ListId>("active");
   let isNarrow = $state(false);
 
@@ -75,6 +79,8 @@
   function onWindowKeydown(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.key !== "Escape") return;
     if (confirmClear) confirmClear = false;
+    else if (ioOpen) ioOpen = false;
+    else if (rentryOpen) rentryOpen = false;
     else if (detailOpen) closeDetail();
   }
 </script>
@@ -115,6 +121,15 @@
         <span class="label">{t("rentry.action")}</span>
       </button>
       <button
+        class="btn ghost"
+        title={t("modio.menu.action")}
+        aria-label={t("modio.menu.action")}
+        onclick={() => (ioOpen = true)}
+      >
+        <Icon name="layers" size={15} />
+        <span class="label">{t("modio.menu.action")}</span>
+      </button>
+      <button
         class="btn ghost danger"
         title={t("action.clear")}
         aria-label={t("action.clear")}
@@ -143,6 +158,16 @@
       >
         <Icon name="sort" size={15} class={busy ? "spin" : ""} />
         <span class="label">{t("action.sort")}</span>
+      </button>
+      <button
+        class="btn primary"
+        title={t("action.run")}
+        aria-label={t("action.run")}
+        disabled={settings.readOnly || busy || launching}
+        onclick={onrun}
+      >
+        <Icon name="external" size={15} />
+        <span class="label">{t("action.run")}</span>
       </button>
       {#if mods.dirty}
         <button
@@ -221,15 +246,21 @@
   <RentryDialog onclose={() => (rentryOpen = false)} />
 {/if}
 
+{#if ioOpen}
+  <ModListIoDialog onclose={() => (ioOpen = false)} />
+{/if}
+
 {#if confirmClear}
   <ConfirmDialog
     title={t("confirm.clear.title")}
-    message={t("confirm.clear.body")}
+    message={t(
+      settings.data.clear_moves_dlc ? "confirm.clear.body_dlc_move" : "confirm.clear.body_dlc_keep",
+    )}
     confirmLabel={t("confirm.clear.confirm")}
     danger
     onconfirm={() => {
       confirmClear = false;
-      void mods.clearActive();
+      void mods.clearActive(settings.data.clear_moves_dlc);
     }}
     oncancel={() => (confirmClear = false)}
   />

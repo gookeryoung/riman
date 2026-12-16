@@ -5,7 +5,9 @@
 //! 订阅者（SSE）落后时丢事件不阻塞写路径——任务真值以 `GET /api/tasks` 为准。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
@@ -60,7 +62,24 @@ pub struct InstanceRuntime {
     pub mods_config: PathBuf,
     pub local_folder: Option<PathBuf>,
     pub workshop_folder: Option<PathBuf>,
+    pub game_folder: Option<PathBuf>,
 }
+
+/// 启动游戏的请求；测试用 [`AppState::set_launch_handler`] 捕获，不真正拉起进程。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaunchRequest {
+    SteamProtocol { app_id: u32, args: String },
+    Direct { game_folder: PathBuf, args: String },
+}
+
+impl LaunchRequest {
+    pub fn via_protocol(&self) -> bool {
+        matches!(self, Self::SteamProtocol { .. })
+    }
+}
+
+pub type LaunchFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+pub type LaunchHandler = Arc<dyn Fn(LaunchRequest) -> LaunchFuture + Send + Sync>;
 
 impl SettingsHealth {
     fn from_loaded(loaded: rimsort_core::LoadedSettings) -> Self {
@@ -131,6 +150,8 @@ struct Inner {
     steamcmd: RwLock<Option<PathBuf>>,
     /// TODDS 可执行文件；`None` 表示未配置（纹理优化入口关闭，H19）。
     todds: RwLock<Option<PathBuf>>,
+    /// 启动游戏的可注入实现；`None` 时走真实 Steam 协议 / 直启。
+    launch_handler: RwLock<Option<LaunchHandler>>,
     /// 前端构建产物目录；`Some` 时由回退路由托管静态资源（`rimsort serve`）。
     static_dir: RwLock<Option<PathBuf>>,
     /// GitHub API 根地址；测试指向本地 stub，生产用官方地址。
@@ -185,6 +206,7 @@ impl AppState {
                 steam_base: RwLock::new(DEFAULT_BASE_URL.to_string()),
                 steamcmd: RwLock::new(None),
                 todds: RwLock::new(None),
+                launch_handler: RwLock::new(None),
                 static_dir: RwLock::new(None),
                 github_base: RwLock::new(GITHUB_BASE_URL.to_string()),
                 rentry_base: RwLock::new(RENTRY_BASE_URL.to_string()),
@@ -244,6 +266,15 @@ impl AppState {
 
     pub fn todds(&self) -> Option<PathBuf> {
         read_lock(&self.inner.todds).clone()
+    }
+
+    /// 注入启动实现（测试用）；传 `None` 恢复真实启动。
+    pub fn set_launch_handler(&self, handler: Option<LaunchHandler>) {
+        *write_lock(&self.inner.launch_handler) = handler;
+    }
+
+    pub fn launch_handler(&self) -> Option<LaunchHandler> {
+        read_lock(&self.inner.launch_handler).clone()
     }
 
     /// 前端构建产物目录（含 `index.html`）；`None` 时未知路径直接 404。

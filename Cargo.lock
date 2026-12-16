@@ -1362,6 +1362,7 @@ dependencies = [
  "git2",
  "keyring",
  "reqwest",
+ "rimsort-core",
  "rimsort-steamworks-ffi",
  "serde",
  "serde_json",
