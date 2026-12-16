@@ -694,6 +694,75 @@ export interface PlayerLogReport {
   stats: LogStats;
 }
 
+/** `GET /api/logs/acf` 的单来源状态（ADR 0019 D2）。 */
+export interface AcfSourceStatus {
+  key: "steamcmd" | "steam";
+  available: boolean;
+  count: number;
+  error: string | null;
+}
+
+/** `GET /api/logs/acf` 的工坊条目：已按 pfid 合并 ACF 来源并关联已扫模组。 */
+export interface AcfEntry {
+  pfid: string;
+  sources: Array<"steamcmd" | "steam">;
+  name: string | null;
+  authors: string[];
+  package_id: string | null;
+  mod_id: string | null;
+  folder_token: string | null;
+  active: boolean;
+  valid: boolean;
+  time_updated: number | null;
+  size: number | null;
+  manifest_id: string | null;
+  workshop_url: string;
+}
+
+export interface AcfLogReport {
+  items: AcfEntry[];
+  sources: AcfSourceStatus[];
+}
+
+export type FileSearchScope = "all" | "active" | "inactive" | "configs";
+
+/** `POST /api/search/files` 请求（ADR 0019 D3）。 */
+export interface FileSearchRequest {
+  query: string;
+  scope?: FileSearchScope;
+  case_sensitive?: boolean;
+  use_regex?: boolean;
+  xml_only?: boolean;
+  skip_translations?: boolean;
+  skip_git?: boolean;
+  skip_source?: boolean;
+  skip_textures?: boolean;
+  limit?: number;
+}
+
+export interface FileSearchHit {
+  root_id: string;
+  root_name: string;
+  relative_path: string;
+  file_name: string;
+  line_number: number;
+  preview: string;
+  file_token: string;
+  folder_token: string;
+}
+
+export interface FileSearchReport {
+  results: FileSearchHit[];
+  scanned_files: number;
+  skipped_files: number;
+  truncated: boolean;
+  took_ms: number;
+}
+
+export interface OpenFileResponse {
+  opened: boolean;
+}
+
 export const ALL_SOURCES: readonly ModSource[] = [
   "workshop",
   "local",

@@ -1,5 +1,7 @@
 import { ApiError, type ApiClient } from "../api";
 import type {
+  AcfEntry,
+  AcfLogReport,
   Bootstrap,
   CheckDependencyIssue,
   CheckDuplicatePackageIssue,
@@ -11,6 +13,9 @@ import type {
   DbKey,
   DbMergeResponse,
   DetectedPaths,
+  FileSearchHit,
+  FileSearchReport,
+  FileSearchRequest,
   InstancePaths,
   MigrationMode,
   MigrationReport,
@@ -895,6 +900,108 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       const keep = Math.min(Math.max(tail, 100), playerLog.lines.length);
       const lines = playerLog.lines.slice(-keep);
       return { ...playerLog, lines, stats: computeLogStats(lines) };
+    },
+
+    async getAcfLog(): Promise<AcfLogReport> {
+      await wait(DELAY_MS);
+      const workshopMods = mods.filter((mod) => mod.source === "workshop");
+      const items: AcfEntry[] = workshopMods.slice(0, 12).map((mod, index) => ({
+        pfid: String(2_400_000_000 + index),
+        sources: index % 3 === 0 ? ["steamcmd", "steam"] : ["steam"],
+        name: mod.name,
+        authors: mod.authors,
+        package_id: mod.package_id,
+        mod_id: mod.id,
+        folder_token: mod.id,
+        active: activeOrder.includes(mod.id),
+        valid: mod.valid,
+        time_updated: mod.updated_at,
+        size: 1024 * (128 + index * 37),
+        manifest_id: `mock-manifest-${index}`,
+        workshop_url: `https://steamcommunity.com/sharedfiles/filedetails/?id=${2_400_000_000 + index}`,
+      }));
+      items.push({
+        pfid: "2999999999",
+        sources: ["steamcmd"],
+        name: null,
+        authors: [],
+        package_id: null,
+        mod_id: null,
+        folder_token: null,
+        active: false,
+        valid: false,
+        time_updated: 1_760_000_000,
+        size: 4096,
+        manifest_id: null,
+        workshop_url: "https://steamcommunity.com/sharedfiles/filedetails/?id=2999999999",
+      });
+      return {
+        items,
+        sources: [
+          { key: "steamcmd", available: true, count: 5, error: null },
+          { key: "steam", available: true, count: 9, error: null },
+        ],
+      };
+    },
+
+    async searchFiles(options: FileSearchRequest): Promise<FileSearchReport> {
+      await wait(DELAY_MS);
+      const query = options.query.trim().toLowerCase();
+      if (!query) {
+        throw new ApiError("invalid_request", "搜索内容不能为空", 400);
+      }
+      const scoped = mods.filter((mod) => {
+        if (options.scope === "configs") return false;
+        const active = activeOrder.includes(mod.id);
+        if (options.scope === "active") return active;
+        if (options.scope === "inactive") return !active;
+        return true;
+      });
+      const matched = scoped
+        .filter(
+          (mod) =>
+            mod.name.toLowerCase().includes(query) ||
+            mod.package_id.toLowerCase().includes(query) ||
+            mod.authors.some((author) => author.toLowerCase().includes(query)),
+        )
+        .slice(0, options.limit ?? 200);
+      const results: FileSearchHit[] = matched.map((mod) => ({
+        root_id: mod.id,
+        root_name: mod.name,
+        relative_path: options.xml_only === false ? "Source/Mod.cs" : "About/About.xml",
+        file_name: options.xml_only === false ? "Mod.cs" : "About.xml",
+        line_number: 1,
+        preview: `<About><name>${mod.name}</name><author>${mod.authors.join(", ")}</author></About>`,
+        file_token: `mock-file-${mod.id}`,
+        folder_token: `mock-folder-${mod.id}`,
+      }));
+      if (options.scope === "configs" && "modsconfig".includes(query)) {
+        results.push({
+          root_id: "configs",
+          root_name: "configs",
+          relative_path: "ModsConfig.xml",
+          file_name: "ModsConfig.xml",
+          line_number: 1,
+          preview: "<ModsConfigData><activeMods>…</activeMods></ModsConfigData>",
+          file_token: "mock-file-config",
+          folder_token: "mock-folder-config",
+        });
+      }
+      return {
+        results,
+        scanned_files: Math.max(results.length * 3, 12),
+        skipped_files: 1,
+        truncated: matched.length >= (options.limit ?? 200),
+        took_ms: 18,
+      };
+    },
+
+    async openFile(token: string) {
+      await wait(DELAY_MS);
+      if (!token.startsWith("mock-")) {
+        throw new ApiError("not_found", "文件 token 无效或已过期", 404);
+      }
+      return { opened: true };
     },
 
     async importRentry(link) {

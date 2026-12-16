@@ -707,6 +707,50 @@ describe("数据根迁移端点（ADR 0014）", () => {
     });
   });
 
+  it("日志工具 API 读取 ACF、搜索文件并按 token 打开", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.endsWith("/api/logs/acf")) {
+        return jsonResponse({ items: [], sources: [] });
+      }
+      if (url.endsWith("/api/search/files")) {
+        return jsonResponse({
+          results: [],
+          scanned_files: 1,
+          skipped_files: 0,
+          truncated: false,
+          took_ms: 2,
+        });
+      }
+      return jsonResponse({ opened: true });
+    }) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    await expect(api.getAcfLog()).resolves.toEqual({ items: [], sources: [] });
+    await expect(
+      api.searchFiles({ query: "Vanilla", scope: "active", use_regex: true, limit: 50 }),
+    ).resolves.toMatchObject({ scanned_files: 1 });
+    await expect(api.openFile("f1", true)).resolves.toEqual({ opened: true });
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/logs/acf",
+      "http://x/api/search/files",
+      "http://x/api/files/open",
+    ]);
+    expect(calls[0]?.[1].method).toBeUndefined();
+    expect(calls[1]?.[1].method).toBe("POST");
+    expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({
+      query: "Vanilla",
+      scope: "active",
+      use_regex: true,
+      limit: 50,
+    });
+    expect(JSON.parse(String(calls[2]?.[1].body))).toEqual({ token: "f1", reveal: true });
+  });
+
   it("SSE 解析 migration_progress（含失败 error 字段）", () => {
     const parser = new SseParser();
     const events = parser.push(

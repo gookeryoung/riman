@@ -8798,3 +8798,410 @@ async fn db_merge_writes_current_with_backup_and_respects_read_only() {
     std::fs::remove_dir_all(&root).ok();
     std::fs::remove_dir_all(&readonly_root).ok();
 }
+
+fn write_log_tools_settings(
+    root: &std::path::Path,
+    steamcmd_install: &std::path::Path,
+    workshop_content: &std::path::Path,
+    config_folder: &std::path::Path,
+) {
+    let document = serde_json::json!({
+        "schema_version": 1,
+        "current_instance": "Default",
+        "instances": {
+            "Default": {
+                "name": "Default",
+                "steamcmd_install_path": steamcmd_install.display().to_string(),
+                "workshop_folder": workshop_content.display().to_string(),
+                "config_folder": config_folder.display().to_string(),
+                "local_folder": ""
+            }
+        }
+    });
+    std::fs::write(root.join("settings.json"), document.to_string()).expect("写设置");
+}
+
+fn write_workshop_acf(path: &std::path::Path, body: &str) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("建 ACF 目录");
+    }
+    std::fs::write(path, body).expect("写 ACF");
+}
+
+#[tokio::test]
+async fn acf_log_merges_sources_matches_mods_and_hides_paths() {
+    let root = unique_root("acf-log");
+    let steamcmd_dir = root.join("steamcmd");
+    let workshop_content = root
+        .join("steam")
+        .join("steamapps")
+        .join("workshop")
+        .join("content")
+        .join("294100");
+    let config_dir = root.join("Config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    write_log_tools_settings(&root, &steamcmd_dir, &workshop_content, &config_dir);
+
+    let steamcmd_acf = steamcmd_dir
+        .join("steamapps")
+        .join("workshop")
+        .join("appworkshop_294100.acf");
+    write_workshop_acf(
+        &steamcmd_acf,
+        r#"
+"AppWorkshop"
+{
+    "appid" "294100"
+    "WorkshopItemsInstalled"
+    {
+        "1001"
+        {
+            "manifestid" "111"
+            "size" "2048"
+            "timeupdated" "1700000001"
+        }
+        "2002"
+        {
+            "manifestid" "222"
+            "size" "4096"
+            "timeupdated" "1700000002"
+        }
+    }
+}
+"#,
+    );
+    let steam_acf = root
+        .join("steam")
+        .join("steamapps")
+        .join("workshop")
+        .join("appworkshop_294100.acf");
+    write_workshop_acf(
+        &steam_acf,
+        r#"
+"AppWorkshop"
+{
+    "appid" "294100"
+    "WorkshopItemsInstalled"
+    {
+        "1001"
+        {
+            "manifestid" "111-steam"
+            "size" "3000"
+            "timeupdated" "1700000009"
+        }
+    }
+}
+"#,
+    );
+
+    let mod_dir = root.join("mods").join("1001");
+    std::fs::create_dir_all(&mod_dir).expect("建模组目录");
+    let mut matched = listed(&mod_dir.display().to_string(), "Bob.Tools", "Tools", true);
+    matched.path_hash = "mod-1001".to_string();
+    matched.published_file_id = Some("1001".to_string());
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![matched]);
+    let app = router(state.clone());
+
+    let (status, body) = call(app.clone(), get_with_token("/api/logs/acf")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let sources = body["sources"].as_array().expect("sources");
+    assert_eq!(sources.len(), 2);
+    assert_eq!(sources[0]["key"], "steamcmd");
+    assert_eq!(sources[0]["available"], true);
+    assert_eq!(sources[0]["count"], 2);
+    assert_eq!(sources[1]["key"], "steam");
+    assert_eq!(sources[1]["available"], true);
+    assert_eq!(sources[1]["count"], 1);
+
+    let items = body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 2, "{body}");
+    let merged = items
+        .iter()
+        .find(|item| item["pfid"] == "1001")
+        .expect("合并条目 1001");
+    assert_eq!(merged["sources"], serde_json::json!(["steamcmd", "steam"]));
+    assert_eq!(merged["name"], "Tools");
+    assert_eq!(merged["package_id"], "Bob.Tools");
+    assert_eq!(merged["mod_id"], "mod-1001");
+    assert_eq!(merged["active"], true);
+    assert_eq!(merged["time_updated"], 1_700_000_009);
+    assert_eq!(merged["size"], 3000);
+    assert_eq!(merged["manifest_id"], "111");
+    assert!(
+        merged["folder_token"].as_str().is_some(),
+        "匹配到的模组应签发目录 token"
+    );
+    assert_eq!(
+        merged["workshop_url"],
+        "https://steamcommunity.com/sharedfiles/filedetails/?id=1001"
+    );
+
+    let unmatched = items
+        .iter()
+        .find(|item| item["pfid"] == "2002")
+        .expect("未安装条目 2002");
+    assert!(unmatched["name"].is_null());
+    assert!(unmatched["folder_token"].is_null());
+    assert_eq!(unmatched["active"], false);
+    assert_eq!(unmatched["sources"], serde_json::json!(["steamcmd"]));
+
+    let raw = body.to_string();
+    assert!(
+        !raw.contains(&root.display().to_string()),
+        "ACF 响应不应包含真实路径：{raw}"
+    );
+
+    // 损坏的 ACF 只回固定错误，不泄露路径。
+    let broken_root = unique_root("acf-broken");
+    let broken_dir = broken_root.join("steamcmd");
+    let broken_config = broken_root.join("Config");
+    std::fs::create_dir_all(&broken_config).expect("建配置目录");
+    write_log_tools_settings(&broken_root, &broken_dir, &workshop_content, &broken_config);
+    write_workshop_acf(
+        &broken_dir
+            .join("steamapps")
+            .join("workshop")
+            .join("appworkshop_294100.acf"),
+        "\"AppWorkshop\" { \"WorkshopItemsInstalled\" {\n",
+    );
+    let broken_state =
+        AppState::with_token(Paths::from_root(broken_root.clone()), Token::new(TOKEN));
+    let (status, broken_body) = call(router(broken_state), get_with_token("/api/logs/acf")).await;
+    assert_eq!(status, StatusCode::OK, "{broken_body}");
+    let broken_sources = broken_body["sources"].as_array().expect("sources");
+    let steamcmd_source = broken_sources
+        .iter()
+        .find(|source| source["key"] == "steamcmd")
+        .expect("steamcmd source");
+    assert_eq!(steamcmd_source["available"], false);
+    assert_eq!(steamcmd_source["error"], "ACF 解析失败");
+    assert!(!broken_body.to_string().contains("appworkshop"));
+
+    let (status, _) = call(router(state.clone()), get("/api/logs/acf")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&broken_root).ok();
+}
+
+#[tokio::test]
+async fn file_search_respects_scope_regex_and_issues_openable_tokens() {
+    let root = unique_root("file-search");
+    let mods_root = root.join("mods");
+    let alpha_dir = mods_root.join("Alpha");
+    let beta_dir = mods_root.join("Beta");
+    let config_dir = root.join("Config");
+    std::fs::create_dir_all(alpha_dir.join("About")).expect("建 Alpha/About");
+    std::fs::create_dir_all(alpha_dir.join("Languages").join("English")).expect("建翻译目录");
+    std::fs::create_dir_all(beta_dir.join("About")).expect("建 Beta/About");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    std::fs::write(
+        alpha_dir.join("About").join("About.xml"),
+        "<About><name>Vanilla Tools</name><load>load C:\\Users\\zhou\\mod.xml Vanilla Tools</load></About>",
+    )
+    .expect("写 Alpha About");
+    std::fs::write(
+        alpha_dir.join("Languages").join("English").join("Keys.xml"),
+        "key=Vanilla Tools",
+    )
+    .expect("写翻译");
+    std::fs::write(
+        beta_dir.join("About").join("About.xml"),
+        "<About><name>Beta</name><note>Vanilla Tools beta</note></About>",
+    )
+    .expect("写 Beta About");
+    std::fs::write(
+        config_dir.join("ModsConfig.xml"),
+        "<ModsConfigData><activeMods><li>Bob.Tools</li></activeMods></ModsConfigData>",
+    )
+    .expect("写 ModsConfig");
+    write_log_tools_settings(
+        &root,
+        &root.join("steamcmd"),
+        &root.join("no-workshop"),
+        &config_dir,
+    );
+
+    let mut alpha = listed(&alpha_dir.display().to_string(), "Bob.Tools", "Tools", true);
+    alpha.path_hash = "alpha-hash".to_string();
+    let mut beta = listed(&beta_dir.display().to_string(), "Carol.Beta", "Beta", true);
+    beta.path_hash = "beta-hash".to_string();
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir.clone(),
+        mods_config: config_dir.join("ModsConfig.xml"),
+        local_folder: Some(mods_root.clone()),
+        workshop_folder: None,
+        game_folder: None,
+    });
+    state.set_mods(vec![alpha, beta]);
+    state.set_active_order(vec![alpha_dir.clone()]);
+    let opened: Arc<Mutex<Vec<(PathBuf, bool)>>> = Arc::new(Mutex::new(Vec::new()));
+    let captured = opened.clone();
+    state.set_open_path_handler(move |path, reveal| {
+        captured
+            .lock()
+            .expect("锁捕获器")
+            .push((path.to_path_buf(), reveal));
+        Ok(())
+    });
+    let app = router(state.clone());
+
+    // 默认 scope=all、xml_only=true、跳过翻译目录；非正则匹配。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/search/files",
+            r#"{"query":"Vanilla Tools","scope":"active"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let results = body["results"].as_array().expect("results");
+    assert_eq!(results.len(), 1, "{body}");
+    let hit = &results[0];
+    assert_eq!(hit["root_id"], "alpha-hash");
+    assert_eq!(hit["root_name"], "Tools");
+    assert_eq!(hit["relative_path"], "About/About.xml");
+    assert_eq!(hit["file_name"], "About.xml");
+    assert_eq!(hit["line_number"], 1);
+    assert!(
+        !hit["preview"].as_str().unwrap_or_default().contains("zhou"),
+        "预览应脱敏：{hit}"
+    );
+    assert!(
+        hit["preview"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("<path>")
+    );
+    let file_token = hit["file_token"].as_str().expect("file_token").to_string();
+    let folder_token = hit["folder_token"]
+        .as_str()
+        .expect("folder_token")
+        .to_string();
+    assert!(!body.to_string().contains(&root.display().to_string()));
+
+    // inactive 只搜未激活的 Beta。
+    let (status, inactive) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/search/files",
+            r#"{"query":"Vanilla Tools","scope":"inactive"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{inactive}");
+    let inactive_results = inactive["results"].as_array().expect("results");
+    assert_eq!(inactive_results.len(), 1);
+    assert_eq!(inactive_results[0]["root_id"], "beta-hash");
+
+    // configs 范围根 ID 为 configs。
+    let (status, configs) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/search/files",
+            r#"{"query":"Bob.Tools","scope":"configs"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{configs}");
+    let config_hits = configs["results"].as_array().expect("results");
+    assert_eq!(config_hits.len(), 1);
+    assert_eq!(config_hits[0]["root_id"], "configs");
+    assert_eq!(config_hits[0]["relative_path"], "ModsConfig.xml");
+
+    // 正则子集搜索 + 非法正则 400 + limit 越界 400。
+    let (status, regex_body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/search/files",
+            r#"{"query":"<name>[^<]+</name>","scope":"all","use_regex":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{regex_body}");
+    assert_eq!(regex_body["results"].as_array().map(Vec::len), Some(2));
+
+    let (status, invalid) = call(
+        app.clone(),
+        post_json_with_token("/api/search/files", r#"{"query":"(","use_regex":true}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid}");
+    assert_eq!(invalid["code"], "invalid_request");
+
+    let (status, bad_limit) = call(
+        app.clone(),
+        post_json_with_token("/api/search/files", r#"{"query":"Vanilla","limit":501}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{bad_limit}");
+
+    let (status, unknown_field) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/search/files",
+            r#"{"query":"Vanilla","path":"C:/secret"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{unknown_field}");
+
+    // token 打开：文件 / 目录，测试注入捕获器，不真正拉系统程序。
+    let (status, opened_body) = call(
+        app.clone(),
+        post_json_with_token("/api/files/open", &format!(r#"{{"token":"{file_token}"}}"#)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{opened_body}");
+    assert_eq!(opened_body["opened"], true);
+    let (status, reveal_body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/files/open",
+            &format!(r#"{{"token":"{folder_token}","reveal":true}}"#),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reveal_body}");
+    {
+        let captured = opened.lock().expect("锁捕获器");
+        assert_eq!(captured.len(), 2);
+        assert_eq!(captured[0].0, alpha_dir.join("About").join("About.xml"));
+        assert!(!captured[0].1);
+        assert_eq!(captured[1].0, alpha_dir.join("About"));
+        assert!(captured[1].1);
+    }
+
+    // 未知 token 404；重新扫描后旧 token 失效。
+    let (status, unknown) = call(
+        app.clone(),
+        post_json_with_token("/api/files/open", r#"{"token":"not-a-token"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{unknown}");
+    state.set_mods(vec![]);
+    let (status, stale) = call(
+        app.clone(),
+        post_json_with_token("/api/files/open", &format!(r#"{{"token":"{file_token}"}}"#)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{stale}");
+
+    let (status, _) = call(
+        router(state),
+        Request::builder()
+            .method("POST")
+            .uri("/api/search/files")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"query":"Vanilla"}"#))
+            .expect("构造未鉴权请求"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    std::fs::remove_dir_all(&root).ok();
+}

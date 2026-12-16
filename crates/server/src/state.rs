@@ -108,6 +108,9 @@ pub type SteamProbe = Arc<dyn Fn() -> bool + Send + Sync>;
 /// 拉起 Steam 客户端（默认按平台拉起；测试注入，H14）。
 pub type SteamLauncher = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
+/// 用系统程序打开文件 / 目录（默认走 `integrations::shell::open_path`；测试注入，H14）。
+pub type OpenPathHandler = Arc<dyn Fn(&Path, bool) -> Result<(), String> + Send + Sync>;
+
 /// RimWorld 的 Steam AppID（ACF / Steamworks 统一口径）。
 pub const RIMWORLD_APP_ID: u32 = 294_100;
 
@@ -299,6 +302,11 @@ struct Inner {
     steam_probe: RwLock<SteamProbe>,
     /// 拉起 Steam 客户端；默认按平台拉起，测试注入（H14）。
     steam_launcher: RwLock<SteamLauncher>,
+    /// 日志工具签发的只读文件打开 token → 已校验路径（ADR 0019 D5）。
+    file_tokens: RwLock<BTreeMap<String, PathBuf>>,
+    next_file_token: AtomicU64,
+    /// 用系统程序打开文件 / 目录；默认走 integrations，测试注入（H14）。
+    open_path_handler: RwLock<OpenPathHandler>,
     /// 进程内共享的 Steamworks 句柄；首次 ensure / 订阅前初始化并缓存。
     steamworks: RwLock<Option<Steamworks>>,
     /// TODDS 可执行文件；`None` 表示未配置（纹理优化入口关闭，H19）。
@@ -354,6 +362,12 @@ impl AppState {
                 steam_launcher: RwLock::new(Arc::new(|| {
                     availability::launch_steam().map_err(|error| error.to_string())
                 })),
+                file_tokens: RwLock::new(BTreeMap::new()),
+                next_file_token: AtomicU64::new(0),
+                open_path_handler: RwLock::new(Arc::new(|path, reveal| {
+                    rimsort_integrations::shell::open_path(path, reveal)
+                        .map_err(|error| error.to_string())
+                })),
                 steamworks: RwLock::new(None),
                 todds: RwLock::new(None),
                 launch_handler: RwLock::new(None),
@@ -377,6 +391,7 @@ impl AppState {
     /// 记下启动时解析的实例，`POST /api/sort/apply` 靠它找 `ModsConfig.xml`。
     pub fn set_instance(&self, instance: InstanceRuntime) {
         *write_lock(&self.inner.instance) = Some(instance);
+        self.clear_file_tokens();
     }
 
     pub fn instance(&self) -> Option<InstanceRuntime> {
@@ -436,6 +451,42 @@ impl AppState {
     pub fn launch_steam_client(&self) -> Result<(), String> {
         let launcher = read_lock(&self.inner.steam_launcher).clone();
         launcher()
+    }
+
+    /// 签发一个进程内文件打开 token（ADR 0019 D5）；上限 4096，超过时整体清空。
+    pub fn register_file_token(&self, path: PathBuf) -> String {
+        let next = self.inner.next_file_token.fetch_add(1, Ordering::Relaxed) + 1;
+        let token = format!("f{next:x}");
+        let mut tokens = write_lock(&self.inner.file_tokens);
+        if tokens.len() >= 4096 {
+            tokens.clear();
+        }
+        tokens.insert(token.clone(), path);
+        token
+    }
+
+    /// 按 token 取回路径；未知或已过期返回 `None`。
+    pub fn resolve_file_token(&self, token: &str) -> Option<PathBuf> {
+        read_lock(&self.inner.file_tokens).get(token).cloned()
+    }
+
+    /// 扫描结果 / 实例切换时让旧 token 全部失效。
+    pub fn clear_file_tokens(&self) {
+        write_lock(&self.inner.file_tokens).clear();
+    }
+
+    /// 注入系统打开实现（测试用，H14）；默认走 `integrations::shell::open_path`。
+    pub fn set_open_path_handler<F>(&self, handler: F)
+    where
+        F: Fn(&Path, bool) -> Result<(), String> + Send + Sync + 'static,
+    {
+        *write_lock(&self.inner.open_path_handler) = Arc::new(handler);
+    }
+
+    /// 打开文件 / 目录（`reveal = true` 在文件管理器中定位）。
+    pub fn open_path(&self, path: &Path, reveal: bool) -> Result<(), String> {
+        let handler = read_lock(&self.inner.open_path_handler).clone();
+        handler(path, reveal)
     }
 
     /// 已缓存的 Steamworks 句柄（尚未初始化或未编译时为 `None`）。
@@ -631,6 +682,7 @@ impl AppState {
             .collect();
         *write_lock(&self.inner.mods) = mods;
         *write_lock(&self.inner.active) = order;
+        self.clear_file_tokens();
     }
 
     /// 替换扫描结果，但保留内存里现有的激活顺序（只丢弃已不存在的路径）。
@@ -647,6 +699,9 @@ impl AppState {
         let mut active = write_lock(&self.inner.active);
         active.retain(|path| kept.contains(path));
         *mods_guard = mods;
+        drop(active);
+        drop(mods_guard);
+        self.clear_file_tokens();
     }
 
     pub fn mods(&self) -> Vec<ListedMod> {

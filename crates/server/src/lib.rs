@@ -17,6 +17,7 @@ mod github;
 pub mod instance;
 mod instance_paths;
 mod launch;
+mod log_tools;
 mod mods_io;
 mod mods_view;
 pub mod player_log;
@@ -43,7 +44,9 @@ use tokio::net::TcpListener;
 pub use error::ApiError;
 pub use event::ServerEvent;
 pub use player_log::default_player_log_path;
-pub use state::{AppState, AutodetectProbe, InstanceRuntime, LaunchHandler, LaunchRequest};
+pub use state::{
+    AppState, AutodetectProbe, InstanceRuntime, LaunchHandler, LaunchRequest, OpenPathHandler,
+};
 pub use steam::{STEAMCMD_ENV, resolve_steamcmd, steamcmd_from_env};
 pub use task::{Task, TaskStatus};
 pub use todds::{
@@ -92,6 +95,9 @@ pub fn router(state: AppState) -> Router {
             get(api::get_rules).put(api::put_rules),
         )
         .route("/api/logs/player", get(api::player_log))
+        .route("/api/logs/acf", get(log_tools::acf_log))
+        .route("/api/search/files", post(log_tools::search_files))
+        .route("/api/files/open", post(log_tools::open_file))
         .route("/api/rentry/import", post(rentry::import))
         .route("/api/rentry/upload", post(rentry::upload))
         .route("/api/steam/status", get(steam::status))

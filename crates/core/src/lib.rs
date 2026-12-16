@@ -21,6 +21,7 @@ pub mod logs;
 pub mod migration;
 pub mod mods;
 pub mod paths;
+pub mod search;
 pub mod settings;
 pub mod sort;
 pub mod xml;

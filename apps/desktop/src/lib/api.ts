@@ -1,4 +1,5 @@
 import type {
+  AcfLogReport,
   ApiErrorBody,
   ApiErrorCode,
   Bootstrap,
@@ -9,6 +10,8 @@ import type {
   DbKey,
   DbMergeResponse,
   DetectedPaths,
+  FileSearchReport,
+  FileSearchRequest,
   GitHubPullRequestRequest,
   GitHubPullRequestResult,
   GitHubStatus,
@@ -28,6 +31,7 @@ import type {
   ModListExportResult,
   ModListResponse,
   ModQuery,
+  OpenFileResponse,
   PlayerLogReport,
   RentryImportResult,
   RentryUploadRequest,
@@ -179,6 +183,12 @@ export interface ApiClient {
   mergeDb(base: DbFileRef, source: DbFileRef): Promise<DbMergeResponse>;
   /** 读取 Player.log 的尾部；server 已脱敏绝对路径。 */
   getPlayerLog(tail?: number): Promise<PlayerLogReport>;
+  /** 读取并合并 SteamCMD / Steam 客户端 ACF 工坊条目（ADR 0019 D2）。 */
+  getAcfLog(): Promise<AcfLogReport>;
+  /** 在模组 / 配置目录中搜索文本（ADR 0019 D3）。 */
+  searchFiles(options: FileSearchRequest): Promise<FileSearchReport>;
+  /** 按 server 签发的 token 打开文件或目录（ADR 0019 D5）。 */
+  openFile(token: string, reveal?: boolean): Promise<OpenFileResponse>;
   /** 从 Rentry 页面导入 packageid 并按导入顺序替换内存活动列表。 */
   importRentry(link: string): Promise<RentryImportResult>;
   /** 生成当前活动列表报告并上传到 Rentry。 */
@@ -329,6 +339,17 @@ export function createApi(options: ApiOptions): ApiClient {
       const limit = Math.min(Math.max(Math.trunc(tail), 100), 20_000);
       return request<PlayerLogReport>(`/api/logs/player?tail=${limit}`);
     },
+    getAcfLog: () => request<AcfLogReport>("/api/logs/acf"),
+    searchFiles: (options) =>
+      request<FileSearchReport>("/api/search/files", {
+        method: "POST",
+        body: JSON.stringify(options),
+      }),
+    openFile: (token, reveal = false) =>
+      request<OpenFileResponse>("/api/files/open", {
+        method: "POST",
+        body: JSON.stringify({ token, reveal }),
+      }),
     importRentry: (link) =>
       request<RentryImportResult>("/api/rentry/import", {
         method: "POST",

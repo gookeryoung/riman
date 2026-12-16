@@ -21,6 +21,7 @@ pub mod http;
 pub mod launch;
 pub mod rentry;
 pub mod secret;
+pub mod shell;
 pub mod steam;
 pub mod todds;
 pub mod update;

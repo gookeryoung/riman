@@ -1,9 +1,9 @@
 # S0006 HTTP 接口契约（核心）
 
 规格编号：S0006
-来源代码：`crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/launch.rs`、`crates/server/src/mods_io.rs`、`crates/server/src/sort_detail.rs`、`crates/server/src/check_view.rs`、`crates/server/src/task.rs`、`crates/server/src/state.rs`、`crates/server/src/settings.rs`、`crates/server/src/instance.rs`
-最后核对：2026-12-16（含 ADR 0012 P0 / P1、ADR 0013 与 ADR 0014 数据根迁移端点）
-相关 ADR：ADR 0001、ADR 0009、ADR 0011、ADR 0012、ADR 0013、ADR 0014
+来源代码：`crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/launch.rs`、`crates/server/src/mods_io.rs`、`crates/server/src/sort_detail.rs`、`crates/server/src/check_view.rs`、`crates/server/src/log_tools.rs`、`crates/server/src/task.rs`、`crates/server/src/state.rs`、`crates/server/src/settings.rs`、`crates/server/src/instance.rs`
+最后核对：2026-12-17（含 ADR 0012 P3 P0 / ADR 0019 日志工具端点）
+相关 ADR：ADR 0001、ADR 0009、ADR 0011、ADR 0012、ADR 0013、ADR 0014、ADR 0019
 相关约束：H11、H12、H18、H19
 
 所有端点前缀 `/api`，除 `/api/health` 外都要求 `X-RimSort-Token`。
@@ -30,6 +30,9 @@
 | GET | `/api/rules/{source}` | 读取社区 / 用户规则库 |
 | PUT | `/api/rules/{source}` | 整份写回规则库 |
 | GET | `/api/logs/player` | 读取 Player.log 尾部并分类 |
+| GET | `/api/logs/acf` | 合并 SteamCMD / Steam 客户端 ACF 工坊条目并关联已扫模组（只读） |
+| POST | `/api/search/files` | 在模组 / 配置目录中搜索文本（只读，ADR 0019 D3） |
+| POST | `/api/files/open` | 按 server 签发的 token 打开文件 / 目录（ADR 0019 D5） |
 | GET | `/api/steam/status` | Steam 能力探测（`metadata` / `download`） |
 | POST | `/api/steam/download` | SteamCMD 下载 Workshop 条目（任务） |
 | POST | `/api/steam/collections/import` | 展开合集并把已装成员追加到激活列表 |
@@ -87,3 +90,6 @@
 - `GET /api/mods/export`：返回 `200 + { content }`，按当前激活顺序（忽略无 packageId 项）生成 `ModsConfig.xml` 文本（`activeMods` 条目写规范小写 packageId）；优先读取当前实例 `ModsConfig.xml` 保留版本 / `knownExpansions` / 其他字段，只替换 `activeMods`，文件不可读时回落 `ModsConfig::new("1.5")`；不改写磁盘文件。
 - `POST /api/launch`：无 body，返回 `202 { task_id }`，任务 `kind = "launch"`。设置只读 `409 conflict`，无活动实例 `400 invalid_request`，已有未终态 launch 任务 `409 conflict`。按顺序执行：若 `backup_saves_on_launch` 把实例 `config_folder` 同级的 `Saves/` 复制到 `backups/saves/<UTC时间戳>/`（`auto_backup_retention_count` -1 保留全部、0 清空旧备份、其他值保留最近 N 份；缺目录 `skipped`，失败不阻断）；若 `auto_run_todds_before_launch` 运行 TODDS optimize（失败不阻断，原因脱敏）；按 `launch_via_steam_protocol` 调 Steam 协议（AppID 294100）或直启游戏目录可执行文件，透传 `run_args`（支持 `%command%` 前环境变量 / 包装命令与游戏参数，Windows 反斜杠按字面量）。成功任务 `detail = { via_protocol, backup: { status: disabled|created|skipped|failed, files?, removed?, reason? }, todds: { status: disabled|succeeded|failed, reason? } }`，失败另带 `reason`，不含绝对路径。
 - `GET /api/logs/player?tail=5000` → `PlayerLogReport = { available, name, size, modified_at, lines, stats }`；`tail` 收敛到 100–20000，`lines[].number` 按整个文件计，`lines[].level` 为 `info / warning / error / exception / keybind / mod_issue / other`，行文本里的绝对路径换成 `<path>`；找不到日志（或没配置路径）时 `available = false` 并返回空 `lines`。分类与脱敏在 `rimsort_core::logs`，判定顺序与前端 `logs.ts` 一致。
+- `GET /api/logs/acf` → `AcfLogReport = { items, sources }`（ADR 0019 D2）：读实例 SteamCMD 与 Steam 客户端各自的 `appworkshop_294100.acf`，按 pfid 合并；`sources = [{ key, available, count, error }]`（坏文件只回固定 `error`，不泄露路径）。`items[]` 含 `pfid / sources / name / authors / package_id / mod_id / folder_token / active / valid / time_updated / size / manifest_id / workshop_url`，按 `published_file_id` 或纯数字目录名匹配已扫模组，未安装条目 `name=null, active=false`；按 `time_updated` 倒序、pfid 升序。
+- `POST /api/search/files`：body 严格 `{ query, scope?, case_sensitive?, use_regex?, xml_only?, skip_translations?, skip_git?, skip_source?, skip_textures?, limit? }`；`scope` 缺省 `all`（可选 `active / inactive / configs`），`limit` 1–500 缺省 200（越界 `400`，未知字段 `422`）；空 / 超长 query 或非法正则扫描前 `400`。`configs` 搜实例 `config_folder`（`root_id="configs"`）；不跟随符号链接，跳过 >2 MiB 或含 NUL 文件，每文件最多 1 条命中，达 `limit` 即停并置 `truncated`；正则子集与选项默认值见 ADR 0019 D3/D4。返回 `{ results, scanned_files, skipped_files, truncated, took_ms }`，命中含 `{ root_id, root_name, relative_path, file_name, line_number, preview, file_token, folder_token }`；`preview` 经 `scrub_paths` 脱敏并截断 400 字符。
+- `POST /api/files/open`：body 严格 `{ token, reveal? }`；未知 / 失效 token `404`；token 映射在重扫 / 切实例 / 激活变化后清空；`reveal=true` 在文件管理器定位，目录直接打开，文件用默认程序打开。返回 `{ opened: true }`，失败 `500`（不含路径）。
