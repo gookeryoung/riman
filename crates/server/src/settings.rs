@@ -17,6 +17,9 @@
 //! | `launch_via_steam_protocol` | 当前实例的 `instances.<name>.launch_via_steam_protocol` | P1：true 走 `steam://`，false 直启 |
 //! | `auto_run_todds_before_launch` / `backup_saves_on_launch` / `auto_backup_retention_count` | `settings.json` 同名键 | P1：启动前 TODDS 与存档备份 |
 //! | `max_backups` / `clear_moves_dlc` | `settings.json` 同名键 | P1：排序写回备份上限与清除语义 |
+//! | 20 个 `external_*` 字段 | `settings.json` 同名键 | P2（ADR 0016 D7）：五个库的来源 / 路径 / URL / 仓库 |
+
+use std::collections::BTreeMap;
 
 use rimsort_core::Paths;
 use rimsort_core::settings::{Settings, UiPrefs, UiPrefsStore, UiTheme};
@@ -50,6 +53,67 @@ pub struct SettingsSummary {
     pub auto_backup_retention_count: i64,
     pub max_backups: i64,
     pub clear_moves_dlc: bool,
+    /// 以下 20 个字段为 P2（ADR 0016 D7）：五个外部库的元数据来源。
+    pub external_steam_metadata_source: String,
+    pub external_steam_metadata_file_path: String,
+    pub external_steam_metadata_repo: String,
+    pub external_steam_metadata_url: String,
+    pub external_community_rules_metadata_source: String,
+    pub external_community_rules_file_path: String,
+    pub external_community_rules_repo: String,
+    pub external_community_rules_url: String,
+    pub external_no_version_warning_metadata_source: String,
+    pub external_no_version_warning_file_path: String,
+    pub external_no_version_warning_repo_path: String,
+    pub external_no_version_warning_url: String,
+    pub external_use_this_instead_metadata_source: String,
+    pub external_use_this_instead_file_path: String,
+    pub external_use_this_instead_repo_path: String,
+    pub external_use_this_instead_url: String,
+    pub external_rimworld_versions_metadata_source: String,
+    pub external_rimworld_versions_file_path: String,
+    pub external_rimworld_versions_repo_path: String,
+    pub external_rimworld_versions_url: String,
+}
+
+/// `SettingsSummary` / `settings.json` 同名的 20 个外部元数据来源字段。
+pub const EXTERNAL_SETTING_KEYS: [&str; 20] = [
+    "external_steam_metadata_source",
+    "external_steam_metadata_file_path",
+    "external_steam_metadata_repo",
+    "external_steam_metadata_url",
+    "external_community_rules_metadata_source",
+    "external_community_rules_file_path",
+    "external_community_rules_repo",
+    "external_community_rules_url",
+    "external_no_version_warning_metadata_source",
+    "external_no_version_warning_file_path",
+    "external_no_version_warning_repo_path",
+    "external_no_version_warning_url",
+    "external_use_this_instead_metadata_source",
+    "external_use_this_instead_file_path",
+    "external_use_this_instead_repo_path",
+    "external_use_this_instead_url",
+    "external_rimworld_versions_metadata_source",
+    "external_rimworld_versions_file_path",
+    "external_rimworld_versions_repo_path",
+    "external_rimworld_versions_url",
+];
+
+pub const EXTERNAL_SOURCE_VALUES: [&str; 4] = [
+    "Configured URL",
+    "Configured git repository",
+    "Configured file path",
+    "Disabled",
+];
+
+fn normalize_source(source: &str) -> String {
+    let trimmed = source.trim();
+    if rimsort_core::db::source::is_configured_file_source(trimmed) {
+        "Configured file path".to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 /// `language`（Python 口径 `en_US` / `zh_CN` / …）→ 前端 `locale`。
@@ -102,6 +166,48 @@ impl SettingsSummary {
             auto_backup_retention_count: settings.auto_backup_retention_count,
             max_backups: settings.max_backups,
             clear_moves_dlc: settings.clear_moves_dlc,
+            external_steam_metadata_source: normalize_source(
+                &settings.external_steam_metadata_source,
+            ),
+            external_steam_metadata_file_path: settings.external_steam_metadata_file_path.clone(),
+            external_steam_metadata_repo: settings.external_steam_metadata_repo.clone(),
+            external_steam_metadata_url: settings.external_steam_metadata_url.clone(),
+            external_community_rules_metadata_source: normalize_source(
+                &settings.external_community_rules_metadata_source,
+            ),
+            external_community_rules_file_path: settings.external_community_rules_file_path.clone(),
+            external_community_rules_repo: settings.external_community_rules_repo.clone(),
+            external_community_rules_url: settings.external_community_rules_url.clone(),
+            external_no_version_warning_metadata_source: normalize_source(
+                &settings.external_no_version_warning_metadata_source,
+            ),
+            external_no_version_warning_file_path: settings
+                .external_no_version_warning_file_path
+                .clone(),
+            external_no_version_warning_repo_path: settings
+                .external_no_version_warning_repo_path
+                .clone(),
+            external_no_version_warning_url: settings.external_no_version_warning_url.clone(),
+            external_use_this_instead_metadata_source: normalize_source(
+                &settings.external_use_this_instead_metadata_source,
+            ),
+            external_use_this_instead_file_path: settings
+                .external_use_this_instead_file_path
+                .clone(),
+            external_use_this_instead_repo_path: settings
+                .external_use_this_instead_repo_path
+                .clone(),
+            external_use_this_instead_url: settings.external_use_this_instead_url.clone(),
+            external_rimworld_versions_metadata_source: normalize_source(
+                &settings.external_rimworld_versions_metadata_source,
+            ),
+            external_rimworld_versions_file_path: settings
+                .external_rimworld_versions_file_path
+                .clone(),
+            external_rimworld_versions_repo_path: settings
+                .external_rimworld_versions_repo_path
+                .clone(),
+            external_rimworld_versions_url: settings.external_rimworld_versions_url.clone(),
         }
     }
 
@@ -118,6 +224,264 @@ pub fn load_summary(paths: &Paths) -> SettingsSummary {
         Ok(loaded) => SettingsSummary::from_settings(&loaded.settings, &prefs),
         Err(_) => SettingsSummary::defaults(&prefs),
     }
+}
+
+fn is_external_setting_key(key: &str) -> bool {
+    EXTERNAL_SETTING_KEYS.contains(&key)
+}
+
+macro_rules! set_external_field {
+    ($target:expr, $key:expr, $value:expr) => {
+        match $key {
+            "external_steam_metadata_source" => {
+                $target.external_steam_metadata_source = $value.to_string()
+            }
+            "external_steam_metadata_file_path" => {
+                $target.external_steam_metadata_file_path = $value.to_string()
+            }
+            "external_steam_metadata_repo" => {
+                $target.external_steam_metadata_repo = $value.to_string()
+            }
+            "external_steam_metadata_url" => {
+                $target.external_steam_metadata_url = $value.to_string()
+            }
+            "external_community_rules_metadata_source" => {
+                $target.external_community_rules_metadata_source = $value.to_string()
+            }
+            "external_community_rules_file_path" => {
+                $target.external_community_rules_file_path = $value.to_string()
+            }
+            "external_community_rules_repo" => {
+                $target.external_community_rules_repo = $value.to_string()
+            }
+            "external_community_rules_url" => {
+                $target.external_community_rules_url = $value.to_string()
+            }
+            "external_no_version_warning_metadata_source" => {
+                $target.external_no_version_warning_metadata_source = $value.to_string()
+            }
+            "external_no_version_warning_file_path" => {
+                $target.external_no_version_warning_file_path = $value.to_string()
+            }
+            "external_no_version_warning_repo_path" => {
+                $target.external_no_version_warning_repo_path = $value.to_string()
+            }
+            "external_no_version_warning_url" => {
+                $target.external_no_version_warning_url = $value.to_string()
+            }
+            "external_use_this_instead_metadata_source" => {
+                $target.external_use_this_instead_metadata_source = $value.to_string()
+            }
+            "external_use_this_instead_file_path" => {
+                $target.external_use_this_instead_file_path = $value.to_string()
+            }
+            "external_use_this_instead_repo_path" => {
+                $target.external_use_this_instead_repo_path = $value.to_string()
+            }
+            "external_use_this_instead_url" => {
+                $target.external_use_this_instead_url = $value.to_string()
+            }
+            "external_rimworld_versions_metadata_source" => {
+                $target.external_rimworld_versions_metadata_source = $value.to_string()
+            }
+            "external_rimworld_versions_file_path" => {
+                $target.external_rimworld_versions_file_path = $value.to_string()
+            }
+            "external_rimworld_versions_repo_path" => {
+                $target.external_rimworld_versions_repo_path = $value.to_string()
+            }
+            "external_rimworld_versions_url" => {
+                $target.external_rimworld_versions_url = $value.to_string()
+            }
+            _ => {}
+        }
+    };
+}
+
+struct ExternalSourceFields<'a> {
+    label: &'static str,
+    source: (&'a str, &'static str),
+    url: (&'a str, &'static str),
+    repo: (&'a str, &'static str),
+    file_path: (&'a str, &'static str),
+}
+
+fn external_source_fields(settings: &Settings) -> [ExternalSourceFields<'_>; 5] {
+    [
+        ExternalSourceFields {
+            label: "Steam 元数据",
+            source: (
+                &settings.external_steam_metadata_source,
+                "external_steam_metadata_source",
+            ),
+            url: (
+                &settings.external_steam_metadata_url,
+                "external_steam_metadata_url",
+            ),
+            repo: (
+                &settings.external_steam_metadata_repo,
+                "external_steam_metadata_repo",
+            ),
+            file_path: (
+                &settings.external_steam_metadata_file_path,
+                "external_steam_metadata_file_path",
+            ),
+        },
+        ExternalSourceFields {
+            label: "社区规则",
+            source: (
+                &settings.external_community_rules_metadata_source,
+                "external_community_rules_metadata_source",
+            ),
+            url: (
+                &settings.external_community_rules_url,
+                "external_community_rules_url",
+            ),
+            repo: (
+                &settings.external_community_rules_repo,
+                "external_community_rules_repo",
+            ),
+            file_path: (
+                &settings.external_community_rules_file_path,
+                "external_community_rules_file_path",
+            ),
+        },
+        ExternalSourceFields {
+            label: "免版本警告",
+            source: (
+                &settings.external_no_version_warning_metadata_source,
+                "external_no_version_warning_metadata_source",
+            ),
+            url: (
+                &settings.external_no_version_warning_url,
+                "external_no_version_warning_url",
+            ),
+            repo: (
+                &settings.external_no_version_warning_repo_path,
+                "external_no_version_warning_repo_path",
+            ),
+            file_path: (
+                &settings.external_no_version_warning_file_path,
+                "external_no_version_warning_file_path",
+            ),
+        },
+        ExternalSourceFields {
+            label: "Use This Instead",
+            source: (
+                &settings.external_use_this_instead_metadata_source,
+                "external_use_this_instead_metadata_source",
+            ),
+            url: (
+                &settings.external_use_this_instead_url,
+                "external_use_this_instead_url",
+            ),
+            repo: (
+                &settings.external_use_this_instead_repo_path,
+                "external_use_this_instead_repo_path",
+            ),
+            file_path: (
+                &settings.external_use_this_instead_file_path,
+                "external_use_this_instead_file_path",
+            ),
+        },
+        ExternalSourceFields {
+            label: "版本兼容库",
+            source: (
+                &settings.external_rimworld_versions_metadata_source,
+                "external_rimworld_versions_metadata_source",
+            ),
+            url: (
+                &settings.external_rimworld_versions_url,
+                "external_rimworld_versions_url",
+            ),
+            repo: (
+                &settings.external_rimworld_versions_repo_path,
+                "external_rimworld_versions_repo_path",
+            ),
+            file_path: (
+                &settings.external_rimworld_versions_file_path,
+                "external_rimworld_versions_file_path",
+            ),
+        },
+    ]
+}
+
+fn normalize_settings_sources(settings: &mut Settings) {
+    let normalized: [String; 5] = [
+        normalize_source(&settings.external_steam_metadata_source),
+        normalize_source(&settings.external_community_rules_metadata_source),
+        normalize_source(&settings.external_no_version_warning_metadata_source),
+        normalize_source(&settings.external_use_this_instead_metadata_source),
+        normalize_source(&settings.external_rimworld_versions_metadata_source),
+    ];
+    settings.external_steam_metadata_source = normalized[0].clone();
+    settings.external_community_rules_metadata_source = normalized[1].clone();
+    settings.external_no_version_warning_metadata_source = normalized[2].clone();
+    settings.external_use_this_instead_metadata_source = normalized[3].clone();
+    settings.external_rimworld_versions_metadata_source = normalized[4].clone();
+}
+
+/// 按最终来源组合校验五个外部库（ADR 0016 D7）；不检查网络可达或文件存在。
+pub fn validate_external_sources(settings: &Settings) -> Result<(), String> {
+    for fields in external_source_fields(settings) {
+        let (source, source_field) = fields.source;
+        let source_trimmed = source.trim();
+        match source_trimmed {
+            "Configured URL" => {
+                let (raw, field) = fields.url;
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    return Err(format!("{field} 不能为空（来源为 Configured URL）"));
+                }
+                let lower = trimmed.to_ascii_lowercase();
+                let rest = if lower.starts_with("https://") {
+                    &trimmed["https://".len()..]
+                } else if lower.starts_with("http://") {
+                    &trimmed["http://".len()..]
+                } else {
+                    return Err(format!("{field} 只支持 http:// 或 https:// 地址"));
+                };
+                if rest.is_empty() || rest.starts_with('/') {
+                    return Err(format!("{field} 不是有效的 http(s) 地址"));
+                }
+            }
+            "Configured git repository" => {
+                let (raw, field) = fields.repo;
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    return Err(format!(
+                        "{field} 不能为空（来源为 Configured git repository）"
+                    ));
+                }
+                if trimmed.chars().any(char::is_whitespace) {
+                    return Err(format!("{field} 不是有效的 Git 仓库地址"));
+                }
+                if let Some((scheme, rest)) = trimmed.split_once("://") {
+                    let scheme = scheme.to_ascii_lowercase();
+                    if !matches!(scheme.as_str(), "http" | "https" | "file") {
+                        return Err(format!("{field} 只支持 http(s) / file:// Git 仓库地址"));
+                    }
+                    if rest.is_empty() || (scheme != "file" && rest.starts_with('/')) {
+                        return Err(format!("{field} 不是有效的 Git 仓库地址"));
+                    }
+                }
+            }
+            "Configured file path" => {
+                let (raw, field) = fields.file_path;
+                if raw.trim().is_empty() {
+                    return Err(format!("{field} 不能为空（来源为 Configured file path）"));
+                }
+            }
+            "Disabled" => {}
+            other => {
+                return Err(format!(
+                    "{source_field} 只接受 Configured URL / Configured git repository / Configured file path / Disabled，收到 {other}"
+                ));
+            }
+        }
+        let _ = fields.label;
+    }
+    Ok(())
 }
 
 /// 通过校验的 `PATCH /api/settings` 请求；只含白名单字段。
@@ -142,6 +506,8 @@ pub struct SettingsPatch {
     pub auto_backup_retention_count: Option<i64>,
     pub max_backups: Option<i64>,
     pub clear_moves_dlc: Option<bool>,
+    /// 五个外部库的 20 个同名字段（键必须在 [`EXTERNAL_SETTING_KEYS`] 内）。
+    pub external: BTreeMap<String, String>,
 }
 
 impl SettingsPatch {
@@ -231,6 +597,26 @@ impl SettingsPatch {
                 "clear_moves_dlc" => {
                     patch.clear_moves_dlc = Some(expect_bool(key, value)?);
                 }
+                other if is_external_setting_key(other) => {
+                    let raw = expect_str(other, value)?;
+                    if raw.chars().count() > 2048 {
+                        return Err(format!("{other} 过长（最多 2048 个字符）"));
+                    }
+                    if raw.chars().any(|ch| matches!(ch, '\0' | '\r' | '\n')) {
+                        return Err(format!("{other} 包含非法控制字符"));
+                    }
+                    if other.ends_with("_metadata_source") {
+                        let source = raw.trim();
+                        if !EXTERNAL_SOURCE_VALUES.contains(&source) {
+                            return Err(format!(
+                                "{other} 只接受 Configured URL / Configured git repository / Configured file path / Disabled，收到 {source}"
+                            ));
+                        }
+                        patch.external.insert(other.to_string(), source.to_string());
+                    } else {
+                        patch.external.insert(other.to_string(), raw.to_string());
+                    }
+                }
                 other => return Err(format!("未知的设置字段：{other}")),
             }
         }
@@ -262,11 +648,12 @@ impl SettingsPatch {
             || self.auto_backup_retention_count.is_some()
             || self.max_backups.is_some()
             || self.clear_moves_dlc.is_some()
+            || !self.external.is_empty()
     }
 
     /// 在当前摘要上叠加补丁，得到响应与内存快照的新值。
     pub fn apply_to(&self, current: &SettingsSummary) -> SettingsSummary {
-        SettingsSummary {
+        let mut next = SettingsSummary {
             theme: self.theme.unwrap_or(current.theme),
             locale: self.locale.unwrap_or(current.locale),
             mod_type_filter: self.mod_type_filter.unwrap_or(current.mod_type_filter),
@@ -311,7 +698,51 @@ impl SettingsPatch {
                 .unwrap_or(current.auto_backup_retention_count),
             max_backups: self.max_backups.unwrap_or(current.max_backups),
             clear_moves_dlc: self.clear_moves_dlc.unwrap_or(current.clear_moves_dlc),
+            external_steam_metadata_source: current.external_steam_metadata_source.clone(),
+            external_steam_metadata_file_path: current.external_steam_metadata_file_path.clone(),
+            external_steam_metadata_repo: current.external_steam_metadata_repo.clone(),
+            external_steam_metadata_url: current.external_steam_metadata_url.clone(),
+            external_community_rules_metadata_source: current
+                .external_community_rules_metadata_source
+                .clone(),
+            external_community_rules_file_path: current.external_community_rules_file_path.clone(),
+            external_community_rules_repo: current.external_community_rules_repo.clone(),
+            external_community_rules_url: current.external_community_rules_url.clone(),
+            external_no_version_warning_metadata_source: current
+                .external_no_version_warning_metadata_source
+                .clone(),
+            external_no_version_warning_file_path: current
+                .external_no_version_warning_file_path
+                .clone(),
+            external_no_version_warning_repo_path: current
+                .external_no_version_warning_repo_path
+                .clone(),
+            external_no_version_warning_url: current.external_no_version_warning_url.clone(),
+            external_use_this_instead_metadata_source: current
+                .external_use_this_instead_metadata_source
+                .clone(),
+            external_use_this_instead_file_path: current
+                .external_use_this_instead_file_path
+                .clone(),
+            external_use_this_instead_repo_path: current
+                .external_use_this_instead_repo_path
+                .clone(),
+            external_use_this_instead_url: current.external_use_this_instead_url.clone(),
+            external_rimworld_versions_metadata_source: current
+                .external_rimworld_versions_metadata_source
+                .clone(),
+            external_rimworld_versions_file_path: current
+                .external_rimworld_versions_file_path
+                .clone(),
+            external_rimworld_versions_repo_path: current
+                .external_rimworld_versions_repo_path
+                .clone(),
+            external_rimworld_versions_url: current.external_rimworld_versions_url.clone(),
+        };
+        for (key, value) in &self.external {
+            set_external_field!(next, key.as_str(), value);
         }
+        next
     }
 }
 
@@ -402,6 +833,13 @@ pub fn persist(
         if let Some(value) = patch.clear_moves_dlc {
             settings.clear_moves_dlc = value;
         }
+        for (key, value) in &patch.external {
+            set_external_field!(settings, key.as_str(), value);
+        }
+        if !patch.external.is_empty() {
+            normalize_settings_sources(&mut settings);
+            validate_external_sources(&settings).map_err(ApiError::invalid_request)?;
+        }
         if patch.run_args.is_some() || patch.launch_via_steam_protocol.is_some() {
             let has_non_default = patch
                 .run_args
@@ -481,6 +919,7 @@ mod tests {
             auto_backup_retention_count: 10,
             max_backups: 3,
             clear_moves_dlc: false,
+            ..SettingsSummary::defaults(&UiPrefs::default())
         };
         let patch =
             SettingsPatch::parse(&json!({ "theme": "light", "sorting_algorithm": "Alphabetical" }))
@@ -527,5 +966,84 @@ mod tests {
         assert_eq!(patch.max_backups, Some(10));
         assert_eq!(patch.auto_backup_retention_count, Some(-1));
         assert_eq!(patch.run_args.as_deref(), Some("-quicktest"));
+    }
+
+    #[test]
+    fn p2_external_fields_parse_and_apply() {
+        for (key, value) in [
+            ("external_steam_metadata_source", json!("Configured Path")),
+            ("external_steam_metadata_source", json!("Nope")),
+            (
+                "external_steam_metadata_url",
+                json!("https://example.com\n"),
+            ),
+            ("external_steam_metadata_url", json!(123)),
+            ("external_steam_metadata_url", json!("x".repeat(2049))),
+        ] {
+            let mut object = serde_json::Map::new();
+            object.insert(key.to_string(), value.clone());
+            assert!(
+                SettingsPatch::parse(&Value::Object(object)).is_err(),
+                "应拒绝 {key}={value}"
+            );
+        }
+
+        let patch = SettingsPatch::parse(&json!({
+            "external_steam_metadata_source": "Configured file path",
+            "external_steam_metadata_file_path": " /tmp/steamDB.json ",
+            "external_use_this_instead_metadata_source": "Disabled"
+        }))
+        .expect("合法外部字段补丁");
+        assert!(patch.touches_settings());
+        let current = SettingsSummary::defaults(&UiPrefs::default());
+        let next = patch.apply_to(&current);
+        assert_eq!(next.external_steam_metadata_source, "Configured file path");
+        assert_eq!(
+            next.external_steam_metadata_file_path,
+            " /tmp/steamDB.json "
+        );
+        assert_eq!(next.external_use_this_instead_metadata_source, "Disabled");
+        assert_eq!(
+            next.external_community_rules_metadata_source,
+            "Configured URL"
+        );
+    }
+
+    #[test]
+    fn external_sources_validate_final_combination() {
+        let mut settings = Settings::default();
+        assert!(validate_external_sources(&settings).is_ok());
+
+        settings.external_steam_metadata_url = "  ".to_string();
+        assert!(validate_external_sources(&settings).is_err());
+        settings.external_steam_metadata_source = "Disabled".to_string();
+        assert!(
+            validate_external_sources(&settings).is_ok(),
+            "Disabled 不校验其它字段"
+        );
+
+        settings.external_steam_metadata_source = "Configured URL".to_string();
+        settings.external_steam_metadata_url = "ftp://example.com/a.zip".to_string();
+        assert!(validate_external_sources(&settings).is_err());
+
+        settings.external_steam_metadata_source = "Configured git repository".to_string();
+        settings.external_steam_metadata_repo = String::new();
+        assert!(validate_external_sources(&settings).is_err());
+        settings.external_steam_metadata_repo = "git@github.com:RimSort/Steam.git".to_string();
+        assert!(validate_external_sources(&settings).is_ok());
+
+        settings.external_steam_metadata_source = "Configured file path".to_string();
+        settings.external_steam_metadata_file_path = "  ".to_string();
+        assert!(validate_external_sources(&settings).is_err());
+        settings.external_steam_metadata_file_path = "/tmp/steamDB.json".to_string();
+        assert!(validate_external_sources(&settings).is_ok());
+
+        // 旧值在摘要里归一成 Configured file path。
+        settings.external_community_rules_metadata_source = "Configured Path".to_string();
+        let summary = SettingsSummary::from_settings(&settings, &UiPrefs::default());
+        assert_eq!(
+            summary.external_community_rules_metadata_source,
+            "Configured file path"
+        );
     }
 }

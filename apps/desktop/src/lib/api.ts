@@ -3,7 +3,11 @@ import type {
   ApiErrorCode,
   Bootstrap,
   CheckReport,
+  DbBuildRequest,
+  DbCompareResponse,
+  DbFileRef,
   DbKey,
+  DbMergeResponse,
   DetectedPaths,
   GitHubPullRequestRequest,
   GitHubPullRequestResult,
@@ -163,6 +167,12 @@ export interface ApiClient {
   putRules(source: RulesSource, document: RulesDocument): Promise<RulesDocument>;
   /** 触发某个数据库的更新任务。 */
   updateDb(key: DbKey): Promise<TaskRef>;
+  /** 触发 Steam 库构建任务（ADR 0016 D5）。 */
+  buildDb(request?: DbBuildRequest): Promise<TaskRef>;
+  /** 比较当前 Steam 库与备份（只读）。 */
+  compareDb(a: DbFileRef, b: DbFileRef): Promise<DbCompareResponse>;
+  /** 把 source 合并进 base 并写回当前 Steam 库（自动备份）。 */
+  mergeDb(base: DbFileRef, source: DbFileRef): Promise<DbMergeResponse>;
   /** 读取 Player.log 的尾部；server 已脱敏绝对路径。 */
   getPlayerLog(tail?: number): Promise<PlayerLogReport>;
   /** 从 Rentry 页面导入 packageid 并按导入顺序替换内存活动列表。 */
@@ -286,6 +296,21 @@ export function createApi(options: ApiOptions): ApiClient {
       }),
     updateDb: (key) =>
       request<TaskRef>("/api/dbs/update", { method: "POST", body: JSON.stringify({ key }) }),
+    buildDb: (requestBody = {}) =>
+      request<TaskRef>("/api/dbs/build", {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      }),
+    compareDb: (a, b) =>
+      request<DbCompareResponse>("/api/dbs/compare", {
+        method: "POST",
+        body: JSON.stringify({ a, b }),
+      }),
+    mergeDb: (base, source) =>
+      request<DbMergeResponse>("/api/dbs/merge", {
+        method: "POST",
+        body: JSON.stringify({ base, source }),
+      }),
     getPlayerLog: (tail = 5000) => {
       const limit = Math.min(Math.max(Math.trunc(tail), 100), 20_000);
       return request<PlayerLogReport>(`/api/logs/player?tail=${limit}`);

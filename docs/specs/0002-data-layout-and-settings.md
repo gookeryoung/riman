@@ -99,6 +99,42 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 `Configured git repository` / `Disabled`。Steam 与社区规则两组用 `_repo`，其余三组用
 `_repo_path`——这是 Python 版的真实拼写，不要统一。
 
+外部库来源路径解析与 Python 版 `_resolve_db_path` 同口径：`Disabled` 表示禁用；
+`Configured file path` 使用 `_file_path`（Rust 兼容历史写法 `Configured Path`）；
+`Configured URL` / `Configured git repository` 使用 `dbs/<仓库名>/<文件名>`，仓库名取
+`_repo`（或 `_repo_path`）地址末段并去掉 `.git`，只接受字母 / 数字 / `.` / `_` / `-`。
+服务启动时若规范路径 `dbs/communityRules.json` 不存在、而社区规则来源解析出的文件存在
+（例如 Python 版的 `dbs/Community-Rules-Database/communityRules.json`），会解析并导入
+一份到规范路径，保留原 `timestamp` 且不改写来源文件。
+`community_rules` / `no_version_warning` / `use_this_instead` / `rimworld_versions`
+四个外部库的 `Configured URL` 更新走在线 ZIP 下载（ADR 0015 P0 / P1）：校验对应
+`external_*_url` 非空且为 `http(s)`，从 `dbs/<仓库名>/.http_cache.json`
+读取 `etag` / `last_modified` 发条件请求；`304` 视为已是最新不写盘；`200` 流式下载
+（单包上限 128 MiB，超限中止并清理临时文件）到 `dbs/` 临时文件，严格解压（越界路径 /
+符号链接 / 设备文件 / 超条目或解压总大小上限 256 MiB 整包拒绝），拆掉单层顶层目录后
+校验目标文件可解析，再以 `.bak` 回滚保护替换 `dbs/<仓库名>/`（同时写入
+新的 `.http_cache.json`），备份 `backups/db/`、按库映射写规范库：
+`community_rules` 盖服务端 `timestamp` 写 `dbs/communityRules.json`；
+`no_version_warning` 优先根目录、否则取最高 `<主>.<次>/ModIdsToFix.xml` 规范化写
+`dbs/ModIdsToFix.xml`（仓库内的版本子目录保留给 Python 互读）；
+`use_this_instead` 与 `rimworld_versions` 的规范文件即 `dbs/UseThisInstead/replacements.json.gz`、
+`dbs/rimworld-versions/rimworld_versions.json`（仓库名与规范目录不同时原子复制过去）。
+任一步失败或取消都保持旧规范库 / 旧仓库目录 / 旧缓存逐字节不变。
+四个外部库的 `Configured git repository` 更新走 Git 同步（ADR 0015 P1）：
+缺失目录先浅克隆到 `dbs/` 下的临时目录再移入 `dbs/<仓库名>/`，已有仓库用
+`sync_repository` 仅 fast-forward；`UpToDate` / `Ahead` 且规范库存在时报「已是最新」，
+有更新或首次克隆后校验目标文件并导入规范库（失败不改规范库，克隆临时目录会清理）。
+`Configured file path` 四个外部库都按各自文件格式校验后备份并写规范库（`use_this_instead` /
+`rimworld_versions` 保留来源原字节）。`GET /api/dbs` 增加 `no_version_warning` 状态项（六库）。
+
+这 20 个 `external_*` 字段通过 `GET / PATCH /api/settings` 以同名扁平字符串读写（摘要中对 `Configured Path`
+历史值归一显示为 `Configured file path`，摘要不暴露 `steam_apikey`）；`PATCH` 可接收任意子集，按最终组合校验
+（ADR 0016 D7）：来源只接受 `Configured URL` / `Configured git repository` / `Configured file path` / `Disabled`，
+单个字段 ≤ 2048 字符且拒绝 NUL / CR / LF；`Configured URL` 要求对应 `_url` 非空且为 `http(s)`，`Configured git repository`
+要求 `_repo` / `_repo_path` 非空且通过 `validate_git_repo_url`，`Configured file path` 要求 `_file_path` 非空，
+`Disabled` 不校验其它字段（保留原值）。校验只做形状检查，不联网、不检查文件存在；只读设置返回 `409`，失败消息带字段名且不回显 URL 凭据。
+任意外部字段变化落盘后触发 `mods_changed`（`active` / `inactive`），刷新列表提示。
+
 ### 3.3 排序与规则
 
 | 字段 | 类型 | 默认 | 说明 |
@@ -216,7 +252,8 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 （有改才写，写前备份；只读模式不写），**只填「字段为空且探测目录真实存在」的项**，不覆盖已有值：
 
 - Windows：Steam 根取注册表 `HKLM\SOFTWARE\WOW6432Node\Valve\Steam`、`HKLM\SOFTWARE\Valve\Steam`
-  的 `InstallPath`（要求 `<路径>\steam.exe` 存在；用 `reg query` 子进程读，不引入第三方 crate），
+  的 `InstallPath`（`REG_SZ` / `REG_EXPAND_SZ`，后者展开环境变量），再兜底 `HKCU\Software\Valve\Steam`
+  的 `SteamPath`（均要求 `<路径>\steam.exe` 存在；用 `reg query` 子进程读，不引入第三方 crate），
   回落 `C:\Program Files (x86)\Steam`、`C:\Program Files\Steam`，且候选根要含 `steamapps/` 或
   `config/libraryfolders.vdf`。读 `<Steam>/config/libraryfolders.vdf`（其次 `steamapps/libraryfolders.vdf`）
   找 `apps` 里有 `294100` 的库：游戏目录 `<库>/steamapps/common/RimWorld`（找不到回落
@@ -232,10 +269,15 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
   `steam_client_integration` 与 `launch_via_steam_protocol`。
 
 设置页的路径编辑走独立接口 `GET|PATCH /api/instance` 与 `POST /api/instance/autodetect`（不混进
-`PATCH /api/settings`；校验口径与重新扫描行为见 S0006）。`PATCH /api/settings` 的 P0 / P1 白名单字段
+`PATCH /api/settings`；校验口径与重新扫描行为见 S0006）。设置页「自动探测」按钮把探测到的非 null
+路径写入表单草稿：**覆盖草稿已有值**（探测为 `null` 的字段保持原值），只改草稿、点「保存」才经
+`PATCH /api/instance` 落盘；启动自动填充仍只填空字段、不覆盖已有值。设置页的自动探测结果、保存结果
+与操作失败（含「外部集成」分组的提交 / 失败提示）统一显示在底部状态栏，不弹浮层 toast，避免遮挡表单操作；
+成功 / 一致的结果带绿色对勾标识，失败 / 未探测到的结果带红叉标识（状态栏全局口径：success 绿色对勾、error 红叉）。
+`PATCH /api/settings` 的 P0 / P1 白名单字段
 （排序 / 扫描 5 开关、`run_args`、`launch_via_steam_protocol`、`auto_run_todds_before_launch`、
-`backup_saves_on_launch`、`auto_backup_retention_count`、`max_backups`、`clear_moves_dlc`）的落盘位置与校验
-见 S0006；`run_args` / `launch_via_steam_protocol` 写当前活动实例。
+`backup_saves_on_launch`、`auto_backup_retention_count`、`max_backups`、`clear_moves_dlc`，以及 20 个 `external_*` 字段）的落盘位置与校验
+见 S0006；`run_args` / `launch_via_steam_protocol` 写当前活动实例。设置页「数据库来源」分组用五张卡编辑 20 个外部字段（来源下拉四选一，按来源显示 URL / Git 仓库 / 本地文件路径输入；`Disabled` 只显示说明），保存走同一 `PATCH /api/settings`。
 
 运行时切换当前实例走 `GET /api/instances` 与 `POST /api/instances/switch`（ADR 0011）：切换只改
 `current_instance` / `current_instance_path`（走 `SettingsStore::save_with_backup`，备份落 `backups/settings/`）
@@ -252,6 +294,8 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 | 带 `_steam` 后缀 | `SteamWorkshop` → `Local` → `SteamCmd` → `Git` |
 
 `ModsConfig.xml` 只记录 packageId，因此同一 id 的多份副本必须在列表构建阶段解析为唯一路径。
+读取匹配不区分大小写；写回（`apply` / `export`）时 `activeMods` 条目统一写规范小写 packageId
+（`PackageId::key()`；RimWorld 自身保存格式如此，混合大小写会被游戏再追加一套本体 / DLC）。
 
 ## 6. 设置读写与迁移
 

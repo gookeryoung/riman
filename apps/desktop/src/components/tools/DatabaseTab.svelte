@@ -12,11 +12,22 @@
   const dbs = $derived(app.bootstrap?.dbs ?? []);
   const readOnly = $derived(app.bootstrap?.read_only ?? false);
   const locale = $derived(i18n.locale === "zh" ? "zh-CN" : "en-US");
+  const UPDATABLE: DbKey[] = [
+    "steam",
+    "community_rules",
+    "no_version_warning",
+    "use_this_instead",
+    "rimworld_versions",
+  ];
 
   function dbName(db: DbStatus): string {
     const key = `db.key.${db.key}`;
     const translated = t(key);
     return translated === key ? db.label : translated;
+  }
+
+  function canUpdate(key: DbKey): boolean {
+    return UPDATABLE.includes(key);
   }
 
   function isUpdating(key: DbKey): boolean {
@@ -64,7 +75,8 @@
         </div>
         <button
           class="btn"
-          disabled={readOnly || isUpdating(db.key)}
+          disabled={readOnly || !canUpdate(db.key) || isUpdating(db.key)}
+          title={canUpdate(db.key) ? undefined : t("db.update_unsupported")}
           onclick={() => void update(db.key)}
         >
           <Icon name="refresh" size={13} class={isUpdating(db.key) ? "spin" : ""} />

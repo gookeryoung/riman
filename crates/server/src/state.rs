@@ -212,6 +212,9 @@ fn load_health_and_summary(paths: &Paths) -> (SettingsHealth, SettingsSummary) {
     let prefs = UiPrefsStore::new(paths).load();
     match SettingsStore::new(paths.clone()).load() {
         Ok(loaded) => {
+            if loaded.read_only.is_none() {
+                seed_community_rules_from_source(paths, &loaded.settings);
+            }
             let summary = SettingsSummary::from_settings(&loaded.settings, &prefs);
             (
                 SettingsHealth::from_loaded(loaded)
@@ -226,6 +229,37 @@ fn load_health_and_summary(paths: &Paths) -> (SettingsHealth, SettingsSummary) {
                 .with_context(paths, &status),
             SettingsSummary::defaults(&prefs),
         ),
+    }
+}
+
+/// 规范库 `dbs/communityRules.json` 不存在时，从设置解析出的来源文件导入一份
+/// （Python 版 `dbs/<仓库名>/communityRules.json` 或 `Configured file path`）。
+/// 只写入 Rust 规范路径，不改写来源文件（H10）；解析失败只告警不阻断启动。
+fn seed_community_rules_from_source(paths: &Paths, settings: &rimsort_core::Settings) {
+    let target =
+        rimsort_core::db::db_path(&paths.dbs_dir(), rimsort_core::db::DbKind::CommunityRules);
+    if target.is_file() {
+        return;
+    }
+    let source_path = match rimsort_core::db::source::resolve_external_db_path(
+        &paths.dbs_dir(),
+        &settings.external_community_rules_metadata_source,
+        &settings.external_community_rules_file_path,
+        &settings.external_community_rules_repo,
+        "communityRules.json",
+    ) {
+        Ok(Some(path)) if path.is_file() && path != target => path,
+        _ => return,
+    };
+    let rules = match rimsort_core::db::load_external_rules(&source_path) {
+        Ok(rules) => rules,
+        Err(error) => {
+            tracing::warn!(%error, "跳过导入已有社区规则库：来源文件无法解析");
+            return;
+        }
+    };
+    if let Err(error) = rimsort_core::db::save_external_rules(&target, &rules) {
+        tracing::warn!(%error, "导入社区规则库失败");
     }
 }
 

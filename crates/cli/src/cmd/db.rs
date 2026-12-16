@@ -8,7 +8,7 @@
 //! | 1 | 有可修复问题（重复键 / 空 packageId / 失效 URL） |
 //! | 2 | 文件不存在或不可解析 |
 //!
-//! `all` 会依次检查三份库；不存在的文件跳过（首次使用还没建库是正常状态）。
+//! `all` 会依次检查六个库；不存在的文件跳过（首次使用还没建库是正常状态）。
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -27,7 +27,7 @@ pub struct DbArgs {
 enum DbCommand {
     /// 只读体检：条目数、重复键、空 packageId、失效 URL、未知字段
     Verify {
-        /// 要检查的库：steam / community / user / all
+        /// 要检查的库：steam / community / user / no-version-warning / use-this-instead / rimworld-versions / all
         #[arg(value_enum)]
         target: Target,
         /// 数据根目录；不传时按 RIMSORT_HOME > RIMSORT_DEV > 平台目录解析
@@ -41,6 +41,9 @@ enum Target {
     Steam,
     Community,
     User,
+    NoVersionWarning,
+    UseThisInstead,
+    RimworldVersions,
     All,
 }
 
@@ -69,7 +72,17 @@ fn verify_cmd(target: Target, data_dir: Option<PathBuf>) -> anyhow::Result<ExitC
         Target::Steam => &[DbKind::Steam],
         Target::Community => &[DbKind::CommunityRules],
         Target::User => &[DbKind::UserRules],
-        Target::All => &[DbKind::Steam, DbKind::CommunityRules, DbKind::UserRules],
+        Target::NoVersionWarning => &[DbKind::NoVersionWarning],
+        Target::UseThisInstead => &[DbKind::UseThisInstead],
+        Target::RimworldVersions => &[DbKind::RimworldVersions],
+        Target::All => &[
+            DbKind::Steam,
+            DbKind::CommunityRules,
+            DbKind::UserRules,
+            DbKind::UseThisInstead,
+            DbKind::RimworldVersions,
+            DbKind::NoVersionWarning,
+        ],
     };
 
     let mut exit = 0u8;

@@ -18,6 +18,10 @@ pub struct CheckReportView {
     pub active_mods: usize,
     pub inactive_mods: usize,
     pub total_issues: usize,
+    pub error_count: usize,
+    pub warning_count: usize,
+    pub info_count: usize,
+    pub game_version: Option<String>,
     pub missing_dependencies: Vec<CheckDependencyView>,
     pub incompatibilities: Vec<CheckIncompatibilityView>,
     pub load_order_violations: Vec<CheckLoadOrderView>,
@@ -25,6 +29,44 @@ pub struct CheckReportView {
     pub duplicate_packages: Vec<CheckDuplicatePackageView>,
     pub cycles: Vec<CheckCycleView>,
     pub unknown_active_paths: usize,
+    pub version_issues: Vec<CheckVersionIssueView>,
+    pub config_issues: Vec<CheckConfigIssueView>,
+}
+
+/// 版本兼容问题（`version_mismatch` / `use_this_instead`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckVersionIssueView {
+    pub id: String,
+    pub name: String,
+    pub package_id: String,
+    pub active: bool,
+    pub code: &'static str,
+    pub supported_versions: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<CheckReplacementView>,
+}
+
+/// 替换建议（形状同前端 `ReplacementHint`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckReplacementView {
+    pub name: String,
+    pub author: String,
+    pub package_id: String,
+    pub workshop_id: String,
+    pub versions: Vec<String>,
+}
+
+/// 配置与环境问题；可选字段按问题码省略。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CheckConfigIssueView {
+    pub code: &'static str,
+    pub severity: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -297,18 +339,66 @@ impl CheckReportView {
             })
             .collect();
 
-        let total_issues = missing_dependencies.len()
-            + incompatibilities.len()
-            + load_order_violations.len()
-            + invalid_mods.len()
-            + duplicate_packages.len()
-            + cycles.len()
-            + report.unknown_active_paths;
+        let total_issues = report.error_count + report.warning_count + report.info_count;
+
+        let mut version_issues: Vec<CheckVersionIssueView> = report
+            .version_issues
+            .iter()
+            .map(|issue| CheckVersionIssueView {
+                id: id_of(issue.path.as_path()),
+                name: issue.name.clone(),
+                package_id: issue.package_id.as_str().to_string(),
+                active: is_active(issue.path.as_path()),
+                code: issue.code.code(),
+                supported_versions: issue.supported_versions.clone(),
+                replacement: issue
+                    .replacement
+                    .as_ref()
+                    .map(|replacement| CheckReplacementView {
+                        name: replacement.new_name.clone(),
+                        author: replacement.new_author.clone(),
+                        package_id: replacement.new_package_id.clone(),
+                        workshop_id: replacement.new_workshop_id.clone(),
+                        versions: replacement.new_versions.clone(),
+                    }),
+            })
+            .collect();
+        version_issues.sort_by(|left, right| {
+            (!left.active, left.code, &left.package_id, &left.id).cmp(&(
+                !right.active,
+                right.code,
+                &right.package_id,
+                &right.id,
+            ))
+        });
+
+        let config_issues: Vec<CheckConfigIssueView> = report
+            .config_issues
+            .iter()
+            .map(|issue| {
+                let has_count = matches!(
+                    issue.code,
+                    rimsort_core::check::ConfigIssueKind::UnknownActivePackage
+                        | rimsort_core::check::ConfigIssueKind::DuplicateActiveEntry
+                );
+                CheckConfigIssueView {
+                    code: issue.code.code(),
+                    severity: issue.severity.as_str(),
+                    package_id: issue.package_id.as_ref().map(|id| id.as_str().to_string()),
+                    count: has_count.then_some(issue.count),
+                    field: issue.field.map(|field| field.as_str()),
+                }
+            })
+            .collect();
 
         Self {
             active_mods: report.active_mods,
             inactive_mods: report.inactive_mods,
             total_issues,
+            error_count: report.error_count,
+            warning_count: report.warning_count,
+            info_count: report.info_count,
+            game_version: report.game_version.clone(),
             missing_dependencies,
             incompatibilities,
             load_order_violations,
@@ -316,6 +406,8 @@ impl CheckReportView {
             duplicate_packages,
             cycles,
             unknown_active_paths: report.unknown_active_paths,
+            version_issues,
+            config_issues,
         }
     }
 }

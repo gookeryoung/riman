@@ -1,8 +1,10 @@
 //! `Config/ModsConfig.xml` 的读取与保真写回（ADR 0002 D3 / D4，H8）。
 //!
-//! RimWorld 只认这份文件的 `activeMods` 顺序。写回的目标不是「重新生成一份等价
-//! 的文件」，而是「只动被改的条目」：读入时保留每个 `<li>` 的原文与未知字段，
-//! 未编辑的条目逐字写回，因此只调整顺序不会产生大小写或空白 diff。
+//! RimWorld 只认这份文件的 `activeMods` 顺序。读取时保留每个 `<li>` 的原文与
+//! 未知字段，未编辑的「读入→写回」逐字一致；一旦通过 [`ModsConfig::set_active_mods`]
+//! 改写列表，条目统一写规范小写 packageId：RimWorld 自身保存的 `activeMods` 全为小写，
+//! 且游戏的 `ModsConfig.SetActive` 用大小写敏感的 `Contains` 判重，混入 `Ludeon.RimWorld`
+//! 这类原文大小写会被游戏再追加一份小写本体 / DLC（模组页报重复键）。
 //!
 //! 写盘统一走 [`crate::fs::atomic_write`]：临时文件 + rename，失败时旧文件完整
 //! （H9）。
@@ -18,8 +20,9 @@ use super::package_id::PackageId;
 
 /// `activeMods` / `knownExpansions` 里的一条。
 ///
-/// `raw` 是解析时读到的原文（只去掉首尾空白），写回时原样使用；`package_id`
-/// 负责不区分大小写的比较。
+/// `raw` 是解析时读到的原文（只去掉首尾空白），未编辑写回时原样使用；
+/// `set_active_mods` 产生的条目 `raw` 取规范小写 `package_id.key()`；
+/// `package_id` 负责不区分大小写的比较。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModEntry {
     package_id: PackageId,
@@ -136,6 +139,9 @@ impl ModsConfig {
     }
 
     /// 替换启用列表。空字符串会被忽略：写一个空的 `<li>` 只会让游戏读到坏条目。
+    ///
+    /// 条目统一存规范小写 packageId（`PackageId::key()`），与游戏及 Python 版一致；
+    /// 解析进来但未调用本方法的原文仍按 `render()` 逐字保留。
     pub fn set_active_mods<I, S>(&mut self, mods: I)
     where
         I: IntoIterator<Item = S>,
@@ -162,8 +168,8 @@ impl ModsConfig {
 
     /// 生成要写回文件的文本：显式声明、LF、两空格缩进（ADR 0002 D3）。
     ///
-    /// 未编辑的条目与未知字段保持原文，因此「读入→不改→写回」与输入只差在
-    /// 缩进与声明形式（ADR 0002 I1）。
+    /// 未编辑的配置与未知字段保持原文（读入→不改→写回与输入只差在缩进与声明
+    /// 形式，ADR 0002 I1）；调用过 `set_active_mods` 后 `activeMods` 条目写规范小写。
     pub fn render(&self) -> String {
         let mut root = self.root.clone();
 
@@ -216,6 +222,7 @@ where
     mods.into_iter()
         .map(|value| ModEntry::new(value))
         .filter(|entry| !entry.as_str().is_empty())
+        .map(|entry| ModEntry::new(entry.package_id().key()))
         .collect()
 }
 
@@ -337,24 +344,28 @@ mod tests {
     }
 
     #[test]
-    fn reordering_keeps_untouched_entries_verbatim() {
+    fn reordering_writes_canonical_lowercase() {
         let mut config = sample();
         config.set_active_mods(["brrainz.harmony", "Ludeon.RimWorld"]);
         let rendered = config.render();
         assert!(
-            rendered.contains("<li>Ludeon.RimWorld</li>"),
-            "大小写必须保持原文：{rendered}"
+            rendered.contains("<li>ludeon.rimworld</li>"),
+            "改写列表时条目应写成规范小写：{rendered}"
+        );
+        assert!(
+            !rendered.contains("Ludeon.RimWorld"),
+            "不得写回混合大小写，否则游戏会追加重复的本体 / DLC：{rendered}"
         );
         let harmony = rendered.find("brrainz.harmony").expect("harmony 存在");
-        let ludeon = rendered.find("Ludeon.RimWorld").expect("ludeon 存在");
+        let ludeon = rendered.find("ludeon.rimworld").expect("ludeon 存在");
         assert!(harmony < ludeon, "顺序应已调换：{rendered}");
         assert!(rendered.contains("<modListVersion>7</modListVersion>"));
     }
 
     #[test]
-    fn added_entries_are_written_trimmed() {
+    fn added_entries_are_written_trimmed_and_lowercase() {
         let mut config = sample();
-        config.set_active_mods(["  new.mod  "]);
+        config.set_active_mods(["  New.Mod  "]);
         assert_eq!(config.active_mods()[0].as_str(), "new.mod");
         assert!(config.render().contains("<li>new.mod</li>"));
         assert!(!config.render().contains("Ludeon.RimWorld"));

@@ -5,6 +5,7 @@
 //! Steamworks 额外受 `feature = "steamworks"` 与 `enable_steamworks` 双重开关控制（D4）。
 
 pub mod acf;
+pub mod acf_ops;
 pub mod cache;
 pub mod client;
 pub mod cmd;
@@ -14,7 +15,9 @@ pub mod public_api;
 pub mod steamworks;
 pub mod webapi;
 
-pub use steamworks::{ResubscribeReport, Steamworks, SteamworksStatus, SubscriptionOutcome};
+pub use steamworks::{
+    DownloadOutcome, ResubscribeReport, Steamworks, SteamworksStatus, SubscriptionOutcome,
+};
 
 use std::fmt;
 

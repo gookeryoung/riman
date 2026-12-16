@@ -176,8 +176,8 @@ async fn bootstrap_matches_frontend_contract() {
     assert_eq!(body["read_only"], false);
     assert!(body["read_only_reason"].is_null());
     assert!(
-        body["dbs"].as_array().is_some_and(|dbs| dbs.len() == 5),
-        "bootstrap 应带五库状态"
+        body["dbs"].as_array().is_some_and(|dbs| dbs.len() == 6),
+        "bootstrap 应带六库状态"
     );
     let settings = &body["settings"];
     assert_eq!(settings["theme"], "light");
@@ -749,9 +749,10 @@ async fn instances_list_and_switch_keep_instance_lists_isolated() {
     let alpha_xml =
         std::fs::read_to_string(alpha_dir.join("Config").join("ModsConfig.xml")).expect("读 Alpha");
     assert!(
-        beta_xml.find("Beta.Two") < beta_xml.find("Beta.One"),
-        "{beta_xml}"
+        beta_xml.find("beta.two") < beta_xml.find("beta.one"),
+        "写回应按规范小写落盘：{beta_xml}"
     );
+    assert!(!beta_xml.contains("Beta.Two"), "{beta_xml}");
     assert!(
         alpha_xml.find("Alpha.Two") < alpha_xml.find("Alpha.One"),
         "Alpha 的 ModsConfig.xml 不得被 Beta 的保存改动：{alpha_xml}"
@@ -1438,10 +1439,10 @@ async fn dbs_report_missing_files_as_absent() {
     let (status, body) = call(router(state), get_with_token("/api/dbs")).await;
     assert_eq!(status, StatusCode::OK);
     let items = body["items"].as_array().expect("items 是数组");
-    assert_eq!(items.len(), 5);
+    assert_eq!(items.len(), 6);
     assert!(
         items.iter().all(|item| item["exists"] == false),
-        "空 dbs 目录下五个库都应标不存在"
+        "空 dbs 目录下六个库都应标不存在"
     );
     assert_eq!(items[0]["key"], "steam");
     assert!(items[0]["updated_at"].is_null());
@@ -1507,17 +1508,25 @@ async fn dbs_report_replacements_and_versions_files() {
         br#"{"1.5":["A.B"],"1.6":["A.B","C.D"]}"#,
     )
     .expect("写版本库");
+    std::fs::write(
+        dbs_dir.join("ModIdsToFix.xml"),
+        "<modIds><li>A.B</li><li>C.D</li></modIds>",
+    )
+    .expect("写免版本警告名单");
 
     let state = AppState::with_token(paths, Token::new(TOKEN));
     let (status, body) = call(router(state), get_with_token("/api/dbs")).await;
     assert_eq!(status, StatusCode::OK);
     let items = body["items"].as_array().expect("items 是数组");
-    assert_eq!(items.len(), 5);
+    assert_eq!(items.len(), 6);
     assert_eq!(items[3]["key"], "use_this_instead");
     assert_eq!(items[3]["exists"], true);
     assert_eq!(items[3]["entries"], 1);
     assert_eq!(items[4]["key"], "rimworld_versions");
     assert_eq!(items[4]["entries"], 2);
+    assert_eq!(items[5]["key"], "no_version_warning");
+    assert_eq!(items[5]["exists"], true);
+    assert_eq!(items[5]["entries"], 2);
 }
 
 #[tokio::test]
@@ -1617,9 +1626,13 @@ async fn apply_writes_active_order_with_backup() {
     assert_eq!(task["kind"], "apply");
 
     let text = std::fs::read_to_string(&mods_config).expect("读回 ModsConfig.xml");
-    let carol = text.find("Carol.Core").expect("写回 Carol.Core");
-    let bob = text.find("Bob.Tools").expect("写回 Bob.Tools");
+    let carol = text.find("carol.core").expect("写回 carol.core");
+    let bob = text.find("bob.tools").expect("写回 bob.tools");
     assert!(carol < bob, "激活顺序应写回成 Carol 在前：\n{text}");
+    assert!(
+        !text.contains("Carol.Core") && !text.contains("Bob.Tools"),
+        "activeMods 应写规范小写 packageId：\n{text}"
+    );
 
     let backups = std::fs::read_dir(root.join("backups").join("mods_config"))
         .expect("备份目录应存在")
@@ -1832,7 +1845,7 @@ async fn db_update_steam_from_configured_file() {
     .expect("写本地 Steam 元数据");
     let settings = serde_json::json!({
         "schema_version": 1,
-        "external_steam_metadata_source": "Configured Path",
+        "external_steam_metadata_source": "Configured file path",
         "external_steam_metadata_file_path": source.display().to_string(),
     });
     std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
@@ -1858,7 +1871,7 @@ async fn db_update_steam_from_configured_file() {
             .contains("Steam")
     );
 
-    let (_, body) = call(app, get_with_token("/api/dbs")).await;
+    let (_, body) = call(app.clone(), get_with_token("/api/dbs")).await;
     let steam = body["items"]
         .as_array()
         .expect("dbs 是数组")
@@ -1868,6 +1881,22 @@ async fn db_update_steam_from_configured_file() {
     assert_eq!(steam["exists"], true);
     assert_eq!(steam["entries"], 3);
     assert!(root.join("dbs").join("steamDB.json").is_file());
+
+    // 历史写法 `Configured Path` 仍兼容（旧文档 / 旧测试用过的字符串）。
+    let legacy = serde_json::json!({
+        "schema_version": 1,
+        "external_steam_metadata_source": "Configured Path",
+        "external_steam_metadata_file_path": source.display().to_string(),
+    });
+    std::fs::write(root.join("settings.json"), legacy.to_string()).expect("写旧拼写设置");
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"steam"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "兼容旧拼写：{body}");
+    let task = wait_for_task(app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded");
 
     std::fs::remove_dir_all(&root).ok();
 }
@@ -1883,7 +1912,7 @@ async fn db_update_community_from_configured_file() {
     .expect("写本地社区规则");
     let settings = serde_json::json!({
         "schema_version": 1,
-        "external_community_rules_metadata_source": "Configured Path",
+        "external_community_rules_metadata_source": "Configured file path",
         "external_community_rules_file_path": source.display().to_string(),
     });
     std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
@@ -1916,6 +1945,1045 @@ async fn db_update_community_from_configured_file() {
     assert!(
         rules["timestamp"].as_i64().unwrap_or(0) > 1_715_795_801,
         "服务端要盖新版本号：{rules}"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn community_rules_seed_from_python_repo_layout_and_update() {
+    let root = unique_root("community-python-layout");
+    let repo_dir = root.join("dbs").join("Community-Rules-Database");
+    std::fs::create_dir_all(&repo_dir).expect("建仓库目录");
+    let source = repo_dir.join("communityRules.json");
+    let fixture = include_str!("../../core/tests/fixtures/community-rules-sample.json");
+    std::fs::write(&source, fixture).expect("写 Python 版规则库");
+    // 与 Python 迁移来的设置一致：来源是 Configured URL，根目录下没有 communityRules.json。
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_community_rules_metadata_source": "Configured URL",
+        "external_community_rules_file_path": root.join("communityRules.json").display().to_string(),
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+
+    let canonical = root.join("dbs").join("communityRules.json");
+    assert!(
+        canonical.is_file(),
+        "启动时应导入 Python 目录布局到规范位置"
+    );
+    let seeded = rimsort_core::db::load_external_rules(&canonical).expect("读规范库");
+    assert_eq!(seeded.len(), 2);
+    assert_eq!(seeded.timestamp, 1_715_795_801, "导入保留原版本号");
+    assert_eq!(
+        std::fs::read(&source).expect("读来源文件"),
+        fixture.as_bytes(),
+        "导入不改写来源文件"
+    );
+
+    let (status, dbs) = call(app.clone(), get_with_token("/api/dbs")).await;
+    assert_eq!(status, StatusCode::OK);
+    let community = dbs["items"]
+        .as_array()
+        .expect("dbs 是数组")
+        .iter()
+        .find(|item| item["key"] == "community_rules")
+        .expect("有社区规则库");
+    assert_eq!(community["exists"], true);
+    assert_eq!(community["entries"], 2);
+
+    // 离线验证本地文件更新：改用 Configured file path 指向已解压目录的文件，
+    // 避免 Configured URL 触发真实网络（在线下载与 git 同步由各自用例覆盖，H14）。
+    let offline_settings = serde_json::json!({
+        "schema_version": 1,
+        "external_community_rules_metadata_source": "Configured file path",
+        "external_community_rules_file_path": source.display().to_string(),
+    });
+    std::fs::write(root.join("settings.json"), offline_settings.to_string()).expect("写设置");
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"community_rules"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("社区规则已更新：2 条"),
+        "实际：{task}"
+    );
+
+    let updated = rimsort_core::db::load_external_rules(&canonical).expect("读规范库");
+    assert!(
+        updated.timestamp > 1_715_795_801,
+        "更新要盖服务端 timestamp：{}",
+        updated.timestamp
+    );
+    assert_eq!(
+        std::fs::read(&source).expect("读来源文件"),
+        fixture.as_bytes(),
+        "更新不改写来源文件"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn community_rules_seed_from_configured_file_path() {
+    let root = unique_root("community-file-seed");
+    let source = root.join("community-source.json");
+    let fixture = include_str!("../../core/tests/fixtures/community-rules-sample.json");
+    std::fs::write(&source, fixture).expect("写本地社区规则");
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_community_rules_metadata_source": "Configured file path",
+        "external_community_rules_file_path": source.display().to_string(),
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let canonical = root.join("dbs").join("communityRules.json");
+    assert!(
+        canonical.is_file(),
+        "Configured file path 来源也应导入规范位置"
+    );
+    let seeded = rimsort_core::db::load_external_rules(&canonical).expect("读规范库");
+    assert_eq!(seeded.len(), 2);
+    assert_eq!(seeded.timestamp, 1_715_795_801);
+
+    let (status, rules) = call(app, get_with_token("/api/rules/community")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rules["timestamp"], 1_715_795_801, "导入不应篡改版本号");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn community_rules_seed_keeps_existing_canonical_file() {
+    let root = unique_root("community-seed-keep");
+    let dbs = root.join("dbs");
+    std::fs::create_dir_all(&dbs).expect("建 dbs");
+    let canonical = dbs.join("communityRules.json");
+    let fixture = include_str!("../../core/tests/fixtures/community-rules-sample.json");
+    std::fs::write(&canonical, fixture).expect("预算规范库");
+    let repo_dir = dbs.join("Community-Rules-Database");
+    std::fs::create_dir_all(&repo_dir).expect("建仓库目录");
+    std::fs::write(
+        repo_dir.join("communityRules.json"),
+        r#"{"timestamp": 1, "rules": {}}"#,
+    )
+    .expect("写不同内容的来源库");
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_community_rules_metadata_source": "Configured URL",
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+
+    let _state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let kept = rimsort_core::db::load_external_rules(&canonical).expect("读规范库");
+    assert_eq!(kept.len(), 2, "已有规范库不应被来源文件覆盖");
+    assert_eq!(kept.timestamp, 1_715_795_801);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn community_rules_url_source_rejects_empty_or_non_http_url() {
+    let root = unique_root("community-url-invalid");
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_community_rules_metadata_source": "Configured URL",
+        "external_community_rules_url": "",
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"community_rules"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("external_community_rules_url"),
+        "实际：{message}"
+    );
+
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_community_rules_metadata_source": "Configured URL",
+        "external_community_rules_url": "file:///tmp/community-rules.zip",
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+    let (status, body) = call(
+        app,
+        post_json_with_token("/api/dbs/update", r#"{"key":"community_rules"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("http://") && message.contains("https://"),
+        "实际：{message}"
+    );
+    assert!(
+        !message.contains("file:///tmp"),
+        "错误不回显原地址：{message}"
+    );
+    assert!(!root.join("dbs").join("communityRules.json").is_file());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn community_rules_git_source_clones_syncs_local_repo() {
+    let root = unique_root("community-git-local");
+    let source = root.join("source-community");
+    std::fs::create_dir_all(&source).expect("建本地仓库目录");
+    let fixture = include_str!("../../core/tests/fixtures/community-rules-sample.json");
+    std::fs::write(source.join("communityRules.json"), fixture).expect("写仓库规则");
+    create_git_repo(&source, "ignored", "ignored", false);
+
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_community_rules_metadata_source": "Configured git repository",
+        "external_community_rules_repo": file_url(&source),
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"community_rules"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("社区规则库已更新：2 条"),
+        "{task}"
+    );
+
+    let repo_dir = root.join("dbs").join("source-community");
+    assert!(repo_dir.join(".git").is_dir(), "应克隆成 git 仓库目录");
+    assert!(repo_dir.join("communityRules.json").is_file());
+    let canonical = root.join("dbs").join("communityRules.json");
+    let first = rimsort_core::db::load_external_rules(&canonical).expect("读规范库");
+    assert_eq!(first.len(), 2);
+    assert!(first.timestamp > 1_715_795_801, "更新要盖 timestamp");
+    let first_ts = first.timestamp;
+
+    // 无新提交：sync_repository 报 UpToDate，任务成功且不改 timestamp。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"community_rules"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("社区规则库已是最新"),
+        "{task}"
+    );
+    assert_eq!(
+        rimsort_core::db::load_external_rules(&canonical)
+            .expect("读规范库")
+            .timestamp,
+        first_ts,
+        "已是最新时不应改 timestamp"
+    );
+
+    // 上游新增一条规则后再次更新：fast-forward 并导入新条目。
+    let mut document: Value = serde_json::from_str(fixture).expect("解析 fixture");
+    let existing = document["rules"]
+        .as_object()
+        .and_then(|rules| rules.values().next())
+        .cloned()
+        .expect("fixture 至少有一条规则");
+    document["rules"]
+        .as_object_mut()
+        .expect("rules 是对象")
+        .insert("new.mod".to_string(), existing);
+    std::fs::write(
+        source.join("communityRules.json"),
+        serde_json::to_vec(&document).expect("序列化规则"),
+    )
+    .expect("写新规则");
+    commit_git_repo(&source, "add rule");
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"community_rules"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("社区规则库已更新：3 条"),
+        "{task}"
+    );
+    assert_eq!(
+        rimsort_core::db::load_external_rules(&canonical)
+            .expect("读规范库")
+            .len(),
+        3
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn community_rules_disabled_source_is_rejected() {
+    let root = unique_root("community-disabled");
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_community_rules_metadata_source": "Disabled",
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(
+        app,
+        post_json_with_token("/api/dbs/update", r#"{"key":"community_rules"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["code"], "invalid_request");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("禁用"), "实际：{message}");
+    assert!(!root.join("dbs").join("communityRules.json").is_file());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+fn repo_zip(prefix: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (name, bytes) in files {
+            writer
+                .start_file(format!("{prefix}/{name}"), options)
+                .expect("写 ZIP 条目");
+            writer.write_all(bytes).expect("写 ZIP 内容");
+        }
+        writer.finish().expect("完成 ZIP");
+    }
+    cursor.into_inner()
+}
+
+/// 生成 GitHub 风格的单层包装 ZIP（`Community-Rules-Database-main/communityRules.json`）。
+fn community_zip(rule_json: &[u8], extras: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        writer
+            .start_file("Community-Rules-Database-main/communityRules.json", options)
+            .expect("写规则条目");
+        writer.write_all(rule_json).expect("写规则内容");
+        for (name, bytes) in extras {
+            writer.start_file(*name, options).expect("写附加条目");
+            writer.write_all(bytes).expect("写附加内容");
+        }
+        writer.finish().expect("完成 ZIP");
+    }
+    cursor.into_inner()
+}
+
+#[derive(Clone)]
+enum DbStubReply {
+    Zip(Vec<u8>),
+    NotModified { etag: String },
+    Status(u16),
+    SlowStream(Vec<u8>),
+}
+
+/// 启动本地回环 HTTP stub，返回 ZIP 地址（H14：绝不访问真实 GitHub）。
+async fn spawn_db_stub(reply: DbStubReply) -> String {
+    use axum::body::{Body, Bytes};
+    use axum::http::HeaderMap;
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::get;
+    use futures_util::stream::{self, StreamExt};
+
+    let reply = Arc::new(reply);
+    let app = Router::new().route(
+        "/archive.zip",
+        get(move |headers: HeaderMap| {
+            let reply = reply.clone();
+            async move {
+                match reply.as_ref() {
+                    DbStubReply::Zip(bytes) => (
+                        StatusCode::OK,
+                        [
+                            ("etag", "\"v1\""),
+                            ("last-modified", "Thu, 22 Oct 2015 07:28:00 GMT"),
+                        ],
+                        bytes.clone(),
+                    )
+                        .into_response(),
+                    DbStubReply::NotModified { etag } => {
+                        if headers
+                            .get("if-none-match")
+                            .and_then(|value| value.to_str().ok())
+                            == Some(etag.as_str())
+                        {
+                            StatusCode::NOT_MODIFIED.into_response()
+                        } else {
+                            (StatusCode::PRECONDITION_FAILED, "missing If-None-Match")
+                                .into_response()
+                        }
+                    }
+                    DbStubReply::Status(code) => StatusCode::from_u16(*code)
+                        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+                        .into_response(),
+                    DbStubReply::SlowStream(bytes) => {
+                        let first = Bytes::from(bytes.clone());
+                        let tail = first.clone();
+                        let body_stream = stream::once(
+                            async move { Ok::<_, std::io::Error>(first) },
+                        )
+                        .chain(stream::once(async move {
+                            tokio::time::sleep(Duration::from_millis(1500)).await;
+                            Ok::<_, std::io::Error>(tail)
+                        }));
+                        Response::builder()
+                            .status(StatusCode::OK)
+                            .body(Body::from_stream(body_stream))
+                            .expect("构造慢速响应")
+                    }
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定本地 stub");
+    let address = listener.local_addr().expect("stub 地址");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("stub 服务运行");
+    });
+    format!("http://{address}/archive.zip")
+}
+
+fn dbs_temp_entries(dbs: &std::path::Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dbs) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|name| name.starts_with(".Community-Rules-Database"))
+        .collect()
+}
+
+#[tokio::test]
+async fn community_rules_url_update_downloads_zip_and_writes_cache() {
+    let root = unique_root("community-url-download");
+    let fixture = include_str!("../../core/tests/fixtures/community-rules-sample.json");
+    let downloaded_json = fixture.replace("\"test.test2\"", "\"test.test3\"");
+    let zip_bytes = community_zip(
+        downloaded_json.as_bytes(),
+        &[("Community-Rules-Database-main/README.md", b"hi")],
+    );
+    let url = spawn_db_stub(DbStubReply::Zip(zip_bytes)).await;
+
+    let dbs = root.join("dbs");
+    std::fs::create_dir_all(&dbs).expect("建 dbs");
+    let canonical = dbs.join("communityRules.json");
+    std::fs::write(&canonical, fixture).expect("预算旧规范库");
+
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_community_rules_metadata_source": "Configured URL",
+        "external_community_rules_url": url,
+        "external_community_rules_repo": "https://github.com/RimSort/Community-Rules-Database",
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"community_rules"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("社区规则库已更新：2 条"),
+        "实际：{task}"
+    );
+
+    let repo_dir = dbs.join("Community-Rules-Database");
+    let repo_rules = repo_dir.join("communityRules.json");
+    assert!(repo_rules.is_file());
+    assert_eq!(
+        std::fs::read_to_string(&repo_rules).expect("读仓库规则"),
+        downloaded_json
+    );
+    assert!(repo_dir.join("README.md").is_file(), "单层包装应拆开");
+
+    let cache: Value =
+        serde_json::from_slice(&std::fs::read(repo_dir.join(".http_cache.json")).expect("读缓存"))
+            .expect("缓存是 JSON");
+    assert_eq!(cache["etag"], "\"v1\"");
+    assert_eq!(cache["last_modified"], "Thu, 22 Oct 2015 07:28:00 GMT");
+    assert!(
+        cache.get("downloaded_at").is_some(),
+        "缓存应含 downloaded_at：{cache}"
+    );
+
+    let updated = rimsort_core::db::load_external_rules(&canonical).expect("读规范库");
+    assert_eq!(updated.len(), 2);
+    assert!(
+        updated.rules.contains_key("test.test3"),
+        "规范库应来自在线下载：{:?}",
+        updated.rules.keys().collect::<Vec<_>>()
+    );
+    assert!(updated.timestamp > 1_715_795_801);
+
+    let backups: Vec<_> = std::fs::read_dir(root.join("backups").join("db"))
+        .expect("读备份目录")
+        .filter_map(Result::ok)
+        .collect();
+    assert_eq!(backups.len(), 1, "覆盖规范库前应备份");
+    assert!(
+        dbs_temp_entries(&dbs).is_empty(),
+        "临时文件应清理：{:?}",
+        dbs_temp_entries(&dbs)
+    );
+    assert!(!root.join("communityRules.json").exists());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn community_rules_url_update_304_is_up_to_date_without_writes() {
+    let root = unique_root("community-url-304");
+    let fixture = include_str!("../../core/tests/fixtures/community-rules-sample.json");
+    let dbs = root.join("dbs");
+    let repo_dir = dbs.join("Community-Rules-Database");
+    std::fs::create_dir_all(&repo_dir).expect("建仓库目录");
+    let canonical = dbs.join("communityRules.json");
+    let repo_rules = repo_dir.join("communityRules.json");
+    let cache_path = repo_dir.join(".http_cache.json");
+    std::fs::write(&canonical, fixture).expect("预算规范库");
+    std::fs::write(&repo_rules, fixture).expect("预算仓库规则");
+    let cache_bytes = br#"{"etag":"\"v1\"","last_modified":"Thu, 22 Oct 2015 07:28:00 GMT","downloaded_at":"2026-12-16T00:00:00Z"}"#;
+    std::fs::write(&cache_path, cache_bytes).expect("预算缓存");
+
+    let url = spawn_db_stub(DbStubReply::NotModified {
+        etag: "\"v1\"".to_string(),
+    })
+    .await;
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_community_rules_metadata_source": "Configured URL",
+        "external_community_rules_url": url,
+        "external_community_rules_repo": "https://github.com/RimSort/Community-Rules-Database",
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"community_rules"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("已是最新"),
+        "实际：{task}"
+    );
+
+    assert_eq!(
+        std::fs::read(&canonical).expect("读规范库"),
+        fixture.as_bytes()
+    );
+    assert_eq!(
+        std::fs::read(&repo_rules).expect("读仓库规则"),
+        fixture.as_bytes()
+    );
+    assert_eq!(std::fs::read(&cache_path).expect("读缓存"), cache_bytes);
+    assert!(!root.join("backups").join("db").exists(), "304 不应写备份");
+    assert!(
+        dbs_temp_entries(&dbs).is_empty(),
+        "临时文件应清理：{:?}",
+        dbs_temp_entries(&dbs)
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn community_rules_url_update_failures_keep_existing_data() {
+    let fixture = include_str!("../../core/tests/fixtures/community-rules-sample.json");
+    let scenarios: Vec<(&str, DbStubReply)> = vec![
+        ("http404", DbStubReply::Status(404)),
+        ("invalid-zip", DbStubReply::Zip(b"not a zip".to_vec())),
+        (
+            "zip-slip",
+            DbStubReply::Zip(community_zip(
+                fixture.as_bytes(),
+                &[("../escape.txt", b"evil")],
+            )),
+        ),
+        (
+            "bad-json",
+            DbStubReply::Zip(community_zip(b"{not json", &[])),
+        ),
+    ];
+
+    for (tag, reply) in scenarios {
+        let root = unique_root(&format!("community-url-fail-{tag}"));
+        let dbs = root.join("dbs");
+        let repo_dir = dbs.join("Community-Rules-Database");
+        std::fs::create_dir_all(&repo_dir).expect("建仓库目录");
+        let canonical = dbs.join("communityRules.json");
+        let repo_rules = repo_dir.join("communityRules.json");
+        std::fs::write(&canonical, fixture).expect("预算规范库");
+        std::fs::write(&repo_rules, fixture).expect("预算仓库规则");
+
+        let url = spawn_db_stub(reply).await;
+        let settings = serde_json::json!({
+            "schema_version": 1,
+            "external_community_rules_metadata_source": "Configured URL",
+            "external_community_rules_url": url,
+            "external_community_rules_repo": "https://github.com/RimSort/Community-Rules-Database",
+        });
+        std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+
+        let app = router(AppState::with_token(
+            Paths::from_root(root.clone()),
+            Token::new(TOKEN),
+        ));
+        let (status, body) = call(
+            app.clone(),
+            post_json_with_token("/api/dbs/update", r#"{"key":"community_rules"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{tag}: {body}");
+        let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+        assert_eq!(task["status"], "failed", "{tag}: {task}");
+        assert!(
+            !task["message"].as_str().unwrap_or_default().is_empty(),
+            "{tag}: 失败任务应有可读原因"
+        );
+
+        assert_eq!(
+            std::fs::read(&canonical).expect("读规范库"),
+            fixture.as_bytes(),
+            "{tag}: 失败不应改写规范库"
+        );
+        assert_eq!(
+            std::fs::read(&repo_rules).expect("读仓库规则"),
+            fixture.as_bytes(),
+            "{tag}: 失败不应替换仓库目录"
+        );
+        assert!(
+            !dbs.join("escape.txt").exists() && !root.join("escape.txt").exists(),
+            "{tag}: 越界条目不应落盘"
+        );
+        assert!(
+            dbs_temp_entries(&dbs).is_empty(),
+            "{tag}: 临时文件应清理：{:?}",
+            dbs_temp_entries(&dbs)
+        );
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+#[tokio::test]
+async fn community_rules_cancel_download_keeps_existing_data() {
+    let root = unique_root("community-url-cancel");
+    let fixture = include_str!("../../core/tests/fixtures/community-rules-sample.json");
+    let dbs = root.join("dbs");
+    let repo_dir = dbs.join("Community-Rules-Database");
+    std::fs::create_dir_all(&repo_dir).expect("建仓库目录");
+    let canonical = dbs.join("communityRules.json");
+    let repo_rules = repo_dir.join("communityRules.json");
+    std::fs::write(&canonical, fixture).expect("预算规范库");
+    std::fs::write(&repo_rules, fixture).expect("预算仓库规则");
+
+    let url = spawn_db_stub(DbStubReply::SlowStream(b"partial-zip-bytes".to_vec())).await;
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_community_rules_metadata_source": "Configured URL",
+        "external_community_rules_url": url,
+        "external_community_rules_repo": "https://github.com/RimSort/Community-Rules-Database",
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"community_rules"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id");
+
+    for _ in 0..100 {
+        let (_, tasks) = call(app.clone(), get_with_token("/api/tasks")).await;
+        let running = tasks["items"]
+            .as_array()
+            .and_then(|items| items.iter().find(|item| item["id"] == task_id))
+            .and_then(|item| item["status"].as_str())
+            .is_some_and(|status| status == "running");
+        if running {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let (status, body) = call(
+        app.clone(),
+        post_with_token(&format!("/api/tasks/{task_id}/cancel")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let task = wait_for_task(app.clone(), task_id).await;
+    assert_eq!(task["status"], "cancelled", "{task}");
+
+    let mut cleaned = false;
+    for _ in 0..100 {
+        if dbs_temp_entries(&dbs).is_empty() {
+            cleaned = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        cleaned,
+        "取消后临时文件应清理：{:?}",
+        dbs_temp_entries(&dbs)
+    );
+    assert_eq!(
+        std::fs::read(&canonical).expect("读规范库"),
+        fixture.as_bytes()
+    );
+    assert_eq!(
+        std::fs::read(&repo_rules).expect("读仓库规则"),
+        fixture.as_bytes()
+    );
+    assert!(!root.join("backups").join("db").exists(), "取消不应写备份");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn auxiliary_db_url_updates_map_to_canonical_paths() {
+    // 1) NoVersionWarning：版本子目录取最高版本并写规范 dbs/ModIdsToFix.xml。
+    let root = unique_root("aux-nvw-url");
+    let dbs = root.join("dbs");
+    std::fs::create_dir_all(&dbs).expect("建 dbs");
+    let canonical = dbs.join("ModIdsToFix.xml");
+    std::fs::write(&canonical, b"<modIds><li>old.mod</li></modIds>").expect("写旧规范库");
+    let xml = b"<ModIdsToFix><li>Author.B</li><li>Other.Mod</li></ModIdsToFix>";
+    let old_xml = b"<ModIdsToFix><li>Old.Version</li></ModIdsToFix>";
+    let zip = repo_zip(
+        "NoVersionWarning-main",
+        &[
+            ("1.5/ModIdsToFix.xml", old_xml.as_slice()),
+            ("1.6/ModIdsToFix.xml", xml.as_slice()),
+        ],
+    );
+    let url = spawn_db_stub(DbStubReply::Zip(zip)).await;
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_no_version_warning_metadata_source": "Configured URL",
+        "external_no_version_warning_url": url,
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"no_version_warning"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("免版本警告名单已更新：2 条"),
+        "{task}"
+    );
+    assert_eq!(
+        rimsort_core::db::load_mod_ids_to_fix(&canonical).expect("读规范库"),
+        vec!["author.b".to_string(), "other.mod".to_string()]
+    );
+    assert!(
+        dbs.join("NoVersionWarning")
+            .join("1.6")
+            .join("ModIdsToFix.xml")
+            .is_file(),
+        "仓库版本目录要保留给 Python 互读"
+    );
+    assert!(
+        dbs.join("NoVersionWarning")
+            .join(".http_cache.json")
+            .is_file()
+    );
+    assert!(
+        root.join("backups").join("db").is_dir(),
+        "更新前应备份旧规范库"
+    );
+    let (_, body) = call(app.clone(), get_with_token("/api/dbs")).await;
+    let item = body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["key"] == "no_version_warning")
+        .expect("status item");
+    assert_eq!(item["entries"], 2);
+    assert_eq!(item["exists"], true);
+    std::fs::remove_dir_all(&root).ok();
+
+    // 2) UseThisInstead：上游 {"rules":[...]} 形状可读，规范文件即仓库内文件。
+    let root = unique_root("aux-uti-url");
+    let dbs = root.join("dbs");
+    let repo_dir = dbs.join("UseThisInstead");
+    std::fs::create_dir_all(&repo_dir).expect("建旧目录");
+    let canonical = repo_dir.join("replacements.json.gz");
+    std::fs::write(&canonical, b"old-replacements").expect("写旧文件");
+    let replacements = br#"{"version":"1","rules":[{"oldWorkshopId":"111","newWorkshopId":"222","newName":"New Mod"}]}"#;
+    let url = spawn_db_stub(DbStubReply::Zip(repo_zip(
+        "UseThisInstead-main",
+        &[("replacements.json.gz", replacements.as_slice())],
+    )))
+    .await;
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_use_this_instead_metadata_source": "Configured URL",
+        "external_use_this_instead_url": url,
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"use_this_instead"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Use This Instead 库已更新：1 条"),
+        "{task}"
+    );
+    let loaded = rimsort_core::db::load_replacements(&canonical).expect("读规范库");
+    assert_eq!(loaded["111"].new_name, "New Mod");
+    assert_eq!(loaded["111"].new_workshop_id, "222");
+    assert!(
+        std::fs::read_dir(root.join("backups").join("db"))
+            .expect("备份目录")
+            .next()
+            .is_some(),
+        "替换前应备份旧文件"
+    );
+    let (_, body) = call(app.clone(), get_with_token("/api/dbs")).await;
+    let item = body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["key"] == "use_this_instead")
+        .expect("status item");
+    assert_eq!(item["entries"], 1);
+    assert!(item.get("error").is_none(), "不应有解析错误：{item}");
+    std::fs::remove_dir_all(&root).ok();
+
+    // 3) rimworld_versions：规范文件同样在仓库目录里。
+    let root = unique_root("aux-rv-url");
+    let dbs = root.join("dbs");
+    let repo_dir = dbs.join("rimworld-versions");
+    std::fs::create_dir_all(&repo_dir).expect("建旧目录");
+    let canonical = repo_dir.join("rimworld_versions.json");
+    std::fs::write(&canonical, br#"{"old":["X"]}"#).expect("写旧文件");
+    let versions = br#"{"1.5":["A.B"],"1.6":["A.B","C.D"]}"#;
+    let url = spawn_db_stub(DbStubReply::Zip(repo_zip(
+        "rimworld-versions-main",
+        &[("rimworld_versions.json", versions.as_slice())],
+    )))
+    .await;
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_rimworld_versions_metadata_source": "Configured URL",
+        "external_rimworld_versions_url": url,
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/update", r#"{"key":"rimworld_versions"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("版本兼容库已更新：2 条"),
+        "{task}"
+    );
+    assert_eq!(
+        rimsort_core::db::read_json_value(&canonical).expect("读规范库"),
+        serde_json::json!({"1.5":["A.B"],"1.6":["A.B","C.D"]})
+    );
+    let (_, body) = call(app.clone(), get_with_token("/api/dbs")).await;
+    let item = body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["key"] == "rimworld_versions")
+        .expect("status item");
+    assert_eq!(item["entries"], 2);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn auxiliary_db_local_file_sources_update_canonical_paths() {
+    let root = unique_root("aux-local-files");
+    let dbs = root.join("dbs");
+    std::fs::create_dir_all(&dbs).expect("建 dbs");
+    let nvw_source = root.join("nvw.xml");
+    let uti_source = root.join("replacements.json");
+    let rv_source = root.join("versions.json");
+    std::fs::write(
+        &nvw_source,
+        "<modIds><li>Local.One</li><li>Other.Two</li></modIds>",
+    )
+    .expect("写 nvw 源");
+    std::fs::write(
+        &uti_source,
+        r#"{"rules":[{"oldWorkshopId":"42","newWorkshopId":"43","newName":"Local Replace"}]}"#,
+    )
+    .expect("写 uti 源");
+    std::fs::write(&rv_source, r#"{"1.6":["A.B"]}"#).expect("写 rv 源");
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "external_no_version_warning_metadata_source": "Configured file path",
+        "external_no_version_warning_file_path": nvw_source.display().to_string(),
+        "external_use_this_instead_metadata_source": "Configured file path",
+        "external_use_this_instead_file_path": uti_source.display().to_string(),
+        "external_rimworld_versions_metadata_source": "Configured file path",
+        "external_rimworld_versions_file_path": rv_source.display().to_string(),
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+
+    for (key, expected) in [
+        ("no_version_warning", "免版本警告名单已更新：2 条"),
+        ("use_this_instead", "Use This Instead 库已更新：1 条"),
+        ("rimworld_versions", "版本兼容库已更新：1 条"),
+    ] {
+        let (status, body) = call(
+            app.clone(),
+            post_json_with_token("/api/dbs/update", &format!(r#"{{"key":"{key}"}}"#)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{key}: {body}");
+        let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+        assert_eq!(task["status"], "succeeded", "{key}: {task}");
+        assert!(
+            task["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(expected),
+            "{key}: {task}"
+        );
+    }
+
+    assert_eq!(
+        rimsort_core::db::load_mod_ids_to_fix(&rimsort_core::db::mod_ids_to_fix_path(&dbs))
+            .expect("读 nvw 规范库"),
+        vec!["local.one".to_string(), "other.two".to_string()]
+    );
+    let replacements =
+        rimsort_core::db::load_replacements(&rimsort_core::db::replacements_path(&dbs))
+            .expect("读 uti 规范库");
+    assert_eq!(replacements["42"].new_name, "Local Replace");
+    assert!(
+        dbs.join("rimworld-versions")
+            .join("rimworld_versions.json")
+            .is_file()
     );
 
     std::fs::remove_dir_all(&root).ok();
@@ -2951,6 +4019,29 @@ fn create_git_repo(dir: &std::path::Path, package_id: &str, name: &str, with_abo
     let signature = git2::Signature::now("RimSort Test", "test@example.com").expect("签名");
     repo.commit(Some("HEAD"), &signature, &signature, "init", &tree, &[])
         .expect("提交");
+}
+
+fn commit_git_repo(dir: &std::path::Path, message: &str) {
+    let repo = git2::Repository::open(dir).expect("打开仓库");
+    let mut index = repo.index().expect("索引");
+    index
+        .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
+        .expect("stage");
+    index.write().expect("写索引");
+    let tree_id = index.write_tree().expect("写树");
+    let tree = repo.find_tree(tree_id).expect("读树");
+    let signature = git2::Signature::now("RimSort Test", "test@example.com").expect("签名");
+    let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
+    let parents: Vec<&git2::Commit> = parent.iter().collect();
+    repo.commit(
+        Some("HEAD"),
+        &signature,
+        &signature,
+        message,
+        &tree,
+        &parents,
+    )
+    .expect("提交");
 }
 
 async fn github_release_stub(status: u16, body: Value) -> String {
@@ -5329,7 +6420,7 @@ async fn apply_rotates_mods_config_backups_by_max_backups() {
         .count();
     assert_eq!(backups, 2, "max_backups=2 应只保留最近 2 份备份");
     let text = std::fs::read_to_string(&mods_config).expect("读回 ModsConfig.xml");
-    assert!(text.find("Carol.Core") < text.find("Bob.Tools"));
+    assert!(text.find("carol.core") < text.find("bob.tools"));
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -5490,11 +6581,15 @@ async fn mods_export_renders_active_order_without_rewriting_file() {
     assert!(content.contains("1.5.4104 rev1105"), "{content}");
     assert!(content.contains("ludeon.rimworld.royalty"), "{content}");
     assert!(
-        content.contains("Carol.Core") && content.contains("Bob.Tools"),
+        content.contains("carol.core") && content.contains("bob.tools"),
+        "导出应写规范小写 packageId：{content}"
+    );
+    assert!(
+        content.find("carol.core") < content.find("bob.tools"),
         "{content}"
     );
     assert!(
-        content.find("Carol.Core") < content.find("Bob.Tools"),
+        !content.contains("Carol.Core") && !content.contains("Bob.Tools"),
         "{content}"
     );
     assert!(!content.contains("Old.Mod"), "{content}");
@@ -5517,7 +6612,8 @@ async fn mods_export_renders_active_order_without_rewriting_file() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let content = body["content"].as_str().expect("content");
     assert!(content.contains("<version>1.5</version>"), "{content}");
-    assert!(content.contains("Bob.Tools"), "{content}");
+    assert!(content.contains("bob.tools"), "{content}");
+    assert!(!content.contains("Bob.Tools"), "{content}");
     std::fs::remove_dir_all(&root).ok();
     std::fs::remove_dir_all(&fallback_root).ok();
 }
@@ -5675,9 +6771,205 @@ async fn check_reports_active_and_inactive_mod_problems_without_paths() {
     assert_eq!(duplicates[0]["kept_active"], true);
     assert_eq!(duplicates[0]["duplicate_active"], false);
 
+    assert_eq!(body["error_count"], 3);
+    assert_eq!(body["warning_count"], 5);
+    assert_eq!(body["info_count"], 1);
+    assert_eq!(body["total_issues"], 9);
+    assert!(body["game_version"].is_null());
+    assert_eq!(body["version_issues"], serde_json::json!([]));
+    assert_eq!(body["config_issues"].as_array().map(Vec::len), Some(1));
+    assert_eq!(body["config_issues"][0]["code"], "game_version_unknown");
+    assert_eq!(body["config_issues"][0]["severity"], "info");
+
     let serialized = body.to_string();
     assert!(
         !serialized.contains("C:/secret") && !serialized.contains("Ghost"),
+        "检查结果不得泄露真实路径：{serialized}"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn check_reports_version_and_config_issues_classified_without_paths() {
+    let root = unique_root("check-classified");
+    let dbs = root.join("dbs");
+    std::fs::create_dir_all(dbs.join("UseThisInstead")).expect("建替换库目录");
+    std::fs::write(
+        dbs.join("ModIdsToFix.xml"),
+        "<modIds><li>Beta.Exempt</li></modIds>",
+    )
+    .expect("写免版本警告");
+    std::fs::write(
+        dbs.join("UseThisInstead").join("replacements.json.gz"),
+        serde_json::json!({
+            "version": "1",
+            "rules": [{
+                "oldWorkshopId": "111",
+                "newName": "Alpha Fixed",
+                "newAuthor": "fixer",
+                "newPackageId": "Alpha.Fixed",
+                "newWorkshopId": "900",
+                "newVersions": ["1.6"]
+            }]
+        })
+        .to_string(),
+    )
+    .expect("写替换库");
+
+    let config_dir = root.join("config");
+    let local_dir = root.join("local");
+    let game_dir = root.join("game");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    std::fs::create_dir_all(&local_dir).expect("建本地目录");
+    std::fs::create_dir_all(&game_dir).expect("建游戏目录");
+    std::fs::write(game_dir.join("Version.txt"), "1.5.4104 rev435").expect("写 Version.txt");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    std::fs::write(
+        &mods_config,
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><ModsConfigData><version>1.6.0</version><activeMods><li>Alpha.Old</li><li>alpha.old</li><li>Ghost.Missing</li><li>Beta.Exempt</li><li>Gamma.Ok</li><li>Delta.Old</li></activeMods><knownExpansions /></ModsConfigData>",
+    )
+    .expect("写 ModsConfig.xml");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config,
+        local_folder: Some(local_dir),
+        workshop_folder: None,
+        game_folder: Some(game_dir),
+    });
+    state.set_mods(vec![
+        mod_with_versions(
+            "C:/secret/Alpha.Old",
+            "Alpha.Old",
+            "Alpha",
+            Some("111"),
+            &["1.4"],
+        ),
+        mod_with_versions(
+            "C:/secret/Beta.Exempt",
+            "Beta.Exempt",
+            "Beta",
+            Some("333"),
+            &["1.4"],
+        ),
+        mod_with_versions(
+            "C:/secret/Gamma.Ok",
+            "Gamma.Ok",
+            "Gamma",
+            Some("444"),
+            &["1.5"],
+        ),
+        mod_with_versions(
+            "C:/secret/Delta.Old",
+            "Delta.Old",
+            "Delta",
+            Some("222"),
+            &["1.6"],
+        ),
+        mod_with_versions(
+            "C:/secret/Epsilon.Ignored",
+            "Epsilon.Ignored",
+            "Epsilon",
+            Some("111"),
+            &["1.4"],
+        ),
+    ]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/secret/Alpha.Old"),
+        PathBuf::from("C:/secret/Gamma.Ok"),
+        PathBuf::from("C:/secret/Delta.Old"),
+    ]);
+    let app = router(state);
+
+    let (status, patched) = call(
+        app.clone(),
+        patch_path_with_token(
+            "/api/mods/C:-secret-Epsilon.Ignored/aux",
+            r#"{"ignore_warnings":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+
+    let (status, body) = call(app, get_with_token("/api/check")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["game_version"], "1.5", "Version.txt 优先于 ModsConfig");
+    assert_eq!(body["error_count"], 0);
+    assert_eq!(body["warning_count"], 5);
+    assert_eq!(body["info_count"], 1);
+    assert_eq!(body["total_issues"], 6);
+
+    let version_issues = body["version_issues"]
+        .as_array()
+        .expect("version_issues 是数组");
+    assert_eq!(version_issues.len(), 3);
+    let alpha_mismatch = version_issues
+        .iter()
+        .find(|item| item["package_id"] == "Alpha.Old" && item["code"] == "version_mismatch")
+        .expect("Alpha 版本不匹配");
+    assert_eq!(alpha_mismatch["active"], true);
+    assert_eq!(
+        alpha_mismatch["supported_versions"],
+        serde_json::json!(["1.4"])
+    );
+    assert!(alpha_mismatch.get("replacement").is_none());
+    let alpha_replace = version_issues
+        .iter()
+        .find(|item| item["package_id"] == "Alpha.Old" && item["code"] == "use_this_instead")
+        .expect("Alpha 替换建议");
+    assert_eq!(
+        alpha_replace["replacement"],
+        serde_json::json!({
+            "name": "Alpha Fixed",
+            "author": "fixer",
+            "package_id": "Alpha.Fixed",
+            "workshop_id": "900",
+            "versions": ["1.6"]
+        })
+    );
+    let delta = version_issues
+        .iter()
+        .find(|item| item["package_id"] == "Delta.Old")
+        .expect("Delta 版本不匹配");
+    assert_eq!(delta["code"], "version_mismatch");
+    assert!(
+        !version_issues
+            .iter()
+            .any(|item| item["package_id"] == "Beta.Exempt"),
+        "ModIdsToFix 抑制 version_mismatch"
+    );
+    assert!(
+        !version_issues
+            .iter()
+            .any(|item| item["package_id"] == "Epsilon.Ignored"),
+        "aux.ignore_warnings 抑制该模组的版本提示"
+    );
+
+    let config_issues = body["config_issues"]
+        .as_array()
+        .expect("config_issues 是数组");
+    assert_eq!(config_issues.len(), 3);
+    assert_eq!(config_issues[0]["code"], "duplicate_active_entry");
+    assert_eq!(config_issues[0]["severity"], "warning");
+    assert_eq!(config_issues[0]["package_id"], "Alpha.Old");
+    assert_eq!(config_issues[0]["count"], 2);
+    assert_eq!(config_issues[1]["code"], "unknown_active_package");
+    assert_eq!(config_issues[1]["severity"], "warning");
+    assert_eq!(config_issues[1]["package_id"], "Ghost.Missing");
+    assert_eq!(config_issues[1]["count"], 1);
+    assert_eq!(config_issues[2]["code"], "path_missing");
+    assert_eq!(config_issues[2]["severity"], "info");
+    assert_eq!(config_issues[2]["field"], "workshop_folder");
+    assert!(
+        config_issues[2].get("package_id").is_none(),
+        "path_missing 只回字段角色：{config_issues:?}"
+    );
+
+    let serialized = body.to_string();
+    assert!(
+        !serialized.contains("C:/secret") && !serialized.contains("Version.txt"),
         "检查结果不得泄露真实路径：{serialized}"
     );
     std::fs::remove_dir_all(&root).ok();
@@ -6122,4 +7414,889 @@ async fn data_migrate_reports_parse_error_for_broken_legacy_settings_without_wri
     let (status, body) = call(router(state), get_with_token("/api/settings/health")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["migration_required"], true);
+}
+
+// ---------------------------------------------------------------------------
+// ADR 0016：规则 / 辅助库 / DB 工具 / 外部元数据来源
+// ---------------------------------------------------------------------------
+
+fn patch_path_with_token(path: &str, body: &str) -> Request<Body> {
+    Request::builder()
+        .method("PATCH")
+        .uri(path)
+        .header("x-rimsort-token", TOKEN)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("构造请求")
+}
+
+#[tokio::test]
+async fn rules_put_roundtrips_incompatible_with_and_comments() {
+    let root = unique_root("rules-compat");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+    let payload = serde_json::json!({
+        "timestamp": 0,
+        "rules": {
+            "Top.Mod": {
+                "loadTop": {"value": true, "comment": ["开头说明", "第二行"]},
+                "incompatibleWith": {
+                    "Rival.Mod": {"name": "对手", "comment": "冲突原因", "future": 1}
+                },
+                "customField": {"a": 1}
+            }
+        },
+        "futureTop": true
+    });
+    let (status, saved) = call(
+        app.clone(),
+        put_json_with_token("/api/rules/user", &payload.to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(
+        saved["timestamp"].as_i64().unwrap_or(0) > 1_700_000_000,
+        "timestamp 应换成服务端当前时间：{saved}"
+    );
+    let rule = &saved["rules"]["Top.Mod"];
+    assert_eq!(rule["loadTop"]["comment"][0], "开头说明");
+    assert_eq!(rule["incompatibleWith"]["Rival.Mod"]["name"], "对手");
+    assert_eq!(rule["incompatibleWith"]["Rival.Mod"]["comment"], "冲突原因");
+    assert_eq!(rule["incompatibleWith"]["Rival.Mod"]["future"], 1);
+    assert_eq!(rule["customField"]["a"], 1, "未知字段要保留");
+    assert_eq!(saved["futureTop"], true, "未知顶层字段要保留");
+
+    let (status, fetched) = call(app, get_with_token("/api/rules/user")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        fetched["rules"]["Top.Mod"]["incompatibleWith"]["Rival.Mod"]["comment"],
+        "冲突原因"
+    );
+    assert_eq!(fetched["timestamp"], saved["timestamp"]);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn verify_db_covers_auxiliary_libraries() {
+    let root = unique_root("verify-aux");
+    let dbs = root.join("dbs");
+    std::fs::create_dir_all(dbs.join("UseThisInstead")).expect("建替换库目录");
+    std::fs::create_dir_all(dbs.join("rimworld-versions")).expect("建版本库目录");
+    std::fs::write(
+        dbs.join("ModIdsToFix.xml"),
+        "<modIds><li>Author.Mod</li><li>author.mod</li><li></li></modIds>",
+    )
+    .expect("写免版本警告");
+    std::fs::write(
+        dbs.join("UseThisInstead").join("replacements.json.gz"),
+        r#"{"version":"1","rules":[
+            {"oldWorkshopId":"111","newPackageId":""},
+            {"oldWorkshopId":"222","newPackageId":"A.New"},
+            {"oldWorkshopId":"222","newPackageId":"A.New2"}
+        ]}"#,
+    )
+    .expect("写替换库");
+    std::fs::write(
+        dbs.join("rimworld-versions").join("rimworld_versions.json"),
+        r#"{"1.5":["a.b"],"1.6":["a.b","c.d"]}"#,
+    )
+    .expect("写版本库");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+
+    let (status, noversion) = call(
+        app.clone(),
+        get_with_token("/api/dbs/no_version_warning/verify"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{noversion}");
+    assert_eq!(noversion["key"], "no_version_warning");
+    assert_eq!(noversion["exists"], true);
+    assert_eq!(noversion["report"]["entries"], 2);
+    assert_eq!(noversion["report"]["empty_package_id"], 1);
+    assert_eq!(noversion["report"]["duplicate_keys"][0], "author.mod");
+    assert_eq!(noversion["report"]["has_issues"], true);
+
+    let (status, replace) = call(
+        app.clone(),
+        get_with_token("/api/dbs/use_this_instead/verify"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{replace}");
+    assert_eq!(replace["key"], "use_this_instead");
+    assert_eq!(replace["label"], "Use This Instead");
+    assert_eq!(replace["report"]["entries"], 2);
+    assert_eq!(replace["report"]["empty_package_id"], 1);
+    assert_eq!(replace["report"]["duplicate_keys"][0], "222");
+
+    let (status, versions) = call(
+        app.clone(),
+        get_with_token("/api/dbs/rimworld_versions/verify"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{versions}");
+    assert_eq!(versions["key"], "rimworld_versions");
+    assert_eq!(versions["report"]["entries"], 2);
+    assert_eq!(versions["report"]["has_issues"], false);
+
+    let (status, missing) = call(app, get_with_token("/api/dbs/bogus/verify")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{missing}");
+    assert!(
+        missing["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("use_this_instead"),
+        "错误消息应列出可用库：{missing}"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+fn mod_with_versions(
+    path: &str,
+    package_id: &str,
+    name: &str,
+    pfid: Option<&str>,
+    versions: &[&str],
+) -> ListedMod {
+    let mut item = listed_full(
+        path,
+        package_id,
+        name,
+        ModType::SteamWorkshop,
+        pfid,
+        None,
+        true,
+    );
+    if let Some(about) = item.about.as_mut() {
+        about.supported_versions = versions.iter().map(|value| value.to_string()).collect();
+    }
+    item
+}
+
+fn summary_for<'a>(list: &'a Value, package_id: &str) -> &'a Value {
+    list["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["package_id"] == package_id))
+        .unwrap_or_else(|| panic!("列表里找不到 {package_id}：{list}"))
+}
+
+#[tokio::test]
+async fn mods_list_and_detail_include_auxiliary_hints() {
+    let root = unique_root("mods-hints");
+    let dbs = root.join("dbs");
+    std::fs::create_dir_all(dbs.join("UseThisInstead")).expect("建替换库目录");
+    std::fs::write(
+        dbs.join("ModIdsToFix.xml"),
+        "<modIds><li>Beta.Exempt</li></modIds>",
+    )
+    .expect("写免版本警告");
+    std::fs::write(
+        dbs.join("UseThisInstead").join("replacements.json.gz"),
+        serde_json::json!({
+            "version": "1",
+            "rules": [
+                {
+                    "oldWorkshopId": "111",
+                    "newName": "Alpha Fixed",
+                    "newAuthor": "fixer",
+                    "newPackageId": "Alpha.Fixed",
+                    "newWorkshopId": "900",
+                    "newVersions": ["1.6"]
+                },
+                {
+                    "oldWorkshopId": "222",
+                    "newName": "Delta Fixed",
+                    "newAuthor": "fixer",
+                    "newPackageId": "Delta.Fixed",
+                    "newWorkshopId": "901",
+                    "newVersions": ["1.5", "1.6"]
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .expect("写替换库");
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    rimsort_core::ModsConfig::new("1.6.0")
+        .write_to(&mods_config)
+        .expect("写 ModsConfig.xml");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config,
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    state.set_mods(vec![
+        mod_with_versions(
+            "C:/mods/Alpha.Old",
+            "Alpha.Old",
+            "Alpha",
+            Some("111"),
+            &["1.5"],
+        ),
+        mod_with_versions(
+            "C:/mods/Beta.Exempt",
+            "Beta.Exempt",
+            "Beta",
+            Some("333"),
+            &["1.5"],
+        ),
+        mod_with_versions(
+            "C:/mods/Gamma.Ok",
+            "Gamma.Ok",
+            "Gamma",
+            Some("444"),
+            &["1.6"],
+        ),
+        mod_with_versions(
+            "C:/mods/Delta.Replaced",
+            "Delta.Replaced",
+            "Delta",
+            Some("222"),
+            &["1.6"],
+        ),
+    ]);
+    let app = router(state);
+
+    let (status, list) = call(app.clone(), get_with_token("/api/mods")).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(
+        summary_for(&list, "Alpha.Old")["warnings"],
+        serde_json::json!(["version_mismatch", "use_this_instead"])
+    );
+    assert_eq!(
+        summary_for(&list, "Beta.Exempt")["warnings"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        summary_for(&list, "Gamma.Ok")["warnings"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        summary_for(&list, "Delta.Replaced")["warnings"],
+        serde_json::json!(["use_this_instead"])
+    );
+
+    let alpha_hash = summary_for(&list, "Alpha.Old")["id"]
+        .as_str()
+        .expect("alpha id")
+        .to_string();
+    let (status, detail) = call(
+        app.clone(),
+        get_with_token(&format!("/api/mods/{alpha_hash}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(
+        detail["warnings"],
+        serde_json::json!(["version_mismatch", "use_this_instead"])
+    );
+    assert_eq!(
+        detail["replacement"],
+        serde_json::json!({
+            "name": "Alpha Fixed",
+            "author": "fixer",
+            "package_id": "Alpha.Fixed",
+            "workshop_id": "900",
+            "versions": ["1.6"]
+        })
+    );
+
+    let (status, patched) = call(
+        app.clone(),
+        patch_path_with_token(
+            &format!("/api/mods/{alpha_hash}/aux"),
+            r#"{"ignore_warnings":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["ignore_warnings"], true);
+    assert_eq!(patched["warnings"], serde_json::json!([]));
+    assert!(
+        patched.get("replacement").is_none(),
+        "忽略警告后详情不应返回 replacement：{patched}"
+    );
+
+    let (_, list) = call(app.clone(), get_with_token("/api/mods")).await;
+    assert_eq!(
+        summary_for(&list, "Alpha.Old")["warnings"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        summary_for(&list, "Delta.Replaced")["warnings"],
+        serde_json::json!(["use_this_instead"])
+    );
+
+    // 关闭两个辅助来源后，未忽略的模组也不再有相应提示。
+    let (status, patched) = call(
+        app.clone(),
+        patch_json_with_token(
+            r#"{
+                "external_no_version_warning_metadata_source": "Disabled",
+                "external_use_this_instead_metadata_source": "Disabled"
+            }"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(
+        patched["external_no_version_warning_metadata_source"],
+        "Disabled"
+    );
+    assert_eq!(
+        patched["external_use_this_instead_metadata_source"],
+        "Disabled"
+    );
+    let (_, list) = call(app.clone(), get_with_token("/api/mods")).await;
+    assert_eq!(
+        summary_for(&list, "Delta.Replaced")["warnings"],
+        serde_json::json!([])
+    );
+
+    // 重新启用替换库但把文件写坏：请求仍 200，只是降级为无提示（ADR 0016 I2）。
+    let (status, _) = call(
+        app.clone(),
+        patch_json_with_token(r#"{"external_use_this_instead_metadata_source":"Configured URL"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    std::fs::write(
+        dbs.join("UseThisInstead").join("replacements.json.gz"),
+        "{ broken",
+    )
+    .expect("写坏替换库");
+    let (status, list) = call(app, get_with_token("/api/mods")).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(
+        summary_for(&list, "Delta.Replaced")["warnings"],
+        serde_json::json!([]),
+        "损坏的辅助库按空集降级"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn settings_exposes_and_validates_external_sources() {
+    let root = unique_root("settings-external");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+
+    let (status, body) = call(app.clone(), get_with_token("/api/settings")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["external_steam_metadata_source"], "Configured URL");
+    assert_eq!(
+        body["external_community_rules_metadata_source"],
+        "Configured URL"
+    );
+    assert!(
+        body["external_no_version_warning_file_path"]
+            .as_str()
+            .unwrap_or_default()
+            .ends_with("ModIdsToFix.xml"),
+        "默认文件路径指向数据根下的规范文件：{}",
+        body["external_no_version_warning_file_path"]
+    );
+    assert!(body.get("steam_apikey").is_none(), "摘要不得暴露 API key");
+
+    let (status, patched) = call(
+        app.clone(),
+        patch_json_with_token(
+            r#"{
+                "external_community_rules_metadata_source": "Configured file path",
+                "external_community_rules_file_path": "/tmp/communityRules.json",
+                "external_use_this_instead_metadata_source": "Disabled",
+                "external_rimworld_versions_metadata_source": "Configured git repository",
+                "external_rimworld_versions_repo_path": "https://example.com/versions.git",
+                "external_steam_metadata_repo": "file:///tmp/steam-db"
+            }"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(
+        patched["external_community_rules_metadata_source"],
+        "Configured file path"
+    );
+    assert_eq!(
+        patched["external_community_rules_file_path"],
+        "/tmp/communityRules.json"
+    );
+    assert_eq!(
+        patched["external_use_this_instead_metadata_source"],
+        "Disabled"
+    );
+
+    // 重读共享目录的新状态，确认已落盘。
+    let restarted = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (status, reloaded) = call(router(restarted), get_with_token("/api/settings")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        reloaded["external_community_rules_file_path"],
+        "/tmp/communityRules.json"
+    );
+    assert_eq!(
+        reloaded["external_use_this_instead_metadata_source"],
+        "Disabled"
+    );
+    assert_eq!(
+        reloaded["external_steam_metadata_repo"],
+        "file:///tmp/steam-db"
+    );
+
+    let invalid_payloads = [
+        serde_json::json!({"external_steam_metadata_source": "Bogus"}),
+        serde_json::json!({
+            "external_steam_metadata_source": "Configured URL",
+            "external_steam_metadata_url": ""
+        }),
+        serde_json::json!({
+            "external_steam_metadata_source": "Configured URL",
+            "external_steam_metadata_url": "ftp://example.com/db.zip"
+        }),
+        serde_json::json!({
+            "external_community_rules_metadata_source": "Configured git repository",
+            "external_community_rules_repo": ""
+        }),
+        serde_json::json!({
+            "external_community_rules_metadata_source": "Configured git repository",
+            "external_community_rules_repo": "ssh://example.com/repo.git"
+        }),
+        serde_json::json!({
+            "external_community_rules_metadata_source": "Configured file path",
+            "external_community_rules_file_path": "   "
+        }),
+        serde_json::json!({"external_unknown_field": "x"}),
+        serde_json::json!({"external_steam_metadata_url": "https://example.com/a\nb"}),
+    ];
+    for payload in invalid_payloads {
+        let (status, reply) = call(app.clone(), patch_json_with_token(&payload.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "应拒绝 {payload}：{reply}");
+    }
+
+    // 只读设置（未来 schema）下拒绝写入。
+    let readonly_root = unique_root("settings-external-ro");
+    std::fs::write(
+        readonly_root.join("settings.json"),
+        r#"{"schema_version": 99}"#,
+    )
+    .expect("预置未来版本设置");
+    let readonly = AppState::with_token(Paths::from_root(readonly_root.clone()), Token::new(TOKEN));
+    let (status, reply) = call(
+        router(readonly),
+        patch_json_with_token(r#"{"external_use_this_instead_metadata_source":"Disabled"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&readonly_root).ok();
+}
+
+#[tokio::test]
+async fn db_build_validates_options_and_key_before_task() {
+    let root = unique_root("db-build-invalid");
+    std::fs::write(
+        root.join("settings.json"),
+        r#"{"schema_version":1,"steam_apikey":"short-key"}"#,
+    )
+    .expect("写设置");
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+
+    let (status, body) = call(app.clone(), post_json_with_token("/api/dbs/build", "{}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("无效"), "实际：{message}");
+    assert!(!message.contains("short-key"), "不能回显 key：{message}");
+
+    let root_ok = unique_root("db-build-invalid-ok");
+    std::fs::write(
+        root_ok.join("settings.json"),
+        r#"{"schema_version":1,"steam_apikey":"0123456789abcdef0123456789abcdef"}"#,
+    )
+    .expect("写设置");
+    let app_ok = router(AppState::with_token(
+        Paths::from_root(root_ok.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(
+        app_ok.clone(),
+        post_json_with_token("/api/dbs/build", r#"{"unknown":1}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = call(
+        app_ok.clone(),
+        post_json_with_token("/api/dbs/build", r#"{"include_dlc_deps":"yes"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (_, tasks) = call(app_ok, get_with_token("/api/tasks")).await;
+    assert!(
+        tasks["items"].as_array().is_some_and(Vec::is_empty),
+        "校验失败不应创建任务：{tasks}"
+    );
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&root_ok).ok();
+}
+
+#[tokio::test]
+async fn db_build_overwrites_with_backup_and_update_merges_existing() {
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+    let root = unique_root("db-build");
+    std::fs::create_dir_all(root.join("dbs")).expect("建 dbs");
+    let seeded = serde_json::json!({
+        "version": 1,
+        "database": {
+            "777": {"packageId": "Old.Mod"},
+            "101": {"packageId": "Alpha.Mod", "steamName": "old alpha"}
+        }
+    });
+    std::fs::write(root.join("dbs").join("steamDB.json"), seeded.to_string()).expect("写种子库");
+    std::fs::write(
+        root.join("settings.json"),
+        serde_json::json!({
+            "schema_version": 1,
+            "external_steam_metadata_source": "Configured URL",
+            "steam_apikey": KEY,
+            "build_steam_database_dlc_data": false
+        })
+        .to_string(),
+    )
+    .expect("写设置");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_base(steam_full_stub().await);
+    let app = router(state);
+
+    // 全量覆盖：旧库先备份，再被新构建结果替换（旧条目 777 消失），消息不含 key。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/dbs/build",
+            r#"{"include_dlc_deps":false,"update_existing":false}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["kind"], "db");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(message.contains("Steam 库已构建："), "实际：{message}");
+    assert!(!message.contains(KEY), "消息不能泄露 API key：{message}");
+
+    let saved: Value = serde_json::from_slice(
+        &std::fs::read(root.join("dbs").join("steamDB.json")).expect("读回库"),
+    )
+    .expect("库是 JSON");
+    assert_eq!(saved["database"]["101"]["steamName"], "Alpha Title");
+    assert!(
+        saved["database"].get("777").is_none(),
+        "覆盖构建不应保留旧库条目：{saved}"
+    );
+    let backups: Vec<String> = std::fs::read_dir(root.join("backups").join("db"))
+        .expect("备份目录应存在")
+        .map(|entry| {
+            entry
+                .expect("目录项")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(backups.len(), 1, "备份文件：{backups:?}");
+    let backup_text =
+        std::fs::read_to_string(root.join("backups").join("db").join(&backups[0])).expect("读备份");
+    let backup_json: Value = serde_json::from_str(&backup_text).expect("备份是 JSON");
+    assert_eq!(backup_json["database"]["777"]["packageId"], "Old.Mod");
+
+    let (_, dbs) = call(app.clone(), get_with_token("/api/dbs")).await;
+    let steam = dbs["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["key"] == "steam"))
+        .expect("steam 状态");
+    assert_eq!(steam["backups"], serde_json::json!(backups));
+
+    // 合并更新：保留旧库的本地字段与 777，同时写入新构造的 101。
+    std::fs::write(root.join("dbs").join("steamDB.json"), seeded.to_string()).expect("重置种子库");
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/dbs/build",
+            r#"{"include_dlc_deps":false,"update_existing":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(message.contains("Steam 库已更新："), "实际：{message}");
+    let saved: Value = serde_json::from_slice(
+        &std::fs::read(root.join("dbs").join("steamDB.json")).expect("读回库"),
+    )
+    .expect("库是 JSON");
+    assert_eq!(saved["database"]["101"]["packageId"], "Alpha.Mod");
+    assert_eq!(saved["database"]["101"]["steamName"], "Alpha Title");
+    assert_eq!(saved["database"]["777"]["packageId"], "Old.Mod");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn db_build_cancel_keeps_existing_db() {
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+    let root = unique_root("db-build-cancel");
+    std::fs::create_dir_all(root.join("dbs")).expect("建 dbs");
+    let seeded = r#"{"version":1,"database":{"101":{"packageId":"Alpha.Mod"}}}"#;
+    std::fs::write(root.join("dbs").join("steamDB.json"), seeded).expect("写种子库");
+    std::fs::write(
+        root.join("settings.json"),
+        serde_json::json!({
+            "schema_version": 1,
+            "external_steam_metadata_source": "Configured URL",
+            "steam_apikey": KEY,
+            "build_steam_database_dlc_data": false
+        })
+        .to_string(),
+    )
+    .expect("写设置");
+
+    let app_stub = Router::new().route(
+        "/IPublishedFileService/QueryFiles/v1/",
+        axum::routing::get(|| async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            StatusCode::OK
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定 stub 端口");
+    let addr = listener.local_addr().expect("stub 地址");
+    tokio::spawn(async move {
+        axum::serve(listener, app_stub).await.expect("stub 服务");
+    });
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_base(format!("http://{addr}"));
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/dbs/build", r#"{"include_dlc_deps":false}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id").to_string();
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    let (status, cancelled) = call(
+        app.clone(),
+        post_with_token(&format!("/api/tasks/{task_id}/cancel")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cancelled}");
+    let task = wait_for_task(app, &task_id).await;
+    assert_eq!(task["status"], "cancelled", "实际：{task}");
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        std::fs::read_to_string(root.join("dbs").join("steamDB.json")).expect("旧库仍在"),
+        seeded,
+        "取消的构建不能改写旧库"
+    );
+    let backups = std::fs::read_dir(root.join("backups").join("db"))
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    assert_eq!(backups, 0, "取消前不应产生备份");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn db_compare_reports_discrepancies_and_validates_refs() {
+    let root = unique_root("db-compare");
+    std::fs::create_dir_all(root.join("dbs")).expect("建 dbs");
+    std::fs::create_dir_all(root.join("backups").join("db")).expect("建备份目录");
+    let current = serde_json::json!({
+        "version": 1,
+        "database": {
+            "101": {"packageId": "Alpha.Mod", "dependencies": {"102": ["Beta"]}},
+            "102": {"packageId": "Beta.Mod", "dependencies": []},
+            "103": {"packageId": "Gamma.Mod", "unpublished": true}
+        }
+    });
+    let backup = serde_json::json!({
+        "version": 1,
+        "database": {
+            "101": {"packageId": "Alpha.Mod", "dependencies": ["102", "999"]},
+            "102": {"packageId": "Beta.Mod"},
+            "104": {"packageId": "Delta.Mod", "dependencies": []}
+        }
+    });
+    std::fs::write(root.join("dbs").join("steamDB.json"), current.to_string()).expect("写当前库");
+    std::fs::write(
+        root.join("backups").join("db").join("steamDB-100.json"),
+        backup.to_string(),
+    )
+    .expect("写备份");
+
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, report) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/dbs/compare",
+            r#"{"a":{"kind":"current"},"b":{"kind":"backup","name":"steamDB-100.json"}}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(report["total_a"], 3, "total 是 database 条目数：{report}");
+    assert_eq!(report["total_b"], 3);
+    let discrepancies = report["discrepancies"].as_array().expect("discrepancies");
+    assert_eq!(discrepancies.len(), 1, "{report}");
+    assert_eq!(discrepancies[0]["mod_id"], "101");
+    assert_eq!(discrepancies[0]["deps_a"], serde_json::json!(["102"]));
+    assert_eq!(
+        discrepancies[0]["deps_b"],
+        serde_json::json!(["102", "999"])
+    );
+
+    for (payload, expected) in [
+        (
+            r#"{"a":{"kind":"backup","name":"../steamDB-1.json"},"b":{"kind":"current"}}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            r#"{"a":{"kind":"backup","name":"steamDB-404.json"},"b":{"kind":"current"}}"#,
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            r#"{"a":{"kind":"current"},"b":{"kind":"current"},"extra":1}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let (status, body) = call(
+            app.clone(),
+            post_json_with_token("/api/dbs/compare", payload),
+        )
+        .await;
+        assert_eq!(status, expected, "{payload} → {body}");
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn db_merge_writes_current_with_backup_and_respects_read_only() {
+    let root = unique_root("db-merge");
+    std::fs::create_dir_all(root.join("dbs")).expect("建 dbs");
+    std::fs::create_dir_all(root.join("backups").join("db")).expect("建备份目录");
+    let current = serde_json::json!({
+        "version": 1,
+        "database": {
+            "111": {"packageId": "Base.Mod", "steamName": "Base", "localNote": "keep"}
+        }
+    });
+    let source = serde_json::json!({
+        "version": 1,
+        "database": {
+            "111": {"packageId": "Base.Mod", "steamName": "Merged", "dependencies": {"222": ["Other"]}},
+            "222": {"packageId": "Other.Mod", "steamName": "Other"}
+        }
+    });
+    std::fs::write(root.join("dbs").join("steamDB.json"), current.to_string()).expect("写当前库");
+    std::fs::write(
+        root.join("backups").join("db").join("steamDB-123.json"),
+        source.to_string(),
+    )
+    .expect("写备份");
+
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, merged) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/dbs/merge",
+            r#"{"base":{"kind":"current"},"source":{"kind":"backup","name":"steamDB-123.json"}}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{merged}");
+    assert_eq!(merged["entries"], 2);
+    assert_eq!(merged["message"], "Steam 库已合并：2 条");
+
+    let saved: Value = serde_json::from_slice(
+        &std::fs::read(root.join("dbs").join("steamDB.json")).expect("读回当前库"),
+    )
+    .expect("JSON");
+    assert_eq!(saved["database"]["111"]["localNote"], "keep");
+    assert_eq!(saved["database"]["111"]["steamName"], "Merged");
+    assert_eq!(saved["database"]["111"]["dependencies"]["222"][0], "Other");
+    assert_eq!(saved["database"]["222"]["packageId"], "Other.Mod");
+
+    let backups: Vec<String> = std::fs::read_dir(root.join("backups").join("db"))
+        .expect("备份目录")
+        .map(|entry| {
+            entry
+                .expect("目录项")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert!(backups.len() >= 2, "合并前应新增备份：{backups:?}");
+    let mut backup_contents = Vec::new();
+    for name in &backups {
+        backup_contents.push(
+            std::fs::read_to_string(root.join("backups").join("db").join(name)).expect("读备份"),
+        );
+    }
+    assert!(
+        backup_contents
+            .iter()
+            .any(|text| text.contains("localNote")),
+        "新备份应包含合并前的当前库：{backups:?}"
+    );
+
+    let (_, dbs) = call(app.clone(), get_with_token("/api/dbs")).await;
+    let steam = dbs["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["key"] == "steam"))
+        .expect("steam 状态");
+    assert_eq!(
+        steam["backups"].as_array().map(Vec::len),
+        Some(backups.len())
+    );
+
+    let readonly_root = unique_root("db-merge-ro");
+    std::fs::write(
+        readonly_root.join("settings.json"),
+        r#"{"schema_version":99}"#,
+    )
+    .expect("写只读设置");
+    let readonly = router(AppState::with_token(
+        Paths::from_root(readonly_root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(
+        readonly,
+        post_json_with_token(
+            "/api/dbs/merge",
+            r#"{"base":{"kind":"current"},"source":{"kind":"current"}}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&readonly_root).ok();
 }

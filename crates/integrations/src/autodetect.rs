@@ -135,27 +135,61 @@ fn workshop_folder_for(
 
 // ---- Windows ----
 
-/// `reg query ... /v InstallPath` 的输出行：
-/// `    InstallPath    REG_SZ    D:\Games\Steam`。只认 `REG_SZ`，值里可以有空格。
+/// `reg query ... /v <name>` 的输出行：
+/// `    InstallPath    REG_SZ    D:\Games\Steam`。认 `REG_SZ` / `REG_EXPAND_SZ`，值里可以有空格。
 #[cfg(any(windows, test))]
-fn parse_reg_install_path(line: &str) -> Option<&str> {
+fn parse_reg_value<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     let trimmed = line.trim_start();
-    let rest = trimmed.strip_prefix("InstallPath")?;
-    let (_, value) = rest.split_once("REG_SZ")?;
+    let rest = trimmed.strip_prefix(name)?;
+    let rest = rest.trim_start();
+    let (kind, value) = rest.split_once(char::is_whitespace)?;
+    if kind != "REG_SZ" && kind != "REG_EXPAND_SZ" {
+        return None;
+    }
     let value = value.trim();
     (!value.is_empty()).then_some(value)
 }
 
+/// 展开 `%VAR%`（`REG_EXPAND_SZ` 的写法）；未定义的变量原样保留。
+#[cfg(windows)]
+fn expand_env_vars(value: &str) -> String {
+    let mut expanded = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(start) = rest.find('%') {
+        expanded.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        if let Some(end) = after.find('%') {
+            let name = &after[..end];
+            match std::env::var(name) {
+                Ok(replacement) if !name.is_empty() => expanded.push_str(&replacement),
+                _ => {
+                    expanded.push('%');
+                    expanded.push_str(name);
+                    expanded.push('%');
+                }
+            }
+            rest = &after[end + 1..];
+        } else {
+            expanded.push_str(&rest[start..]);
+            rest = "";
+        }
+    }
+    expanded.push_str(rest);
+    expanded
+}
+
 #[cfg(windows)]
 fn steam_roots_from_registry() -> Vec<PathBuf> {
-    const KEYS: [&str; 2] = [
-        r"HKLM\SOFTWARE\WOW6432Node\Valve\Steam",
-        r"HKLM\SOFTWARE\Valve\Steam",
+    // HKLM 是 Steam 标准安装的 InstallPath；HKCU 的 SteamPath 兜底覆盖未写 HKLM 的安装。
+    const QUERIES: [(&str, &str); 3] = [
+        (r"HKLM\SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+        (r"HKLM\SOFTWARE\Valve\Steam", "InstallPath"),
+        (r"HKCU\Software\Valve\Steam", "SteamPath"),
     ];
     let mut roots = Vec::new();
-    for key in KEYS {
+    for (key, value_name) in QUERIES {
         let Ok(output) = std::process::Command::new("reg")
-            .args(["query", key, "/v", "InstallPath"])
+            .args(["query", key, "/v", value_name])
             .output()
         else {
             continue;
@@ -165,10 +199,10 @@ fn steam_roots_from_registry() -> Vec<PathBuf> {
         }
         let text = String::from_utf8_lossy(&output.stdout);
         for line in text.lines() {
-            if let Some(value) = parse_reg_install_path(line) {
-                let root = PathBuf::from(value);
+            if let Some(value) = parse_reg_value(line, value_name) {
+                let root = PathBuf::from(expand_env_vars(value));
                 // 与 Python 版一致：注册表指向的目录必须真有 steam.exe，否则当没找到。
-                if root.join("steam.exe").is_file() {
+                if root.join("steam.exe").is_file() && !roots.contains(&root) {
                     roots.push(root);
                 }
             }
@@ -561,17 +595,63 @@ mod tests {
     #[test]
     fn parses_reg_query_output_line() {
         assert_eq!(
-            parse_reg_install_path("    InstallPath    REG_SZ    D:\\Games\\Steam"),
+            parse_reg_value(
+                "    InstallPath    REG_SZ    D:\\Games\\Steam",
+                "InstallPath"
+            ),
             Some(r"D:\Games\Steam")
         );
         assert_eq!(
-            parse_reg_install_path("    InstallPath    REG_SZ    C:\\Program Files (x86)\\Steam"),
+            parse_reg_value(
+                "    InstallPath    REG_SZ    C:\\Program Files (x86)\\Steam",
+                "InstallPath"
+            ),
             Some(r"C:\Program Files (x86)\Steam")
         );
-        assert_eq!(parse_reg_install_path("    Other    REG_SZ    x"), None);
         assert_eq!(
-            parse_reg_install_path("    InstallPath    REG_SZ    "),
+            parse_reg_value(
+                "    InstallPath    REG_EXPAND_SZ    %ProgramFiles(x86)%\\Steam",
+                "InstallPath"
+            ),
+            Some(r"%ProgramFiles(x86)%\Steam")
+        );
+        assert_eq!(
+            parse_reg_value("    SteamPath    REG_SZ    d:/games/steam", "SteamPath"),
+            Some("d:/games/steam")
+        );
+        assert_eq!(
+            parse_reg_value("    SteamPath    REG_SZ    d:/games/steam", "InstallPath"),
             None
         );
+        assert_eq!(
+            parse_reg_value("    Other    REG_SZ    x", "InstallPath"),
+            None
+        );
+        assert_eq!(
+            parse_reg_value("    InstallPath    REG_DWORD    0x1", "InstallPath"),
+            None
+        );
+        assert_eq!(
+            parse_reg_value("    InstallPath    REG_SZ    ", "InstallPath"),
+            None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn expands_env_vars_keeping_unknown_placeholders() {
+        assert_eq!(expand_env_vars(r"D:\Games\Steam"), r"D:\Games\Steam");
+        assert_eq!(
+            expand_env_vars(r"%SystemDrive%\Steam"),
+            format!(
+                r"{}\Steam",
+                std::env::var("SystemDrive").unwrap_or_default()
+            )
+        );
+        assert_eq!(
+            expand_env_vars(r"%RIMSORT_NO_SUCH_VAR%\Steam"),
+            r"%RIMSORT_NO_SUCH_VAR%\Steam"
+        );
+        assert_eq!(expand_env_vars(r"100% Steam"), r"100% Steam");
     }
 }

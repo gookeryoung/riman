@@ -183,7 +183,7 @@ class AppStore {
       mods.selectedId = null;
       mods.dirty = false;
       await Promise.all([this.refreshBootstrap(), mods.loadAll()]);
-      status.set(t("instance.switched", { name }), "info", 3000);
+      status.set(t("instance.switched", { name }), "success", 3000);
       return true;
     } catch (error) {
       const message = errorMessage(error);
@@ -201,7 +201,7 @@ class AppStore {
     try {
       await this.refreshBootstrap();
       await mods.loadAll();
-      status.set(t("status.refreshed"));
+      status.set(t("status.refreshed"), "success");
     } catch (error) {
       const message = errorMessage(error);
       status.set(t("status.failed", { message }), "error");

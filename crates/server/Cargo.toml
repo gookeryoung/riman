@@ -28,4 +28,6 @@ http-body-util = "0.1.5"
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["io-util"] }
 tower = { version = "0.5.3", features = ["util"] }
+# 离线生成社区规则库 ZIP fixture（H14；版本与 integrations 依赖一致）。
+zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
 

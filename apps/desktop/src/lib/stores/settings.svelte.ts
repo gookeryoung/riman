@@ -22,6 +22,31 @@ const DEFAULTS: SettingsSummary = {
   auto_backup_retention_count: 10,
   max_backups: 3,
   clear_moves_dlc: false,
+  external_steam_metadata_source: "Configured URL",
+  external_steam_metadata_file_path: "",
+  external_steam_metadata_url:
+    "https://github.com/RimSort/Steam-Workshop-Database/archive/refs/heads/main.zip",
+  external_steam_metadata_repo: "https://github.com/RimSort/Steam-Workshop-Database",
+  external_community_rules_metadata_source: "Configured URL",
+  external_community_rules_metadata_file_path: "",
+  external_community_rules_metadata_url:
+    "https://github.com/RimSort/Community-Rules-Database/archive/refs/heads/main.zip",
+  external_community_rules_metadata_repo: "https://github.com/RimSort/Community-Rules-Database",
+  external_no_version_warning_metadata_source: "Configured URL",
+  external_no_version_warning_file_path: "",
+  external_no_version_warning_url:
+    "https://github.com/emipa606/NoVersionWarning/archive/refs/heads/main.zip",
+  external_no_version_warning_repo_path: "https://github.com/emipa606/NoVersionWarning",
+  external_use_this_instead_metadata_source: "Configured URL",
+  external_use_this_instead_file_path: "",
+  external_use_this_instead_url:
+    "https://github.com/emipa606/UseThisInstead/archive/refs/heads/main.zip",
+  external_use_this_instead_repo_path: "https://github.com/emipa606/UseThisInstead",
+  external_rimworld_versions_metadata_source: "Configured URL",
+  external_rimworld_versions_file_path: "",
+  external_rimworld_versions_url:
+    "https://github.com/bukforks/rimworld-versions/archive/refs/heads/main.zip",
+  external_rimworld_versions_repo_path: "https://github.com/bukforks/rimworld-versions",
 };
 
 class SettingsStore {

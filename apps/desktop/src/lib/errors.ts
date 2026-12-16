@@ -15,6 +15,8 @@ export function errorMessage(error: unknown): string {
         return t("error.not_configured");
       case "sort_cycle":
         return t("error.sort_cycle", { message: error.message });
+      case "invalid_response":
+        return t("error.invalid_response");
       default:
         return t("error.generic", { message: error.message });
     }

@@ -152,6 +152,66 @@ fn all_skips_missing_libraries_and_checks_the_rest() {
 }
 
 #[test]
+fn auxiliary_libraries_verify_and_all_checks_six() {
+    let temp = TempDir::new("aux");
+    std::fs::write(
+        temp.dbs().join("ModIdsToFix.xml"),
+        "<modIds><li>Author.Mod</li><li>author.mod</li><li></li></modIds>",
+    )
+    .expect("写免版本警告");
+    std::fs::create_dir_all(temp.dbs().join("UseThisInstead")).expect("建替换库目录");
+    std::fs::write(
+        temp.dbs()
+            .join("UseThisInstead")
+            .join("replacements.json.gz"),
+        r#"{"version":"1","rules":[{"oldWorkshopId":"111","newPackageId":""}]}"#,
+    )
+    .expect("写替换库");
+    std::fs::create_dir_all(temp.dbs().join("rimworld-versions")).expect("建版本库目录");
+    std::fs::write(
+        temp.dbs()
+            .join("rimworld-versions")
+            .join("rimworld_versions.json"),
+        r#"{"1.5":["a.b"],"1.6":["a.b","c.d"]}"#,
+    )
+    .expect("写版本库");
+
+    let noversion = verify(&temp.path, "no-version-warning");
+    assert_eq!(code(&noversion), 1, "{}", stdout(&noversion));
+    assert!(
+        stdout(&noversion).contains("ModIdsToFix.xml"),
+        "{}",
+        stdout(&noversion)
+    );
+
+    let replace = verify(&temp.path, "use-this-instead");
+    assert_eq!(code(&replace), 1, "{}", stdout(&replace));
+    assert!(stdout(&replace).contains("empty_package_id 1"));
+
+    let versions = verify(&temp.path, "rimworld-versions");
+    assert_eq!(code(&versions), 0, "{}", stdout(&versions));
+    assert!(stdout(&versions).contains("entries          2"));
+
+    let all = verify(&temp.path, "all");
+    assert_eq!(code(&all), 1, "{}", stdout(&all));
+    let text = stdout(&all);
+    for name in [
+        "steamDB.json",
+        "communityRules.json",
+        "userRules.json",
+        "UseThisInstead/replacements.json.gz",
+        "rimworld-versions/rimworld_versions.json",
+        "ModIdsToFix.xml",
+    ] {
+        assert!(text.contains(name), "all 应覆盖 {name}：{text}");
+    }
+    assert!(
+        !text.contains("UseThisInstead/replacements.json.gz 跳过"),
+        "{text}"
+    );
+}
+
+#[test]
 fn unknown_target_is_rejected_by_clap() {
     let temp = TempDir::new("bad-target");
     let output = verify(&temp.path, "nope");

@@ -1,10 +1,10 @@
-/** 底部状态栏的一行字：显示一段时间后自动清空。 */
+/** 底部状态栏的一行字：显示一段时间后自动清空；success / error 分别带绿色对勾 / 红叉。 */
 class StatusStore {
   message = $state("");
-  kind = $state<"info" | "error">("info");
+  kind = $state<"info" | "success" | "error">("info");
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  set(message: string, kind: "info" | "error" = "info", timeout = 6000): void {
+  set(message: string, kind: "info" | "success" | "error" = "info", timeout = 6000): void {
     this.message = message;
     this.kind = kind;
     if (this.timer) clearTimeout(this.timer);

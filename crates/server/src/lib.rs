@@ -83,6 +83,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/mods/{path_hash}/aux", patch(api::patch_mod_aux))
         .route("/api/dbs", get(api::list_dbs))
         .route("/api/dbs/update", post(api::update_db))
+        .route("/api/dbs/build", post(api::build_db))
+        .route("/api/dbs/compare", post(api::compare_db))
+        .route("/api/dbs/merge", post(api::merge_db))
         .route("/api/dbs/{key}/verify", get(api::verify_db))
         .route(
             "/api/rules/{source}",

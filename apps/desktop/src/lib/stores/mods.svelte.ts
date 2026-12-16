@@ -296,7 +296,7 @@ export class ModsStore {
       this.dirty = true;
       await this.refreshAll();
       this.onChanged?.();
-      status.set(t("status.cleared"));
+      status.set(t("status.cleared"), "success");
     } catch (error) {
       const message = errorMessage(error);
       status.set(t("status.failed", { message }), "error");
@@ -353,7 +353,7 @@ export class ModsStore {
     for (const id of payload.ids) delete this.details[id];
 
     if (!orderPromise) {
-      status.set(t("status.moved", { count: payload.ids.length }));
+      status.set(t("status.moved", { count: payload.ids.length }), "success");
       return;
     }
 
@@ -363,7 +363,7 @@ export class ModsStore {
       this.dirty = true;
       await this.refreshAll();
       this.onChanged?.();
-      status.set(t("status.moved", { count: payload.ids.length }));
+      status.set(t("status.moved", { count: payload.ids.length }), "success");
     } catch (error) {
       const message = errorMessage(error);
       status.set(t("status.failed", { message }), "error");

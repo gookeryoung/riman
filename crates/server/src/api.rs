@@ -99,7 +99,8 @@ pub async fn bootstrap(State(state): State<AppState>) -> Result<Json<Bootstrap>,
     let errors = mods.iter().filter(|item| !item.valid).count();
     let active = state.mods_in_active_order().len();
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
-    let dbs = tokio::task::spawn_blocking(move || collect_db_statuses(&dbs_dir))
+    let backup_dir = state.paths().backups_dir().join("db");
+    let dbs = tokio::task::spawn_blocking(move || collect_db_statuses(&dbs_dir, &backup_dir))
         .await
         .map_err(|error| ApiError::internal(format!("读取元数据库状态失败：{error}")))?;
     let health = state.settings_health();
@@ -140,6 +141,7 @@ pub async fn patch_settings(
         return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
     }
     let patch = SettingsPatch::parse(&body).map_err(ApiError::invalid_request)?;
+    let external_changed = !patch.external.is_empty();
     let current = state.settings_summary();
     let next_preview = patch.apply_to(&current);
     let scan_changed = next_preview.prefer_versioned_about_tags
@@ -166,11 +168,16 @@ pub async fn patch_settings(
     .await
     .map_err(|error| ApiError::internal(format!("保存设置失败：{error}")))??;
     state.set_settings_summary(next.clone());
-    if let Some(boot) = rescanned {
+    let rescanned = if let Some(boot) = rescanned {
         if let Some(instance) = boot.instance {
             state.set_instance(instance);
         }
         state.replace_mods_keep_active(boot.mods);
+        true
+    } else {
+        false
+    };
+    if rescanned || external_changed {
         state.emit(ServerEvent::ModsChanged {
             lists: vec!["active".to_string(), "inactive".to_string()],
         });
@@ -444,12 +451,42 @@ pub async fn list_mods(
         desc: !active_only && query.desc.unwrap_or(false),
     };
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
+    let hint_options = hint_options_for(&state);
     let result = tokio::task::spawn_blocking(move || {
-        mods_view::list(mods, &active_paths, &dbs_dir, &params, offset, limit)
+        mods_view::list(
+            mods,
+            &active_paths,
+            &dbs_dir,
+            &hint_options,
+            &params,
+            offset,
+            limit,
+        )
     })
     .await
     .map_err(|error| ApiError::internal(format!("读取模组列表失败：{error}")))?;
     Ok(Json(result))
+}
+
+/// 列表 / 详情共享的辅助库提示选项：当前实例的 ModsConfig 与两个库的来源开关。
+fn hint_options_for(state: &AppState) -> mods_view::HintOptions {
+    let summary = state.settings_summary();
+    let instance = state.instance();
+    mods_view::HintOptions {
+        mods_config_path: instance
+            .as_ref()
+            .map(|instance| instance.mods_config.clone()),
+        version_txt_path: instance
+            .as_ref()
+            .and_then(|instance| instance.game_folder.as_ref())
+            .map(|game_folder| game_folder.join("Version.txt")),
+        no_version_warning_enabled: !rimsort_core::db::source::is_disabled_source(
+            &summary.external_no_version_warning_metadata_source,
+        ),
+        use_this_instead_enabled: !rimsort_core::db::source::is_disabled_source(
+            &summary.external_use_this_instead_metadata_source,
+        ),
+    }
 }
 
 fn split_csv(raw: &str) -> Vec<String> {
@@ -471,10 +508,12 @@ pub async fn get_mod(
     let all = state.mods();
     let active = state.is_active(&item.path);
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
-    let detail =
-        tokio::task::spawn_blocking(move || mods_view::detail(&item, &all, active, &dbs_dir))
-            .await
-            .map_err(|error| ApiError::internal(format!("读取模组详情失败：{error}")))?;
+    let hint_options = hint_options_for(&state);
+    let detail = tokio::task::spawn_blocking(move || {
+        mods_view::detail(&item, &all, active, &dbs_dir, &hint_options)
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("读取模组详情失败：{error}")))?;
     Ok(Json(detail))
 }
 
@@ -568,6 +607,7 @@ pub async fn patch_mod_aux(
     let all = state.mods();
     let active = state.is_active(&item.path);
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
+    let hint_options = hint_options_for(&state);
     let detail = tokio::task::spawn_blocking(move || {
         let write_error = |error: rimsort_core::DbError| {
             tracing::warn!(%error, "写入 aux 元数据失败");
@@ -592,7 +632,13 @@ pub async fn patch_mod_aux(
                 .map_err(write_error)?;
         }
         drop(store);
-        Ok::<_, ApiError>(mods_view::detail(&item, &all, active, &dbs_dir))
+        Ok::<_, ApiError>(mods_view::detail(
+            &item,
+            &all,
+            active,
+            &dbs_dir,
+            &hint_options,
+        ))
     })
     .await
     .map_err(|error| ApiError::internal(format!("保存 aux 元数据失败：{error}")))??;
@@ -619,10 +665,85 @@ pub async fn check_mods(
         use_alternative_package_ids: summary.use_alternative_package_ids_as_satisfying_dependencies,
     };
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
+    let instance = state.instance();
+    let hint_options = hint_options_for(&state);
     let view = tokio::task::spawn_blocking(move || {
         let (community, user) = load_sort_rules(&dbs_dir).map_err(ApiError::internal)?;
-        let report =
-            rimsort_core::check::check(&mods, &active_order, sort_options, &community, &user);
+        let mut context = rimsort_core::check::CheckContext::default();
+        let mut mods_config: Option<ModsConfig> = None;
+        let mut mods_config_unreadable = false;
+        let mut missing_directories = Vec::new();
+        let mut version_txt: Option<String> = None;
+        if let Some(instance) = instance.as_ref() {
+            match instance.game_folder.as_deref() {
+                Some(game_folder) if game_folder.is_dir() => {
+                    version_txt = std::fs::read_to_string(game_folder.join("Version.txt")).ok();
+                }
+                _ => missing_directories.push(rimsort_core::check::InstanceDirectory::GameFolder),
+            }
+            if instance.config_folder.is_dir() {
+                match ModsConfig::from_file(&instance.mods_config) {
+                    Ok(config) => mods_config = Some(config),
+                    Err(_) => mods_config_unreadable = true,
+                }
+            } else {
+                missing_directories.push(rimsort_core::check::InstanceDirectory::ConfigFolder);
+            }
+            if !instance
+                .local_folder
+                .as_deref()
+                .is_some_and(|path| path.is_dir())
+            {
+                missing_directories.push(rimsort_core::check::InstanceDirectory::LocalFolder);
+            }
+            if !instance
+                .workshop_folder
+                .as_deref()
+                .is_some_and(|path| path.is_dir())
+            {
+                missing_directories.push(rimsort_core::check::InstanceDirectory::WorkshopFolder);
+            }
+        }
+        context.game_version = rimsort_core::check::resolve_game_version_major_minor(
+            version_txt.as_deref(),
+            mods_config.as_ref().map(|config| config.version()),
+        );
+        context.mods_config = mods_config;
+        context.mods_config_unreadable = mods_config_unreadable;
+        context.missing_directories = missing_directories;
+        if hint_options.no_version_warning_enabled {
+            context.no_version_warning = rimsort_core::db::load_mod_ids_to_fix(
+                &rimsort_core::db::mod_ids_to_fix_path(&dbs_dir),
+            )
+            .map(|ids| ids.into_iter().collect())
+            .unwrap_or_default();
+        }
+        if hint_options.use_this_instead_enabled {
+            context.replacements =
+                rimsort_core::db::load_replacements(&rimsort_core::db::replacements_path(&dbs_dir))
+                    .unwrap_or_default();
+        }
+        let aux_path = dbs_dir.join("aux.db");
+        if aux_path.is_file()
+            && let Ok(store) = AuxStore::open_read_only(&aux_path)
+        {
+            for listed in &mods {
+                let key = listed.path.to_string_lossy();
+                if let Ok(Some(entry)) = store.get(&key)
+                    && entry.ignore_warnings
+                {
+                    context.ignored_warning_paths.insert(listed.path.clone());
+                }
+            }
+        }
+        let report = rimsort_core::check::check_with_context(
+            &mods,
+            &active_order,
+            sort_options,
+            &community,
+            &user,
+            &context,
+        );
         Ok::<_, ApiError>(crate::check_view::CheckReportView::from_report(
             &report,
             &mods,
@@ -960,6 +1081,8 @@ pub struct DbStatus {
     /// unix 秒；文件不存在或取不到修改时间为 `null`。
     pub updated_at: Option<u64>,
     pub exists: bool,
+    /// `backups/db/` 内属于该库的备份文件名（最多 50 个，最新在前）。
+    pub backups: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -969,36 +1092,100 @@ pub struct DbList {
     pub items: Vec<DbStatus>,
 }
 
-/// `/api/dbs`：`dbs/` 下五个元数据库的状态（只读，不联网）。
+/// `/api/dbs`：`dbs/` 下六个元数据库的状态（只读，不联网）。
 ///
 /// 读取整份文件才能拿到条目数与版本号，所以扔进 blocking 池；
 /// steam / community / user 报版本号，`use_this_instead` 与 `rimworld_versions` 只报条目数。
 pub async fn list_dbs(State(state): State<AppState>) -> Result<Json<DbList>, ApiError> {
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
-    let items = tokio::task::spawn_blocking(move || collect_db_statuses(&dbs_dir))
+    let backup_dir = state.paths().backups_dir().join("db");
+    let items = tokio::task::spawn_blocking(move || collect_db_statuses(&dbs_dir, &backup_dir))
         .await
         .map_err(|error| ApiError::internal(format!("读取元数据库状态失败：{error}")))?;
     Ok(Json(DbList { items }))
 }
 
-fn collect_db_statuses(dbs_dir: &std::path::Path) -> Vec<DbStatus> {
+fn collect_db_statuses(dbs_dir: &std::path::Path, backup_dir: &std::path::Path) -> Vec<DbStatus> {
     vec![
-        steam_db_status(dbs_dir),
-        rules_db_status(
-            dbs_dir,
-            rimsort_core::db::DbKind::CommunityRules,
-            "community_rules",
-            "社区规则",
+        with_backups(steam_db_status(dbs_dir), backup_dir, DbKind::Steam),
+        with_backups(
+            rules_db_status(
+                dbs_dir,
+                DbKind::CommunityRules,
+                "community_rules",
+                "社区规则",
+            ),
+            backup_dir,
+            DbKind::CommunityRules,
         ),
-        rules_db_status(
-            dbs_dir,
-            rimsort_core::db::DbKind::UserRules,
-            "user_rules",
-            "用户规则",
+        with_backups(
+            rules_db_status(dbs_dir, DbKind::UserRules, "user_rules", "用户规则"),
+            backup_dir,
+            DbKind::UserRules,
         ),
-        replacements_db_status(dbs_dir),
-        rimworld_versions_db_status(dbs_dir),
+        with_backups(
+            replacements_db_status(dbs_dir),
+            backup_dir,
+            DbKind::UseThisInstead,
+        ),
+        with_backups(
+            rimworld_versions_db_status(dbs_dir),
+            backup_dir,
+            DbKind::RimworldVersions,
+        ),
+        with_backups(
+            no_version_warning_db_status(dbs_dir),
+            backup_dir,
+            DbKind::NoVersionWarning,
+        ),
     ]
+}
+
+/// 备份文件名沿用 `rules_backup_name`：`<stem>-<nanos><ext>`。
+fn with_backups(mut status: DbStatus, backup_dir: &std::path::Path, kind: DbKind) -> DbStatus {
+    let path = db_path(std::path::Path::new(""), kind);
+    let stem = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
+    let prefix = format!("{stem}-");
+    let mut entries: Vec<(u64, String)> = std::fs::read_dir(backup_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with(&prefix) || !entry.path().is_file() {
+                return None;
+            }
+            let modified = entry
+                .metadata()
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|elapsed| elapsed.as_nanos() as u64)
+                .unwrap_or(0);
+            Some((modified, name))
+        })
+        .collect();
+    entries.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| right.1.cmp(&left.1)));
+    entries.truncate(50);
+    status.backups = entries.into_iter().map(|(_, name)| name).collect();
+    status
+}
+
+/// `dbs/ModIdsToFix.xml`：只报条目数与修改时间（ADR 0015 P1 新增状态项）。
+fn no_version_warning_db_status(dbs_dir: &std::path::Path) -> DbStatus {
+    let path = rimsort_core::db::mod_ids_to_fix_path(dbs_dir);
+    let mut status = base_db_status("no_version_warning", "免版本警告", &path);
+    if status.exists {
+        match rimsort_core::db::load_mod_ids_to_fix(&path) {
+            Ok(ids) => status.entries = ids.len(),
+            Err(error) => status.error = Some(error.to_string()),
+        }
+    }
+    status
 }
 
 /// `UseThisInstead/replacements.json.gz`：没有版本号，只报条目数与修改时间。
@@ -1016,19 +1203,11 @@ fn replacements_db_status(dbs_dir: &std::path::Path) -> DbStatus {
 
 /// `rimworld-versions/rimworld_versions.json`：结构由上游维护，只按顶层对象 / 数组计条目。
 fn rimworld_versions_db_status(dbs_dir: &std::path::Path) -> DbStatus {
-    let path = dbs_dir
-        .join("rimworld-versions")
-        .join("rimworld_versions.json");
+    let path = rimsort_core::db::db_path(dbs_dir, rimsort_core::db::DbKind::RimworldVersions);
     let mut status = base_db_status("rimworld_versions", "版本兼容库", &path);
     if status.exists {
         match rimsort_core::db::read_json_value(&path) {
-            Ok(value) => {
-                status.entries = match value {
-                    serde_json::Value::Object(map) => map.len(),
-                    serde_json::Value::Array(items) => items.len(),
-                    _ => 0,
-                };
-            }
+            Ok(value) => status.entries = rimsort_core::db::json_entry_count(&value),
             Err(error) => status.error = Some(error.to_string()),
         }
     }
@@ -1078,6 +1257,7 @@ fn base_db_status(key: &'static str, label: &'static str, path: &std::path::Path
         entries: 0,
         updated_at: modified_secs(path),
         exists: path.exists(),
+        backups: Vec::new(),
         error: None,
     }
 }
@@ -1122,7 +1302,7 @@ pub async fn verify_db(
 ) -> Result<Json<DbVerifyResult>, ApiError> {
     let kind = parse_db_key(&key).ok_or_else(|| {
         ApiError::invalid_request(format!(
-            "未知的库：{key}，可用 steam / community / user（或 community_rules / user_rules）"
+            "未知的库：{key}，可用 steam / community / user / no_version_warning / use_this_instead / rimworld_versions"
         ))
     })?;
     let (db_key, label) = db_key_label(kind);
@@ -1146,6 +1326,9 @@ fn db_key_label(kind: rimsort_core::db::DbKind) -> (&'static str, &'static str) 
         rimsort_core::db::DbKind::Steam => ("steam", "Steam 元数据"),
         rimsort_core::db::DbKind::CommunityRules => ("community_rules", "社区规则"),
         rimsort_core::db::DbKind::UserRules => ("user_rules", "用户规则"),
+        rimsort_core::db::DbKind::NoVersionWarning => ("no_version_warning", "免版本警告"),
+        rimsort_core::db::DbKind::UseThisInstead => ("use_this_instead", "Use This Instead"),
+        rimsort_core::db::DbKind::RimworldVersions => ("rimworld_versions", "版本兼容库"),
     }
 }
 
@@ -1270,7 +1453,12 @@ fn rules_backup_name(path: &std::path::Path) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or_default();
-    format!("{stem}-{nanos}.json")
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| format!(".{value}"))
+        .unwrap_or_else(|| ".json".to_string());
+    format!("{stem}-{nanos}{extension}")
 }
 
 // ---- 数据库更新（ADR 0001 P3 / ADR 0004 的数据面）----
@@ -1283,12 +1471,72 @@ pub struct DbUpdateBody {
 
 /// 数据库更新的取数方式。
 enum DbSource {
-    /// 设置里的本地 JSON。
+    /// 设置里的本地文件。
     Local(std::path::PathBuf),
+    /// 外部库 `Configured URL`：在线 ZIP 下载（ADR 0015 P0 / P1）。
+    ExternalDownload(ExternalDbDownload),
+    /// 外部库 `Configured git repository`：clone / 同步仓库（ADR 0015 P1）。
+    ExternalGit(ExternalDbGit),
     /// Steam 公开详情端点：只刷新已知 pfid（现有库 + 已装模组），不做全量发现。
     SteamOnline,
     /// Steam 全量发现（`QueryFiles` + `GetDetails`）：配置了 `steam_apikey` 时走这里。
     SteamFull(SteamFullOptions),
+}
+
+/// ADR 0015 P1 接线的四个外部库。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExternalDbKind {
+    CommunityRules,
+    NoVersionWarning,
+    UseThisInstead,
+    RimworldVersions,
+}
+
+impl ExternalDbKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::CommunityRules => "社区规则库",
+            Self::NoVersionWarning => "免版本警告名单",
+            Self::UseThisInstead => "Use This Instead 库",
+            Self::RimworldVersions => "版本兼容库",
+        }
+    }
+
+    /// Python 版 `_resolve_db_path` 在 `dbs/<仓库名>/` 下读取的文件名。
+    fn file_name(self) -> &'static str {
+        match self {
+            Self::CommunityRules => "communityRules.json",
+            Self::NoVersionWarning => "ModIdsToFix.xml",
+            Self::UseThisInstead => "replacements.json.gz",
+            Self::RimworldVersions => "rimworld_versions.json",
+        }
+    }
+
+    /// Rust 规范库路径（S0002）。
+    fn canonical_path(self, dbs_dir: &std::path::Path) -> std::path::PathBuf {
+        match self {
+            Self::CommunityRules => db_path(dbs_dir, DbKind::CommunityRules),
+            Self::NoVersionWarning => rimsort_core::db::mod_ids_to_fix_path(dbs_dir),
+            Self::UseThisInstead => rimsort_core::db::replacements_path(dbs_dir),
+            Self::RimworldVersions => dbs_dir
+                .join("rimworld-versions")
+                .join("rimworld_versions.json"),
+        }
+    }
+}
+
+/// 在线 ZIP 下载所需参数（来自 `settings.json`；不打印 URL 之外的凭据，H12）。
+struct ExternalDbDownload {
+    kind: ExternalDbKind,
+    url: String,
+    repo_name: String,
+}
+
+/// Git 来源所需参数（来自 `settings.json`）。
+struct ExternalDbGit {
+    kind: ExternalDbKind,
+    repo_url: String,
+    repo_name: String,
 }
 
 /// 全量发现的参数（来自 `settings.json`；不实现 `Debug`，避免 key 进日志，H12）。
@@ -1300,21 +1548,78 @@ struct SteamFullOptions {
 
 /// 决定这次更新从哪取数。
 ///
-/// `steam` 看 `external_steam_metadata_source`：`Configured Path` 读本地文件；
-/// 其余值配置了 `steam_apikey` 走全量发现（`QueryFiles`），没有 key 时降级为公开端点
-/// 刷新已知 pfid。`community_rules` 目前只支持本地文件。
+/// `steam` 看 `external_steam_metadata_source`：`Configured file path`（兼容旧写法
+/// `Configured Path`）读本地文件；其余值配置了 `steam_apikey` 走全量发现（`QueryFiles`），
+/// 没有 key 时降级为公开端点刷新已知 pfid。
+/// `community_rules` 与 Python 版 `_resolve_db_path` 同口径：`Configured file path` 读
+/// `external_community_rules_file_path`；`Configured URL` 走在线 ZIP 下载（ADR 0015 P0）；
+/// `Configured git repository` 读 `dbs/<仓库名>/communityRules.json`；`Disabled` 直接拒绝。
 fn resolve_db_source(paths: &Paths, key: &str) -> Result<DbSource, String> {
     let loaded = SettingsStore::new(paths.clone())
         .load()
         .map_err(|error| format!("读取设置失败：{error}"))?;
     let settings = loaded.settings;
     match key {
-        "community_rules" => Ok(DbSource::Local(local_metadata_file(
-            &settings.external_community_rules_file_path,
-            "社区规则",
-        )?)),
+        "community_rules" => resolve_external_db_source(
+            paths,
+            &ExternalSourceConfig {
+                kind: ExternalDbKind::CommunityRules,
+                source: &settings.external_community_rules_metadata_source,
+                source_field: "external_community_rules_metadata_source",
+                file_path: &settings.external_community_rules_file_path,
+                repo_url: &settings.external_community_rules_repo,
+                repo_field: "external_community_rules_repo",
+                download_url: &settings.external_community_rules_url,
+                url_field: "external_community_rules_url",
+                label: "社区规则库",
+            },
+        ),
+        "no_version_warning" => resolve_external_db_source(
+            paths,
+            &ExternalSourceConfig {
+                kind: ExternalDbKind::NoVersionWarning,
+                source: &settings.external_no_version_warning_metadata_source,
+                source_field: "external_no_version_warning_metadata_source",
+                file_path: &settings.external_no_version_warning_file_path,
+                repo_url: &settings.external_no_version_warning_repo_path,
+                repo_field: "external_no_version_warning_repo_path",
+                download_url: &settings.external_no_version_warning_url,
+                url_field: "external_no_version_warning_url",
+                label: "免版本警告名单",
+            },
+        ),
+        "use_this_instead" => resolve_external_db_source(
+            paths,
+            &ExternalSourceConfig {
+                kind: ExternalDbKind::UseThisInstead,
+                source: &settings.external_use_this_instead_metadata_source,
+                source_field: "external_use_this_instead_metadata_source",
+                file_path: &settings.external_use_this_instead_file_path,
+                repo_url: &settings.external_use_this_instead_repo_path,
+                repo_field: "external_use_this_instead_repo_path",
+                download_url: &settings.external_use_this_instead_url,
+                url_field: "external_use_this_instead_url",
+                label: "Use This Instead 库",
+            },
+        ),
+        "rimworld_versions" => resolve_external_db_source(
+            paths,
+            &ExternalSourceConfig {
+                kind: ExternalDbKind::RimworldVersions,
+                source: &settings.external_rimworld_versions_metadata_source,
+                source_field: "external_rimworld_versions_metadata_source",
+                file_path: &settings.external_rimworld_versions_file_path,
+                repo_url: &settings.external_rimworld_versions_repo_path,
+                repo_field: "external_rimworld_versions_repo_path",
+                download_url: &settings.external_rimworld_versions_url,
+                url_field: "external_rimworld_versions_url",
+                label: "版本兼容库",
+            },
+        ),
         "steam" => {
-            if settings.external_steam_metadata_source.trim() == "Configured Path" {
+            if rimsort_core::db::source::is_configured_file_source(
+                &settings.external_steam_metadata_source,
+            ) {
                 return Ok(DbSource::Local(local_metadata_file(
                     &settings.external_steam_metadata_file_path,
                     "Steam 元数据",
@@ -1337,6 +1642,108 @@ fn resolve_db_source(paths: &Paths, key: &str) -> Result<DbSource, String> {
     }
 }
 
+struct ExternalSourceConfig<'a> {
+    kind: ExternalDbKind,
+    source: &'a str,
+    source_field: &'static str,
+    file_path: &'a str,
+    repo_url: &'a str,
+    repo_field: &'static str,
+    download_url: &'a str,
+    url_field: &'static str,
+    label: &'static str,
+}
+
+fn resolve_external_db_source(
+    paths: &Paths,
+    config: &ExternalSourceConfig<'_>,
+) -> Result<DbSource, String> {
+    let source = config.source.trim();
+    if rimsort_core::db::source::is_disabled_source(source) {
+        return Err(format!(
+            "{}来源已禁用（{} = Disabled）",
+            config.label, config.source_field
+        ));
+    }
+    if source == "Configured URL" {
+        let url = validate_download_url(config.download_url, config.url_field)?;
+        let repo_name = rimsort_core::db::source::external_repo_dir_name(config.repo_url)
+            .ok_or_else(|| {
+                format!(
+                    "{}无法解析出仓库名：请填写 https://github.com/... 形式的仓库地址",
+                    config.repo_field
+                )
+            })?;
+        return Ok(DbSource::ExternalDownload(ExternalDbDownload {
+            kind: config.kind,
+            url,
+            repo_name,
+        }));
+    }
+    if source == "Configured git repository" {
+        let repo_url = validate_git_repo_url(config.repo_url, config.repo_field)?;
+        let repo_name =
+            rimsort_core::db::source::external_repo_dir_name(&repo_url).ok_or_else(|| {
+                format!(
+                    "{}无法解析出仓库名：请填写 https://github.com/... 形式的仓库地址",
+                    config.repo_field
+                )
+            })?;
+        return Ok(DbSource::ExternalGit(ExternalDbGit {
+            kind: config.kind,
+            repo_url,
+            repo_name,
+        }));
+    }
+    let path = rimsort_core::db::source::resolve_external_db_path(
+        &paths.dbs_dir(),
+        source,
+        config.file_path,
+        config.repo_url,
+        config.kind.file_name(),
+    )?;
+    let Some(path) = path else {
+        return Err(format!(
+            "{}来源已禁用（{} = Disabled）",
+            config.label, config.source_field
+        ));
+    };
+    if !path.is_file() {
+        if config.kind == ExternalDbKind::CommunityRules
+            && rimsort_core::db::source::is_configured_file_source(source)
+        {
+            return Err(format!("社区规则文件不存在：{}", path.display()));
+        }
+        return Err(format!(
+            "{}文件不存在：{}（来源：{source}）",
+            config.label,
+            path.display()
+        ));
+    }
+    Ok(DbSource::Local(path))
+}
+
+/// Git 来源只接受 `http(s)://`、`file://`、SSH 地址或本地路径；错误文案不回显原地址（H12）。
+fn validate_git_repo_url(raw: &str, field: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("设置里没有配置 Git 仓库地址（{field} 为空）"));
+    }
+    if trimmed.chars().any(char::is_whitespace) {
+        return Err(format!("{field} 不是有效的 Git 仓库地址"));
+    }
+    if let Some((scheme, rest)) = trimmed.split_once("://") {
+        let scheme = scheme.to_ascii_lowercase();
+        if !matches!(scheme.as_str(), "http" | "https" | "file") {
+            return Err(format!("{field} 只支持 http(s) / file:// Git 仓库地址"));
+        }
+        if rest.is_empty() || (scheme != "file" && rest.starts_with('/')) {
+            return Err(format!("{field} 不是有效的 Git 仓库地址"));
+        }
+    }
+    Ok(trimmed.to_string())
+}
+
 fn local_metadata_file(raw: &str, label: &str) -> Result<std::path::PathBuf, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -1351,19 +1758,48 @@ fn local_metadata_file(raw: &str, label: &str) -> Result<std::path::PathBuf, Str
     Ok(path)
 }
 
-/// `POST /api/dbs/update`：按设置里的来源更新 `steam` / `community_rules`。
+/// 校验在线下载地址：只接受 `http://` / `https://`，错误文案不回显原地址（H12）。
+fn validate_download_url(raw: &str, field: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("设置里没有配置下载地址（{field} 为空）"));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let scheme_len = if lower.starts_with("https://") {
+        "https://".len()
+    } else if lower.starts_with("http://") {
+        "http://".len()
+    } else {
+        return Err(format!("{field} 只支持 http:// 或 https:// 地址"));
+    };
+    let rest = &trimmed[scheme_len..];
+    if rest.is_empty() || rest.starts_with('/') {
+        return Err(format!("{field} 不是有效的 http(s) 地址"));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// `POST /api/dbs/update`：按设置里的来源更新 Steam 与四个外部库。
 ///
 /// 配置问题在起任务前就 `400`；真正读写库放进任务，进度和结果走 `/api/tasks` 与 SSE。
 /// `steam` 且配置了 `steam_apikey` 时走 `QueryFiles` 全量发现；没有 key 时降级为公开端点
-/// 刷新已知 pfid。
+/// 刷新已知 pfid。外部库（`community_rules` / `no_version_warning` /
+/// `use_this_instead` / `rimworld_versions`）按 `Configured URL` / Git / 本地文件分流。
 pub async fn update_db(
     State(state): State<AppState>,
     Json(body): Json<DbUpdateBody>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     let key = body.key.trim().to_string();
-    if !matches!(key.as_str(), "steam" | "community_rules") {
+    if !matches!(
+        key.as_str(),
+        "steam"
+            | "community_rules"
+            | "no_version_warning"
+            | "use_this_instead"
+            | "rimworld_versions"
+    ) {
         return Err(ApiError::invalid_request(format!(
-            "暂不支持更新 {key}：当前只接 steam / community_rules"
+            "暂不支持更新 {key}：可用 steam / community_rules / no_version_warning / use_this_instead / rimworld_versions"
         )));
     }
 
@@ -1380,6 +1816,24 @@ pub async fn update_db(
             let worker = state.clone();
             let task_id = task.id.clone();
             tokio::task::spawn_blocking(move || run_db_update(worker, task_id, key, path));
+            Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+        }
+        DbSource::ExternalDownload(download) => {
+            let task = state.create_task("db");
+            let worker = state.clone();
+            let task_id = task.id.clone();
+            tokio::spawn(async move {
+                run_external_db_download(worker, task_id, download).await;
+            });
+            Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+        }
+        DbSource::ExternalGit(git) => {
+            let task = state.create_task("db");
+            let worker = state.clone();
+            let task_id = task.id.clone();
+            tokio::spawn(async move {
+                run_external_db_git(worker, task_id, git).await;
+            });
             Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
         }
         DbSource::SteamOnline => {
@@ -1413,6 +1867,370 @@ pub async fn update_db(
             Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
         }
     }
+}
+
+// ---- DB Builder / Compare / Merge（ADR 0016 D5 / D6）----
+
+#[derive(Debug, Clone, Copy)]
+struct DbBuildOptions {
+    include_dlc_deps: bool,
+    update_existing: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DbFileRef {
+    Current,
+    Backup(String),
+}
+
+#[derive(Debug, Serialize)]
+pub struct DbMergeResponse {
+    pub entries: usize,
+    pub message: String,
+}
+
+fn parse_json_object_body(
+    body: &[u8],
+    allow_empty: bool,
+) -> Result<serde_json::Map<String, serde_json::Value>, ApiError> {
+    if body.iter().all(u8::is_ascii_whitespace) {
+        if allow_empty {
+            return Ok(serde_json::Map::new());
+        }
+        return Err(ApiError::invalid_request("请求体必须是 JSON 对象"));
+    }
+    let value: serde_json::Value = serde_json::from_slice(body)
+        .map_err(|_| ApiError::invalid_request("请求体不是合法 JSON"))?;
+    value
+        .as_object()
+        .cloned()
+        .ok_or_else(|| ApiError::invalid_request("请求体必须是 JSON 对象"))
+}
+
+fn parse_build_options(body: &[u8]) -> Result<DbBuildOptions, ApiError> {
+    let map = parse_json_object_body(body, true)?;
+    let mut options = DbBuildOptions {
+        include_dlc_deps: true,
+        update_existing: false,
+    };
+    for (key, value) in map {
+        match key.as_str() {
+            "include_dlc_deps" => {
+                options.include_dlc_deps = value
+                    .as_bool()
+                    .ok_or_else(|| ApiError::invalid_request("include_dlc_deps 必须是布尔值"))?;
+            }
+            "update_existing" => {
+                options.update_existing = value
+                    .as_bool()
+                    .ok_or_else(|| ApiError::invalid_request("update_existing 必须是布尔值"))?;
+            }
+            other => {
+                return Err(ApiError::invalid_request(format!(
+                    "未知的构建参数：{other}"
+                )));
+            }
+        }
+    }
+    Ok(options)
+}
+
+fn parse_db_file_ref(value: &serde_json::Value, field: &str) -> Result<DbFileRef, ApiError> {
+    let map = value
+        .as_object()
+        .ok_or_else(|| ApiError::invalid_request(format!("{field} 必须是对象")))?;
+    for key in map.keys() {
+        if !matches!(key.as_str(), "kind" | "name") {
+            return Err(ApiError::invalid_request(format!(
+                "{field} 含未知字段：{key}"
+            )));
+        }
+    }
+    let kind = map
+        .get("kind")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| ApiError::invalid_request(format!("{field}.kind 必须是字符串")))?;
+    match kind {
+        "current" => {
+            if map.contains_key("name") {
+                return Err(ApiError::invalid_request(format!(
+                    "{field}.kind=current 不接受 name"
+                )));
+            }
+            Ok(DbFileRef::Current)
+        }
+        "backup" => {
+            let name = map
+                .get("name")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| ApiError::invalid_request(format!("{field}.name 必须是字符串")))?;
+            validate_backup_name(name).map_err(|message| {
+                ApiError::invalid_request(format!("{field}.name 不合法：{message}"))
+            })?;
+            Ok(DbFileRef::Backup(name.to_string()))
+        }
+        other => Err(ApiError::invalid_request(format!(
+            "{field}.kind 只接受 current / backup，收到 {other}"
+        ))),
+    }
+}
+
+fn validate_backup_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name
+            .chars()
+            .any(|ch| matches!(ch, '/' | '\\' | ':' | '\0' | '\r' | '\n') || ch.is_control())
+        || name.contains("..")
+        || !name.starts_with("steamDB-")
+        || !name.ends_with(".json")
+    {
+        return Err("只接受 backups/db/ 内的 steamDB-*.json 备份文件名".to_string());
+    }
+    Ok(())
+}
+
+fn resolve_db_file_ref(
+    dbs_dir: &std::path::Path,
+    backup_dir: &std::path::Path,
+    reference: &DbFileRef,
+) -> Result<std::path::PathBuf, ApiError> {
+    match reference {
+        DbFileRef::Current => {
+            let path = db_path(dbs_dir, DbKind::Steam);
+            if !path.is_file() {
+                return Err(ApiError::not_found("当前 Steam 数据库不存在"));
+            }
+            Ok(path)
+        }
+        DbFileRef::Backup(name) => {
+            let path = backup_dir.join(name);
+            if !path.is_file() {
+                return Err(ApiError::not_found(format!("备份文件不存在：{name}")));
+            }
+            Ok(path)
+        }
+    }
+}
+
+fn read_db_ref_json(
+    dbs_dir: &std::path::Path,
+    backup_dir: &std::path::Path,
+    reference: &DbFileRef,
+) -> Result<serde_json::Value, ApiError> {
+    let path = resolve_db_file_ref(dbs_dir, backup_dir, reference)?;
+    rimsort_core::db::read_json_value(&path).map_err(|error| {
+        tracing::warn!(%error, "读取数据库 JSON 失败");
+        ApiError::invalid_request("数据库文件不是合法 JSON")
+    })
+}
+
+/// `POST /api/dbs/build`：Steam 全量构建任务（进度 / 取消 / 备份，ADR 0016 D5）。
+pub async fn build_db(
+    State(state): State<AppState>,
+    body: axum::body::Bytes,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let health = state.settings_health();
+    if health.read_only {
+        let reason = health.reason.clone().unwrap_or_default();
+        return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
+    }
+    let options = parse_build_options(&body)?;
+    let paths = state.paths().clone();
+    let loaded = tokio::task::spawn_blocking(move || SettingsStore::new(paths).load())
+        .await
+        .map_err(|error| ApiError::internal(format!("读取设置失败：{error}")))?
+        .map_err(|error| ApiError::internal(format!("读取设置失败：{error}")))?;
+    if let Some(read_only) = loaded.read_only {
+        return Err(ApiError::conflict(format!(
+            "设置处于只读模式：{}",
+            read_only.reason
+        )));
+    }
+    let settings = loaded.settings;
+    let api_key = settings.steam_apikey.trim().to_string();
+    if api_key.is_empty() {
+        return Err(ApiError::invalid_request(
+            "设置里没有配置 Steam WebAPI key（steam_apikey 为空）",
+        ));
+    }
+    ApiKey::parse(&api_key)
+        .map_err(|error| ApiError::invalid_request(format!("{error}（设置项 steam_apikey）")))?;
+
+    let task = state.create_task("db");
+    let worker = state.clone();
+    let task_id = task.id.clone();
+    let expiry_secs = settings.database_expiry;
+    tokio::spawn(async move {
+        run_db_build(worker, task_id, api_key, expiry_secs, options).await;
+    });
+    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+}
+
+async fn run_db_build(
+    state: AppState,
+    task_id: String,
+    api_key: String,
+    expiry_secs: i64,
+    options: DbBuildOptions,
+) {
+    if state
+        .update_task(&task_id, TaskStatus::Running, Some(1), "连接 Steam WebAPI")
+        .is_none()
+    {
+        return;
+    }
+    let mut config = SteamBuildConfig::new(api_key);
+    config.base_url = state.steam_base();
+    config.expiry_secs = expiry_secs;
+    config.include_dlc_deps = options.include_dlc_deps;
+
+    let built = build_steam_with_task_progress(&state, &task_id, config).await;
+    let report = match built {
+        Ok(report) => report,
+        Err(message) => {
+            finish_db_update(
+                &state,
+                &task_id,
+                Err(format!("构建 Steam 库失败：{message}")),
+            );
+            return;
+        }
+    };
+    if !state.task_is_active(&task_id) {
+        return;
+    }
+    let stage = if options.update_existing {
+        "合并写入 Steam 库"
+    } else {
+        "写入 Steam 库"
+    };
+    if state
+        .update_task(&task_id, TaskStatus::Running, Some(95), stage)
+        .is_none()
+    {
+        return;
+    }
+
+    let dbs_dir = state.paths().dbs_dir();
+    let backup_dir = state.paths().backups_dir().join("db");
+    let outcome = tokio::task::spawn_blocking(move || {
+        let target = db_path(&dbs_dir, DbKind::Steam);
+        backup_db(&target, &backup_dir)?;
+        let mut message = if options.update_existing {
+            let merged = update_steam_db(&target, &report.db, &MergeOptions::default())
+                .map_err(|error| format!("写入 Steam 库失败：{error}"))?;
+            format!(
+                "Steam 库已更新：{} 条（新增 {}，更新 {}）",
+                merged.entries, merged.added, merged.updated
+            )
+        } else {
+            rimsort_core::db::save_steam_db(&target, &report.db)
+                .map_err(|error| format!("写入 Steam 库失败：{error}"))?;
+            format!("Steam 库已构建：{} 条", report.db.len())
+        };
+        for warning in &report.warnings {
+            message.push('；');
+            message.push_str(warning);
+        }
+        Ok(message)
+    })
+    .await;
+
+    let result = match outcome {
+        Ok(result) => result,
+        Err(error) => Err(format!("写入 Steam 库失败：{error}")),
+    };
+    finish_db_update(&state, &task_id, result);
+}
+
+/// `POST /api/dbs/compare`：只读比较两份 Steam 数据库的依赖集合。
+pub async fn compare_db(
+    State(state): State<AppState>,
+    body: axum::body::Bytes,
+) -> Result<Json<rimsort_core::db::CompareReport>, ApiError> {
+    let map = parse_json_object_body(&body, false)?;
+    for key in map.keys() {
+        if !matches!(key.as_str(), "a" | "b") {
+            return Err(ApiError::invalid_request(format!("未知的比较参数：{key}")));
+        }
+    }
+    let a = map
+        .get("a")
+        .ok_or_else(|| ApiError::invalid_request("缺少参数 a"))?;
+    let b = map
+        .get("b")
+        .ok_or_else(|| ApiError::invalid_request("缺少参数 b"))?;
+    let a = parse_db_file_ref(a, "a")?;
+    let b = parse_db_file_ref(b, "b")?;
+    let paths = state.paths().clone();
+    let report = tokio::task::spawn_blocking(move || -> Result<_, ApiError> {
+        let dbs_dir = paths.dbs_dir();
+        let backup_dir = paths.backups_dir().join("db");
+        let value_a = read_db_ref_json(&dbs_dir, &backup_dir, &a)?;
+        let value_b = read_db_ref_json(&dbs_dir, &backup_dir, &b)?;
+        Ok(rimsort_core::db::compare_steam_databases(
+            &value_a, &value_b,
+        ))
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("比较数据库失败：{error}")))??;
+    Ok(Json(report))
+}
+
+/// `POST /api/dbs/merge`：把 source 合并进 base 并写回当前 `steamDB.json`（写前备份）。
+pub async fn merge_db(
+    State(state): State<AppState>,
+    body: axum::body::Bytes,
+) -> Result<Json<DbMergeResponse>, ApiError> {
+    let health = state.settings_health();
+    if health.read_only {
+        let reason = health.reason.clone().unwrap_or_default();
+        return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
+    }
+    let map = parse_json_object_body(&body, false)?;
+    for key in map.keys() {
+        if !matches!(key.as_str(), "base" | "source") {
+            return Err(ApiError::invalid_request(format!("未知的合并参数：{key}")));
+        }
+    }
+    let base = map
+        .get("base")
+        .ok_or_else(|| ApiError::invalid_request("缺少参数 base"))?;
+    let source = map
+        .get("source")
+        .ok_or_else(|| ApiError::invalid_request("缺少参数 source"))?;
+    let base = parse_db_file_ref(base, "base")?;
+    let source = parse_db_file_ref(source, "source")?;
+    let paths = state.paths().clone();
+    let response = tokio::task::spawn_blocking(move || -> Result<DbMergeResponse, ApiError> {
+        let dbs_dir = paths.dbs_dir();
+        let backup_dir = paths.backups_dir().join("db");
+        let mut value = read_db_ref_json(&dbs_dir, &backup_dir, &base)?;
+        let patch = read_db_ref_json(&dbs_dir, &backup_dir, &source)?;
+        rimsort_core::db::merge_value(&mut value, &patch, &MergeOptions::db_builder());
+        let target = db_path(&dbs_dir, DbKind::Steam);
+        backup_db(&target, &backup_dir).map_err(|error| {
+            tracing::warn!(%error, "备份 Steam 库失败");
+            ApiError::internal("合并 Steam 库失败")
+        })?;
+        rimsort_core::db::write::write_json_value(&target, &value).map_err(|error| {
+            tracing::warn!(%error, "写入 Steam 库失败");
+            ApiError::internal("合并 Steam 库失败")
+        })?;
+        let entries = value
+            .get("database")
+            .and_then(serde_json::Value::as_object)
+            .map(|database| database.len())
+            .unwrap_or(0);
+        Ok(DbMergeResponse {
+            entries,
+            message: format!("Steam 库已合并：{entries} 条"),
+        })
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("合并 Steam 库失败：{error}")))??;
+    state.emit(ServerEvent::DbsChanged);
+    Ok(Json(response))
 }
 
 /// 现有 steamDB 的 key + 已扫描模组的 `published_file_id`，去重排序。
@@ -1476,10 +2294,587 @@ fn run_db_update(state: AppState, task_id: String, key: String, source: std::pat
                     Ok(format!("社区规则已更新：{} 条", rules.len()))
                 })
         }
+        "no_version_warning" => {
+            let target = rimsort_core::db::mod_ids_to_fix_path(&dbs_dir);
+            rimsort_core::db::load_mod_ids_to_fix(&source)
+                .map_err(|error| format!("解析免版本警告名单失败：{error}"))
+                .and_then(|ids| {
+                    backup_db(&target, &backup_dir)?;
+                    rimsort_core::db::write_mod_ids_to_fix(&target, &ids)
+                        .map_err(|error| format!("写入免版本警告名单失败：{error}"))?;
+                    Ok(format!("免版本警告名单已更新：{} 条", ids.len()))
+                })
+        }
+        "use_this_instead" => {
+            let target = rimsort_core::db::replacements_path(&dbs_dir);
+            rimsort_core::db::load_replacements(&source)
+                .map_err(|error| format!("解析 Use This Instead 库失败：{error}"))
+                .and_then(|replacements| {
+                    backup_db(&target, &backup_dir)?;
+                    copy_local_db_file(&source, &target)?;
+                    Ok(format!(
+                        "Use This Instead 库已更新：{} 条",
+                        replacements.len()
+                    ))
+                })
+        }
+        "rimworld_versions" => {
+            let target = dbs_dir
+                .join("rimworld-versions")
+                .join("rimworld_versions.json");
+            rimsort_core::db::read_json_value(&source)
+                .map_err(|error| format!("解析版本兼容库失败：{error}"))
+                .and_then(|value| {
+                    let count = json_entry_count(&value);
+                    backup_db(&target, &backup_dir)?;
+                    copy_local_db_file(&source, &target)?;
+                    Ok(format!("版本兼容库已更新：{count} 条"))
+                })
+        }
         _ => Err(format!("未知的数据库：{key}")),
     };
 
     finish_db_update(&state, &task_id, outcome);
+}
+
+/// 外部库 ZIP 下载的大小上限（ADR 0015 D3）。
+const EXTERNAL_DB_ARCHIVE_MAX_BYTES: u64 = 128 * 1024 * 1024;
+
+/// `.http_cache.json` 与 Python 版同名键；`downloaded_at` 兼容字符串与数字。
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct HttpCacheFile {
+    #[serde(default)]
+    etag: Option<String>,
+    #[serde(default)]
+    last_modified: Option<String>,
+    #[serde(default)]
+    downloaded_at: Option<serde_json::Value>,
+}
+
+fn read_http_cache(path: &std::path::Path) -> HttpCacheFile {
+    let Ok(bytes) = std::fs::read(path) else {
+        return HttpCacheFile::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+fn unique_download_suffix() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    format!("{nanos}_{}", std::process::id())
+}
+
+/// 任务进入终态（被用户取消）时通知 HTTP 客户端停止下载。
+fn spawn_task_cancel_watcher(
+    state: &AppState,
+    task_id: &str,
+    cancel: &CancelToken,
+) -> tokio::task::JoinHandle<()> {
+    let state = state.clone();
+    let task_id = task_id.to_string();
+    let cancel = cancel.clone();
+    tokio::spawn(async move {
+        loop {
+            if !state.task_is_active(&task_id) {
+                cancel.cancel();
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+}
+
+/// `Configured URL` 外部库更新：检查缓存 → 下载 ZIP → 严格解压校验 →
+/// 原子替换 `dbs/<仓库名>/` → 备份并写入 Rust 规范库（ADR 0015 P0 / P1）。
+async fn run_external_db_download(state: AppState, task_id: String, download: ExternalDbDownload) {
+    let label = download.kind.label();
+    if state
+        .update_task(
+            &task_id,
+            TaskStatus::Running,
+            Some(2),
+            format!("检查{label}缓存"),
+        )
+        .is_none()
+    {
+        return;
+    }
+    let cancel = CancelToken::new();
+    let watcher = spawn_task_cancel_watcher(&state, &task_id, &cancel);
+    let outcome = execute_external_db_download(&state, &task_id, &cancel, &download).await;
+    watcher.abort();
+    if !state.task_is_active(&task_id) {
+        return;
+    }
+    finish_db_update(&state, &task_id, outcome);
+}
+
+async fn execute_external_db_download(
+    state: &AppState,
+    task_id: &str,
+    cancel: &CancelToken,
+    download: &ExternalDbDownload,
+) -> Result<String, String> {
+    let kind = download.kind;
+    let label = kind.label();
+    let dbs_dir = state.paths().dbs_dir();
+    let backup_dir = state.paths().backups_dir().join("db");
+    let repo_dir = dbs_dir.join(&download.repo_name);
+    let cache_file = repo_dir.join(".http_cache.json");
+    let canonical = kind.canonical_path(&dbs_dir);
+
+    std::fs::create_dir_all(&dbs_dir).map_err(|error| format!("创建 dbs 目录失败：{error}"))?;
+
+    // 只有仓库目录里已有目标文件时才发条件头；否则强制全量下载。
+    let cached = if find_repo_target(kind, &repo_dir).is_some() {
+        read_http_cache(&cache_file)
+    } else {
+        HttpCacheFile::default()
+    };
+    let conditional = rimsort_integrations::http::ConditionalHeaders {
+        if_none_match: cached.etag.clone(),
+        if_modified_since: cached.last_modified.clone(),
+    };
+
+    let client = rimsort_integrations::http::HttpClient::new(
+        rimsort_integrations::http::HttpClientConfig::default(),
+        cancel.clone(),
+        None,
+    )
+    .map_err(|error| format!("初始化下载客户端失败：{error}"))?;
+
+    let suffix = unique_download_suffix();
+    let temp_zip = dbs_dir.join(format!(".{}_download_{suffix}.zip", download.repo_name));
+    state.update_task(
+        task_id,
+        TaskStatus::Running,
+        Some(15),
+        format!("下载{label}压缩包"),
+    );
+
+    let outcome = client
+        .download_to_file(
+            &download.url,
+            &conditional,
+            EXTERNAL_DB_ARCHIVE_MAX_BYTES,
+            &temp_zip,
+        )
+        .await;
+
+    let result = match outcome {
+        Ok(rimsort_integrations::http::DownloadOutcome::NotModified) => {
+            if find_repo_target(kind, &repo_dir).is_none() {
+                Err(format!("下载失败：服务器返回 304 但本地没有{label}缓存"))
+            } else if canonical.is_file() {
+                Ok(format!("{label}已是最新"))
+            } else {
+                // 规范库被手工删掉时，用已下载的仓库文件补回（社区规则不改 timestamp）。
+                let backup_dir = backup_dir.clone();
+                let repo_dir = repo_dir.clone();
+                let canonical = canonical.clone();
+                tokio::task::spawn_blocking(move || -> Result<String, String> {
+                    let count =
+                        import_repo_canonical(kind, &backup_dir, &repo_dir, &canonical, false)?;
+                    Ok(format!("{label}已是最新（已导入 {count} 条）"))
+                })
+                .await
+                .map_err(|error| format!("{label}导入任务异常：{error}"))?
+            }
+        }
+        Ok(rimsort_integrations::http::DownloadOutcome::Downloaded(validators)) => {
+            if state
+                .update_task(
+                    task_id,
+                    TaskStatus::Running,
+                    Some(40),
+                    format!("校验并解压{label}"),
+                )
+                .is_none()
+            {
+                let _ = tokio::fs::remove_file(&temp_zip).await;
+                return Err("操作已取消".to_string());
+            }
+
+            let extract_dir = dbs_dir.join(format!(".{}_extracting_{suffix}", download.repo_name));
+            let old_dir = dbs_dir.join(format!(".{}_bak_{suffix}", download.repo_name));
+            let worker_state = state.clone();
+            let worker_task_id = task_id.to_string();
+            let worker_cancel = cancel.clone();
+            let temp_zip_worker = temp_zip.clone();
+            let backup_dir_worker = backup_dir.clone();
+            let repo_dir_worker = repo_dir.clone();
+            let canonical_worker = canonical.clone();
+
+            let applied = tokio::task::spawn_blocking(move || -> Result<usize, String> {
+                let cleanup_extract = || {
+                    let _ = std::fs::remove_dir_all(&extract_dir);
+                };
+                let apply = (|| -> Result<usize, String> {
+                    std::fs::create_dir_all(&extract_dir)
+                        .map_err(|error| format!("创建解压临时目录失败：{error}"))?;
+                    rimsort_integrations::archive::extract_zip_strict(
+                        &temp_zip_worker,
+                        &extract_dir,
+                        &rimsort_integrations::archive::DATABASE_ARCHIVE_LIMITS,
+                    )
+                    .map_err(|error| format!("解压{label}压缩包失败：{error}"))?;
+                    rimsort_integrations::archive::unwrap_single_top_directory(&extract_dir)
+                        .map_err(|error| format!("整理{label}目录失败：{error}"))?;
+
+                    validate_repo_target(kind, &extract_dir)?;
+
+                    if worker_cancel.is_cancelled() || !worker_state.task_is_active(&worker_task_id)
+                    {
+                        return Err("操作已取消".to_string());
+                    }
+
+                    let cache = HttpCacheFile {
+                        etag: validators.etag.clone(),
+                        last_modified: validators.last_modified.clone(),
+                        downloaded_at: Some(serde_json::Value::from(crate::task::now_secs())),
+                    };
+                    let cache_bytes = serde_json::to_vec_pretty(&cache)
+                        .map_err(|error| format!("序列化下载缓存失败：{error}"))?;
+                    std::fs::write(extract_dir.join(".http_cache.json"), cache_bytes)
+                        .map_err(|error| format!("写入下载缓存失败：{error}"))?;
+
+                    // 规范库就在仓库目录里的库（UseThisInstead / rimworld-versions）
+                    // 在替换目录前先备份旧文件。
+                    if canonical_worker.starts_with(&repo_dir_worker) {
+                        backup_db(&canonical_worker, &backup_dir_worker)?;
+                    }
+                    let had_old = repo_dir_worker.exists();
+                    if had_old {
+                        std::fs::rename(&repo_dir_worker, &old_dir)
+                            .map_err(|error| format!("备份旧{label}仓库目录失败：{error}"))?;
+                    }
+                    if let Err(error) = std::fs::rename(&extract_dir, &repo_dir_worker) {
+                        if had_old {
+                            let _ = std::fs::rename(&old_dir, &repo_dir_worker);
+                        }
+                        return Err(format!("替换{label}仓库目录失败：{error}"));
+                    }
+
+                    let write_result = import_repo_canonical(
+                        kind,
+                        &backup_dir_worker,
+                        &repo_dir_worker,
+                        &canonical_worker,
+                        true,
+                    );
+                    let count = match write_result {
+                        Ok(count) => count,
+                        Err(error) => {
+                            let _ = std::fs::remove_dir_all(&repo_dir_worker);
+                            if had_old {
+                                let _ = std::fs::rename(&old_dir, &repo_dir_worker);
+                            }
+                            return Err(error);
+                        }
+                    };
+                    if had_old {
+                        let _ = std::fs::remove_dir_all(&old_dir);
+                    }
+                    Ok(count)
+                })();
+                if apply.is_err() {
+                    cleanup_extract();
+                }
+                apply
+            })
+            .await
+            .map_err(|error| format!("{label}更新任务异常：{error}"))?;
+
+            match applied {
+                Ok(count) => {
+                    let _ = tokio::fs::remove_file(&temp_zip).await;
+                    Ok(format!("{label}已更新：{count} 条"))
+                }
+                Err(error) => {
+                    let _ = tokio::fs::remove_file(&temp_zip).await;
+                    Err(error)
+                }
+            }
+        }
+        Err(error) => Err(format!("下载{label}失败：{error}")),
+    };
+
+    let _ = tokio::fs::remove_file(&temp_zip).await;
+    result
+}
+
+/// `Configured git repository` 外部库更新：缺失时克隆到临时目录再移入，已有仓库走
+/// `sync_repository`（fast-forward），随后校验并导入规范库（ADR 0015 P1）。
+async fn run_external_db_git(state: AppState, task_id: String, git: ExternalDbGit) {
+    let label = git.kind.label();
+    if state
+        .update_task(
+            &task_id,
+            TaskStatus::Running,
+            Some(10),
+            format!("同步{label} Git 仓库"),
+        )
+        .is_none()
+    {
+        return;
+    }
+    let cancel = CancelToken::new();
+    let watcher = spawn_task_cancel_watcher(&state, &task_id, &cancel);
+    let outcome = execute_external_db_git(&state, &task_id, &cancel, &git).await;
+    watcher.abort();
+    if !state.task_is_active(&task_id) {
+        return;
+    }
+    finish_db_update(&state, &task_id, outcome);
+}
+
+async fn execute_external_db_git(
+    state: &AppState,
+    task_id: &str,
+    cancel: &CancelToken,
+    git: &ExternalDbGit,
+) -> Result<String, String> {
+    let kind = git.kind;
+    let label = kind.label();
+    let dbs_dir = state.paths().dbs_dir();
+    let backup_dir = state.paths().backups_dir().join("db");
+    let repo_dir = dbs_dir.join(&git.repo_name);
+    let canonical = kind.canonical_path(&dbs_dir);
+    let suffix = unique_download_suffix();
+    let temp_clone = dbs_dir.join(format!(".{}_clone_{suffix}", git.repo_name));
+    let worker_state = state.clone();
+    let worker_task_id = task_id.to_string();
+    let worker_cancel = cancel.clone();
+    let repo_url = git.repo_url.clone();
+    let temp_clone_worker = temp_clone.clone();
+    std::fs::create_dir_all(&dbs_dir).map_err(|error| format!("创建 dbs 目录失败：{error}"))?;
+
+    let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        // 规范库在仓库目录里时，同步前先备份旧版本。
+        if canonical.starts_with(&repo_dir) {
+            backup_db(&canonical, &backup_dir)?;
+        }
+        let mut sync_options = rimsort_integrations::git::sync::SyncOptions::new();
+        sync_options.git =
+            rimsort_integrations::git::GitOptions::default().with_cancel(worker_cancel.clone());
+
+        let changed = if repo_dir.join(".git").is_dir() {
+            if worker_cancel.is_cancelled() || !worker_state.task_is_active(&worker_task_id) {
+                return Err("操作已取消".to_string());
+            }
+            match rimsort_integrations::git::sync::sync_repository(&repo_dir, &sync_options)
+                .map_err(|error| format!("同步{label} Git 仓库失败：{error}"))?
+            {
+                rimsort_integrations::git::sync::SyncOutcome::Updated { .. } => true,
+                rimsort_integrations::git::sync::SyncOutcome::UpToDate { .. }
+                | rimsort_integrations::git::sync::SyncOutcome::Ahead { .. } => false,
+            }
+        } else if repo_dir.exists() {
+            let is_empty = std::fs::read_dir(&repo_dir)
+                .map(|mut entries| entries.next().is_none())
+                .unwrap_or(false);
+            if !is_empty {
+                return Err(format!(
+                    "目标目录已存在且不是 Git 仓库：{}，请移走该目录或改用 Configured URL",
+                    repo_dir.display()
+                ));
+            }
+            let clone_options = rimsort_integrations::git::CloneOptions {
+                depth: Some(1),
+                git: rimsort_integrations::git::GitOptions::default()
+                    .with_cancel(worker_cancel.clone()),
+                ..Default::default()
+            };
+            rimsort_integrations::git::clone_repo(&repo_url, &repo_dir, &clone_options)
+                .map_err(|error| format!("克隆{label} Git 仓库失败：{error}"))?;
+            true
+        } else {
+            std::fs::create_dir_all(&dbs_dir)
+                .map_err(|error| format!("创建 dbs 目录失败：{error}"))?;
+            let clone_options = rimsort_integrations::git::CloneOptions {
+                depth: Some(1),
+                git: rimsort_integrations::git::GitOptions::default()
+                    .with_cancel(worker_cancel.clone()),
+                ..Default::default()
+            };
+            rimsort_integrations::git::clone_repo(&repo_url, &temp_clone_worker, &clone_options)
+                .map_err(|error| format!("克隆{label} Git 仓库失败：{error}"))?;
+            if worker_cancel.is_cancelled() || !worker_state.task_is_active(&worker_task_id) {
+                let _ = std::fs::remove_dir_all(&temp_clone_worker);
+                return Err("操作已取消".to_string());
+            }
+            if repo_dir.exists() {
+                let _ = std::fs::remove_dir_all(&temp_clone_worker);
+                return Err(format!(
+                    "目标目录在克隆期间已出现：{}，请重试",
+                    repo_dir.display()
+                ));
+            }
+            if let Err(error) = std::fs::rename(&temp_clone_worker, &repo_dir) {
+                let _ = std::fs::remove_dir_all(&temp_clone_worker);
+                return Err(format!("放置{label}克隆仓库失败：{error}"));
+            }
+            true
+        };
+
+        if worker_cancel.is_cancelled() || !worker_state.task_is_active(&worker_task_id) {
+            return Err("操作已取消".to_string());
+        }
+        if !changed && canonical.is_file() {
+            return Ok(format!("{label}已是最新"));
+        }
+        let count = import_repo_canonical(kind, &backup_dir, &repo_dir, &canonical, changed)?;
+        if changed {
+            Ok(format!("{label}已更新：{count} 条"))
+        } else {
+            Ok(format!("{label}已是最新（已导入 {count} 条）"))
+        }
+    })
+    .await
+    .map_err(|error| format!("{label} Git 更新任务异常：{error}"))?;
+
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&temp_clone);
+    }
+    result
+}
+
+fn json_entry_count(value: &serde_json::Value) -> usize {
+    rimsort_core::db::json_entry_count(value)
+}
+
+fn copy_local_db_file(source: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
+    let bytes = std::fs::read(source).map_err(|error| format!("读取来源文件失败：{error}"))?;
+    rimsort_core::fs::atomic_write(target, &bytes)
+        .map_err(|error| format!("写入数据库文件失败：{error}"))
+}
+
+/// 在解压目录 / 仓库目录里定位目标文件。NoVersionWarning 仓库按版本子目录存放，
+/// 优先根目录文件，否则取版本号最高的 `<主>.<次>/ModIdsToFix.xml`。
+fn find_repo_target(
+    kind: ExternalDbKind,
+    repo_dir: &std::path::Path,
+) -> Option<std::path::PathBuf> {
+    if kind == ExternalDbKind::NoVersionWarning {
+        return find_no_version_warning_file(repo_dir);
+    }
+    let file = repo_dir.join(kind.file_name());
+    file.is_file().then_some(file)
+}
+
+fn find_no_version_warning_file(repo_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let root = repo_dir.join("ModIdsToFix.xml");
+    if root.is_file() {
+        return Some(root);
+    }
+    let entries = std::fs::read_dir(repo_dir).ok()?;
+    let mut candidates: Vec<((u64, u64), std::path::PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let mut parts = name.split('.');
+        let (Some(major), Some(minor), None) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let (Ok(major), Ok(minor)) = (major.parse::<u64>(), minor.parse::<u64>()) else {
+            continue;
+        };
+        let candidate = path.join("ModIdsToFix.xml");
+        if candidate.is_file() {
+            candidates.push(((major, minor), candidate));
+        }
+    }
+    candidates.sort_by_key(|(version, _)| *version);
+    candidates.pop().map(|(_, path)| path)
+}
+
+fn repo_target_missing_message(kind: ExternalDbKind) -> String {
+    match kind {
+        ExternalDbKind::CommunityRules => {
+            "压缩包内缺少 communityRules.json（需位于仓库根目录或单层包装顶层）".to_string()
+        }
+        ExternalDbKind::NoVersionWarning => {
+            "压缩包内缺少 ModIdsToFix.xml（需位于仓库根目录或 <主版本.次版本>/ 子目录）".to_string()
+        }
+        ExternalDbKind::UseThisInstead => "压缩包内缺少 replacements.json.gz".to_string(),
+        ExternalDbKind::RimworldVersions => "压缩包内缺少 rimworld_versions.json".to_string(),
+    }
+}
+
+fn validate_repo_target(kind: ExternalDbKind, dir: &std::path::Path) -> Result<usize, String> {
+    let file = find_repo_target(kind, dir).ok_or_else(|| repo_target_missing_message(kind))?;
+    match kind {
+        ExternalDbKind::CommunityRules => rimsort_core::db::load_external_rules(&file)
+            .map(|rules| rules.len())
+            .map_err(|error| format!("解析社区规则失败：{error}")),
+        ExternalDbKind::NoVersionWarning => rimsort_core::db::load_mod_ids_to_fix(&file)
+            .map(|ids| ids.len())
+            .map_err(|error| format!("解析免版本警告名单失败：{error}")),
+        ExternalDbKind::UseThisInstead => rimsort_core::db::load_replacements(&file)
+            .map(|replacements| replacements.len())
+            .map_err(|error| format!("解析 Use This Instead 库失败：{error}")),
+        ExternalDbKind::RimworldVersions => rimsort_core::db::read_json_value(&file)
+            .map(|value| json_entry_count(&value))
+            .map_err(|error| format!("解析版本兼容库失败：{error}")),
+    }
+}
+
+/// 把仓库目录里的目标文件导入 Rust 规范库。`update=true` 时社区规则重盖 timestamp；
+/// `false` 用于 304 / UpToDate 后补回缺失规范库，保留文件原 timestamp（ADR 0015 D2）。
+fn import_repo_canonical(
+    kind: ExternalDbKind,
+    backup_dir: &std::path::Path,
+    repo_dir: &std::path::Path,
+    canonical: &std::path::Path,
+    update: bool,
+) -> Result<usize, String> {
+    let file = find_repo_target(kind, repo_dir).ok_or_else(|| repo_target_missing_message(kind))?;
+    match kind {
+        ExternalDbKind::CommunityRules => {
+            let mut rules = rimsort_core::db::load_external_rules(&file)
+                .map_err(|error| format!("解析社区规则失败：{error}"))?;
+            if update {
+                rules.timestamp = crate::task::now_secs() as i64;
+            }
+            backup_db(canonical, backup_dir)?;
+            rimsort_core::db::save_external_rules(canonical, &rules)
+                .map_err(|error| format!("写入社区规则失败：{error}"))?;
+            Ok(rules.len())
+        }
+        ExternalDbKind::NoVersionWarning => {
+            let ids = rimsort_core::db::load_mod_ids_to_fix(&file)
+                .map_err(|error| format!("解析免版本警告名单失败：{error}"))?;
+            backup_db(canonical, backup_dir)?;
+            rimsort_core::db::write_mod_ids_to_fix(canonical, &ids)
+                .map_err(|error| format!("写入免版本警告名单失败：{error}"))?;
+            Ok(ids.len())
+        }
+        ExternalDbKind::UseThisInstead => {
+            let replacements = rimsort_core::db::load_replacements(&file)
+                .map_err(|error| format!("解析 Use This Instead 库失败：{error}"))?;
+            if canonical != file {
+                backup_db(canonical, backup_dir)?;
+                copy_local_db_file(&file, canonical)?;
+            }
+            Ok(replacements.len())
+        }
+        ExternalDbKind::RimworldVersions => {
+            let value = rimsort_core::db::read_json_value(&file)
+                .map_err(|error| format!("解析版本兼容库失败：{error}"))?;
+            if canonical != file {
+                backup_db(canonical, backup_dir)?;
+                copy_local_db_file(&file, canonical)?;
+            }
+            Ok(json_entry_count(&value))
+        }
+    }
 }
 
 /// 公开端点刷新：拉详情 → 转成只含 `steamName / url / tags / dependencies / unpublished`
@@ -1555,24 +2950,17 @@ async fn run_steam_online_update(state: AppState, task_id: String, pfids: Vec<St
 ///
 /// 失败时不动磁盘上的旧库（ADR 0005：全量库构建中止并保留已有库）；任务被取消时
 /// 进度回调会置取消令牌，网络请求协作式退出，终态不会再被覆盖。
-async fn run_steam_full_update(state: AppState, task_id: String, options: SteamFullOptions) {
-    if state
-        .update_task(&task_id, TaskStatus::Running, Some(1), "连接 Steam WebAPI")
-        .is_none()
-    {
-        return;
-    }
-
+async fn build_steam_with_task_progress(
+    state: &AppState,
+    task_id: &str,
+    config: SteamBuildConfig,
+) -> Result<crate::db_build::SteamBuildReport, String> {
     let cancel = CancelToken::new();
-    let mut config = SteamBuildConfig::new(options.api_key);
-    config.base_url = state.steam_base();
-    config.expiry_secs = options.expiry_secs;
-    config.include_dlc_deps = options.include_dlc_deps;
-
+    let watcher = spawn_task_cancel_watcher(state, task_id, &cancel);
     let progress_state = state.clone();
-    let progress_task = task_id.clone();
+    let progress_task = task_id.to_string();
     let progress_cancel = cancel.clone();
-    let built = build_steam_db_with_cancel(config, cancel, move |progress| {
+    let result = build_steam_db_with_cancel(config, cancel, move |progress| {
         if !progress_state.task_is_active(&progress_task) {
             progress_cancel.cancel();
             return;
@@ -1585,6 +2973,24 @@ async fn run_steam_full_update(state: AppState, task_id: String, options: SteamF
         );
     })
     .await;
+    watcher.abort();
+    result
+}
+
+async fn run_steam_full_update(state: AppState, task_id: String, options: SteamFullOptions) {
+    if state
+        .update_task(&task_id, TaskStatus::Running, Some(1), "连接 Steam WebAPI")
+        .is_none()
+    {
+        return;
+    }
+
+    let mut config = SteamBuildConfig::new(options.api_key);
+    config.base_url = state.steam_base();
+    config.expiry_secs = options.expiry_secs;
+    config.include_dlc_deps = options.include_dlc_deps;
+
+    let built = build_steam_with_task_progress(&state, &task_id, config).await;
 
     let report = match built {
         Ok(report) => report,
@@ -1706,4 +3112,45 @@ pub async fn player_log(
         .map_err(|error| ApiError::internal(format!("读取 Player.log 失败：{error}")))?
         .map_err(|error| ApiError::internal(format!("读取 Player.log 失败：{error}")))?;
     Ok(Json(report))
+}
+
+#[cfg(test)]
+mod sort_rules_tests {
+    use super::*;
+
+    #[test]
+    fn external_incompatible_with_is_not_consumed_by_sorter_rules() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "rimsort-sort-rules-{}-{unique}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let document = r#"{
+            "timestamp": 1,
+            "rules": {
+                "author.mod": {
+                    "loadAfter": { "base.mod": { "name": "Base", "comment": ["note"] } },
+                    "incompatibleWith": { "other.mod": { "name": "Other" } },
+                    "loadTop": { "value": true }
+                }
+            }
+        }"#;
+        std::fs::write(dir.join("communityRules.json"), document).expect("write rules");
+
+        let (community, user) = load_sort_rules(&dir).expect("load sort rules");
+        let rule = community
+            .get(&PackageId::new("author.mod"))
+            .expect("converted rule");
+        assert!(rule.load_after.contains(&PackageId::new("base.mod")));
+        assert!(rule.load_before.is_empty());
+        assert!(rule.load_top);
+        assert!(!rule.load_bottom);
+        assert!(user.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

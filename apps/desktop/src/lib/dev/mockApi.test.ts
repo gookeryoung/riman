@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+
+import { createMockApi } from "./mockApi";
+
+describe("mockApi ADR 0016", () => {
+  it("设置摘要暴露 20 个外部来源字段并可持久化修改", async () => {
+    const api = createMockApi();
+    const settings = await api.getSettings();
+    for (const key of [
+      "external_steam_metadata_source",
+      "external_steam_metadata_file_path",
+      "external_steam_metadata_url",
+      "external_steam_metadata_repo",
+      "external_community_rules_metadata_source",
+      "external_no_version_warning_repo_path",
+      "external_use_this_instead_file_path",
+      "external_rimworld_versions_url",
+    ]) {
+      expect(settings).toHaveProperty(key);
+      expect(typeof settings[key as keyof typeof settings]).toBe("string");
+    }
+    expect(settings.external_steam_metadata_source).toBe("Configured URL");
+    const patched = await api.patchSettings({
+      external_use_this_instead_metadata_source: "Disabled",
+      external_community_rules_metadata_file_path: "/tmp/rules.json",
+    });
+    expect(patched.external_use_this_instead_metadata_source).toBe("Disabled");
+    expect((await api.getSettings()).external_community_rules_metadata_file_path).toBe(
+      "/tmp/rules.json",
+    );
+  });
+
+  it("列表与详情带机器码警告和替代提示，规则数据含 incompatibleWith", async () => {
+    const api = createMockApi();
+    const bootstrap = await api.bootstrap();
+    const steam = bootstrap.dbs.find((db) => db.key === "steam");
+    expect(steam?.backups.length).toBeGreaterThan(0);
+
+    const list = await api.listMods({
+      list: "active",
+      query: "",
+      field: "name",
+      sources: ["workshop", "local", "expansion", "steamcmd", "git", "unknown"],
+      type: "all",
+      tags: [],
+      tag_mode: "all",
+      include_no_tags: false,
+      sort: null,
+      desc: false,
+      offset: 0,
+      limit: 10_000,
+    });
+    const warned = list.items.find((item) => item.warnings.includes("use_this_instead"));
+    expect(warned).toBeDefined();
+    const detail = await api.getMod(warned!.id);
+    expect(detail.replacement?.name).toContain("Continued");
+
+    const community = await api.getRules("community");
+    const withIncompatible = Object.values(community.rules).find(
+      (rule) => rule.incompatibleWith && Object.keys(rule.incompatibleWith).length > 0,
+    );
+    expect(withIncompatible).toBeDefined();
+    const ref = Object.values(withIncompatible!.incompatibleWith!)[0];
+    expect(ref?.comment).toBeTruthy();
+  });
+
+  it("模组检查返回分类计数与版本 / 配置样例", async () => {
+    const api = createMockApi();
+    const report = await api.checkMods();
+    expect(report.total_issues).toBe(report.error_count + report.warning_count + report.info_count);
+    expect(report.game_version).toBe("1.5");
+    expect(
+      report.version_issues.some(
+        (item) => item.code === "version_mismatch" && item.supported_versions.length > 0,
+      ),
+    ).toBe(true);
+    expect(
+      report.version_issues.some((item) => item.code === "use_this_instead" && item.replacement),
+    ).toBe(true);
+    expect(
+      report.config_issues.some(
+        (item) => item.code === "path_missing" && item.field === "workshop_folder",
+      ),
+    ).toBe(true);
+    expect(
+      report.config_issues.some(
+        (item) => item.code === "duplicate_active_entry" && item.count === 2,
+      ),
+    ).toBe(true);
+  });
+
+  it("DB Builder 的 Build / Compare / Merge 在 mock 上可用", async () => {
+    const api = createMockApi();
+    const ref = await api.buildDb({ include_dlc_deps: false, update_existing: false });
+    const { items } = await api.listTasks();
+    const task = items.find((item) => item.id === ref.task_id);
+    expect(task?.kind).toBe("db");
+    expect(task?.status).toBe("succeeded");
+    expect(task?.message).toContain("Steam 库已构建");
+
+    const bootstrap = await api.bootstrap();
+    const steam = bootstrap.dbs.find((db) => db.key === "steam");
+    expect(steam?.backups.length).toBeGreaterThan(0);
+    const newest = steam!.backups[0]!;
+
+    const report = await api.compareDb(
+      { kind: "current" },
+      { kind: "backup", name: newest },
+    );
+    expect(report.total_a).toBeGreaterThan(0);
+    expect(report.total_b).toBeGreaterThan(0);
+    expect(report.discrepancies.length).toBeGreaterThan(0);
+
+    const merged = await api.mergeDb(
+      { kind: "current" },
+      { kind: "backup", name: newest },
+    );
+    expect(merged.entries).toBeGreaterThan(0);
+    expect(merged.message).toContain("Steam 库已合并");
+
+    await expect(
+      api.compareDb({ kind: "current" }, { kind: "backup", name: "steamDB-404.json" }),
+    ).rejects.toMatchObject({ code: "not_found", status: 404 });
+  });
+});

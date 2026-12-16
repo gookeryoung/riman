@@ -73,10 +73,41 @@ pub fn load_external_rules(path: &Path) -> DbResult<ExternalRules> {
     parse_json(path, &bytes)
 }
 
+/// 读替换库：既接受 S0004 §4 的 `{ "<旧 id>": entry }` 映射，也接受
+/// Python 版上游文件 `{ "version": "...", "rules": [{ "oldWorkshopId": ... }] }`
+/// （按 `oldWorkshopId` 建索引，缺该字段的条目按 Python 口径忽略）。
 pub fn load_replacements(path: &Path) -> DbResult<Replacements> {
     let bytes = read_bytes(path)?;
     let bytes = decode(path, &bytes)?;
-    parse_json(path, &bytes)
+    let value: Value = parse_json(path, &bytes)?;
+    if let Some(rules) = value.as_object().and_then(|object| object.get("rules")) {
+        let rules = rules
+            .as_array()
+            .ok_or_else(|| DbError::schema(path, "rules 必须是数组"))?;
+        let mut replacements = Replacements::new();
+        for (index, item) in rules.iter().enumerate() {
+            let Some(object) = item.as_object() else {
+                return Err(DbError::schema(path, format!("rules[{index}] 必须是对象")));
+            };
+            let Some(old_id) = object.get("oldWorkshopId").and_then(|id| match id {
+                Value::String(text) => Some(text.clone()),
+                Value::Number(number) => Some(number.to_string()),
+                _ => None,
+            }) else {
+                continue;
+            };
+            if old_id.is_empty() {
+                continue;
+            }
+            let replacement = serde_json::from_value(item.clone()).map_err(|error| {
+                DbError::schema(path, format!("rules[{index}] 格式不符：{error}"))
+            })?;
+            replacements.insert(old_id, replacement);
+        }
+        return Ok(replacements);
+    }
+    serde_json::from_value(value)
+        .map_err(|error| DbError::schema(path, format!("replacements 格式不符：{error}")))
 }
 
 /// 读 `ModIdsToFix.xml`：取 `<modIds>` 下全部 `<li>` 文本，去空白、转小写。
@@ -86,10 +117,25 @@ pub fn load_mod_ids_to_fix(path: &Path) -> DbResult<Vec<String>> {
     parse_mod_ids(path, &bytes)
 }
 
+/// 统计 JSON 顶层条目数（对象按键数、数组按元素数，其它形状按 0）。
+pub fn json_entry_count(value: &Value) -> usize {
+    match value {
+        Value::Object(map) => map.len(),
+        Value::Array(items) => items.len(),
+        _ => 0,
+    }
+}
+
 pub fn parse_mod_ids(path: &Path, bytes: &[u8]) -> DbResult<Vec<String>> {
+    Ok(parse_mod_ids_with_empty(path, bytes)?.0)
+}
+
+/// 与 [`parse_mod_ids`] 相同，同时返回空 `<li>` 的数量（verify 用）。
+pub fn parse_mod_ids_with_empty(path: &Path, bytes: &[u8]) -> DbResult<(Vec<String>, usize)> {
     let mut reader = Reader::from_reader(bytes);
     let mut buf = Vec::new();
     let mut ids = Vec::new();
+    let mut empty_count = 0usize;
     let mut in_li = false;
     let mut text = String::new();
 
@@ -108,7 +154,9 @@ pub fn parse_mod_ids(path: &Path, bytes: &[u8]) -> DbResult<Vec<String>> {
             }
             Ok(Event::End(end)) if end.name().as_ref() == "li" => {
                 let id = text.trim().to_lowercase();
-                if !id.is_empty() {
+                if id.is_empty() {
+                    empty_count += 1;
+                } else {
                     ids.push(id);
                 }
                 in_li = false;
@@ -123,7 +171,7 @@ pub fn parse_mod_ids(path: &Path, bytes: &[u8]) -> DbResult<Vec<String>> {
         buf.clear();
     }
 
-    Ok(ids)
+    Ok((ids, empty_count))
 }
 
 /// 读 `ignore.json`：兼容裸数组与 `{ignored_mods: [...]}` 两种写法；

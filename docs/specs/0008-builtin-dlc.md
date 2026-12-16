@@ -28,7 +28,9 @@
 
 - 配置里已加载的官方本体 / DLC 进入活动列表，位置与加载顺序保持 `activeMods` 原始顺序；
 - 未写进 `activeMods` 的已安装 DLC 留在未活动列表；配置里出现但未安装的条目照旧跳过；
-- 写回（`POST /api/sort/apply`、`GET /api/mods/export`）按活动顺序写 packageId：
+- 写回（`POST /api/sort/apply`、`GET /api/mods/export`）按活动顺序写 packageId，
+  条目统一用规范小写（`PackageId::key()`，与 RimWorld 保存格式 / Python 版一致；
+  否则游戏的 `ModsConfig.SetActive` 按小写判重会再追加一套小写本体 / DLC）：
   活动列表里的 DLC 会被写入，被用户移出活动列表的 DLC 不会被写入，即「不载入 DLC」。
 
 ## 3. 显示

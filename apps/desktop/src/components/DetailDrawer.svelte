@@ -110,6 +110,12 @@
     return label === key ? code : label;
   }
 
+  function warningLabel(code: string): string {
+    const key = `warning.${code}`;
+    const label = t(key);
+    return label === key ? code : label;
+  }
+
   async function copyText(text: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text);
@@ -224,8 +230,49 @@
                 <span class="tag-chip danger" title={code}>{reasonLabel(code)}</span>
               {/each}
               {#each detail.warnings as warning (warning)}
-                <span class="tag-chip warning" title={warning}>{warning}</span>
+                <span class="tag-chip warning" title={warning}>{warningLabel(warning)}</span>
               {/each}
+            </div>
+          </div>
+        </div>
+      {/if}
+
+      {#if detail.replacement}
+        {@const replacement = detail.replacement}
+        <div class="detail-section">
+          <div class="section-title">{t("detail.replacement")}</div>
+          <div class="detail-alert warning replacement">
+            <Icon name="warning" size={14} />
+            <div class="detail-alert-body">
+              <div class="detail-alert-title">{t("warning.use_this_instead")}</div>
+              <div class="info-grid">
+                <span class="info-label">{t("detail.replacement.name")}</span>
+                <span class="info-value">{replacement.name || t("detail.unknown")}</span>
+                <span class="info-label">{t("detail.replacement.author")}</span>
+                <span class="info-value">
+                  {replacement.author || t("detail.unknown")}
+                </span>
+                <span class="info-label">{t("detail.replacement.package_id")}</span>
+                <span class="info-value mono">{replacement.package_id || t("detail.unknown")}</span>
+                {#if replacement.versions.length > 0}
+                  <span class="info-label">{t("detail.replacement.versions")}</span>
+                  <span class="info-value">{replacement.versions.join(" / ")}</span>
+                {/if}
+                {#if replacement.workshop_id}
+                  <span class="info-label">{t("detail.replacement.workshop")}</span>
+                  <span class="info-value">
+                    <a
+                      class="link"
+                      href={`https://steamcommunity.com/sharedfiles/filedetails/?id=${replacement.workshop_id}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {replacement.workshop_id}
+                      <Icon name="external" size={11} />
+                    </a>
+                  </span>
+                {/if}
+              </div>
             </div>
           </div>
         </div>

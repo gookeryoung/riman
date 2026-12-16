@@ -135,10 +135,11 @@
 <style>
   .instance-select {
     height: 24px;
-    padding: 0 4px;
+    padding: 0 18px 0 6px;
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    background: transparent;
+    background-color: transparent;
+    background-position: right 4px center;
     cursor: pointer;
   }
 

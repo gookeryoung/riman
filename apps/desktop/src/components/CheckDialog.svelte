@@ -5,7 +5,7 @@
   import { errorMessage } from "$lib/errors";
   import { t } from "$lib/i18n/index.svelte";
   import { mods } from "$lib/stores/mods.svelte";
-  import type { CheckReport } from "$lib/types";
+  import type { CheckReport, CheckSeverity } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
   import Modal from "$lib/ui/Modal.svelte";
 
@@ -41,13 +41,64 @@
     void mods.select(id);
   }
 
-  function reasonLabel(code: string): string {
-    const key = `detail.reason.${code}`;
+  function codeTitle(code: string): string {
+    const key = `check.code.${code}.title`;
     const label = t(key);
     return label === key ? code : label;
   }
 
-  const otherCount = $derived(report?.unknown_active_paths ?? 0);
+  function codeHint(code: string): string {
+    const key = `check.code.${code}.hint`;
+    const label = t(key);
+    return label === key ? "" : label;
+  }
+
+  function severityLabel(severity: CheckSeverity): string {
+    return t(`check.severity.${severity}`);
+  }
+
+  function severityTone(severity: CheckSeverity): string {
+    return severity === "error" ? "danger" : severity;
+  }
+
+  function scopeLabel(active: boolean): string {
+    return t(active ? "check.scope.active" : "check.scope.inactive");
+  }
+
+  function fieldLabel(field: string): string {
+    const key = `check.field.${field}`;
+    const label = t(key);
+    return label === key ? field : label;
+  }
+
+  const dependencyHasError = $derived(
+    Boolean(
+      report &&
+        (report.cycles.length > 0 ||
+          report.missing_dependencies.some(
+            (item) => item.kind === "not_active" || item.owner_active,
+          )),
+    ),
+  );
+  const compatibilityHasError = $derived(
+    Boolean(report?.incompatibilities.some((pair) => pair.both_active)),
+  );
+  const configurationHasError = $derived(
+    Boolean(report?.config_issues.some((issue) => issue.severity === "error")),
+  );
+  const configurationHasWarning = $derived(
+    Boolean(
+      report &&
+        (report.unknown_active_paths > 0 ||
+          report.config_issues.some((issue) => issue.severity === "warning")),
+    ),
+  );
+  const configurationCount = $derived(
+    (report?.config_issues.length ?? 0) + (report?.unknown_active_paths ?? 0),
+  );
+  const dependencyCount = $derived(
+    (report?.missing_dependencies.length ?? 0) + (report?.cycles.length ?? 0),
+  );
 </script>
 
 {#snippet footer()}
@@ -60,6 +111,7 @@
 
 <Modal
   title={report ? t("check.title", { count: report.total_issues }) : t("action.check")}
+  description={report ? t("check.subtitle") : undefined}
   onclose={onclose}
   wide
   footer={footer}
@@ -76,8 +128,6 @@
       <button class="btn" onclick={() => void run()}>{t("action.retry")}</button>
     </div>
   {:else if report}
-    <p class="field-hint check-subtitle">{t("check.subtitle")}</p>
-
     <div class="check-stats">
       <div class="check-stat">
         <span class="check-stat-value">{report.active_mods}</span>
@@ -92,6 +142,20 @@
         <span class="check-stat-label">{t("check.stats.issues")}</span>
       </div>
     </div>
+    <div class="check-severity-stats">
+      <span class="check-severity-stat danger">
+        <b>{report.error_count}</b>
+        {t("check.stats.errors")}
+      </span>
+      <span class="check-severity-stat warning">
+        <b>{report.warning_count}</b>
+        {t("check.stats.warnings")}
+      </span>
+      <span class="check-severity-stat info">
+        <b>{report.info_count}</b>
+        {t("check.stats.infos")}
+      </span>
+    </div>
 
     {#if report.total_issues === 0}
       <div class="check-clean">
@@ -104,28 +168,91 @@
         </div>
       </div>
     {:else}
-      {#if report.missing_dependencies.length > 0}
+      {#if report.version_issues.length > 0}
         <div class="detail-section check-section">
           <div class="check-section-head">
-            <span class="check-section-icon danger"><Icon name="warning" size={14} /></span>
-            <span class="sort-warning-section-title">
-              {t("check.section.dependencies", { count: report.missing_dependencies.length })}
+            <span class="check-section-icon warning"><Icon name="refresh" size={14} /></span>
+            <span class="sort-warning-section-title">{t("check.category.version")}</span>
+            <span class="check-section-count">{report.version_issues.length}</span>
+          </div>
+          <ul class="check-list">
+            {#each report.version_issues as item, index (`${item.id}-${item.code}-${index}`)}
+              <li class="check-item">
+                <div class="check-row-main">
+                  <span class="tag-chip warning">{severityLabel("warning")}</span>
+                  <button class="link check-mod-link" onclick={() => openMod(item.id)}>
+                    {item.name}
+                  </button>
+                  <span class="check-id">{item.package_id}</span>
+                  <span class="check-scope" class:active={item.active} class:inactive={!item.active}>
+                    {scopeLabel(item.active)}
+                  </span>
+                  <span class="tag-chip soft">{codeTitle(item.code)}</span>
+                </div>
+                <div class="check-row-detail">
+                  {#if item.code === "version_mismatch"}
+                    <span>
+                      {t("check.version.supported", {
+                        versions: item.supported_versions.join(", ") || "—",
+                      })}
+                    </span>
+                    {#if report.game_version}
+                      <span>{t("check.version.current", { version: report.game_version })}</span>
+                    {/if}
+                  {:else if item.replacement}
+                    <span>{t("check.version.replacement", { name: item.replacement.name })}</span>
+                    <span class="check-id">{item.replacement.package_id}</span>
+                    <span class="check-id">
+                      {t("check.version.workshop", { id: item.replacement.workshop_id })}
+                    </span>
+                    {#if item.replacement.versions.length > 0}
+                      <span class="check-note">
+                        {t("check.version.replacement_versions", {
+                          versions: item.replacement.versions.join(", "),
+                        })}
+                      </span>
+                    {/if}
+                  {/if}
+                </div>
+                <div class="check-hint">
+                  <Icon name="info" size={12} />
+                  <span>{codeHint(item.code)}</span>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+
+      {#if dependencyCount > 0}
+        <div class="detail-section check-section">
+          <div class="check-section-head">
+            <span class="check-section-icon {dependencyHasError ? 'danger' : 'warning'}">
+              <Icon name="layers" size={14} />
             </span>
+            <span class="sort-warning-section-title">{t("check.category.dependency")}</span>
+            <span class="check-section-count">{dependencyCount}</span>
           </div>
           <ul class="check-list">
             {#each report.missing_dependencies as item, index (`${item.owner_id}-${item.declared_package_id}-${index}`)}
+              {@const severity: CheckSeverity =
+                item.kind === "not_active" || item.owner_active ? "error" : "warning"}
+              {@const code = item.kind === "not_active" ? "not_active" : "not_installed"}
               <li class="check-item">
                 <div class="check-row-main">
+                  <span class="tag-chip {severityTone(severity)}">{severityLabel(severity)}</span>
                   <button class="link check-mod-link" onclick={() => openMod(item.owner_id)}>
                     {item.owner_name}
                   </button>
                   <span class="check-id">{item.owner_package_id}</span>
-                  <span class="check-scope" class:active={item.owner_active} class:inactive={!item.owner_active}>
-                    {t(item.owner_active ? "check.scope.active" : "check.scope.inactive")}
+                  <span
+                    class="check-scope"
+                    class:active={item.owner_active}
+                    class:inactive={!item.owner_active}
+                  >
+                    {scopeLabel(item.owner_active)}
                   </span>
-                  <span class="tag-chip {item.kind === 'not_active' ? 'warning' : 'danger'}">
-                    {t(item.kind === "not_active" ? "check.dep.not_active" : "check.dep.missing")}
-                  </span>
+                  <span class="tag-chip soft">{codeTitle(code)}</span>
                 </div>
                 <div class="check-row-detail">
                   <span>{t("check.dep.needs")}</span>
@@ -144,97 +271,19 @@
                     </span>
                   {/if}
                 </div>
-              </li>
-            {/each}
-          </ul>
-        </div>
-      {/if}
-
-      {#if report.incompatibilities.length > 0}
-        <div class="detail-section check-section">
-          <div class="check-section-head">
-            <span class="check-section-icon danger"><Icon name="error" size={14} /></span>
-            <span class="sort-warning-section-title">
-              {t("check.section.incompatibilities", { count: report.incompatibilities.length })}
-            </span>
-          </div>
-          <ul class="check-list">
-            {#each report.incompatibilities as pair, index (`${pair.left_id}-${pair.right_id}-${index}`)}
-              <li class="check-item">
-                <div class="check-row-main">
-                  <button class="link check-mod-link" onclick={() => openMod(pair.left_id)}>
-                    {pair.left_name}
-                  </button>
-                  <span class="check-times">×</span>
-                  <button class="link check-mod-link" onclick={() => openMod(pair.right_id)}>
-                    {pair.right_name}
-                  </button>
-                  <span class="tag-chip {pair.both_active ? 'danger' : 'warning'}">
-                    {t(pair.both_active ? "check.incompat.both_active" : "check.incompat.potential")}
-                  </span>
-                  <span class="check-scope" class:active={pair.left_active} class:inactive={!pair.left_active}>
-                    {t(pair.left_active ? "check.scope.active" : "check.scope.inactive")}
-                  </span>
-                  <span class="check-scope" class:active={pair.right_active} class:inactive={!pair.right_active}>
-                    {t(pair.right_active ? "check.scope.active" : "check.scope.inactive")}
-                  </span>
-                </div>
-                <div class="check-row-detail">
-                  <span class="check-id">{pair.left_package_id}</span>
-                  <span class="check-arrow">↔</span>
-                  <span class="check-id">{pair.right_package_id}</span>
+                <div class="check-hint">
+                  <Icon name="info" size={12} />
+                  <span>{codeHint(code)}</span>
                 </div>
               </li>
             {/each}
-          </ul>
-        </div>
-      {/if}
 
-      {#if report.load_order_violations.length > 0}
-        <div class="detail-section check-section">
-          <div class="check-section-head">
-            <span class="check-section-icon warning"><Icon name="sort" size={14} /></span>
-            <span class="sort-warning-section-title">
-              {t("check.section.load_order", { count: report.load_order_violations.length })}
-            </span>
-          </div>
-          <ul class="check-list">
-            {#each report.load_order_violations as item, index (`${item.owner_id}-${item.target_id}-${index}`)}
-              <li class="check-item">
-                <div class="check-row-main">
-                  <button class="link check-mod-link" onclick={() => openMod(item.owner_id)}>
-                    {item.owner_name}
-                  </button>
-                  <span class="check-id">{item.owner_package_id}</span>
-                  <span class="tag-chip warning">{t("check.load_order.tag")}</span>
-                </div>
-                <div class="check-row-detail">
-                  <span>
-                    {t(item.kind === "load_after" ? "check.order.load_after" : "check.order.load_before", {
-                      target: item.target_name,
-                    })}
-                  </span>
-                  <span class="check-id">{item.target_package_id}</span>
-                </div>
-              </li>
-            {/each}
-          </ul>
-        </div>
-      {/if}
-
-      {#if report.cycles.length > 0}
-        <div class="detail-section check-section">
-          <div class="check-section-head">
-            <span class="check-section-icon danger"><Icon name="error" size={14} /></span>
-            <span class="sort-warning-section-title">
-              {t("check.section.cycles", { count: report.cycles.length })}
-            </span>
-          </div>
-          <ul class="check-list">
             {#each report.cycles as cycle, index (`cycle-${index}`)}
               <li class="check-item">
                 <div class="check-row-main">
-                  <span class="tag-chip danger">{t("check.cycle.label")}</span>
+                  <span class="tag-chip danger">{severityLabel("error")}</span>
+                  <span class="tag-chip soft">{codeTitle("cycle")}</span>
+                  <span class="check-scope active">{t("check.scope.active")}</span>
                 </div>
                 <div class="check-row-detail check-cycle-path">
                   {#each cycle.nodes as node, nodeIndex (`${node.package_id}-${nodeIndex}`)}
@@ -248,6 +297,93 @@
                     {/if}
                   {/each}
                 </div>
+                <div class="check-hint">
+                  <Icon name="info" size={12} />
+                  <span>{codeHint("cycle")}</span>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+
+      {#if report.incompatibilities.length > 0}
+        <div class="detail-section check-section">
+          <div class="check-section-head">
+            <span class="check-section-icon {compatibilityHasError ? 'danger' : 'warning'}">
+              <Icon name="error" size={14} />
+            </span>
+            <span class="sort-warning-section-title">{t("check.category.compatibility")}</span>
+            <span class="check-section-count">{report.incompatibilities.length}</span>
+          </div>
+          <ul class="check-list">
+            {#each report.incompatibilities as pair, index (`${pair.left_id}-${pair.right_id}-${index}`)}
+              {@const severity: CheckSeverity = pair.both_active ? "error" : "warning"}
+              {@const code = pair.both_active ? "incompatible_active" : "incompatible_potential"}
+              <li class="check-item">
+                <div class="check-row-main">
+                  <span class="tag-chip {severityTone(severity)}">{severityLabel(severity)}</span>
+                  <button class="link check-mod-link" onclick={() => openMod(pair.left_id)}>
+                    {pair.left_name}
+                  </button>
+                  <span class="check-times">×</span>
+                  <button class="link check-mod-link" onclick={() => openMod(pair.right_id)}>
+                    {pair.right_name}
+                  </button>
+                  <span class="tag-chip soft">{codeTitle(code)}</span>
+                  <span class="check-scope" class:active={pair.left_active} class:inactive={!pair.left_active}>
+                    {scopeLabel(pair.left_active)}
+                  </span>
+                  <span class="check-scope" class:active={pair.right_active} class:inactive={!pair.right_active}>
+                    {scopeLabel(pair.right_active)}
+                  </span>
+                </div>
+                <div class="check-row-detail">
+                  <span class="check-id">{pair.left_package_id}</span>
+                  <span class="check-arrow">↔</span>
+                  <span class="check-id">{pair.right_package_id}</span>
+                </div>
+                <div class="check-hint">
+                  <Icon name="info" size={12} />
+                  <span>{codeHint(code)}</span>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+
+      {#if report.load_order_violations.length > 0}
+        <div class="detail-section check-section">
+          <div class="check-section-head">
+            <span class="check-section-icon warning"><Icon name="sort" size={14} /></span>
+            <span class="sort-warning-section-title">{t("check.category.load_order")}</span>
+            <span class="check-section-count">{report.load_order_violations.length}</span>
+          </div>
+          <ul class="check-list">
+            {#each report.load_order_violations as item, index (`${item.owner_id}-${item.target_id}-${index}`)}
+              <li class="check-item">
+                <div class="check-row-main">
+                  <span class="tag-chip warning">{severityLabel("warning")}</span>
+                  <button class="link check-mod-link" onclick={() => openMod(item.owner_id)}>
+                    {item.owner_name}
+                  </button>
+                  <span class="check-id">{item.owner_package_id}</span>
+                  <span class="check-scope active">{t("check.scope.active")}</span>
+                  <span class="tag-chip soft">{codeTitle(item.kind)}</span>
+                </div>
+                <div class="check-row-detail">
+                  <span>
+                    {t(item.kind === "load_after" ? "check.order.load_after" : "check.order.load_before", {
+                      target: item.target_name,
+                    })}
+                  </span>
+                  <span class="check-id">{item.target_package_id}</span>
+                </div>
+                <div class="check-hint">
+                  <Icon name="info" size={12} />
+                  <span>{codeHint(item.kind)}</span>
+                </div>
               </li>
             {/each}
           </ul>
@@ -258,18 +394,20 @@
         <div class="detail-section check-section">
           <div class="check-section-head">
             <span class="check-section-icon danger"><Icon name="warning" size={14} /></span>
-            <span class="sort-warning-section-title">
-              {t("check.section.invalid", { count: report.invalid_mods.length })}
-            </span>
+            <span class="sort-warning-section-title">{t("check.category.integrity")}</span>
+            <span class="check-section-count">{report.invalid_mods.length}</span>
           </div>
           <ul class="check-list">
             {#each report.invalid_mods as item, index (`${item.id}-${index}`)}
               <li class="check-item">
                 <div class="check-row-main">
-                  <button class="link check-mod-link" onclick={() => openMod(item.id)}>{item.name}</button>
-                  <span class="tag-chip danger">{reasonLabel(item.reason)}</span>
+                  <span class="tag-chip danger">{severityLabel("error")}</span>
+                  <button class="link check-mod-link" onclick={() => openMod(item.id)}>
+                    {item.name}
+                  </button>
+                  <span class="tag-chip soft">{codeTitle(item.reason)}</span>
                   <span class="check-scope" class:active={item.active} class:inactive={!item.active}>
-                    {t(item.active ? "check.scope.active" : "check.scope.inactive")}
+                    {scopeLabel(item.active)}
                   </span>
                 </div>
                 <div class="check-row-detail">
@@ -277,6 +415,10 @@
                     <span class="check-id">{item.package_id}</span>
                   {/if}
                   <span class="check-id">{item.id}</span>
+                </div>
+                <div class="check-hint">
+                  <Icon name="info" size={12} />
+                  <span>{codeHint(item.reason)}</span>
                 </div>
               </li>
             {/each}
@@ -287,30 +429,37 @@
       {#if report.duplicate_packages.length > 0}
         <div class="detail-section check-section">
           <div class="check-section-head">
-            <span class="check-section-icon warning"><Icon name="layers" size={14} /></span>
-            <span class="sort-warning-section-title">
-              {t("check.section.duplicates", { count: report.duplicate_packages.length })}
-            </span>
+            <span class="check-section-icon warning"><Icon name="copy" size={14} /></span>
+            <span class="sort-warning-section-title">{t("check.category.duplicate")}</span>
+            <span class="check-section-count">{report.duplicate_packages.length}</span>
           </div>
           <ul class="check-list">
             {#each report.duplicate_packages as item, index (`${item.duplicate_id}-${index}`)}
               <li class="check-item">
                 <div class="check-row-main">
-                  <span class="tag-chip warning">{item.package_id}</span>
+                  <span class="tag-chip warning">{severityLabel("warning")}</span>
+                  <span class="tag-chip soft">{item.package_id}</span>
+                  <span class="tag-chip soft">{codeTitle("duplicate_package")}</span>
                   <span class="check-note">{t("check.duplicates.note")}</span>
                 </div>
                 <div class="check-row-detail">
                   <span class="check-label">{t("check.duplicates.kept")}</span>
                   <button class="link" onclick={() => openMod(item.kept_id)}>{item.kept_name}</button>
                   <span class="check-scope" class:active={item.kept_active} class:inactive={!item.kept_active}>
-                    {t(item.kept_active ? "check.scope.active" : "check.scope.inactive")}
+                    {scopeLabel(item.kept_active)}
                   </span>
                   <span class="check-arrow">·</span>
                   <span class="check-label">{t("check.duplicates.ignored")}</span>
-                  <button class="link" onclick={() => openMod(item.duplicate_id)}>{item.duplicate_name}</button>
+                  <button class="link" onclick={() => openMod(item.duplicate_id)}>
+                    {item.duplicate_name}
+                  </button>
                   <span class="check-scope" class:active={item.duplicate_active} class:inactive={!item.duplicate_active}>
-                    {t(item.duplicate_active ? "check.scope.active" : "check.scope.inactive")}
+                    {scopeLabel(item.duplicate_active)}
                   </span>
+                </div>
+                <div class="check-hint">
+                  <Icon name="info" size={12} />
+                  <span>{codeHint("duplicate_package")}</span>
                 </div>
               </li>
             {/each}
@@ -318,18 +467,67 @@
         </div>
       {/if}
 
-      {#if otherCount > 0}
+      {#if configurationCount > 0}
         <div class="detail-section check-section">
           <div class="check-section-head">
-            <span class="check-section-icon warning"><Icon name="info" size={14} /></span>
-            <span class="sort-warning-section-title">{t("check.section.other")}</span>
+            <span
+              class="check-section-icon {configurationHasError
+                ? 'danger'
+                : configurationHasWarning
+                  ? 'warning'
+                  : 'info'}"
+            >
+              <Icon name="settings" size={14} />
+            </span>
+            <span class="sort-warning-section-title">{t("check.category.configuration")}</span>
+            <span class="check-section-count">{configurationCount}</span>
           </div>
           <ul class="check-list">
-            <li class="check-item">
-              <div class="check-row-main">
-                <span>{t("check.unknown_paths", { count: otherCount })}</span>
-              </div>
-            </li>
+            {#each report.config_issues as issue, index (`${issue.code}-${issue.package_id ?? issue.field ?? index}-${index}`)}
+              <li class="check-item">
+                <div class="check-row-main">
+                  <span class="tag-chip {severityTone(issue.severity)}">
+                    {severityLabel(issue.severity)}
+                  </span>
+                  <span class="tag-chip soft">{codeTitle(issue.code)}</span>
+                  {#if issue.package_id}
+                    <span class="check-id">{issue.package_id}</span>
+                  {/if}
+                  <span class="check-scope inactive">{t("check.scope.instance")}</span>
+                </div>
+                {#if issue.count !== undefined || issue.field}
+                  <div class="check-row-detail">
+                    {#if issue.count !== undefined}
+                      <span>{t("check.config.count", { count: issue.count })}</span>
+                    {/if}
+                    {#if issue.field}
+                      <span>{t("check.config.field", { field: fieldLabel(issue.field) })}</span>
+                    {/if}
+                  </div>
+                {/if}
+                <div class="check-hint">
+                  <Icon name="info" size={12} />
+                  <span>{codeHint(issue.code)}</span>
+                </div>
+              </li>
+            {/each}
+
+            {#if report.unknown_active_paths > 0}
+              <li class="check-item">
+                <div class="check-row-main">
+                  <span class="tag-chip warning">{severityLabel("warning")}</span>
+                  <span class="tag-chip soft">{codeTitle("unknown_active_path")}</span>
+                  <span class="check-scope inactive">{t("check.scope.instance")}</span>
+                </div>
+                <div class="check-row-detail">
+                  <span>{t("check.unknown_paths", { count: report.unknown_active_paths })}</span>
+                </div>
+                <div class="check-hint">
+                  <Icon name="info" size={12} />
+                  <span>{codeHint("unknown_active_path")}</span>
+                </div>
+              </li>
+            {/if}
           </ul>
         </div>
       {/if}

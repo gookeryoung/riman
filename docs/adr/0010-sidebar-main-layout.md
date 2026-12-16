@@ -65,7 +65,7 @@ Related: `apps/desktop/src/App.svelte`、`apps/desktop/src/app.css`、`apps/desk
 | 规则 | `rules` | 规则编辑器整页 | `components/tools/RuleEditorTab.svelte` |
 | 数据库 | `databases` | 数据库状态与更新整页 | `components/tools/DatabaseTab.svelte` |
 | 日志 | `log` | Player.log 分析整页 | `components/tools/LogTab.svelte` |
-| 设置 | `settings` | 设置整页：主题 / 语言 / 显示开关 / 排序算法 / RimWorld 路径，两列卡片 | `SettingsDialog.svelte` |
+| 设置 | `settings` | 设置整页：二级分组侧边栏 + 单组面板（外观与语言 / 排序 / 启动 / 备份 / 路径 / 外部集成） | `SettingsDialog.svelte` |
 
 页面状态只存内存（D8），支持 `Ctrl+1..4` 切页放在 P2。
 

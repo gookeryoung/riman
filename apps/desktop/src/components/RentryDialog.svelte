@@ -17,6 +17,8 @@
 
   let { onclose }: Props = $props();
 
+  let tab = $state<"import" | "upload">("import");
+
   let link = $state("");
   let importing = $state(false);
   let importError = $state<string | null>(null);
@@ -42,7 +44,7 @@
       importResult = result;
       mods.dirty = true;
       await Promise.all([mods.refreshAll(), app.refreshBootstrap()]);
-      status.set(t("rentry.import.done", { active: result.active.length }), "info", 4000);
+      status.set(t("rentry.import.done", { active: result.active.length }), "success", 4000);
       toasts.push(t("rentry.import.done", { active: result.active.length }), "success");
     } catch (error) {
       importError = errorMessage(error);
@@ -59,7 +61,7 @@
     try {
       const result = await getApi().uploadRentry({ truncate });
       uploadResult = result;
-      status.set(t("rentry.upload.done", { count: result.mod_count }), "info", 4000);
+      status.set(t("rentry.upload.done", { count: result.mod_count }), "success", 4000);
       toasts.push(t("rentry.upload.done", { count: result.mod_count }), "success");
     } catch (error) {
       const message = errorMessage(error);
@@ -82,245 +84,217 @@
   }
 </script>
 
-<Modal title={t("rentry.title")} wide onclose={onclose}>
-  <div class="rentry">
-    <section class="rentry-card">
-      <header class="rentry-card-head">
-        <span class="rentry-card-icon"><Icon name="download" size={17} /></span>
-        <div class="rentry-card-copy">
-          <h3 class="rentry-heading">{t("rentry.import.title")}</h3>
-          <p class="rentry-hint">{t("rentry.import.hint")}</p>
-        </div>
-      </header>
+{#snippet footer()}
+  <button class="btn ghost" type="button" onclick={onclose}>
+    {t("action.close")}
+  </button>
+  {#if tab === "import"}
+    <button
+      class="btn primary"
+      type="button"
+      onclick={() => void importList()}
+      disabled={importing || settings.readOnly || !link.trim()}
+    >
+      <Icon name="download" size={14} />
+      {importing ? t("rentry.import.importing") : t("rentry.import.action")}
+    </button>
+  {:else}
+    <button
+      class="btn primary"
+      type="button"
+      onclick={() => void uploadList(false)}
+      disabled={uploading}
+    >
+      <Icon name="upload" size={14} />
+      {uploading ? t("rentry.upload.uploading") : t("rentry.upload.action")}
+    </button>
+  {/if}
+{/snippet}
 
-      <form class="rentry-form" onsubmit={(event) => { event.preventDefault(); void importList(); }}>
-        <div class="rentry-input-wrap">
-          <Icon name="file-text" size={14} />
-          <input
-            class="rentry-input"
-            type="url"
-            inputmode="url"
-            spellcheck="false"
-            autocomplete="off"
-            aria-label={t("rentry.import.placeholder")}
-            placeholder={t("rentry.import.placeholder")}
-            bind:value={link}
-            disabled={importing || settings.readOnly}
-          />
-        </div>
-        <button
-          class="btn primary rentry-submit"
-          type="submit"
-          disabled={importing || settings.readOnly || !link.trim()}
-        >
-          <Icon name="download" size={15} />
-          {importing ? t("rentry.import.importing") : t("rentry.import.action")}
-        </button>
-      </form>
+<Modal title={t("rentry.title")} width="600px" onclose={onclose} footer={footer}>
+  <div class="dlg-tabs" role="tablist" aria-label={t("rentry.title")}>
+    <button
+      type="button"
+      role="tab"
+      class="dlg-tab"
+      class:active={tab === "import"}
+      aria-selected={tab === "import"}
+      onclick={() => (tab = "import")}
+    >
+      <Icon name="download" size={14} />
+      {t("rentry.import.title")}
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="dlg-tab"
+      class:active={tab === "upload"}
+      aria-selected={tab === "upload"}
+      onclick={() => (tab = "upload")}
+    >
+      <Icon name="upload" size={14} />
+      {t("rentry.upload.title")}
+    </button>
+  </div>
 
-      {#if settings.readOnly}
-        <p class="rentry-note">
-          <Icon name="info" size={13} />
-          <span>{t("tools.read_only")}</span>
-        </p>
-      {/if}
-
-      {#if importError}
-        <p class="rentry-error" role="alert">
-          <Icon name="error" size={14} />
-          <span>{t("rentry.import.error", { message: importError })}</span>
-        </p>
-      {/if}
-
-      {#if importResult}
-        <div class="rentry-result" role="status">
-          <div class="rentry-result-head">
-            <span class="rentry-result-mark"><Icon name="check" size={12} /></span>
-            <span class="rentry-result-title">{t("rentry.import.result_title")}</span>
-          </div>
-          <p class="rentry-summary">
-            {t("rentry.import.summary", {
-              active: importResult.active.length,
-              inactive: importResult.inactive.length,
-              missing: importResult.missing.length,
-              not_installed: importResult.not_installed.length,
-              skipped: importResult.skipped_invalid.length,
-            })}
-          </p>
-          {#if importResult.missing.length > 0}
-            <div class="rentry-list">
-              <span class="rentry-list-label">{t("rentry.import.missing_list")}</span>
-              <code>{importResult.missing.join(", ")}</code>
-            </div>
-          {/if}
-          {#if importResult.not_installed.length > 0}
-            <div class="rentry-list">
-              <span class="rentry-list-label">{t("rentry.import.not_installed_list")}</span>
-              <code>{importResult.not_installed.join(", ")}</code>
-            </div>
-          {/if}
-          {#if importResult.skipped_invalid.length > 0}
-            <div class="rentry-list">
-              <span class="rentry-list-label">{t("rentry.import.skipped_list")}</span>
-              <code>{importResult.skipped_invalid.join(", ")}</code>
-            </div>
-          {/if}
-          <p class="rentry-note">
-            <Icon name="info" size={13} />
-            <span>{t("rentry.import.needs_save")}</span>
-          </p>
-        </div>
-      {/if}
-    </section>
-
-    <section class="rentry-card">
-      <header class="rentry-card-head">
-        <span class="rentry-card-icon"><Icon name="upload" size={17} /></span>
-        <div class="rentry-card-copy">
-          <h3 class="rentry-heading">{t("rentry.upload.title")}</h3>
-          <p class="rentry-hint">{t("rentry.upload.hint", { count: activeCount })}</p>
-        </div>
-      </header>
-
-      <div class="rentry-upload-row">
-        <span class="rentry-pill">
-          <Icon name="layers" size={13} />
-          {t("list.active", { count: activeCount })}
-        </span>
-        <button
-          class="btn primary rentry-submit"
-          onclick={() => void uploadList(false)}
-          disabled={uploading}
-        >
-          <Icon name="upload" size={15} />
-          {uploading ? t("rentry.upload.uploading") : t("rentry.upload.action")}
-        </button>
+  {#if tab === "import"}
+    <p class="dlg-hint">{t("rentry.import.hint")}</p>
+    <form
+      class="rentry-form"
+      onsubmit={(event) => {
+        event.preventDefault();
+        void importList();
+      }}
+    >
+      <div class="rentry-input-wrap">
+        <Icon name="file-text" size={14} />
+        <input
+          class="rentry-input"
+          type="url"
+          inputmode="url"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label={t("rentry.import.placeholder")}
+          placeholder={t("rentry.import.placeholder")}
+          bind:value={link}
+          disabled={importing || settings.readOnly}
+        />
       </div>
+    </form>
 
-      {#if uploadOversize}
-        <div class="rentry-warning" role="alert">
+    {#if settings.readOnly}
+      <p class="dlg-notice warning">
+        <Icon name="info" size={14} />
+        <span>{t("tools.read_only")}</span>
+      </p>
+    {/if}
+
+    {#if importError}
+      <p class="dlg-error" role="alert">
+        <Icon name="error" size={14} />
+        <span>{t("rentry.import.error", { message: importError })}</span>
+      </p>
+    {/if}
+
+    {#if importResult}
+      <div class="dlg-panel" role="status">
+        <div class="dlg-result-head">
+          <span class="dlg-result-mark"><Icon name="check" size={12} /></span>
+          <span class="dlg-result-title">{t("rentry.import.result_title")}</span>
+        </div>
+        <p class="dlg-summary">
+          {t("rentry.import.summary", {
+            active: importResult.active.length,
+            inactive: importResult.inactive.length,
+            missing: importResult.missing.length,
+            not_installed: importResult.not_installed.length,
+            skipped: importResult.skipped_invalid.length,
+          })}
+        </p>
+        {#if importResult.missing.length > 0}
+          <div class="dlg-list">
+            <span class="dlg-list-label">{t("rentry.import.missing_list")}</span>
+            <code class="dlg-code">{importResult.missing.join(", ")}</code>
+          </div>
+        {/if}
+        {#if importResult.not_installed.length > 0}
+          <div class="dlg-list">
+            <span class="dlg-list-label">{t("rentry.import.not_installed_list")}</span>
+            <code class="dlg-code">{importResult.not_installed.join(", ")}</code>
+          </div>
+        {/if}
+        {#if importResult.skipped_invalid.length > 0}
+          <div class="dlg-list">
+            <span class="dlg-list-label">{t("rentry.import.skipped_list")}</span>
+            <code class="dlg-code">{importResult.skipped_invalid.join(", ")}</code>
+          </div>
+        {/if}
+        <p class="dlg-note">
+          <Icon name="info" size={13} />
+          <span>{t("rentry.import.needs_save")}</span>
+        </p>
+      </div>
+    {/if}
+  {:else}
+    <div class="dlg-panel">
+      <div class="rentry-upload-row">
+        <span class="rentry-upload-icon"><Icon name="layers" size={17} /></span>
+        <div class="rentry-upload-copy">
+          <span class="rentry-pill">{t("list.active", { count: activeCount })}</span>
+          <p class="dlg-hint">{t("rentry.upload.hint", { count: activeCount })}</p>
+        </div>
+      </div>
+    </div>
+
+    {#if uploadOversize}
+      <div class="dlg-notice warning" role="alert">
+        <Icon name="warning" size={14} />
+        <div class="rentry-oversize-copy">
           <p>{t("rentry.upload.oversize")}</p>
           <button
-            class="btn"
+            class="btn sm"
+            type="button"
             onclick={() => void uploadList(true)}
             disabled={uploading}
           >
             {t("rentry.upload.truncate")}
           </button>
         </div>
-      {:else if uploadError}
-        <p class="rentry-error" role="alert">
-          <Icon name="error" size={14} />
-          <span>{t("rentry.upload.error", { message: uploadError })}</span>
-        </p>
-      {/if}
+      </div>
+    {:else if uploadError}
+      <p class="dlg-error" role="alert">
+        <Icon name="error" size={14} />
+        <span>{t("rentry.upload.error", { message: uploadError })}</span>
+      </p>
+    {/if}
 
-      {#if uploadResult}
-        <div class="rentry-result" role="status">
-          <div class="rentry-result-head">
-            <span class="rentry-result-mark"><Icon name="check" size={12} /></span>
-            <span class="rentry-result-title">{t("rentry.upload.result_title")}</span>
-          </div>
-          <p class="rentry-summary">
-            {t("rentry.upload.summary", { count: uploadResult.mod_count })}
-          </p>
-          {#if uploadResult.truncated}
-            <p class="rentry-truncated">
-              <Icon name="warning" size={12} />
-              <span>{t("rentry.upload.truncated")}</span>
-            </p>
-          {/if}
-          <div class="rentry-link">
-            <a href={uploadResult.url} target="_blank" rel="noreferrer">{uploadResult.url}</a>
-            <button class="btn sm" onclick={() => void copyUrl()}>
-              <Icon name="copy" size={13} />
-              {t("rentry.upload.copy")}
-            </button>
-          </div>
+    {#if uploadResult}
+      <div class="dlg-panel" role="status">
+        <div class="dlg-result-head">
+          <span class="dlg-result-mark"><Icon name="check" size={12} /></span>
+          <span class="dlg-result-title">{t("rentry.upload.result_title")}</span>
         </div>
-      {/if}
-    </section>
-  </div>
+        <p class="dlg-summary">
+          {t("rentry.upload.summary", { count: uploadResult.mod_count })}
+        </p>
+        {#if uploadResult.truncated}
+          <p class="rentry-truncated">
+            <Icon name="warning" size={12} />
+            <span>{t("rentry.upload.truncated")}</span>
+          </p>
+        {/if}
+        <div class="rentry-link">
+          <a href={uploadResult.url} target="_blank" rel="noreferrer">{uploadResult.url}</a>
+          <button class="btn sm" type="button" onclick={() => void copyUrl()}>
+            <Icon name="copy" size={13} />
+            {t("rentry.upload.copy")}
+          </button>
+        </div>
+      </div>
+    {/if}
+  {/if}
 </Modal>
 
 <style>
-  .rentry {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-    gap: 12px;
-    align-items: stretch;
-  }
-
-  .rentry-card {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    min-width: 0;
-    padding: 14px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-card);
-    background: var(--panel-2);
-  }
-
-  .rentry-card-head {
-    display: flex;
-    align-items: flex-start;
-    gap: 10px;
-    min-width: 0;
-  }
-
-  .rentry-card-icon {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex: 0 0 auto;
-    width: 32px;
-    height: 32px;
-    border-radius: 8px;
-    background: var(--accent-soft);
-    color: var(--accent);
-  }
-
-  .rentry-card-copy {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
-
-  .rentry-heading {
-    margin: 0;
-    font-size: 13.5px;
-    font-weight: 650;
-    line-height: 1.3;
-  }
-
-  .rentry-hint {
-    margin: 0;
-    color: var(--muted);
-    font-size: 11.5px;
-    line-height: 1.55;
-  }
-
   .rentry-form {
     display: flex;
-    align-items: stretch;
+    flex-direction: column;
     gap: 8px;
   }
 
   .rentry-input-wrap {
     display: flex;
     align-items: center;
-    gap: 7px;
-    flex: 1 1 0;
-    min-width: 0;
-    height: 32px;
-    padding: 0 9px;
+    gap: 8px;
+    height: 34px;
+    padding: 0 10px;
     border: 1px solid var(--border);
-    border-radius: 7px;
-    background: var(--panel);
+    border-radius: 8px;
+    background: var(--bg);
     color: var(--faint);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    transition:
+      border-color 120ms ease,
+      box-shadow 120ms ease;
   }
 
   .rentry-input-wrap:focus-within {
@@ -345,148 +319,60 @@
     color: var(--faint);
   }
 
-  .rentry-submit {
-    height: 32px;
-    flex: 0 0 auto;
+  .rentry-input:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
 
   .rentry-upload-row {
     display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .rentry-upload-icon {
+    display: inline-flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .rentry-upload-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 7px;
+    min-width: 0;
   }
 
   .rentry-pill {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    height: 26px;
+    height: 24px;
     padding: 0 9px;
     border: 1px solid var(--border);
     border-radius: 999px;
     background: var(--panel);
-    color: var(--muted);
+    color: var(--text);
     font-size: 11.5px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
-  .rentry-note {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    margin: 0;
-    color: var(--muted);
-    font-size: 11.5px;
-    line-height: 1.5;
-  }
-
-  .rentry-note :global(.icon),
-  .rentry-error :global(.icon),
-  .rentry-truncated :global(.icon) {
-    flex: 0 0 auto;
-    margin-top: 1px;
-  }
-
-  .rentry-error {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    margin: 0;
-    padding: 8px 10px;
-    border-radius: 7px;
-    background: var(--danger-soft);
-    color: var(--danger);
-    font-size: 12px;
-    line-height: 1.45;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
-  .rentry-result {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--panel);
-    font-size: 12px;
-  }
-
-  .rentry-result p {
-    margin: 0;
-  }
-
-  .rentry-result-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  .rentry-result-mark {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    background: var(--ok-soft);
-    color: var(--ok);
-    flex: 0 0 auto;
-  }
-
-  .rentry-result-title {
-    font-weight: 650;
-  }
-
-  .rentry-summary {
-    color: var(--text);
-    line-height: 1.5;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .rentry-list {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .rentry-list-label {
-    color: var(--muted);
-    font-size: 11px;
-  }
-
-  .rentry-list code {
-    display: block;
-    max-height: 96px;
-    overflow-y: auto;
-    padding: 6px 8px;
-    border-radius: 5px;
-    background: var(--bg);
-    color: var(--text);
-    font-family: var(--mono);
-    font-size: 11px;
-    line-height: 1.45;
-    overflow-wrap: anywhere;
-  }
-
-  .rentry-warning {
+  .rentry-oversize-copy {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 8px;
-    padding: 10px 12px;
-    border-radius: var(--radius);
-    background: var(--warning-soft);
-    color: var(--warning);
-    font-size: 12px;
-    line-height: 1.5;
+    min-width: 0;
   }
 
-  .rentry-warning p {
+  .rentry-oversize-copy p {
     margin: 0;
   }
 
@@ -494,6 +380,7 @@
     display: flex;
     align-items: flex-start;
     gap: 5px;
+    margin: 0;
     color: var(--warning);
     font-size: 11.5px;
     line-height: 1.45;
@@ -504,11 +391,10 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-    padding-top: 2px;
   }
 
   .rentry-link a {
-    flex: 1 1 140px;
+    flex: 1 1 180px;
     min-width: 0;
     color: var(--accent);
     font-family: var(--mono);
@@ -519,5 +405,10 @@
 
   .rentry-link a:hover {
     text-decoration: underline;
+  }
+
+  .rentry-truncated :global(.icon) {
+    flex: 0 0 auto;
+    margin-top: 1px;
   }
 </style>

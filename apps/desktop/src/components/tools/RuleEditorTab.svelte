@@ -10,7 +10,11 @@
 
   let query = $state("");
   let onlyRules = $state(false);
-  let targetInputs = $state<Record<RuleSide, string>>({ loadAfter: "", loadBefore: "" });
+  let targetInputs = $state<Record<RuleSide, string>>({
+    loadAfter: "",
+    loadBefore: "",
+    incompatibleWith: "",
+  });
   let message = $state<{ kind: "error" | "info"; text: string } | null>(null);
   const sources: RulesSource[] = ["community", "user"];
 
@@ -51,6 +55,9 @@
 
   const afterSuggestions = $derived(suggest(targetInputs.loadAfter, view.loadAfter));
   const beforeSuggestions = $derived(suggest(targetInputs.loadBefore, view.loadBefore));
+  const incompatibleSuggestions = $derived(
+    suggest(targetInputs.incompatibleWith, view.incompatibleWith),
+  );
 
   function installedName(packageId: string): string | undefined {
     const key = packageId.trim().toLowerCase();
@@ -86,7 +93,7 @@
     if (source === rules.source) return;
     rules.setSource(source);
     message = null;
-    targetInputs = { loadAfter: "", loadBefore: "" };
+    targetInputs = { loadAfter: "", loadBefore: "", incompatibleWith: "" };
   }
 
   onMount(() => {
@@ -184,24 +191,44 @@
       </header>
 
       <div class="rule-flags">
-        <label class="check-row">
+        <div class="rule-flag">
+          <label class="check-row">
+            <input
+              type="checkbox"
+              checked={view.loadTop}
+              disabled={settings.readOnly}
+              onchange={(event) => rules.setFlag("loadTop", event.currentTarget.checked)}
+            />
+            <span>{t("rules.load_top")}</span>
+          </label>
           <input
-            type="checkbox"
-            checked={view.loadTop}
+            class="rule-comment-input"
+            value={view.loadTopComment}
+            placeholder={t("rules.comment")}
+            aria-label={`${t("rules.load_top")} ${t("rules.comment")}`}
             disabled={settings.readOnly}
-            onchange={(event) => rules.setFlag("loadTop", event.currentTarget.checked)}
+            onchange={(event) => rules.setFlagComment("loadTop", event.currentTarget.value)}
           />
-          <span>{t("rules.load_top")}</span>
-        </label>
-        <label class="check-row">
+        </div>
+        <div class="rule-flag">
+          <label class="check-row">
+            <input
+              type="checkbox"
+              checked={view.loadBottom}
+              disabled={settings.readOnly}
+              onchange={(event) => rules.setFlag("loadBottom", event.currentTarget.checked)}
+            />
+            <span>{t("rules.load_bottom")}</span>
+          </label>
           <input
-            type="checkbox"
-            checked={view.loadBottom}
+            class="rule-comment-input"
+            value={view.loadBottomComment}
+            placeholder={t("rules.comment")}
+            aria-label={`${t("rules.load_bottom")} ${t("rules.comment")}`}
             disabled={settings.readOnly}
-            onchange={(event) => rules.setFlag("loadBottom", event.currentTarget.checked)}
+            onchange={(event) => rules.setFlagComment("loadBottom", event.currentTarget.value)}
           />
-          <span>{t("rules.load_bottom")}</span>
-        </label>
+        </div>
       </div>
 
       {#snippet targetSection(side: RuleSide, title: string, targets: RuleTarget[], suggestions: string[])}
@@ -216,8 +243,27 @@
             <ul class="rule-targets">
               {#each targets as target (target.id)}
                 <li class="rule-target">
-                  <span class="rule-target-name">{target.name}</span>
-                  <span class="rule-target-id">{target.id}</span>
+                  <div class="rule-target-fields">
+                    <input
+                      class="rule-target-name-input"
+                      value={target.name === target.id ? "" : target.name}
+                      placeholder={target.id}
+                      aria-label={`${title} ${t("rules.name")}`}
+                      disabled={settings.readOnly}
+                      onchange={(event) =>
+                        rules.setTargetName(side, target.id, event.currentTarget.value)}
+                    />
+                    <span class="rule-target-id">{target.id}</span>
+                    <input
+                      class="rule-comment-input"
+                      value={target.comment}
+                      placeholder={t("rules.comment")}
+                      aria-label={`${target.id} ${t("rules.comment")}`}
+                      disabled={settings.readOnly}
+                      onchange={(event) =>
+                        rules.setTargetComment(side, target.id, event.currentTarget.value)}
+                    />
+                  </div>
                   <button
                     class="icon-btn tiny danger"
                     title={t("rules.remove")}
@@ -256,6 +302,12 @@
       <div class="rule-sections">
         {@render targetSection("loadAfter", t("rules.load_after"), view.loadAfter, afterSuggestions)}
         {@render targetSection("loadBefore", t("rules.load_before"), view.loadBefore, beforeSuggestions)}
+        {@render targetSection(
+          "incompatibleWith",
+          t("rules.incompatible_with"),
+          view.incompatibleWith,
+          incompatibleSuggestions,
+        )}
       </div>
 
       {#if message}

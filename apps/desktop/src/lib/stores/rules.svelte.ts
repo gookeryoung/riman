@@ -9,6 +9,9 @@ import {
   pruneRulesDocument,
   removeRuleTarget,
   setRuleFlag,
+  setRuleFlagComment,
+  setRuleTargetComment,
+  setRuleTargetName,
   type RuleFlag,
   type RuleSide,
 } from "../rules";
@@ -153,6 +156,30 @@ class RulesStore {
     if (!id) return;
     this.mutate(id, (rule) => {
       setRuleFlag(rule, flag, value);
+    });
+  }
+
+  setFlagComment(flag: RuleFlag, comment: string): void {
+    const id = this.selectedPackageId;
+    if (!id) return;
+    this.mutate(id, (rule) => {
+      setRuleFlagComment(rule, flag, comment);
+    });
+  }
+
+  setTargetName(side: RuleSide, target: string, name: string): void {
+    const id = this.selectedPackageId;
+    if (!id) return;
+    this.mutate(id, (rule) => {
+      setRuleTargetName(rule, side, target, name);
+    });
+  }
+
+  setTargetComment(side: RuleSide, target: string, comment: string): void {
+    const id = this.selectedPackageId;
+    if (!id) return;
+    this.mutate(id, (rule) => {
+      setRuleTargetComment(rule, side, target, comment);
     });
   }
 

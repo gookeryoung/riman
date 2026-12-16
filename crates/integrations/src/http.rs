@@ -6,7 +6,9 @@
 pub mod client;
 pub mod limit;
 
-pub use client::{HttpClient, HttpClientConfig};
+pub use client::{
+    ConditionalHeaders, DownloadOutcome, DownloadValidators, HttpClient, HttpClientConfig,
+};
 
 use std::time::Duration;
 

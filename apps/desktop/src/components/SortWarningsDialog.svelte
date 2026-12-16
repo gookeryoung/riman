@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
   import { mods } from "$lib/stores/mods.svelte";
+  import Icon from "$lib/ui/Icon.svelte";
   import Modal from "$lib/ui/Modal.svelte";
   import type { SortWarningsDetail } from "$lib/types";
 
@@ -25,20 +26,20 @@
 </script>
 
 {#snippet footer()}
-  <button class="btn primary" onclick={onclose}>{t("sort.warnings.dismiss")}</button>
+  <button class="btn primary" type="button" onclick={onclose}>{t("sort.warnings.dismiss")}</button>
 {/snippet}
 
 <Modal
   title={t("sort.warnings.title", { count: detail.total })}
+  description={t("sort.warnings.hint")}
   onclose={onclose}
   wide
   footer={footer}
 >
-  <p class="field-hint">{t("sort.warnings.hint")}</p>
-
   {#if detail.missing_dependencies.length > 0}
-    <div class="detail-section">
+    <section class="dlg-panel sort-warning-panel">
       <div class="sort-warning-section-title">
+        <span class="sort-warning-icon danger"><Icon name="warning" size={13} /></span>
         {t("sort.warnings.missing", { count: detail.missing_dependencies.length })}
       </div>
       <ul class="sort-warning-list">
@@ -55,12 +56,13 @@
           </li>
         {/each}
       </ul>
-    </div>
+    </section>
   {/if}
 
   {#if detail.incompatibilities.length > 0}
-    <div class="detail-section">
+    <section class="dlg-panel sort-warning-panel">
       <div class="sort-warning-section-title">
+        <span class="sort-warning-icon danger"><Icon name="error" size={13} /></span>
         {t("sort.warnings.incompatible", { count: detail.incompatibilities.length })}
       </div>
       <ul class="sort-warning-list">
@@ -74,12 +76,13 @@
           </li>
         {/each}
       </ul>
-    </div>
+    </section>
   {/if}
 
   {#if detail.invalid_mods.length > 0}
-    <div class="detail-section">
+    <section class="dlg-panel sort-warning-panel">
       <div class="sort-warning-section-title">
+        <span class="sort-warning-icon warning"><Icon name="warning" size={13} /></span>
         {t("sort.warnings.invalid", { count: detail.invalid_mods.length })}
       </div>
       <ul class="sort-warning-list">
@@ -90,11 +93,11 @@
           </li>
         {/each}
       </ul>
-    </div>
+    </section>
   {/if}
 
   {#if detail.unknown_active_paths > 0 || detail.ignored_inferred_edges > 0}
-    <div class="detail-section">
+    <section class="dlg-panel sort-warning-panel">
       <ul class="sort-warning-list">
         {#if detail.unknown_active_paths > 0}
           <li class="sort-warning-item">
@@ -107,6 +110,67 @@
           </li>
         {/if}
       </ul>
-    </div>
+    </section>
   {/if}
 </Modal>
+
+<style>
+  .sort-warning-panel {
+    gap: 8px;
+  }
+
+  .sort-warning-section-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 650;
+  }
+
+  .sort-warning-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 22px;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+  }
+
+  .sort-warning-icon.danger {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+
+  .sort-warning-icon.warning {
+    background: var(--warning-soft);
+    color: var(--warning);
+  }
+
+  .sort-warning-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .sort-warning-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 9px;
+    border: 1px solid var(--border-soft);
+    border-radius: 7px;
+    background: var(--panel);
+    font-size: 12px;
+  }
+
+  .sort-warning-id {
+    color: var(--muted);
+    font-family: var(--mono);
+    font-size: 11px;
+  }
+</style>

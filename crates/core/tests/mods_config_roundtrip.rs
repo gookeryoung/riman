@@ -1,7 +1,8 @@
 //! `ModsConfig.xml` 读写保真（H8 / ADR 0002 I1、D3、D4、D5）。
 //!
-//! 断言口径是**字节级**的：读入→不改→写回必须与输入完全一致，只改顺序时未编辑
-//! 的条目必须逐字保留。这样「只排序」不会在用户 Git / 同步工具里制造噪声 diff。
+//! 断言口径是**字节级**的：读入→不改→写回必须与输入完全一致；改写列表时条目统一
+//! 写规范小写 packageId（与 RimWorld 保存格式及 Python 版 `CaseInsensitiveStr` 一致，
+//! 避免游戏把混合大小写的本体 / DLC 再追加一份）。
 //!
 //! 不联网、不碰真实游戏目录（H14）。
 
@@ -72,15 +73,16 @@ fn reordering_only_changes_the_order() {
 
     let rendered = config.render();
     assert!(
-        rendered.contains("<li>Ludeon.RimWorld</li>"),
-        "原条目的大小写不得被改写：{rendered}"
+        !rendered.contains("Ludeon.RimWorld") && !rendered.contains("Bob.Tools"),
+        "改写列表时不得保留混合大小写条目：{rendered}"
     );
+    assert!(rendered.contains("<li>ludeon.rimworld</li>"));
     assert!(rendered.contains("<li>brrainz.harmony</li>"));
-    assert!(rendered.contains("<li>Bob.Tools</li>"));
+    assert!(rendered.contains("<li>bob.tools</li>"));
 
-    let bob = rendered.find("Bob.Tools").expect("Bob.Tools 还在");
+    let bob = rendered.find("bob.tools").expect("bob.tools 还在");
     let harmony = rendered.find("brrainz.harmony").expect("harmony 还在");
-    let ludeon = rendered.find("Ludeon.RimWorld").expect("ludeon 还在");
+    let ludeon = rendered.find("ludeon.rimworld").expect("ludeon 还在");
     assert!(bob < harmony && harmony < ludeon, "顺序应反转：{rendered}");
 
     // 已知扩展与未知字段不受影响。
@@ -91,14 +93,14 @@ fn reordering_only_changes_the_order() {
 #[test]
 fn added_and_removed_entries_are_normalized() {
     let mut config = parse_fixture();
-    config.set_active_mods(["  new.mod  ", "Ludeon.RimWorld"]);
+    config.set_active_mods(["  New.Mod  ", "Ludeon.RimWorld"]);
 
     let rendered = config.render();
     assert!(
         rendered.contains("<li>new.mod</li>"),
-        "新条目应去掉首尾空白"
+        "新条目应去掉首尾空白并写成规范小写：{rendered}"
     );
-    assert!(rendered.contains("<li>Ludeon.RimWorld</li>"));
+    assert!(rendered.contains("<li>ludeon.rimworld</li>"));
     assert!(
         !rendered.contains("brrainz.harmony"),
         "被移除的条目不应出现"
@@ -107,14 +109,17 @@ fn added_and_removed_entries_are_normalized() {
 }
 
 #[test]
-fn case_only_difference_is_not_a_change() {
+fn rewriting_normalizes_case_to_canonical_lowercase() {
     let mut config = parse_fixture();
     config.set_active_mods(["Ludeon.RimWorld", "brrainz.harmony", "Bob.Tools"]);
 
+    let expected = fixture_text()
+        .replace("<li>Ludeon.RimWorld</li>", "<li>ludeon.rimworld</li>")
+        .replace("<li>Bob.Tools</li>", "<li>bob.tools</li>");
     assert_eq!(
         config.render(),
-        fixture_text(),
-        "同一条目换个大小写不算编辑，应原样写回"
+        expected,
+        "大小写差异也应按规范小写重写，其余字段与缩进保持原样"
     );
 }
 
@@ -210,6 +215,7 @@ fn first_write_back_creates_a_backup_of_the_original() {
 
     let after = ModsConfig::from_file(&target).expect("读回改写后的文件");
     assert_eq!(after.active_mods().len(), 1);
+    assert_eq!(after.active_mods()[0].as_str(), "ludeon.rimworld");
 }
 
 #[test]

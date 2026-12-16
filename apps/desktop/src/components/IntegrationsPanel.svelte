@@ -6,7 +6,6 @@
   import { t } from "$lib/i18n/index.svelte";
   import { settings } from "$lib/stores/settings.svelte";
   import { status } from "$lib/stores/status.svelte";
-  import { toasts } from "$lib/stores/toast.svelte";
   import type {
     GitHubPullRequestResult,
     GitHubStatus,
@@ -82,11 +81,10 @@
     try {
       await getApi().downloadSteam(ids);
       const message = t("integrations.steam.download.queued", { count: ids.length });
-      toasts.push(message, "success");
-      status.set(message, "info", 4000);
+      status.set(message, "success", 4000);
     } catch (error) {
       steamError = errorMessage(error);
-      toasts.push(steamError, "error");
+      status.set(t("status.failed", { message: steamError }), "error");
     } finally {
       busy = null;
     }
@@ -102,11 +100,11 @@
     busy = "git-install";
     try {
       await getApi().installGit({ url, branch: gitBranch.trim() || undefined });
-      toasts.push(t("integrations.git.queued"), "success");
-      status.set(t("integrations.git.queued"), "info", 4000);
+      const message = t("integrations.git.queued");
+      status.set(message, "success", 4000);
     } catch (error) {
       gitError = errorMessage(error);
-      toasts.push(gitError, "error");
+      status.set(t("status.failed", { message: gitError }), "error");
     } finally {
       busy = null;
     }
@@ -120,7 +118,7 @@
       updateResult = await getApi().checkGithubUpdate();
     } catch (error) {
       githubError = errorMessage(error);
-      toasts.push(githubError, "error");
+      status.set(t("status.failed", { message: githubError }), "error");
     } finally {
       busy = null;
     }
@@ -151,10 +149,10 @@
         files: [{ path: prPath.trim(), content: prContent }],
       });
       prResult = result;
-      toasts.push(t("integrations.github.pr.done", { number: result.number }), "success");
+      status.set(t("integrations.github.pr.done", { number: result.number }), "success", 4000);
     } catch (error) {
       githubError = errorMessage(error);
-      toasts.push(githubError, "error");
+      status.set(t("status.failed", { message: githubError }), "error");
     } finally {
       busy = null;
     }
@@ -168,25 +166,21 @@
       const message = t(
         action === "clean" ? "integrations.todds.clean.queued" : "integrations.todds.optimize.queued",
       );
-      toasts.push(message, "success");
-      status.set(message, "info", 4000);
+      status.set(message, "success", 4000);
     } catch (error) {
       toddsError = errorMessage(error);
-      toasts.push(toddsError, "error");
+      status.set(t("status.failed", { message: toddsError }), "error");
     } finally {
       busy = null;
     }
   }
 </script>
 
-<section class="page-card settings-card wide">
-  <h2 class="card-title">{t("settings.section.integrations")}</h2>
-  <p class="field-hint">{t("integrations.hint")}</p>
-  {#if loadingStatus}
-    <p class="field-hint">{t("integrations.loading")}</p>
-  {/if}
+{#if loadingStatus}
+  <p class="settings-card-note">{t("integrations.loading")}</p>
+{/if}
 
-  <div class="integrations-grid">
+<div class="integrations-grid">
     <article class="integration">
       <h3>{t("integrations.steam.title")}</h3>
       <div class="cap-row">
@@ -202,6 +196,7 @@
 
       <div class="row">
         <input
+          class="text-input"
           type="text"
           spellcheck="false"
           autocomplete="off"
@@ -231,7 +226,7 @@
       <p class="field-hint">{t("integrations.git.hint")}</p>
       <div class="row">
         <input
-          class="grow"
+          class="text-input grow"
           type="url"
           spellcheck="false"
           autocomplete="off"
@@ -243,7 +238,7 @@
       </div>
       <div class="row">
         <input
-          class="grow"
+          class="text-input grow"
           type="text"
           spellcheck="false"
           autocomplete="off"
@@ -319,6 +314,7 @@
         <div class="pr-form">
           <div class="row">
             <input
+              class="text-input"
               type="text"
               spellcheck="false"
               autocomplete="off"
@@ -328,6 +324,7 @@
               disabled={busy !== null || settings.readOnly || !canCreatePr}
             />
             <input
+              class="text-input"
               type="text"
               spellcheck="false"
               autocomplete="off"
@@ -339,6 +336,7 @@
           </div>
           <div class="row">
             <input
+              class="text-input"
               type="text"
               spellcheck="false"
               autocomplete="off"
@@ -348,6 +346,7 @@
               disabled={busy !== null || settings.readOnly || !canCreatePr}
             />
             <input
+              class="text-input"
               type="text"
               spellcheck="false"
               autocomplete="off"
@@ -358,6 +357,7 @@
             />
           </div>
           <input
+            class="text-input"
             type="text"
             spellcheck="false"
             autocomplete="off"
@@ -367,6 +367,7 @@
             disabled={busy !== null || settings.readOnly || !canCreatePr}
           />
           <textarea
+            class="text-area"
             rows="2"
             aria-label={t("integrations.github.pr.body")}
             placeholder={t("integrations.github.pr.body")}
@@ -374,6 +375,7 @@
             disabled={busy !== null || settings.readOnly || !canCreatePr}
           ></textarea>
           <input
+            class="text-input"
             type="text"
             spellcheck="false"
             autocomplete="off"
@@ -383,6 +385,7 @@
             disabled={busy !== null || settings.readOnly || !canCreatePr}
           />
           <textarea
+            class="text-area"
             rows="4"
             aria-label={t("integrations.github.pr.content")}
             placeholder={t("integrations.github.pr.content")}
@@ -454,8 +457,7 @@
         <p class="error" role="alert">{toddsError}</p>
       {/if}
     </article>
-  </div>
-</section>
+</div>
 
 <style>
   .integrations-grid {
@@ -466,18 +468,21 @@
 
   .integration {
     border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 10px 12px;
+    border-radius: var(--radius-card);
+    background: var(--panel);
+    padding: 13px 15px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 9px;
     min-width: 0;
   }
 
   .integration h3 {
     margin: 0;
-    font-size: 12.5px;
-    font-weight: 650;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+    font-size: 13.5px;
+    font-weight: 600;
   }
 
   .integration input,
@@ -500,24 +505,50 @@
     flex: 1 1 180px;
   }
 
-  .integration > .row > input[type="text"]:only-child,
-  .pr-form > input,
-  .pr-form > textarea {
-    width: 100%;
-    box-sizing: border-box;
+  .pr-form .row input {
+    flex: 1 1 0;
+    width: auto;
   }
 
   .pr-form {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    margin-top: 8px;
+    margin-top: 4px;
   }
 
   .pr-details summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+    list-style: none;
     cursor: pointer;
     font-size: 12px;
     color: var(--accent);
+    user-select: none;
+  }
+
+  .pr-details summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .pr-details summary::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg);
+    transition: transform 120ms ease;
+  }
+
+  .pr-details[open] summary {
+    margin-bottom: 4px;
+  }
+
+  .pr-details[open] summary::before {
+    transform: rotate(45deg);
   }
 
   .cap-row {
@@ -527,14 +558,17 @@
   }
 
   .cap {
-    font-size: 11px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
     padding: 1px 8px;
-    color: var(--muted);
+    border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+    border-radius: 999px;
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 11px;
   }
 
   .cap.ok {
+    border-color: color-mix(in srgb, var(--ok) 30%, transparent);
+    background: var(--ok-soft);
     color: var(--ok);
   }
 

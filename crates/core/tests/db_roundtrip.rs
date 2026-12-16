@@ -126,6 +126,58 @@ fn community_rules_keep_string_and_array_shapes() {
 }
 
 #[test]
+fn rules_roundtrip_keeps_incompatible_with_and_comments() {
+    let temp = TempDir::new("rules-incompatible");
+    let path = temp.join("userRules.json");
+    std::fs::write(
+        &path,
+        r#"{
+            "timestamp": 10,
+            "rules": {
+                "author.mod": {
+                    "incompatibleWith": {
+                        "other.mod": {"name": ["Other", "Alt"], "comment": ["why", "more"], "custom": 1}
+                    },
+                    "loadTop": {"value": true, "comment": ["first", "second"]},
+                    "futureField": {"keep": true}
+                }
+            }
+        }"#,
+    )
+    .expect("写规则");
+
+    let rules = load_external_rules(&path).expect("读取");
+    let rule = rules.rules.get("author.mod").expect("规则");
+    let target = rule
+        .incompatible_with
+        .get("other.mod")
+        .expect("incompatibleWith");
+    assert_eq!(
+        target.comment.to_vec(),
+        vec!["why".to_string(), "more".to_string()]
+    );
+    assert_eq!(
+        rule.load_top.comment.to_vec(),
+        vec!["first".to_string(), "second".to_string()]
+    );
+    assert_eq!(rule.extra["futureField"], json!({"keep": true}));
+
+    save_external_rules(&path, &rules).expect("写回");
+    let reloaded = load_external_rules(&path).expect("重读");
+    assert_eq!(reloaded, rules);
+    let raw: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("读")).expect("解析");
+    assert_eq!(
+        raw["rules"]["author.mod"]["incompatibleWith"]["other.mod"]["custom"],
+        json!(1)
+    );
+    assert_eq!(
+        raw["rules"]["author.mod"]["incompatibleWith"]["other.mod"]["comment"],
+        json!(["why", "more"])
+    );
+}
+
+#[test]
 fn replacements_are_read_by_magic_not_extension() {
     let temp = TempDir::new("replacements");
     let path = temp.join("replacements.json");
@@ -150,6 +202,26 @@ fn replacements_are_read_by_magic_not_extension() {
     let loaded = load_replacements(&path).expect("按魔数解压");
     assert_eq!(loaded, replacements);
     assert_eq!(loaded["111"].new_package_id, "new.mod");
+}
+
+#[test]
+fn replacements_accept_python_rules_wrapper() {
+    let temp = TempDir::new("replacements-wrapper");
+    let path = temp.join("replacements.json.gz");
+    std::fs::write(
+        &path,
+        r#"{"version":"1","rules":[
+            {"oldWorkshopId":"111","oldName":"Old","newWorkshopId":"222","newName":"New Mod","newPackageId":"new.mod"},
+            {"newName":"ignored without old id"}
+        ]}"#,
+    )
+    .expect("写上游格式");
+
+    let loaded = load_replacements(&path).expect("读上游 rules 数组");
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded["111"].new_name, "New Mod");
+    assert_eq!(loaded["111"].new_workshop_id, "222");
+    assert_eq!(loaded["111"].extra["oldWorkshopId"], json!("111"));
 }
 
 #[test]

@@ -116,14 +116,14 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
 
     const kind = task.kind.toLowerCase();
     if (kind.includes("launch")) {
-      status.set(t("status.launched"));
+      status.set(t("status.launched"), "success");
       toasts.push(t("status.launched"), "success");
     } else if (kind.includes("apply") || kind.includes("save")) {
       mods.dirty = false;
-      status.set(t("status.saved"));
+      status.set(t("status.saved"), "success");
     } else if (kind.includes("sort")) {
       mods.dirty = true;
-      status.set(t("status.sorted"));
+      status.set(t("status.sorted"), "success");
       if (isSortWarningsDetail(task.detail) && task.detail.total > 0) warningTask = task;
     } else status.set(task.message || t("status.ready"));
   }
@@ -148,7 +148,7 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
     // 拖拽会先乐观更新再落盘；「还原」丢弃本地视图，重新以 server 为准。
     await mods.refreshAll();
     await app.refreshBootstrap();
-    status.set(t("status.restored"));
+    status.set(t("status.restored"), "success");
   }
 
   async function sort(): Promise<void> {
@@ -160,7 +160,7 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
         await mods.refreshAll();
         await app.refreshBootstrap();
         mods.dirty = true;
-        status.set(t("status.sorted"));
+        status.set(t("status.sorted"), "success");
       }
     } catch (error) {
       const message = errorMessage(error);
@@ -179,7 +179,7 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
       await getApi().applySort();
       if (app.demo) {
         mods.dirty = false;
-        status.set(t("status.saved"));
+        status.set(t("status.saved"), "success");
       }
     } catch (error) {
       const message = errorMessage(error);
@@ -202,7 +202,7 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
       if (app.demo) {
         const task = tasks.items.find((item) => item.id === result.task_id);
         if (task) await onTaskFinished(task);
-        else status.set(t("status.launched"));
+        else status.set(t("status.launched"), "success");
       }
     } catch (error) {
       const message = errorMessage(error);

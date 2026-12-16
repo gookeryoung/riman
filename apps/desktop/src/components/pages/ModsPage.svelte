@@ -35,7 +35,7 @@
   let detailOpen = $state(false);
   let confirmClear = $state(false);
   let rentryOpen = $state(false);
-  let ioOpen = $state(false);
+  let ioMode = $state<"import" | "export" | null>(null);
   let checkOpen = $state(false);
   let narrowList = $state<ListId>("active");
   let isNarrow = $state(false);
@@ -82,7 +82,7 @@
   function onWindowKeydown(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.key !== "Escape") return;
     if (confirmClear) confirmClear = false;
-    else if (ioOpen) ioOpen = false;
+    else if (ioMode) ioMode = null;
     else if (rentryOpen) rentryOpen = false;
     else if (checkOpen) checkOpen = false;
     else if (detailOpen) closeDetail();
@@ -126,12 +126,21 @@
       </button>
       <button
         class="btn ghost"
-        title={t("modio.menu.action")}
-        aria-label={t("modio.menu.action")}
-        onclick={() => (ioOpen = true)}
+        title={t("modio.menu.import")}
+        aria-label={t("modio.menu.import")}
+        onclick={() => (ioMode = "import")}
       >
-        <Icon name="layers" size={15} />
-        <span class="label">{t("modio.menu.action")}</span>
+        <Icon name="download" size={15} />
+        <span class="label">{t("modio.menu.import")}</span>
+      </button>
+      <button
+        class="btn ghost"
+        title={t("modio.menu.export")}
+        aria-label={t("modio.menu.export")}
+        onclick={() => (ioMode = "export")}
+      >
+        <Icon name="upload" size={15} />
+        <span class="label">{t("modio.menu.export")}</span>
       </button>
       <button
         class="btn ghost danger"
@@ -150,7 +159,7 @@
         disabled={settings.readOnly}
         onclick={onrestore}
       >
-        <Icon name="chevron-left" size={15} />
+        <Icon name="undo" size={15} />
         <span class="label">{t("action.restore")}</span>
       </button>
       <button
@@ -171,16 +180,6 @@
       >
         <Icon name="sort" size={15} class={busy ? "spin" : ""} />
         <span class="label">{t("action.sort")}</span>
-      </button>
-      <button
-        class="btn primary"
-        title={t("action.run")}
-        aria-label={t("action.run")}
-        disabled={settings.readOnly || busy || launching}
-        onclick={onrun}
-      >
-        <Icon name="external" size={15} />
-        <span class="label">{t("action.run")}</span>
       </button>
       {#if mods.dirty}
         <button
@@ -206,6 +205,16 @@
           <span class="label">{t("action.save")}</span>
         </button>
       {/if}
+      <button
+        class="btn primary"
+        title={t("action.run")}
+        aria-label={t("action.run")}
+        disabled={settings.readOnly || busy || launching}
+        onclick={onrun}
+      >
+        <Icon name="external" size={15} />
+        <span class="label">{t("action.run")}</span>
+      </button>
     </div>
   </div>
 
@@ -259,8 +268,8 @@
   <RentryDialog onclose={() => (rentryOpen = false)} />
 {/if}
 
-{#if ioOpen}
-  <ModListIoDialog onclose={() => (ioOpen = false)} />
+{#if ioMode}
+  <ModListIoDialog initialTab={ioMode} onclose={() => (ioMode = null)} />
 {/if}
 
 {#if checkOpen}
@@ -282,3 +291,17 @@
     oncancel={() => (confirmClear = false)}
   />
 {/if}
+
+<style>
+  .page-actions :global(.btn.ghost) {
+    border: 1px solid var(--border);
+  }
+
+  .page-actions :global(.btn.ghost:hover:not(:disabled)) {
+    border-color: var(--accent);
+  }
+
+  .page-actions :global(.btn.ghost.danger:hover:not(:disabled)) {
+    border-color: var(--danger);
+  }
+</style>

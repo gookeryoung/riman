@@ -279,6 +279,13 @@ pub struct ExternalRule {
         skip_serializing_if = "SubExternalBoolRule::is_default"
     )]
     pub load_bottom: SubExternalBoolRule,
+    /// 仅存储与编辑，不参与排序（ADR 0016 D2，对齐 Python 外部规则解析）。
+    #[serde(
+        rename = "incompatibleWith",
+        default,
+        skip_serializing_if = "is_empty_map"
+    )]
+    pub incompatible_with: OrderedMap<SubExternalRule>,
     #[serde(flatten)]
     pub extra: Extra,
 }

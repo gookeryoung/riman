@@ -4,7 +4,12 @@ import type {
   CheckDependencyIssue,
   CheckDuplicatePackageIssue,
   CheckReport,
+  DbBuildRequest,
+  DbCompareDiscrepancy,
+  DbCompareResponse,
+  DbFileRef,
   DbKey,
+  DbMergeResponse,
   DetectedPaths,
   InstancePaths,
   MigrationMode,
@@ -83,6 +88,31 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     auto_backup_retention_count: 10,
     max_backups: 3,
     clear_moves_dlc: false,
+    external_steam_metadata_source: "Configured URL",
+    external_steam_metadata_file_path: "",
+    external_steam_metadata_url:
+      "https://github.com/RimSort/Steam-Workshop-Database/archive/refs/heads/main.zip",
+    external_steam_metadata_repo: "https://github.com/RimSort/Steam-Workshop-Database",
+    external_community_rules_metadata_source: "Configured URL",
+    external_community_rules_metadata_file_path: "",
+    external_community_rules_metadata_url:
+      "https://github.com/RimSort/Community-Rules-Database/archive/refs/heads/main.zip",
+    external_community_rules_metadata_repo: "https://github.com/RimSort/Community-Rules-Database",
+    external_no_version_warning_metadata_source: "Configured URL",
+    external_no_version_warning_file_path: "",
+    external_no_version_warning_url:
+      "https://github.com/emipa606/NoVersionWarning/archive/refs/heads/main.zip",
+    external_no_version_warning_repo_path: "https://github.com/emipa606/NoVersionWarning",
+    external_use_this_instead_metadata_source: "Configured URL",
+    external_use_this_instead_file_path: "",
+    external_use_this_instead_url:
+      "https://github.com/emipa606/UseThisInstead/archive/refs/heads/main.zip",
+    external_use_this_instead_repo_path: "https://github.com/emipa606/UseThisInstead",
+    external_rimworld_versions_metadata_source: "Configured URL",
+    external_rimworld_versions_file_path: "",
+    external_rimworld_versions_url:
+      "https://github.com/bukforks/rimworld-versions/archive/refs/heads/main.zip",
+    external_rimworld_versions_repo_path: "https://github.com/bukforks/rimworld-versions",
   };
   const tasks: Task[] = [];
   const dbs = fixture.dbs.map((db) => ({ ...db }));
@@ -103,6 +133,84 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     local_folder: instancePaths.local_folder,
     workshop_folder: instancePaths.workshop_folder,
   };
+
+  type MockDbEntry = {
+    packageId?: string;
+    steamName?: string;
+    dependencies?: unknown;
+    unpublished?: boolean;
+    [key: string]: unknown;
+  };
+
+  function rebuiltSteamDatabase(): Record<string, MockDbEntry> {
+    const database: Record<string, MockDbEntry> = {};
+    mods.slice(0, 8).forEach((mod, index) => {
+      const next = mods[index + 1];
+      database[String(4000 + index)] = {
+        packageId: mod.package_id,
+        steamName: mod.name,
+        dependencies:
+          index % 3 === 0 && next ? { [String(4001 + index)]: [next.name] } : [],
+      };
+    });
+    return database;
+  }
+
+  let steamDatabase: Record<string, MockDbEntry> = rebuiltSteamDatabase();
+
+  function steamDb() {
+    const db = dbs.find((item) => item.key === "steam");
+    if (!db) throw new ApiError("internal", "mock steam database missing", 500);
+    return db;
+  }
+
+  function backupSnapshot(name: string): Record<string, MockDbEntry> {
+    const snapshot = clone(steamDatabase);
+    const firstId = Object.keys(snapshot).sort()[0];
+    if (firstId !== undefined) {
+      const first = snapshot[firstId];
+      if (first) {
+        snapshot[firstId] = { ...first, dependencies: ["legacy.override"] };
+      }
+    }
+    if (name.includes("empty")) return {};
+    return snapshot;
+  }
+
+  function resolveDbRef(ref: DbFileRef): Record<string, MockDbEntry> {
+    if (ref.kind === "current") return clone(steamDatabase);
+    const db = steamDb();
+    if (!db.backups.includes(ref.name)) {
+      throw new ApiError("not_found", `备份不存在：${ref.name}`, 404);
+    }
+    return backupSnapshot(ref.name);
+  }
+
+  function dependencyIds(entry: MockDbEntry | undefined): string[] {
+    const raw = entry?.dependencies;
+    if (Array.isArray(raw)) return raw.map(String);
+    if (raw && typeof raw === "object") return Object.keys(raw as Record<string, unknown>);
+    return [];
+  }
+
+  function isPlainObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+
+  function mergeObjects(
+    base: Record<string, unknown>,
+    source: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const next: Record<string, unknown> = { ...base };
+    for (const [key, value] of Object.entries(source)) {
+      const current = next[key];
+      next[key] =
+        isPlainObject(current) && isPlainObject(value)
+          ? mergeObjects(current, value)
+          : clone(value);
+    }
+    return next;
+  }
 
   function activeMods(): ModSummary[] {
     return activeOrder.map((id) => byId.get(id)).filter((mod): mod is ModSummary => Boolean(mod));
@@ -456,24 +564,86 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         }
       }
       const cycles: CheckReport["cycles"] = [];
-      const total_issues =
-        missing.length +
-        incompatibilities.length +
-        load_order_violations.length +
+      const version_issues: CheckReport["version_issues"] = [];
+      for (const mod of mods) {
+        if (mod.warnings.includes("version_mismatch")) {
+          version_issues.push({
+            id: mod.id,
+            name: mod.name,
+            package_id: mod.package_id,
+            active: activeIds.has(mod.id),
+            code: "version_mismatch",
+            supported_versions: mod.supported_versions,
+          });
+        }
+        if (mod.warnings.includes("use_this_instead")) {
+          const replacement = fixture.detail(mod.id)?.replacement;
+          version_issues.push({
+            id: mod.id,
+            name: mod.name,
+            package_id: mod.package_id,
+            active: activeIds.has(mod.id),
+            code: "use_this_instead",
+            supported_versions: mod.supported_versions,
+            ...(replacement ? { replacement } : {}),
+          });
+        }
+      }
+      version_issues.sort((left, right) => {
+        if (left.active !== right.active) return left.active ? -1 : 1;
+        return left.code.localeCompare(right.code) || left.package_id.localeCompare(right.package_id);
+      });
+      const config_issues: CheckReport["config_issues"] = [];
+      if (firstActive) {
+        config_issues.push({
+          code: "duplicate_active_entry",
+          severity: "warning",
+          package_id: firstActive.package_id,
+          count: 2,
+        });
+      }
+      config_issues.push({ code: "path_missing", severity: "info", field: "workshop_folder" });
+      config_issues.sort((left, right) => {
+        const order = { error: 0, warning: 1, info: 2 } as const;
+        return (
+          order[left.severity] - order[right.severity] ||
+          left.code.localeCompare(right.code) ||
+          (left.package_id ?? "").localeCompare(right.package_id ?? "")
+        );
+      });
+      const unknownActivePaths = 0;
+      const error_count =
+        missing.filter((item) => item.kind === "not_active" || item.owner_active).length +
+        incompatibilities.filter((item) => item.both_active).length +
         invalid_mods.length +
-        duplicate_packages.length +
         cycles.length;
+      const warning_count =
+        missing.filter((item) => item.kind !== "not_active" && !item.owner_active).length +
+        incompatibilities.filter((item) => !item.both_active).length +
+        load_order_violations.length +
+        duplicate_packages.length +
+        version_issues.length +
+        unknownActivePaths +
+        config_issues.filter((item) => item.severity === "warning").length;
+      const info_count = config_issues.filter((item) => item.severity === "info").length;
+      const total_issues = error_count + warning_count + info_count;
       return clone({
         active_mods: active.length,
         inactive_mods: inactive.length,
         total_issues,
+        error_count,
+        warning_count,
+        info_count,
+        game_version: "1.5",
         missing_dependencies: missing,
         incompatibilities,
         load_order_violations,
         invalid_mods,
         duplicate_packages,
         cycles,
-        unknown_active_paths: 0,
+        unknown_active_paths: unknownActivePaths,
+        version_issues,
+        config_issues,
       } satisfies CheckReport);
     },
 
@@ -638,6 +808,83 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       };
       tasks.unshift(task);
       return { task_id: task.id };
+    },
+
+    async buildDb(request: DbBuildRequest = {}) {
+      await wait(DELAY_MS * 6);
+      const db = steamDb();
+      const now = Math.floor(Date.now() / 1000);
+      db.backups.unshift(`steamDB-${now}.json`);
+      if (db.backups.length > 50) db.backups.length = 50;
+      steamDatabase = request.update_existing
+        ? (mergeObjects(steamDatabase, rebuiltSteamDatabase()) as Record<string, MockDbEntry>)
+        : rebuiltSteamDatabase();
+      db.version += 1;
+      db.entries = Object.keys(steamDatabase).length;
+      db.updated_at = now;
+      const message = request.update_existing
+        ? `Steam 库已更新：${db.entries} 条`
+        : `Steam 库已构建：${db.entries} 条`;
+      const task: Task = {
+        id: `demo-db-build-${tasks.length + 1}`,
+        kind: "db",
+        status: "succeeded",
+        progress: 100,
+        message,
+        started_at: now,
+        finished_at: now,
+      };
+      tasks.unshift(task);
+      return { task_id: task.id };
+    },
+
+    async compareDb(a: DbFileRef, b: DbFileRef): Promise<DbCompareResponse> {
+      await wait(DELAY_MS * 2);
+      const left = resolveDbRef(a);
+      const right = resolveDbRef(b);
+      const discrepancies: DbCompareDiscrepancy[] = [];
+      for (const modId of Object.keys(right).sort()) {
+        const entryA = left[modId];
+        const entryB = right[modId];
+        if (!entryA || !entryB || entryA.unpublished === true) continue;
+        const depsA = dependencyIds(entryA);
+        const depsB = dependencyIds(entryB);
+        if (depsA.length === 0) continue;
+        const sortedA = [...depsA].sort();
+        const sortedB = [...depsB].sort();
+        if (sortedA.join(",") === sortedB.join(",")) continue;
+        discrepancies.push({
+          mod_id: modId,
+          name: String(entryB.steamName ?? entryB.packageId ?? "Unknown"),
+          deps_a: sortedA,
+          deps_b: sortedB,
+        });
+      }
+      return {
+        total_a: Object.keys(left).length,
+        total_b: Object.keys(right).length,
+        discrepancies,
+      };
+    },
+
+    async mergeDb(base: DbFileRef, source: DbFileRef): Promise<DbMergeResponse> {
+      await wait(DELAY_MS * 3);
+      const merged = mergeObjects(resolveDbRef(base), resolveDbRef(source)) as Record<
+        string,
+        MockDbEntry
+      >;
+      const db = steamDb();
+      const now = Math.floor(Date.now() / 1000);
+      db.backups.unshift(`steamDB-${now}.json`);
+      if (db.backups.length > 50) db.backups.length = 50;
+      steamDatabase = merged;
+      db.version += 1;
+      db.entries = Object.keys(merged).length;
+      db.updated_at = now;
+      return {
+        entries: db.entries,
+        message: `Steam 库已合并：${db.entries} 条`,
+      };
     },
 
     async getPlayerLog(tail = 5000) {

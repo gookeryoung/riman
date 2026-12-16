@@ -12,20 +12,27 @@ import type {
  * 所以这里只在原对象上增删，不整体重建。纯函数，便于单测。
  */
 
-export type RuleSide = "loadAfter" | "loadBefore";
+export type RuleSide = "loadAfter" | "loadBefore" | "incompatibleWith";
 export type RuleFlag = "loadTop" | "loadBottom";
+
+export const RULE_SIDES: readonly RuleSide[] = ["loadAfter", "loadBefore", "incompatibleWith"];
 
 export interface RuleTarget {
   id: string;
   /** 显示名；社区库可能没有，就退回 packageId。 */
   name: string;
+  /** 显示用 comment；数组取第一个非空项，空则空串。 */
+  comment: string;
 }
 
 export interface RuleView {
   loadAfter: RuleTarget[];
   loadBefore: RuleTarget[];
+  incompatibleWith: RuleTarget[];
   loadTop: boolean;
   loadBottom: boolean;
+  loadTopComment: string;
+  loadBottomComment: string;
 }
 
 /** packageId 比较不区分大小写（S0004 §2）。 */
@@ -66,17 +73,42 @@ function targetName(ref: ExternalRuleRef | undefined, key: string): string {
   return name.trim() ? name : key;
 }
 
+/** comment 的历史写法是 string | string[]；显示时取第一个非空项。 */
+export function ruleCommentText(comment: unknown): string {
+  if (typeof comment === "string") return comment.trim();
+  if (Array.isArray(comment)) {
+    for (const item of comment) {
+      if (typeof item === "string" && item.trim()) return item.trim();
+    }
+  }
+  return "";
+}
+
+function isEmptyComment(comment: unknown): boolean {
+  return ruleCommentText(comment) === "";
+}
+
+function ruleMap(rule: ExternalRule | undefined, side: RuleSide): Record<string, ExternalRuleRef> {
+  return (rule?.[side] ?? {}) as Record<string, ExternalRuleRef>;
+}
+
+function ruleViewForSide(rule: ExternalRule | undefined, side: RuleSide): RuleTarget[] {
+  return Object.entries(ruleMap(rule, side)).map(([id, ref]) => ({
+    id,
+    name: targetName(ref, id),
+    comment: ruleCommentText(ref?.comment),
+  }));
+}
+
 export function ruleView(rule: ExternalRule | undefined): RuleView {
-  const map = (side: RuleSide): RuleTarget[] =>
-    Object.entries(rule?.[side] ?? {}).map(([id, ref]) => ({
-      id,
-      name: targetName(ref, id),
-    }));
   return {
-    loadAfter: map("loadAfter"),
-    loadBefore: map("loadBefore"),
+    loadAfter: ruleViewForSide(rule, "loadAfter"),
+    loadBefore: ruleViewForSide(rule, "loadBefore"),
+    incompatibleWith: ruleViewForSide(rule, "incompatibleWith"),
     loadTop: rule?.loadTop?.value === true,
     loadBottom: rule?.loadBottom?.value === true,
+    loadTopComment: ruleCommentText(rule?.loadTop?.comment),
+    loadBottomComment: ruleCommentText(rule?.loadBottom?.comment),
   };
 }
 
@@ -86,6 +118,7 @@ export function addRuleTarget(
   side: RuleSide,
   target: string,
   name?: string,
+  comment?: string,
 ): boolean {
   const key = normalizePackageId(target);
   if (!key) return false;
@@ -93,6 +126,7 @@ export function addRuleTarget(
   if (map[key]) return false;
   const ref: ExternalRuleRef = {};
   if (name?.trim()) ref.name = name.trim();
+  if (comment?.trim()) ref.comment = comment.trim();
   map[key] = ref;
   return true;
 }
@@ -106,6 +140,42 @@ export function removeRuleTarget(rule: ExternalRule, side: RuleSide, target: str
   return true;
 }
 
+export function setRuleTargetName(
+  rule: ExternalRule,
+  side: RuleSide,
+  target: string,
+  name: string,
+): boolean {
+  const ref = ruleMap(rule, side)[normalizePackageId(target)];
+  if (!ref) return false;
+  const next = name.trim();
+  if (next) ref.name = next;
+  else delete ref.name;
+  return true;
+}
+
+/** 编辑目标 comment：写回字符串；清空只删 comment 键，保留同一条目其它字段。 */
+export function setRuleTargetComment(
+  rule: ExternalRule,
+  side: RuleSide,
+  target: string,
+  comment: string,
+): boolean {
+  const ref = ruleMap(rule, side)[normalizePackageId(target)];
+  if (!ref) return false;
+  const next = comment.trim();
+  if (next) ref.comment = next;
+  else delete ref.comment;
+  return true;
+}
+
+function cleanupFlag(rule: ExternalRule, flag: RuleFlag, current: ExternalBoolRule): void {
+  const extra = Object.keys(current).filter((key) => key !== "value" && key !== "comment");
+  if (!current.value && isEmptyComment(current.comment) && extra.length === 0) {
+    delete rule[flag];
+  }
+}
+
 export function setRuleFlag(rule: ExternalRule, flag: RuleFlag, value: boolean): void {
   const current = rule[flag];
   if (value) {
@@ -114,35 +184,73 @@ export function setRuleFlag(rule: ExternalRule, flag: RuleFlag, value: boolean):
   }
   if (!current) return;
   current.value = false;
-  const keys = Object.keys(current).filter((key) => key !== "value" && key !== "comment");
-  const comment = current.comment;
-  const hasComment = Array.isArray(comment) ? comment.length > 0 : Boolean(comment);
-  if (keys.length === 0 && !hasComment) delete rule[flag];
+  cleanupFlag(rule, flag, current);
+}
+
+/** 编辑 loadTop / loadBottom 的 comment；off 且清空时若没有其它字段则删除该标志。 */
+export function setRuleFlagComment(
+  rule: ExternalRule,
+  flag: RuleFlag,
+  comment: string,
+): void {
+  const current = rule[flag];
+  const next = comment.trim();
+  if (!next) {
+    if (!current) return;
+    delete current.comment;
+    cleanupFlag(rule, flag, current);
+    return;
+  }
+  rule[flag] = { ...(current ?? { value: false }), comment: next } as ExternalBoolRule;
 }
 
 export function ruleTargetCount(rule: ExternalRule | undefined): number {
   if (!rule) return 0;
-  return Object.keys(rule.loadAfter ?? {}).length + Object.keys(rule.loadBefore ?? {}).length;
+  return RULE_SIDES.reduce((sum, side) => sum + Object.keys(ruleMap(rule, side)).length, 0);
+}
+
+const KNOWN_RULE_KEYS = new Set([
+  "loadAfter",
+  "loadBefore",
+  "incompatibleWith",
+  "loadTop",
+  "loadBottom",
+]);
+
+function flagHasContent(flag: ExternalBoolRule | undefined): boolean {
+  if (!flag) return false;
+  return flag.value === true || !isEmptyComment(flag.comment);
 }
 
 export function hasRuleContent(rule: ExternalRule | undefined): boolean {
   if (!rule) return false;
   if (ruleTargetCount(rule) > 0) return true;
-  if (rule.loadTop?.value === true || rule.loadBottom?.value === true) return true;
-  return Object.keys(rule).some(
-    (key) => key !== "loadAfter" && key !== "loadBefore" && key !== "loadTop" && key !== "loadBottom",
-  );
+  if (flagHasContent(rule.loadTop) || flagHasContent(rule.loadBottom)) return true;
+  return Object.keys(rule).some((key) => !KNOWN_RULE_KEYS.has(key));
 }
 
-/** 去掉空规则；规则库写回前调用，避免留下 `{ "a.b": {} }`。 */
+function pruneComment(holder: { comment?: string | string[]; [key: string]: unknown }): void {
+  if ("comment" in holder && isEmptyComment(holder.comment)) delete holder.comment;
+}
+
+/** 去掉空规则、空目标表与空 comment；规则库写回前调用，避免留下噪音。 */
 export function pruneRulesDocument(document: RulesDocument): void {
   for (const [key, rule] of Object.entries(document.rules)) {
-    if (!hasRuleContent(rule)) {
-      delete document.rules[key];
-      continue;
+    for (const side of RULE_SIDES) {
+      const map = rule[side];
+      if (!map) continue;
+      for (const ref of Object.values(map)) pruneComment(ref);
+      if (Object.keys(map).length === 0) delete rule[side];
     }
-    if (rule.loadAfter && Object.keys(rule.loadAfter).length === 0) delete rule.loadAfter;
-    if (rule.loadBefore && Object.keys(rule.loadBefore).length === 0) delete rule.loadBefore;
+    if (rule.loadTop) {
+      pruneComment(rule.loadTop);
+      cleanupFlag(rule, "loadTop", rule.loadTop);
+    }
+    if (rule.loadBottom) {
+      pruneComment(rule.loadBottom);
+      cleanupFlag(rule, "loadBottom", rule.loadBottom);
+    }
+    if (!hasRuleContent(rule)) delete document.rules[key];
   }
 }
 

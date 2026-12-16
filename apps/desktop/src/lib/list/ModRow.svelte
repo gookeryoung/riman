@@ -46,6 +46,15 @@
       .filter(Boolean)
       .join("\n"),
   );
+  const warningTitle = $derived(
+    mod.warnings
+      .map((code) => {
+        const key = `warning.${code}`;
+        const label = t(key);
+        return label === key ? code : label;
+      })
+      .join(" · "),
+  );
 </script>
 
 <div
@@ -85,7 +94,7 @@
       </span>
     {/if}
     {#if mod.warnings.length > 0}
-      <span class="badge warn" title={mod.warnings.join(" · ")}>
+      <span class="badge warn" title={warningTitle}>
         <Icon name="warning" size={11} />
         {mod.warnings.length}
       </span>

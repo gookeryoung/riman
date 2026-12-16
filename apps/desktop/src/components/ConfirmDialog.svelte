@@ -15,10 +15,21 @@
 </script>
 
 {#snippet footer()}
-  <button class="btn" onclick={oncancel}>{t("action.cancel")}</button>
-  <button class="btn {danger ? 'danger' : 'primary'}" onclick={onconfirm}>{confirmLabel}</button>
+  <button class="btn ghost" type="button" onclick={oncancel}>{t("action.cancel")}</button>
+  <button class="btn {danger ? 'danger' : 'primary'}" type="button" onclick={onconfirm}>
+    {confirmLabel}
+  </button>
 {/snippet}
 
 <Modal {title} onclose={oncancel} small footer={footer}>
-  <p>{message}</p>
+  <p class="confirm-text">{message}</p>
 </Modal>
+
+<style>
+  .confirm-text {
+    margin: 0;
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.65;
+  }
+</style>

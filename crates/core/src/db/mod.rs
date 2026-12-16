@@ -20,10 +20,12 @@
 use std::path::{Path, PathBuf};
 
 pub mod builder;
+pub mod compare;
 pub mod error;
 pub mod io;
 pub mod merge;
 pub mod model;
+pub mod source;
 pub mod stream;
 pub mod verify;
 pub mod write;
@@ -32,10 +34,11 @@ pub use builder::{
     DlcMetadata, RIMWORLD_DLC_METADATA, WorkshopDetail, apply_workshop_details, dlc_by_package_id,
     dlc_metadata, merge_app_dependencies, pfids_needing_dlc_deps, skeleton_steam_db, workshop_url,
 };
+pub use compare::{CompareDiscrepancy, CompareReport, compare_steam_databases};
 pub use error::{DbError, DbResult};
 pub use io::{
-    load_external_rules, load_ignore, load_mod_ids_to_fix, load_replacements, load_steam_db,
-    read_json_value,
+    json_entry_count, load_external_rules, load_ignore, load_mod_ids_to_fix, load_replacements,
+    load_steam_db, read_json_value,
 };
 pub use merge::{DB_BUILDER_RECURSE_EXCEPTIONS, MergeOptions, merge_value, update_json_file};
 pub use model::{

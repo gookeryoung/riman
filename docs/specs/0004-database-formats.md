@@ -77,6 +77,7 @@ CLI 参数：`--api-key <KEY>`（缺省依次回退 `RIMSORT_STEAM_API_KEY`、`s
     "<packageId>": {
       "loadAfter": { "<depId>": { "name": "显示名", "comment": "说明" } },
       "loadBefore": { "<depId>": { "name": "显示名", "comment": "说明" } },
+      "incompatibleWith": { "<depId>": { "name": "显示名", "comment": "说明" } },
       "loadTop": { "value": true, "comment": "" },
       "loadBottom": { "value": false, "comment": "" }
     }
@@ -88,12 +89,13 @@ CLI 参数：`--api-key <KEY>`（缺省依次回退 `RIMSORT_STEAM_API_KEY`、`s
 |---|---|---|
 | `timestamp` | int | 库生成时间（Unix 秒）；用户库默认 0 |
 | `rules` | map | 键为 packageId（比较时不区分大小写） |
-| `name` / `comment` | string 或 string[] | 社区库存在两种写法，读取时统一为数组 |
+| `name` / `comment` | string 或 string[] | 社区库存在两种写法，读取时按原形状保留（`TextOrList`）以便 round-trip；编辑 comment 写回字符串，清空删除 `comment` 键但保留同条目未知字段，显示数组时取第一个非空项 |
 | `loadTop.value` / `loadBottom.value` | bool | `true` 表示置顶 / 置底 |
+| `incompatibleWith` | map | 仅存储与编辑不兼容列表（可含 `name` / `comment` 等子字段），不参与排序或 `/api/check`；空 Map 时不写出 |
 
 `userRules.json` 首启时以 `{"timestamp": 0, "rules": {}}` 创建；这两个顶层键**总是写出**，不做缺省省略。
 
-规则对象的 `loadAfter` / `loadBefore` 为空 Map 时不写出；`loadTop` / `loadBottom` 等于默认值（`value=false`、空 `comment`）时不写出。这是 Python 版 `omit_defaults` 的实际落盘形态。
+规则对象的 `loadAfter` / `loadBefore` / `incompatibleWith` 为空 Map 时不写出；`loadTop` / `loadBottom` 等于默认值（`value=false`、空 `comment`）时不写出。这是 Python 版 `omit_defaults` 的实际落盘形态；其它未知字段与未知顶层键原样保留。
 
 ## 3. ModIdsToFix.xml
 
@@ -109,7 +111,9 @@ CLI 参数：`--api-key <KEY>`（缺省依次回退 `RIMSORT_STEAM_API_KEY`、`s
 
 ## 4. replacements.json.gz
 
-gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。
+gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。读取同时兼容 Python 版上游文件
+`{ "version": "...", "rules": [{ "oldWorkshopId": ... }] }`：按 `oldWorkshopId` 建索引，
+缺该字段的条目忽略，未知字段随条目保留。
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -120,6 +124,7 @@ gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。
 | `newVersions` | list | 支持版本 |
 
 读取按魔数（`1f 8b`）判断是否 gzip；扩展名不参与判断。写入可选 gzip，供社区包自行改名。
+校验（`verify`）从原始 `rules` 数组统计重复的 `oldWorkshopId`（`duplicate_keys`），`newPackageId` 为空的条目计入 `empty_package_id`；加载结果按 `oldWorkshopId` 建索引（后值覆盖前值），校验口径不改变加载行为。
 
 ## 5. aux.db（SQLite）
 
@@ -161,7 +166,7 @@ gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。
 
 ## 8. 校验
 
-`rimsort db verify <steam|community|user|all> [--data-dir <dir>]` 输出：
+`rimsort db verify <steam|community|user|no-version-warning|use-this-instead|rimworld-versions|all> [--data-dir <dir>]` 输出：
 
 | 指标 | 含义 |
 |---|---|
@@ -172,8 +177,14 @@ gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。
 | `unknown_fields` | 各条目出现但模型未识别的字段名（去重、排序） |
 
 规则库的 `entries` 是 packageId 数；`invalid_url` 恒为 0（规则里没有 URL 字段）。
+三个辅助库口径（与 `/api/dbs/{key}/verify` 共用 `rimsort_core::db::verify`）：`no-version-warning`（`dbs/ModIdsToFix.xml`）
+`entries` 为去空白后的 `<li>` 数，`duplicate_keys` 为小写归一后的重复 packageId，空 `<li>` 计入 `empty_package_id`；
+`use-this-instead`（`dbs/UseThisInstead/replacements.json.gz`）`entries` 为替换条目数，重复 `oldWorkshopId` 进 `duplicate_keys`，
+`newPackageId` 为空计 `empty_package_id`；`rimworld-versions`（`dbs/rimworld-versions/rimworld_versions.json`）只要求合法 JSON
+且顶层为对象或数组（否则按解析失败退出码 2），`entries` 为顶层对象 / 数组条目数，其余指标为 0。
 
-退出码：0 无问题；1 有可修复问题；2 文件不存在或不可解析。`all` 跳过不存在的库文件，其余照常检查。
+退出码：0 无问题；1 有可修复问题；2 文件不存在或不可解析。`all` 按 `steam` / `community_rules` / `user_rules` /
+`use_this_instead` / `rimworld_versions` / `no_version_warning` 顺序检查六库，跳过不存在的库文件，其余照常检查。
 
 ## 9. 大库与流式（P2）
 
@@ -186,5 +197,14 @@ gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。
 
 - 合并语义与 `update_json_file` 一致（修剪空对象、recurse 例外、未知字段保留、键序）；`db_large.rs` 用逐字节比对守住这条等价性。
 - `database` 不是对象时流式路径直接报 `parse_error`，不猜、不覆盖，旧文件保持原样。
+
+## 10. Steam 库比较与合并（ADR 0016 D6）
+
+- 比较 `compare_steam_databases(a, b)` 对齐 Python `db_builder.py`：只读两份 JSON 的 `database` 对象（缺失 / 非对象按空库），
+  `total_a` / `total_b` 为各自 `database` 条目数；逐条遍历 B，跳过 B 缺条目、A 缺条目或 `unpublished=true`、A 依赖集为空的情况，
+  `dependencies` 兼容数组与对象键两种写法，仅当 A / B 依赖集合不同时输出 `{ mod_id, name, deps_a, deps_b }`，
+  `deps_a` / `deps_b` 排序去重，差异列表按 `mod_id` 排序，`name` 缺省为 `"Unknown"`。只读不写盘。
+- 合并使用 `MergeOptions::db_builder()` 的 `merge_value` 递归合并，写回前备份到 `backups/db/` 并原子替换当前 `dbs/steamDB.json`；
+  HTTP 入口只接受当前库与 `backups/db/steamDB-*.json` 备份文件名（S0006）。
 - 读取同样按魔数解 gzip、去 BOM；`serde_json` 的 `IoRead` 不做缓冲，实现里必须套读缓冲。
 - 参考实测（Windows，`[profile.test] opt-level = 2`）：53.8 MB 库更新 0.43 s、体检 0.43 s，预算是 3 s。

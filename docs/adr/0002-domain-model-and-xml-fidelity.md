@@ -22,10 +22,10 @@ Python 版把两者都转成「字典树」再映射到 dataclass：
 
 | # | 议题 | 结论 | 依据 | 被否决项（及理由） | 代码落点 |
 |---|---|---|---|---|---|
-| D1 | packageId 表示 | `PackageId` newtype：内部规范化为小写（比较键）+ 保留首次解析到的原文（写回用） | 游戏侧按不区分大小写匹配；保留原文可减少写回 diff | 只存小写：写回会改写作者原文，违反 H8 | `crates/core/src/mods/package_id.rs` |
+| D1 | packageId 表示 | `PackageId` newtype：内部规范化为小写（比较键）+ 保留首次解析到的原文（About 展示与未编辑 round-trip 用） | 游戏侧按不区分大小写匹配；ModsConfig 改写列表时改用小写键写回（见 D4） | 写回统一用原文：RimWorld 1.7 的 `ModsConfig.SetActive` 用小写做大小写敏感判重，会追加重复的本体 / DLC | `crates/core/src/mods/package_id.rs` |
 | D2 | XML 读取 | `quick-xml` 事件流构建轻量通用树 `XmlNode`，再映射到强类型结构 | 一次实现同时服务 About.xml / ModsConfig / ModIdsToFix；未知字段可保留 | ① serde derive 直接映射：About.xml 的异构 `ByVersion` 与 `li` 列表会导致 schema 爆炸；② `roxmltree`：只读够用但还要另一个 crate 写 XML，依赖翻倍 | `crates/core/src/xml/mod.rs` |
 | D3 | XML 写入 | `quick-xml` Writer 手写序列化，输出 UTF-8（无 BOM）、LF、两空格缩进、显式 XML 声明 | 与 Python 版输出语义一致，且可控 | 复用通用树反射写回：属性顺序与空元素形式不可控 | `crates/core/src/xml/write.rs` |
-| D4 | ModsConfig 写回策略 | 读入时保留 `activeMods` 的原始条目文本与顺序；未被编辑的条目原样写回，只对增删改的条目规范化 | H8：只改顺序时不应产生大小写或空白 diff | 全量规范化重写：会把 `ludeon.rimworld` 写成作者原样之外的形式，产生噪声 | `crates/core/src/mods/mods_config.rs` |
+| D4 | ModsConfig 写回策略 | 读入时保留 `activeMods` 的原始条目文本与顺序；未编辑的「读入→写回」逐字不变，只对增删改的条目规范化；经 `set_active_mods` / `set_known_expansions` 改写列表时条目统一写规范小写 packageId（与 RimWorld 保存格式及 Python `CaseInsensitiveStr` 一致） | H8：未编辑写回不产生大小写或空白 diff；游戏 `ModsConfig.SetActive` 用大小写敏感的 `Contains` 判重，混合大小写会被游戏再追加一份小写本体 / DLC 并触发 `Page_ModsConfig` 重复键异常 | 全量保留原文写回：触发重复 DLC；全量规范化读入：未编辑写回破坏字节保真 | `crates/core/src/mods/mods_config.rs` |
 | D5 | 未知字段 | 保留在 `XmlNode` 里随模型携带，写回时按原位置输出；未知字段不导致解析失败 | 游戏版本升级会加字段，硬失败等于把用户挡在门外 | 忽略未知字段：下次写回即丢失，属于静默数据破坏 | `crates/core/src/xml/mod.rs` |
 | D6 | ByVersion 解析 | 设 `prefer_versioned=true` 时按 `v<major>.<minor>` 与 `<major>.<minor>` 两种键匹配，命中即覆盖基础字段；关闭时忽略版本分支 | 复刻 `metadata_factory.py:138` 的行为 | 合并（叠加）版本分支：与游戏语义不符，会让 `loadAfter` 凭空变多 | `crates/core/src/mods/about.rs` |
 | D7 | 无效模组 | `valid=false` + `InvalidReason` 枚举（缺 About.xml / XML 损坏 / 缺 packageId / 名称缺失），条目保留在列表 | 用户需要看到「为什么这个 mod 不生效」 | 静默丢弃：与游戏行为不一致，用户无法排查 | `crates/core/src/mods/model.rs` |
@@ -34,7 +34,7 @@ Python 版把两者都转成「字典树」再映射到 dataclass：
 
 ## 不变量
 
-- **I1 写回保真**：读取 → 未修改 → 写回，语义等价且未编辑条目逐字不变（H8）。
+- **I1 写回保真**：读取 → 未修改 → 写回，语义等价且未编辑条目逐字不变（H8）；改写列表时 `activeMods` 条目写规范小写 packageId。
 - **I2 大小写不敏感**：任何 packageId 的比较、去重、查表都走规范化键，禁止直接比较原文。
 - **I3 无效不丢**：任何被识别为无效的模组仍以 `valid=false` 出现在结果里，并带原因。
 - **I4 扫描只读**：扫描过程不创建、不修改、不删除任何文件。
@@ -122,4 +122,4 @@ Python 版把两者都转成「字典树」再映射到 dataclass：
 | 名称缺失不判无效：About 缺 `<name>` 回退为 packageId | 官方 DLC 的 About.xml 没有 `<name>`，判无效会把 DLC 标红；`InvalidReason::MissingName` 留给场景 `.rsc` 解析 |
 
 - 下一步：场景模组（`.rsc`）解析、`About/Preview.png` 的按需读取；把 `ModsConfig::write_to_with_backup` 的备份目录接到数据目录的 `backups/`（现在由调用方传入）
-- 已知坑：`ModsConfig.xml` 可能带 BOM、CRLF、大小写混写的 `<li>`；round-trip 语料已覆盖，遇到新坏法补一条 fixture
+- 已知坑：`ModsConfig.xml` 可能带 BOM、CRLF、大小写混写的 `<li>`；round-trip 语料已覆盖，遇到新坏法补一条 fixture；RimWorld 1.7 的 `ModsConfig` 按小写做大小写敏感判重，改写 `activeMods` 必须写全小写

@@ -175,8 +175,8 @@ export function createFixture(count = 2000, seed = 20261215): Fixture {
     const errors: string[] = [];
     const warnings: string[] = [];
     if (i % 401 === 0) errors.push("About.xml 缺少 packageId");
-    if (i % 137 === 0) warnings.push("支持版本与当前游戏版本不一致");
-    if (i % 211 === 0) warnings.push("依赖的模组未启用");
+    if (i % 137 === 0) warnings.push("version_mismatch");
+    if (i % 211 === 0) warnings.push("use_this_instead");
 
     const tags: string[] = [];
     if (random() < 0.55) {
@@ -291,17 +291,36 @@ export function createFixture(count = 2000, seed = 20261215): Fixture {
       dependencies,
       dependents,
       preview_url: Number(id.slice(4)) % 7 === 0 ? null : previewDataUrl(mod.name, Number(id.slice(4))),
+      ...(mod.warnings.includes("use_this_instead")
+        ? {
+            replacement: {
+              name: `${mod.name} Continued`,
+              author: mod.authors[0] ?? "Demo Author",
+              package_id: `${mod.package_id}.continued`,
+              workshop_id: String(3_500_000_000 + Number(id.slice(4))),
+              versions: ["1.5", "1.6"],
+            },
+          }
+        : {}),
     };
     details.set(id, built);
     return built;
   }
 
   const dbs: DbStatus[] = [
-    { key: "steam", label: "Steam Workshop", version: 3, entries: 184_212, updated_at: 1_763_500_000 },
-    { key: "community_rules", label: "Community Rules", version: 2, entries: 6_402, updated_at: 1_763_400_000 },
-    { key: "user_rules", label: "User Rules", version: 1, entries: 42, updated_at: 1_763_300_000 },
-    { key: "use_this_instead", label: "Use This Instead", version: 1, entries: 1_204, updated_at: 1_763_200_000 },
-    { key: "rimworld_versions", label: "RimWorld Versions", version: 1, entries: 87, updated_at: 1_763_100_000 },
+    {
+      key: "steam",
+      label: "Steam Workshop",
+      version: 3,
+      entries: 184_212,
+      updated_at: 1_763_500_000,
+      backups: ["steamDB-1763500000.json", "steamDB-1763400000.json"],
+    },
+    { key: "community_rules", label: "Community Rules", version: 2, entries: 6_402, updated_at: 1_763_400_000, backups: [] },
+    { key: "user_rules", label: "User Rules", version: 1, entries: 42, updated_at: 1_763_300_000, backups: [] },
+    { key: "use_this_instead", label: "Use This Instead", version: 1, entries: 1_204, updated_at: 1_763_200_000, backups: [] },
+    { key: "rimworld_versions", label: "RimWorld Versions", version: 1, entries: 87, updated_at: 1_763_100_000, backups: [] },
+    { key: "no_version_warning", label: "No Version Warning", version: 1, entries: 42, updated_at: 1_763_000_000, backups: [] },
   ];
 
   return { mods, detail, dbs };
@@ -423,6 +442,14 @@ export function createRulesDocuments(mods: readonly ModSummary[]): Record<RulesS
     }
     if (i % 17 === 0) rule.loadTop = { value: true, comment: "框架模组置顶" };
     if (i % 23 === 0) rule.loadBottom = { value: true };
+    if (i % 13 === 0) {
+      const rival = candidates[(i + 11) % candidates.length];
+      if (rival && rival.package_id !== mod.package_id) {
+        rule.incompatibleWith = {
+          [rival.package_id]: { name: rival.name, comment: ["演示冲突说明"] },
+        };
+      }
+    }
     community.rules[mod.package_id] = rule;
   }
 

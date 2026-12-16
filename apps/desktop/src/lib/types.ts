@@ -89,6 +89,14 @@ export interface DependencyRef {
   present: boolean;
 }
 
+export interface ReplacementHint {
+  name: string;
+  author: string;
+  package_id: string;
+  workshop_id: string;
+  versions: string[];
+}
+
 export interface ModDetail extends ModSummary {
   description: string;
   folder: string;
@@ -104,6 +112,8 @@ export interface ModDetail extends ModSummary {
   ignore_warnings: boolean;
   dependencies: DependencyRef[];
   dependents: DependencyRef[];
+  /** 详情接口在模组命中替换表时附带（列表接口不下发）。 */
+  replacement?: ReplacementHint;
   /** 由 server 提供的预览图地址（`About/Preview.png` 内嵌为 data URL）；相对地址按 baseUrl 解析。 */
   preview_url: string | null;
 }
@@ -120,7 +130,13 @@ export interface InstanceInfo {
   path_hash: string;
 }
 
-export type DbKey = "steam" | "community_rules" | "user_rules" | "use_this_instead" | "rimworld_versions";
+export type DbKey =
+  | "steam"
+  | "community_rules"
+  | "user_rules"
+  | "use_this_instead"
+  | "rimworld_versions"
+  | "no_version_warning";
 
 export interface DbStatus {
   key: DbKey;
@@ -128,6 +144,34 @@ export interface DbStatus {
   version: number;
   entries: number;
   updated_at: number | null;
+  /** `backups/db/` 下该库的备份文件名（最近 50 个，倒序）。 */
+  backups: string[];
+}
+
+export interface DbBuildRequest {
+  include_dlc_deps?: boolean;
+  update_existing?: boolean;
+}
+
+/** Compare / Merge 输入：只允许当前规范库或 `backups/db/` 内的 Steam 备份文件名。 */
+export type DbFileRef = { kind: "current" } | { kind: "backup"; name: string };
+
+export interface DbCompareDiscrepancy {
+  mod_id: string;
+  name: string;
+  deps_a: string[];
+  deps_b: string[];
+}
+
+export interface DbCompareResponse {
+  total_a: number;
+  total_b: number;
+  discrepancies: DbCompareDiscrepancy[];
+}
+
+export interface DbMergeResponse {
+  entries: number;
+  message: string;
 }
 
 export type ThemeName = "dark" | "light";
@@ -156,6 +200,27 @@ export interface SettingsSummary {
   auto_backup_retention_count: number;
   max_backups: number;
   clear_moves_dlc: boolean;
+  /** P2（ADR 0016 D7）：五个外部库的元数据来源，字段名与 settings.json 同名。 */
+  external_steam_metadata_source: string;
+  external_steam_metadata_file_path: string;
+  external_steam_metadata_url: string;
+  external_steam_metadata_repo: string;
+  external_community_rules_metadata_source: string;
+  external_community_rules_metadata_file_path: string;
+  external_community_rules_metadata_url: string;
+  external_community_rules_metadata_repo: string;
+  external_no_version_warning_metadata_source: string;
+  external_no_version_warning_file_path: string;
+  external_no_version_warning_url: string;
+  external_no_version_warning_repo_path: string;
+  external_use_this_instead_metadata_source: string;
+  external_use_this_instead_file_path: string;
+  external_use_this_instead_url: string;
+  external_use_this_instead_repo_path: string;
+  external_rimworld_versions_metadata_source: string;
+  external_rimworld_versions_file_path: string;
+  external_rimworld_versions_url: string;
+  external_rimworld_versions_repo_path: string;
 }
 
 export type SettingsPatch = Partial<SettingsSummary>;
@@ -310,11 +375,19 @@ export interface InvalidModWarning {
   reason: string;
 }
 
-/** `GET /api/check` 响应：活动 + 未活动模组的依赖、冲突、加载顺序与无效条目检查。 */
+/** 问题严重度（ADR 0017 D1）。 */
+export type CheckSeverity = "error" | "warning" | "info";
+
+/** `GET /api/check` 响应：活动 + 未活动模组的分类检查结果（ADR 0017 D4）。 */
 export interface CheckReport {
   active_mods: number;
   inactive_mods: number;
   total_issues: number;
+  error_count: number;
+  warning_count: number;
+  info_count: number;
+  /** 当前游戏版本 `主.次`；未知为 null（版本不匹配检查被跳过）。 */
+  game_version: string | null;
   missing_dependencies: CheckDependencyIssue[];
   incompatibilities: CheckIncompatibilityIssue[];
   load_order_violations: CheckLoadOrderIssue[];
@@ -322,6 +395,33 @@ export interface CheckReport {
   duplicate_packages: CheckDuplicatePackageIssue[];
   cycles: CheckCycle[];
   unknown_active_paths: number;
+  version_issues: CheckVersionIssue[];
+  config_issues: CheckConfigIssue[];
+}
+
+/** 版本兼容问题（`version` 分类）。 */
+export interface CheckVersionIssue {
+  id: string;
+  name: string;
+  package_id: string;
+  active: boolean;
+  code: "version_mismatch" | "use_this_instead";
+  supported_versions: string[];
+  replacement?: ReplacementHint;
+}
+
+/** 配置与环境问题（`configuration` 分类）；可选字段按问题码省略。 */
+export interface CheckConfigIssue {
+  code:
+    | "mods_config_unreadable"
+    | "unknown_active_package"
+    | "duplicate_active_entry"
+    | "game_version_unknown"
+    | "path_missing";
+  severity: CheckSeverity;
+  package_id?: string;
+  count?: number;
+  field?: "game_folder" | "config_folder" | "local_folder" | "workshop_folder";
 }
 
 export interface CheckDependencyIssue {
@@ -523,6 +623,7 @@ export interface ExternalBoolRule {
 export interface ExternalRule {
   loadAfter?: Record<string, ExternalRuleRef>;
   loadBefore?: Record<string, ExternalRuleRef>;
+  incompatibleWith?: Record<string, ExternalRuleRef>;
   loadTop?: ExternalBoolRule;
   loadBottom?: ExternalBoolRule;
   [key: string]: unknown;

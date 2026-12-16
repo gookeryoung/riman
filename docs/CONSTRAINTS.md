@@ -36,7 +36,7 @@
 | # | 约束 | 校验 | 来源 |
 |---|---|---|---|
 | H7 | 排序结果必须可复现（同输入同输出、跨平台一致），并与 Python 基线在 golden 语料上逐条一致 | `人工:cargo test -p rimsort-core sort_golden` | ADR 0003 I1 / S0003 |
-| H8 | `ModsConfig.xml` 写回保真：`activeMods` 顺序、未改动条目的原文、编码与未知字段不得变化 | `人工:cargo test -p rimsort-core mods_config_roundtrip` | ADR 0002 I1 |
+| H8 | `ModsConfig.xml` 写回保真：`activeMods` 顺序、编码与未知字段不得变化；未编辑写回逐字保留原文，改写列表时条目写规范小写 packageId | `人工:cargo test -p rimsort-core mods_config_roundtrip` | ADR 0002 I1 |
 | H9 | 数据库、配置、模组列表的写入必须原子：失败不得损坏旧文件，不得留下半写文件 | `人工:审查 diff` | ADR 0004 I1 |
 | H10 | 兼容 Python 版数据目录：只读旧文件，迁移前必须备份，失败可回滚且不静默重置 | `人工:审查 diff` | ADR 0008 I2 |
 | H19 | Steam / GitHub 请求必须限速与退避，且无网络或无密钥时功能降级可用而非崩溃 | `人工:审查 diff` | ADR 0005 I1 |

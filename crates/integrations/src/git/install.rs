@@ -7,7 +7,6 @@
 //! 失败时临时目录由 `TempDir` 清理，目标目录不会被创建成半成品。
 
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use super::{BasicCredentials, CloneOptions, GitError, GitErrorKind, GitOptions, clone_repo};
@@ -106,38 +105,12 @@ pub fn install_from_zip(zip_path: &Path, target: &Path) -> Result<InstalledMod, 
     })
 }
 
-/// 解压 ZIP，跳过越界路径与符号链接（zip slip 防护）。
+/// 解压 ZIP，跳过越界路径与符号链接（共享实现见 [`crate::archive`]）。
 fn extract_zip(zip_path: &Path, destination: &Path) -> Result<(), GitError> {
-    let file = fs::File::open(zip_path).map_err(|e| GitError::io(zip_path, e))?;
-    let mut archive = zip::ZipArchive::new(file)
-        .map_err(|e| GitError::with_detail(GitErrorKind::InvalidArchive, e.to_string()))?;
-
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|e| GitError::with_detail(GitErrorKind::InvalidArchive, e.to_string()))?;
-
-        // `enclosed_name` 会拒绝绝对路径与 `..`；不安全的条目直接跳过（与 Python 版一致）。
-        let Some(relative) = entry.enclosed_name() else {
-            continue;
-        };
-        let path = destination.join(relative);
-
-        if entry.is_dir() {
-            fs::create_dir_all(&path).map_err(|e| GitError::io(&path, e))?;
-            continue;
-        }
-        if !entry.is_file() {
-            // 符号链接 / 设备文件：不解压，避免把目标目录变成越界写入口。
-            continue;
-        }
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| GitError::io(parent, e))?;
-        }
-        let mut output = fs::File::create(&path).map_err(|e| GitError::io(&path, e))?;
-        io::copy(&mut entry, &mut output).map_err(|e| GitError::io(&path, e))?;
-    }
-    Ok(())
+    crate::archive::extract_zip_lenient(zip_path, destination).map_err(|error| match error {
+        crate::Error::Io { path, source } => GitError::io(path, source),
+        other => GitError::with_detail(GitErrorKind::InvalidArchive, other.to_string()),
+    })
 }
 
 /// 很多 Release ZIP 会多包一层 `ModName-1.2.3/About/...`；能确定是单层包装时拆掉。

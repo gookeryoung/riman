@@ -17,13 +17,17 @@
     SteamStatus,
   } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
+  import { untrack } from "svelte";
   import Modal from "$lib/ui/Modal.svelte";
 
   interface Props {
     onclose: () => void;
+    initialTab?: "import" | "export" | "steam";
   }
 
-  let { onclose }: Props = $props();
+  let { onclose, initialTab = "import" }: Props = $props();
+
+  let tab = $state<"import" | "export" | "steam">(untrack(() => initialTab));
 
   let importFormat = $state<ModListFormat>("modsconfig");
   let importContent = $state("");
@@ -90,7 +94,7 @@
       mods.dirty = true;
       await Promise.all([mods.refreshAll(), app.refreshBootstrap()]);
       const message = t("modio.import.done", { active: result.active.length });
-      status.set(message, "info", 4000);
+      status.set(message, "success", 4000);
       toasts.push(message, "success");
     } catch (error) {
       importError = errorMessage(error);
@@ -170,7 +174,7 @@
       await Promise.all([mods.refreshAll(), app.refreshBootstrap()]);
       const message = t("integrations.steam.collection.done", { count: result.appended.length });
       toasts.push(message, "success");
-      status.set(message, "info", 4000);
+      status.set(message, "success", 4000);
     } catch (error) {
       steamError = errorMessage(error);
       toasts.push(steamError, "error");
@@ -180,23 +184,109 @@
   }
 </script>
 
-<Modal title={t("modio.title")} wide onclose={onclose}>
-  <div class="modio">
-    <section class="modio-section">
-      <h3 class="modio-heading">{t("modio.import.title")}</h3>
-      <p class="field-hint">{t("modio.import.hint")}</p>
-      <div class="modio-row">
-        <div class="modio-formats" role="group" aria-label={t("modio.import.format_label")}>
-          <label class="modio-radio">
-            <input type="radio" value="modsconfig" bind:group={importFormat} />
-            <span>{t("modio.import.format.modsconfig")}</span>
-          </label>
-          <label class="modio-radio">
-            <input type="radio" value="save" bind:group={importFormat} />
-            <span>{t("modio.import.format.save")}</span>
-          </label>
+{#snippet footer()}
+  <button class="btn ghost" type="button" onclick={onclose}>
+    {t("action.close")}
+  </button>
+  {#if tab === "import"}
+    <button
+      class="btn primary"
+      type="button"
+      onclick={() => void importList()}
+      disabled={importing || settings.readOnly || !importContent.trim()}
+    >
+      <Icon name="download" size={14} />
+      {importing ? t("modio.import.importing") : t("modio.import.action")}
+    </button>
+  {:else if tab === "export"}
+    {#if exportResult}
+      <button class="btn ghost" type="button" onclick={() => void copyExport()}>
+        <Icon name="copy" size={14} />
+        {t("modio.export.copy")}
+      </button>
+      <button class="btn primary" type="button" onclick={downloadExport}>
+        <Icon name="download" size={14} />
+        {t("modio.export.download")}
+      </button>
+    {:else}
+      <button
+        class="btn primary"
+        type="button"
+        onclick={() => void generateExport()}
+        disabled={exporting}
+      >
+        <Icon name="upload" size={14} />
+        {exporting ? t("modio.export.generating") : t("modio.export.action")}
+      </button>
+    {/if}
+  {:else}
+    <button
+      class="btn primary"
+      type="button"
+      onclick={() => void importCollection()}
+      disabled={steamBusy || settings.readOnly || !canImportCollection}
+    >
+      <Icon name="layers" size={14} />
+      {t("integrations.steam.collection.action")}
+    </button>
+  {/if}
+{/snippet}
+
+<Modal title={t("modio.title")} wide onclose={onclose} footer={footer}>
+  <div class="dlg-tabs" role="tablist" aria-label={t("modio.title")}>
+    <button
+      type="button"
+      role="tab"
+      class="dlg-tab"
+      class:active={tab === "import"}
+      aria-selected={tab === "import"}
+      onclick={() => (tab = "import")}
+    >
+      <Icon name="download" size={14} />
+      {t("modio.import.title")}
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="dlg-tab"
+      class:active={tab === "export"}
+      aria-selected={tab === "export"}
+      onclick={() => (tab = "export")}
+    >
+      <Icon name="upload" size={14} />
+      {t("modio.export.title")}
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="dlg-tab"
+      class:active={tab === "steam"}
+      aria-selected={tab === "steam"}
+      onclick={() => (tab = "steam")}
+    >
+      <Icon name="layers" size={14} />
+      {t("modio.steam.title")}
+    </button>
+  </div>
+
+  {#if tab === "import"}
+    <p class="dlg-hint">{t("modio.import.hint")}</p>
+    <div class="dlg-panel">
+      <div class="modio-toolbar">
+        <div class="dlg-field modio-format-field">
+          <span>{t("modio.import.format_label")}</span>
+          <div class="modio-formats" role="group" aria-label={t("modio.import.format_label")}>
+            <label class="modio-radio">
+              <input type="radio" value="modsconfig" bind:group={importFormat} />
+              <span>{t("modio.import.format.modsconfig")}</span>
+            </label>
+            <label class="modio-radio">
+              <input type="radio" value="save" bind:group={importFormat} />
+              <span>{t("modio.import.format.save")}</span>
+            </label>
+          </div>
         </div>
-        <label class="btn tiny modio-file">
+        <label class="btn sm modio-file" class:disabled={importing || settings.readOnly}>
           <Icon name="folder" size={13} />
           {t("modio.import.file")}
           <input
@@ -208,194 +298,192 @@
         </label>
       </div>
       <textarea
-        class="modio-textarea"
-        rows="6"
+        class="dlg-textarea modio-textarea"
+        rows="7"
         spellcheck="false"
         aria-label={t("modio.import.placeholder")}
         placeholder={t("modio.import.placeholder")}
         bind:value={importContent}
         disabled={importing || settings.readOnly}
       ></textarea>
-      <div class="modio-row">
-        <button
-          class="btn primary"
-          onclick={() => void importList()}
-          disabled={importing || settings.readOnly || !importContent.trim()}
-        >
-          <Icon name="download" size={15} />
-          {importing ? t("modio.import.importing") : t("modio.import.action")}
-        </button>
-        {#if settings.readOnly}
-          <span class="field-hint">{t("tools.read_only")}</span>
-        {/if}
-      </div>
-      {#if importError}
-        <p class="modio-error" role="alert">{t("modio.import.error", { message: importError })}</p>
-      {/if}
-      {#if importResult}
-        <div class="modio-result" role="status">
-          <p class="modio-result-title">{t("modio.import.result_title")}</p>
-          <p>
-            {t("modio.import.summary", {
-              active: importResult.active.length,
-              inactive: importResult.inactive.length,
-              missing: importResult.missing.length,
-              skipped: importResult.skipped.length,
-            })}
-          </p>
-          {#if importResult.missing.length > 0}
-            <p class="modio-list">
-              <span>{t("modio.import.missing_list")}</span>
-              <code>{importResult.missing.join(", ")}</code>
-            </p>
-          {/if}
-          {#if importResult.skipped.length > 0}
-            <p class="modio-list">
-              <span>{t("modio.import.skipped_list")}</span>
-              <code>{importResult.skipped.join(", ")}</code>
-            </p>
-          {/if}
-          <p class="field-hint">{t("modio.import.needs_save")}</p>
+    </div>
+    {#if settings.readOnly}
+      <p class="dlg-notice warning">
+        <Icon name="info" size={14} />
+        <span>{t("tools.read_only")}</span>
+      </p>
+    {/if}
+    {#if importError}
+      <p class="dlg-error" role="alert">
+        <Icon name="error" size={14} />
+        <span>{t("modio.import.error", { message: importError })}</span>
+      </p>
+    {/if}
+    {#if importResult}
+      <div class="dlg-panel" role="status">
+        <div class="dlg-result-head">
+          <span class="dlg-result-mark"><Icon name="check" size={12} /></span>
+          <span class="dlg-result-title">{t("modio.import.result_title")}</span>
         </div>
-      {/if}
-    </section>
-
-    <section class="modio-section">
-      <h3 class="modio-heading">{t("modio.export.title")}</h3>
-      <p class="field-hint">{t("modio.export.hint")}</p>
-      <div class="modio-row">
-        <button
-          class="btn"
-          onclick={() => void generateExport()}
-          disabled={exporting}
-        >
-          <Icon name="upload" size={15} />
-          {exporting ? t("modio.export.generating") : t("modio.export.action")}
-        </button>
+        <p class="dlg-summary">
+          {t("modio.import.summary", {
+            active: importResult.active.length,
+            inactive: importResult.inactive.length,
+            missing: importResult.missing.length,
+            skipped: importResult.skipped.length,
+          })}
+        </p>
+        {#if importResult.missing.length > 0}
+          <div class="dlg-list">
+            <span class="dlg-list-label">{t("modio.import.missing_list")}</span>
+            <code class="dlg-code">{importResult.missing.join(", ")}</code>
+          </div>
+        {/if}
+        {#if importResult.skipped.length > 0}
+          <div class="dlg-list">
+            <span class="dlg-list-label">{t("modio.import.skipped_list")}</span>
+            <code class="dlg-code">{importResult.skipped.join(", ")}</code>
+          </div>
+        {/if}
+        <p class="dlg-note">
+          <Icon name="info" size={13} />
+          <span>{t("modio.import.needs_save")}</span>
+        </p>
       </div>
-      {#if exportError}
-        <p class="modio-error" role="alert">{t("modio.export.error", { message: exportError })}</p>
-      {/if}
-      {#if exportResult}
+    {/if}
+  {:else if tab === "export"}
+    {#if exportResult}
+      <p class="dlg-hint">{t("modio.export.hint")}</p>
+      <div class="dlg-panel">
+        <div class="dlg-result-head">
+          <span class="dlg-result-mark"><Icon name="check" size={12} /></span>
+          <span class="dlg-result-title">{t("modio.export.output_label")}</span>
+        </div>
         <textarea
-          class="modio-textarea mono"
-          rows="6"
+          class="dlg-textarea dlg-mono modio-export-area"
+          rows="10"
           readonly
           spellcheck="false"
           aria-label={t("modio.export.output_label")}
           bind:this={exportArea}
           value={exportResult.content}
         ></textarea>
-        <div class="modio-row">
-          <button class="btn" onclick={() => void copyExport()}>
-            <Icon name="copy" size={15} />
-            {t("modio.export.copy")}
-          </button>
-          <button class="btn primary" onclick={downloadExport}>
-            <Icon name="download" size={15} />
-            {t("modio.export.download")}
-          </button>
+      </div>
+    {:else}
+      <div class="dlg-panel">
+        <div class="modio-placeholder">
+          <span class="modio-placeholder-icon"><Icon name="file-text" size={18} /></span>
+          <div class="modio-placeholder-copy">
+            <strong>ModsConfig.xml</strong>
+            <p class="dlg-hint">{t("modio.export.hint")}</p>
+          </div>
         </div>
+      </div>
+    {/if}
+    {#if exportError}
+      <p class="dlg-error" role="alert">
+        <Icon name="error" size={14} />
+        <span>{t("modio.export.error", { message: exportError })}</span>
+      </p>
+    {/if}
+  {:else}
+    <p class="dlg-hint">{t("modio.steam.hint")}</p>
+    {#if steamLoading}
+      <p class="dlg-hint modio-loading">
+        <Icon name="refresh" size={14} class="spin" />
+        <span>{t("integrations.loading")}</span>
+      </p>
+    {:else}
+      <input
+        class="dlg-input modio-steam-input"
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        aria-label={t("integrations.steam.collection.placeholder")}
+        placeholder={t("integrations.steam.collection.placeholder")}
+        bind:value={steamInput}
+        disabled={steamBusy || settings.readOnly || !canImportCollection}
+      />
+      {#if steam && !steam.metadata}
+        <p class="dlg-notice warning">
+          <Icon name="info" size={14} />
+          <span>{t("integrations.steam.collection.unavailable")}</span>
+        </p>
       {/if}
-    </section>
-
-    <section class="modio-section">
-      <h3 class="modio-heading">{t("modio.steam.title")}</h3>
-      <p class="field-hint">{t("modio.steam.hint")}</p>
-      {#if steamLoading}
-        <p class="field-hint">{t("integrations.loading")}</p>
-      {:else}
-        <div class="modio-row">
-          <input
-            class="modio-input"
-            type="text"
-            spellcheck="false"
-            autocomplete="off"
-            aria-label={t("integrations.steam.collection.placeholder")}
-            placeholder={t("integrations.steam.collection.placeholder")}
-            bind:value={steamInput}
-            disabled={steamBusy || settings.readOnly || !canImportCollection}
-          />
-          <button
-            class="btn"
-            onclick={() => void importCollection()}
-            disabled={steamBusy || settings.readOnly || !canImportCollection}
-          >
-            {t("integrations.steam.collection.action")}
-          </button>
+    {/if}
+    {#if steamError}
+      <p class="dlg-error" role="alert">
+        <Icon name="error" size={14} />
+        <span>{steamError}</span>
+      </p>
+    {/if}
+    {#if steamResult}
+      <div class="dlg-panel" role="status">
+        <div class="dlg-result-head">
+          <span class="dlg-result-mark"><Icon name="check" size={12} /></span>
+          <span class="dlg-result-title">{t("integrations.steam.collection.result_title")}</span>
         </div>
-        {#if steam && !steam.metadata}
-          <p class="field-hint">{t("integrations.steam.collection.unavailable")}</p>
-        {/if}
-      {/if}
-      {#if steamResult}
-        <div class="modio-result" role="status">
-          <p class="modio-result-title">{t("integrations.steam.collection.result_title")}</p>
-          <p>
-            {t("integrations.steam.collection.summary", {
-              collections: steamResult.collections.length,
-              members: steamResult.members.length,
-              appended: steamResult.appended.length,
-              already_active: steamResult.already_active.length,
-              not_installed: steamResult.not_installed.length,
-              skipped_invalid: steamResult.skipped_invalid.length,
-            })}
-          </p>
-        </div>
-      {/if}
-      {#if steamError}
-        <p class="modio-error" role="alert">{steamError}</p>
-      {/if}
-    </section>
-  </div>
+        <p class="dlg-summary">
+          {t("integrations.steam.collection.summary", {
+            collections: steamResult.collections.length,
+            members: steamResult.members.length,
+            appended: steamResult.appended.length,
+            already_active: steamResult.already_active.length,
+            not_installed: steamResult.not_installed.length,
+            skipped_invalid: steamResult.skipped_invalid.length,
+          })}
+        </p>
+      </div>
+    {/if}
+  {/if}
 </Modal>
 
 <style>
-  .modio {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
-  }
-
-  .modio-section {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .modio-heading {
-    margin: 0;
-    font-size: 14px;
-    font-weight: 600;
-  }
-
-  .modio-row {
+  .modio-toolbar {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .modio-format-field {
+    flex: 1 1 220px;
   }
 
   .modio-formats {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
-    flex: 1;
-    min-width: 0;
+    gap: 14px;
+    min-height: 32px;
   }
 
   .modio-radio {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    color: var(--text);
     font-size: 12.5px;
     cursor: pointer;
   }
 
+  .modio-radio input {
+    margin: 0;
+    accent-color: var(--accent);
+  }
+
   .modio-file {
     position: relative;
+    flex: 0 0 auto;
     overflow: hidden;
+    cursor: pointer;
+  }
+
+  .modio-file.disabled {
+    opacity: 0.45;
+    pointer-events: none;
+    cursor: not-allowed;
   }
 
   .modio-file input {
@@ -405,61 +493,52 @@
     cursor: pointer;
   }
 
-  .modio-input {
-    flex: 1;
+  .modio-textarea {
+    min-height: 120px;
+  }
+
+  .modio-export-area {
+    min-height: 180px;
+  }
+
+  .modio-steam-input {
+    width: 100%;
+  }
+
+  .modio-loading {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .modio-placeholder {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .modio-placeholder-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .modio-placeholder-copy {
     min-width: 0;
   }
 
-  .modio-textarea {
-    width: 100%;
-    box-sizing: border-box;
-    resize: vertical;
-    min-height: 96px;
-  }
-
-  .modio-textarea.mono {
-    font-family: var(--mono);
-    font-size: 11.5px;
-  }
-
-  .modio-error {
-    margin: 0;
-    color: var(--danger);
-    font-size: 12px;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
-  .modio-result {
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--panel-2);
-    padding: 10px 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 12px;
-  }
-
-  .modio-result p {
-    margin: 0;
-  }
-
-  .modio-result-title {
-    font-weight: 600;
-  }
-
-  .modio-list {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    color: var(--muted);
-  }
-
-  .modio-list code {
+  .modio-placeholder-copy strong {
     color: var(--text);
-    font-family: var(--mono);
-    font-size: 11px;
-    overflow-wrap: anywhere;
+    font-size: 12.5px;
+  }
+
+  .modio-placeholder-copy p {
+    margin: 4px 0 0;
   }
 </style>

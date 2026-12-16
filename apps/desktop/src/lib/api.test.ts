@@ -495,7 +495,11 @@ describe("模组检查端点", () => {
     const report = {
       active_mods: 2,
       inactive_mods: 3,
-      total_issues: 1,
+      total_issues: 3,
+      error_count: 1,
+      warning_count: 1,
+      info_count: 1,
+      game_version: "1.5",
       missing_dependencies: [
         {
           owner_id: "mod-0001",
@@ -516,6 +520,38 @@ describe("模组检查端点", () => {
       duplicate_packages: [],
       cycles: [],
       unknown_active_paths: 0,
+      version_issues: [
+        {
+          id: "mod-0002",
+          name: "Old Mod",
+          package_id: "old.mod",
+          active: true,
+          code: "version_mismatch",
+          supported_versions: ["1.4"],
+        },
+        {
+          id: "mod-0003",
+          name: "Replaced Mod",
+          package_id: "replaced.mod",
+          active: false,
+          code: "use_this_instead",
+          supported_versions: ["1.5"],
+          replacement: {
+            name: "New Mod",
+            author: "Author",
+            package_id: "new.mod",
+            workshop_id: "123",
+            versions: ["1.5"],
+          },
+        },
+      ],
+      config_issues: [
+        {
+          code: "path_missing",
+          severity: "info",
+          field: "workshop_folder",
+        },
+      ],
     };
     const fetchImpl = vi.fn(async () => jsonResponse(report)) as unknown as typeof fetch;
     const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
@@ -599,6 +635,66 @@ describe("数据根迁移端点（ADR 0014）", () => {
     expect(url).toBe("http://x/api/data/initialize");
     expect(init.method).toBe("POST");
     expect(new Headers(init.headers).get(TOKEN_HEADER)).toBe("t");
+  });
+
+  it("buildDb / compareDb / mergeDb 使用 ADR 0016 契约", async () => {
+    const report = {
+      total_a: 2,
+      total_b: 3,
+      discrepancies: [{ mod_id: "101", name: "Alpha", deps_a: ["102"], deps_b: ["102", "999"] }],
+    };
+    const merged = { entries: 3, message: "Steam 库已合并：3 条" };
+    const responses = [
+      jsonResponse({ task_id: "build-1" }, 202),
+      jsonResponse({ task_id: "build-2" }, 202),
+      jsonResponse(report),
+      jsonResponse(merged),
+    ];
+    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await expect(
+      api.buildDb({ include_dlc_deps: false, update_existing: true }),
+    ).resolves.toEqual({ task_id: "build-1" });
+    await expect(api.buildDb()).resolves.toEqual({ task_id: "build-2" });
+    await expect(
+      api.compareDb(
+        { kind: "current" },
+        { kind: "backup", name: "steamDB-1.json" },
+      ),
+    ).resolves.toEqual(report);
+    await expect(
+      api.mergeDb(
+        { kind: "current" },
+        { kind: "backup", name: "steamDB-1.json" },
+      ),
+    ).resolves.toEqual(merged);
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/dbs/build",
+      "http://x/api/dbs/build",
+      "http://x/api/dbs/compare",
+      "http://x/api/dbs/merge",
+    ]);
+    expect(calls.every(([, init]) => init.method === "POST")).toBe(true);
+    expect(JSON.parse(String(calls[0]?.[1].body))).toEqual({
+      include_dlc_deps: false,
+      update_existing: true,
+    });
+    expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({});
+    const ref = { kind: "backup", name: "steamDB-1.json" };
+    expect(JSON.parse(String(calls[2]?.[1].body))).toEqual({
+      a: { kind: "current" },
+      b: ref,
+    });
+    expect(JSON.parse(String(calls[3]?.[1].body))).toEqual({
+      base: { kind: "current" },
+      source: ref,
+    });
   });
 
   it("SSE 解析 migration_progress（含失败 error 字段）", () => {

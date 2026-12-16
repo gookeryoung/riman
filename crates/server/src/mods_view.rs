@@ -9,7 +9,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use rimsort_core::{AuxStore, ListedMod, ModType, PackageId};
+use rimsort_core::db::Replacements;
+use rimsort_core::{AuxStore, ListedMod, ModType, ModsConfig, PackageId};
 use serde::Serialize;
 
 use crate::error::ApiError;
@@ -66,9 +67,105 @@ pub struct ModDetail {
     pub dependencies: Vec<DependencyRef>,
     pub dependents: Vec<DependencyRef>,
     pub preview_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<ReplacementHint>,
 }
 
-/// `/api/mods` 响应。
+/// 推荐替代信息（`use_this_instead` 命中时附在详情里）。
+#[derive(Debug, Clone, Serialize)]
+pub struct ReplacementHint {
+    pub name: String,
+    pub author: String,
+    pub package_id: String,
+    pub workshop_id: String,
+    pub versions: Vec<String>,
+}
+
+/// 辅助库提示的输入：当前游戏版本来源与两个辅助库是否启用。
+#[derive(Debug, Clone, Default)]
+pub struct HintOptions {
+    pub mods_config_path: Option<PathBuf>,
+    /// `<game_folder>/Version.txt`，优先于 `ModsConfig.xml` 的 `<version>`。
+    pub version_txt_path: Option<PathBuf>,
+    pub no_version_warning_enabled: bool,
+    pub use_this_instead_enabled: bool,
+}
+
+/// 一次请求内共享的辅助库索引；缺失 / 损坏的库按空集降级（ADR 0016 I2）。
+struct HintView {
+    game_major_minor: Option<String>,
+    no_version_warning: BTreeSet<String>,
+    replacements: Replacements,
+    use_this_instead_enabled: bool,
+}
+
+impl HintView {
+    fn load(dbs_dir: &Path, options: &HintOptions) -> Self {
+        let version_txt = options
+            .version_txt_path
+            .as_deref()
+            .and_then(|path| std::fs::read_to_string(path).ok());
+        let mods_config_version = options
+            .mods_config_path
+            .as_deref()
+            .and_then(|path| ModsConfig::from_file(path).ok())
+            .map(|config| config.version().to_string());
+        let game_major_minor = rimsort_core::check::resolve_game_version_major_minor(
+            version_txt.as_deref(),
+            mods_config_version.as_deref(),
+        );
+        let no_version_warning = if options.no_version_warning_enabled {
+            rimsort_core::db::load_mod_ids_to_fix(&rimsort_core::db::mod_ids_to_fix_path(dbs_dir))
+                .map(|ids| ids.into_iter().collect())
+                .unwrap_or_default()
+        } else {
+            BTreeSet::new()
+        };
+        let replacements = if options.use_this_instead_enabled {
+            rimsort_core::db::load_replacements(&rimsort_core::db::replacements_path(dbs_dir))
+                .unwrap_or_default()
+        } else {
+            Replacements::new()
+        };
+        Self {
+            game_major_minor,
+            no_version_warning,
+            replacements,
+            use_this_instead_enabled: options.use_this_instead_enabled,
+        }
+    }
+
+    fn warnings(&self, item: &ListedMod, aux: &AuxFacts) -> Vec<String> {
+        if aux.ignore_warnings {
+            return Vec::new();
+        }
+        let mut warnings = Vec::new();
+        if self.version_mismatch(item) {
+            warnings.push("version_mismatch".to_string());
+        }
+        if self.replacement_for(item).is_some() {
+            warnings.push("use_this_instead".to_string());
+        }
+        warnings
+    }
+
+    fn version_mismatch(&self, item: &ListedMod) -> bool {
+        rimsort_core::check::is_version_mismatch(
+            item,
+            self.game_major_minor.as_deref(),
+            &self.no_version_warning,
+        )
+    }
+
+    fn replacement_for(&self, item: &ListedMod) -> Option<&rimsort_core::db::Replacement> {
+        if !self.use_this_instead_enabled {
+            return None;
+        }
+        rimsort_core::check::replacement_for(item, &self.replacements)
+    }
+}
+
+/// 前端 `ModListResponse`。
 #[derive(Debug, Clone, Serialize)]
 pub struct ModListResponse {
     pub total: usize,
@@ -312,7 +409,13 @@ fn filesystem_modified(item: &ListedMod) -> Option<i64> {
         .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
 }
 
-fn summarize(item: &ListedMod, active: bool, kind: &'static str, aux: &AuxFacts) -> ModSummary {
+fn summarize(
+    item: &ListedMod,
+    active: bool,
+    kind: &'static str,
+    aux: &AuxFacts,
+    hints: &HintView,
+) -> ModSummary {
     let about = item.about.as_ref();
     ModSummary {
         id: item.path_hash.clone(),
@@ -331,7 +434,7 @@ fn summarize(item: &ListedMod, active: bool, kind: &'static str, aux: &AuxFacts)
         active,
         color: aux.color.clone(),
         tags: aux.tags.clone(),
-        warnings: Vec::new(),
+        warnings: hints.warnings(item, aux),
         errors: item
             .invalid_reason
             .iter()
@@ -346,11 +449,13 @@ pub fn list(
     mods: Vec<ListedMod>,
     active_paths: &BTreeSet<PathBuf>,
     dbs_dir: &Path,
+    hint_options: &HintOptions,
     query: &ListQuery,
     offset: usize,
     limit: usize,
 ) -> ModListResponse {
     let aux = AuxView::open(dbs_dir);
+    let hints = HintView::load(dbs_dir, hint_options);
     let needle = query.needle.as_deref().map(str::to_lowercase);
     let aux_of = |item: &ListedMod| -> AuxFacts {
         aux.as_ref()
@@ -380,7 +485,13 @@ pub fn list(
         ) {
             continue;
         }
-        let summary = summarize(item, active_paths.contains(&item.path), kind, &facts);
+        let summary = summarize(
+            item,
+            active_paths.contains(&item.path),
+            kind,
+            &facts,
+            &hints,
+        );
         if let Some(needle) = &needle
             && !matches_needle(item, &summary, &facts, query.field, needle)
         {
@@ -536,13 +647,37 @@ fn dir_size(path: &Path) -> Option<u64> {
 }
 
 /// 详情：`ModSummary` + 描述 / 目录 / 依赖 / 被依赖等。`all` 用来解析依赖关系。
-pub fn detail(item: &ListedMod, all: &[ListedMod], active: bool, dbs_dir: &Path) -> ModDetail {
+pub fn detail(
+    item: &ListedMod,
+    all: &[ListedMod],
+    active: bool,
+    dbs_dir: &Path,
+    hint_options: &HintOptions,
+) -> ModDetail {
     let aux = AuxView::open(dbs_dir);
+    let hints = HintView::load(dbs_dir, hint_options);
     let facts = aux
         .as_ref()
         .map(|view| view.facts(item))
         .unwrap_or_default();
-    let summary = summarize(item, active, kind_of(item), &facts);
+    let summary = summarize(item, active, kind_of(item), &facts, &hints);
+    let replacement = if summary
+        .warnings
+        .iter()
+        .any(|code| code == "use_this_instead")
+    {
+        hints
+            .replacement_for(item)
+            .map(|replacement| ReplacementHint {
+                name: replacement.new_name.clone(),
+                author: replacement.new_author.clone(),
+                package_id: replacement.new_package_id.clone(),
+                workshop_id: replacement.new_workshop_id.clone(),
+                versions: replacement.new_versions.clone(),
+            })
+    } else {
+        None
+    };
     let about = item.about.as_ref();
 
     let published_file_id = item
@@ -578,6 +713,7 @@ pub fn detail(item: &ListedMod, all: &[ListedMod], active: bool, dbs_dir: &Path)
         dependencies: dependencies(item, all),
         dependents: dependents(item, all),
         preview_url: preview_data_url(&item.path),
+        replacement,
         summary,
     }
 }

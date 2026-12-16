@@ -43,6 +43,14 @@ pub enum Error {
     #[error("响应解析失败：{message}")]
     Decode { message: String },
 
+    /// ZIP 归档无效（损坏、越界路径、符号链接或超过解压限制）。
+    #[error("压缩包无效：{message}")]
+    InvalidArchive { message: String },
+
+    /// 下载内容超过调用方设定的大小上限。
+    #[error("下载内容超过上限（{limit} 字节）")]
+    DownloadTooLarge { limit: u64 },
+
     /// 用户取消（`CancelToken`）。
     #[error("操作已取消")]
     Cancelled,
