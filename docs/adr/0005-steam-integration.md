@@ -95,12 +95,13 @@ Python 版走三条通道：
 | P0 | 已落地 | `crates/integrations/src/steam/webapi.rs`、`crates/integrations/src/http/client.rs`、`crates/integrations/src/http/limit.rs`、`crates/integrations/src/steam/cache.rs`、`crates/integrations/src/steam/acf.rs` | `crates/integrations/tests/webapi_mock.rs` | `e918eaf`、`6619624` |
 | P1 | 已落地 | `crates/integrations/src/steam/cmd.rs`、`crates/integrations/src/steam/collection.rs`、`crates/integrations/src/steam/launch.rs`、`crates/integrations/src/steam/client.rs` | `crates/integrations/tests/steamcmd_parse.rs` | `e918eaf`、`6619624` |
 | P2 | 已落地 | `crates/integrations/src/steam/steamworks.rs`、`crates/integrations/src/steam/client.rs`、`crates/steamworks-ffi/src/lib.rs` | `crates/integrations/tests/steamworks.rs` | `670566e`、`a4fcb3d` |
+| 建库接线 | 已落地 | `crates/core/src/db/builder.rs`、`crates/server/src/db_build.rs`、`crates/cli/src/cmd/build_db.rs` | `crates/core/src/db/builder.rs`（单测）、`crates/cli/tests/build_db_e2e.rs`、`crates/server/tests/api_e2e.rs` | `061beb2` |
 
 ## 交接（会话结束更新）
 
 - 当前阶段：P0 / P1 / P2 已落地（P0/P1 `e918eaf`、`6619624`；P2 `670566e`、`a4fcb3d`）。P2 的订阅 / 取消订阅 / 重订阅、DLC 安装态查询、`GetAppDependencies` 软依赖查询都已接通；默认发行仍关闭 Steamworks（D4）。
-- 已完成：WebAPI（QueryFiles / GetDetails / GetCollectionDetails）、令牌桶与退避、按 pfid 的缓存、ACF/VDF、SteamCMD 下载与 staging 落盘、嵌套合集展开、`steam://` 启动
+- 已完成：WebAPI（QueryFiles / GetDetails / GetCollectionDetails）、令牌桶与退避、按 pfid 的缓存、ACF/VDF、SteamCMD 下载与 staging 落盘、嵌套合集展开、`steam://` 启动、建库编排（`QueryFiles` 分页发现 → `GetDetails` 分批 → 缺失子项补拉 → 可选 Steamworks DLC 依赖，`061beb2`）与 CLI `build-db`、server `/api/dbs/update` 全量发现
 - P2 的 H6 例外：`GetAppDependencies` 没有 `steamworks 0.13` 安全绑定，新增 `crates/steamworks-ffi` 只封装这一个调用；该 crate 排除出 workspace、只在 `--features steamworks` 时编译，`unsafe_code = "allow"` 仅限此 crate。安全边界：`SteamAPI_SteamUGC_v021()` 判空后再用；回调结构体用 `read_unaligned` 按值复制；不保存任何原生指针；回调句柄在等待期间保持存活。
 - P2 打包限制：启用 `feature = "steamworks"` 的发行包仍需把 `steam_api64.dll`（Windows，约 310 KB）放到 exe 旁并遵守 Steamworks SDK 许可；`scripts/package.mjs` 尚未接入这一步。默认发行不启用该 feature，因此 H1 体积不受影响。
-- 下一步：把 `SteamClient` 接入 CLI / server 的建库链路（`build-db` 尚未落地）；若要发布启用 Steamworks 的变体，再把 DLL 纳入打包与许可声明。
-- 已知坑：`GetCollectionDetails` 子项只有 `filetype=2` 才是合集；SteamCMD 输出没有版本契约，解析认不出时降级为原始输出；下载 / 详情进度已有事件回调，SSE 端点尚未接入 server
+- 下一步：把 SteamCMD 下载 / 合集导入 / `SteamClient` 缓存面接进 server HTTP 与桌面；若要发布启用 Steamworks 的变体，再把 DLL 纳入打包与许可声明。
+- 已知坑：`GetCollectionDetails` 子项只有 `filetype=2` 才是合集；SteamCMD 输出没有版本契约，解析认不出时降级为原始输出；下载 / 详情进度已有事件回调，SSE 端点尚未接入 server；默认构建未编译 steamworks 时 `build-db` 的 DLC 依赖跳过并记 warning，启用该特性后 `app_dependencies` 顺序阻塞查询，全量 3 万条很慢，后续再并行 / 只查新增

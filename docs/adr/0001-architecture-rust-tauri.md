@@ -101,27 +101,27 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 | P0 | 已落地 | `crates/core/src/lib.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/xml/mod.rs` | `crates/core/tests/mods_parse.rs`、`crates/core/tests/scan_perf.rs` | `4107ee3`（随整树提交落地） |
 | P1 | 已落地 | `crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/state.rs`、`crates/server/src/task.rs`、`crates/cli/src/cmd/sort.rs` | `crates/server/tests/api_e2e.rs`、`crates/cli/tests/cli_e2e.rs` | `4107ee3`（随整树提交落地） |
 | P2 | 已落地 | `apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/tauri.conf.json`、`apps/desktop/src-tauri/Cargo.toml`、`crates/server/src/instance.rs` | `crates/server/tests/instance_bootstrap.rs`（2 例；GUI 壳本身仍靠 `cargo check` / `clippy`） | `4590e3d`（壳）、`cce7376`（实例装配） |
-| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`、`/api/dbs/{key}/verify`、`/api/sort/apply`、`/api/mods/active`、`/api/rules/{source}`、`/api/logs/player`、`/api/dbs/update`）、`crates/core/src/logs.rs` | `crates/server/tests/api_e2e.rs`、`crates/integrations/src/steam/public_api.rs`（单测）、`crates/core/src/logs.rs`（单测） | `103fdc7`（`/api/dbs`）、`cb5b73e`（verify）、`cce7376`（apply）、`95046a8`（mods/active）、`683846a`（rules、五库）、`a827813`（logs）、`b74b66c`（dbs/update）、`6bec7d3`（Steam 公开详情） |
+| P3 | 进行中 | `crates/server/src/api.rs`（`/api/dbs`、`/api/dbs/{key}/verify`、`/api/sort/apply`、`/api/mods/active`、`/api/rules/{source}`、`/api/logs/player`、`/api/dbs/update`）、`crates/core/src/logs.rs`、`crates/core/src/db/builder.rs`、`crates/server/src/db_build.rs`、`crates/cli/src/cmd/build_db.rs` | `crates/server/tests/api_e2e.rs`、`crates/integrations/src/steam/public_api.rs`（单测）、`crates/core/src/logs.rs`（单测）、`crates/core/src/db/builder.rs`（单测）、`crates/cli/tests/build_db_e2e.rs` | `103fdc7`（`/api/dbs`）、`cb5b73e`（verify）、`cce7376`（apply）、`95046a8`（mods/active）、`683846a`（rules、五库）、`a827813`（logs）、`b74b66c`（dbs/update）、`6bec7d3`（Steam 公开详情）、`061beb2`（`build-db`、Steam 全量发现） |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0–P2 完成（壳已按实例扫描并还原激活顺序）；P3 已接数据库面（五库状态、体检、规则库读 / 写回）、排序写回（`/api/sort/apply`）、启用列表（`/api/mods/active`）、日志分析（`/api/logs/player`）与数据库更新（`/api/dbs/update`：本地文件 + Steam 公开详情，无需 API key）；Steam 全量发现 / SteamCMD / Git 面未接
-- 落地核对（2026-12-15）：P0–P2 的代码落点、测试与提交都可对上；P3 见上表。方案里**尚未落地**的承诺：`rimsort build-db`、`rimsort serve --open`、server 静态资源托管、TODDS / rentry 适配、`/api/settings`、bootstrap / `ModSummary` 完整契约。（2026-12-16 更新：`/api/settings`、`/api/bootstrap` 与 `ModSummary` / `ModDetail` 契约、`/api/instance` 路径端点与本地 API 的 CORS 已在 ADR 0009 P1 落地，见 ADR 0009 落地状态与交接。）
+- 当前阶段：P0–P2 完成（壳已按实例扫描并还原激活顺序）；P3 已接数据库面（五库状态、体检、规则库读 / 写回）、排序写回（`/api/sort/apply`）、启用列表（`/api/mods/active`）、日志分析（`/api/logs/player`）、数据库更新（`/api/dbs/update`：本地文件 + Steam 公开详情 + 配置 `steam_apikey` 时的 `QueryFiles` 全量发现）与 CLI `rimsort build-db`；SteamCMD / Git 面未接
+- 落地核对（2026-12-15）：P0–P2 的代码落点、测试与提交都可对上；P3 见上表。方案里**尚未落地**的承诺：`rimsort serve --open`、server 静态资源托管、TODDS / rentry 适配、SteamCMD 下载 / 合集导入与 Git / GitHub 的 HTTP 面。（2026-12-16 更新：`/api/settings`、`/api/bootstrap` 与 `ModSummary` / `ModDetail` 契约、`/api/instance` 路径端点与本地 API 的 CORS 已在 ADR 0009 P1 落地；`rimsort build-db` 与 `/api/dbs/update` 的 Steam 全量发现已在 `061beb2` 落地。）
 - 已完成：
 
 | 层 | 落地内容 |
 |---|---|
 | workspace | `Cargo.toml` 四个成员 + 排除 `apps/desktop/src-tauri`；`unsafe_code = "forbid"`（H6） |
 | core | `error`（thiserror 领域错误）、`xml`（quick-xml 事件流 → `XmlNode`）、`mods`（`PackageId` / About 解析 / 扫描）、`paths`（数据根 + 单实例文件锁）、`fs`（原子写）、`hash`（path_hash） |
-| server | 只绑 `127.0.0.1`、一次性 token、`/api/health`（免鉴权）、`/api/bootstrap`、`/api/mods`（含 `list` = active / inactive）、`POST /api/mods/active`（完整顺序替换激活列表）、`/api/mods/{path_hash}`、`POST /api/sort`（202 + task_id）、`POST /api/sort/apply`（按 packageId 写回 `ModsConfig.xml`，先备份）、`/api/tasks`、`/api/tasks/{id}/cancel`、`/api/events`（SSE）、`/api/dbs`（五库版本 / 条目 / 修改时间）、`/api/dbs/{key}/verify`（只读体检，与 `rimsort db verify` 同源）、`/api/rules/{source}` GET / PUT（备份 + 原子写 + 服务端时间戳）、`/api/logs/player`（尾部行、分类、路径脱敏）、`POST /api/dbs/update`（kind=db 任务；steam 按来源分本地文件 / Steam 公开详情，后者只刷新已知 pfid，社区规则盖服务端 timestamp）、`{code,message,details}` 错误体 |
+| server | 只绑 `127.0.0.1`、一次性 token、`/api/health`（免鉴权）、`/api/bootstrap`、`/api/mods`（含 `list` = active / inactive）、`POST /api/mods/active`（完整顺序替换激活列表）、`/api/mods/{path_hash}`、`POST /api/sort`（202 + task_id）、`POST /api/sort/apply`（按 packageId 写回 `ModsConfig.xml`，先备份）、`/api/tasks`、`/api/tasks/{id}/cancel`、`/api/events`（SSE）、`/api/dbs`（五库版本 / 条目 / 修改时间）、`/api/dbs/{key}/verify`（只读体检，与 `rimsort db verify` 同源）、`/api/rules/{source}` GET / PUT（备份 + 原子写 + 服务端时间戳）、`/api/logs/player`（尾部行、分类、路径脱敏）、`POST /api/dbs/update`（kind=db 任务；steam 按来源分本地文件 / 配置 `steam_apikey` 的 `QueryFiles` 全量发现 / 无 key 时的 Steam 公开详情刷新已知 pfid，社区规则盖服务端 timestamp）、`{code,message,details}` 错误体 |
 | 日志分析 | `crates/core/src/logs.rs`：`PlayerLogReport` / `LogLine` / `LogStats`、`classify_line`（exception > error > warning > keybind > mod_issue > info > other）、`scrub_paths`（Windows 盘符与 `/Users /home /tmp /var /opt`）、`analyze_player_log(path, tail)`；平台路径在 `crates/server/src/player_log.rs`，可用 `RIMSORT_PLAYER_LOG` 覆盖 |
 | 实例装配 | `crates/server/src/instance.rs`：读 `settings.json` 的 active instance，扫 `local_folder`（Local）与 `workshop_folder`（SteamWorkshop）并按 `path_hash` 去重，再按实例 `ModsConfig.xml` 还原激活顺序；缺配置 / 坏目录只记警告 |
 | 任务系统 | `AppState` 持 `broadcast` 事件总线与内存任务表；排序在 `spawn_blocking` 里跑，落状态前复查取消标记；终态不被迟到结果覆盖 |
 | 桌面壳 | `apps/desktop/src-tauri`：`setup` 里解析 `Paths`、取单实例锁、按实例扫描并还原激活顺序、`bind_local(0)`、`initialization_script` 注入 `window.__RIMSORT__`；关窗先 `prevent_close`，等 server 收尾（≤ 5 s）再退出；`bundle.active = true`（ADR 0009 P1 接上三平台产物，见 `0ddde64`） |
-| cli | `rimsort serve`（扫描 `--mods` 并打印 api/token）、`rimsort version`、`rimsort sort`（ADR 0003 落地） |
+| cli | `rimsort serve`（扫描 `--mods` 并打印 api/token）、`rimsort version`、`rimsort sort`（ADR 0003 落地）、`rimsort build-db`（Steam 全量建库，`061beb2`） |
 | 门禁 | `scripts/check-deps.mjs` 读 `cargo metadata` 校验依赖方向，接入 `make check-fast` |
 
-- 下一步：P3 继续——Steam 全量发现（`QueryFiles` + `steam_apikey`）、SteamCMD / Steamworks、Git / GitHub 面；`/api/settings` GET / PATCH（等 ADR 0008 补 theme / locale 字段）、`/api/bootstrap` 与 `ModSummary` 对齐前端完整契约；CLI `serve` 还没有 `--instance` / `--open`，`build-db` 子命令也还没写。
+- 下一步：P3 继续——SteamCMD / Steamworks 接入 server（建库的 DLC 依赖已接，默认构建未编译则跳过）、Git / GitHub 面、TODDS / rentry 适配；`rimsort serve` 还没有 `--open` / `--instance`，server 静态资源托管未接。
 - 提交状态：P0 / P1 的代码随 `4107ee3`（消息写的是 ADR 0002、实际含整棵树）落地；P2 壳见 `4590e3d`；
   P3 的 `/api/dbs` 被并行会话的 `103fdc7`（设置快照）一起带进历史；实例装配与 `/api/sort/apply` 见 `cce7376`。
   共用一个工作树时提交边界会互相吞并：`4590e3d` 里混进了 `apps/desktop/src/lib` 下两处他人在途的界面改动，
@@ -142,7 +142,8 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
   - 壳只做了 `cargo check` / `clippy` 与编译验证，没有启动冒烟（会弹窗，留给人工或 CI 的 GUI 任务）；首次 `make dev` 需 `npm install` 装好 `@tauri-apps/cli`。
   - `bundle.active = true`（`0ddde64`）：三平台产物与安装包实测见 ADR 0009；图标沿用 Python 版 `AppIcon.ico`，许可证核对留给发布期。
   - `/api/dbs` 五库中 `use_this_instead` 与 `rimworld_versions` 没有版本字段，`version` 恒 0，只报条目数；每次请求全量解析（50 MB 库约 0.4 s），后续加 ETag / 缓存。
-  - `/api/dbs/update` 的 Steam 网络面只刷新**已知** pfid（现有库 + 已装模组）：公开端点不需要 API key，但也不会发现库里没有的新模组；全量发现要 `QueryFiles` + `steam_apikey`，尚未接。`community_rules` 仍只读本地文件，URL / GitHub 下载未接；`user_rules` 没有外部源，直接 400。
+  - `/api/dbs/update` 的 Steam 网络面：配置非空 `steam_apikey` 时走 `QueryFiles` 全量发现并与现有库合并（`061beb2`），key 格式非法直接 400；没配 key 时降级公开端点，只刷新**已知** pfid（现有库 + 已装模组），不会发现库里没有的新模组。全量发现与 `rimsort build-db` 共用 `rimsort_server::db_build`；`community_rules` 仍只读本地文件，URL / GitHub 下载未接；`user_rules` 没有外部源，直接 400。
+  - 全量建库的 DLC 软依赖只在 `--features steamworks` 且 Steam 可用时查询，默认构建跳过并在任务消息 / CLI 警告里说明；启用该特性后 `SteamClient::app_dependencies` 对需要查的条目按顺序阻塞执行，全量 3 万条会很久（Python 版多进程并行），后续再分批并行或只查新增条目。CLI `--limit N` 只截取发现列表前 N 个；server 全量更新没有限额。缺失子项补拉失败保留已有结果，warning 写进任务消息 / CLI stderr。
   - `/api/rules` 的 `timestamp` 一律由服务端写当前时间，客户端传什么都不算；备份落在 `backups/rules/`，没有清理策略，也没有并发写锁（单实例锁已覆盖多进程，但同进程两个 PUT 仍可能交叠）。
   - `/api/logs/player` 按平台固定目录找 `Player.log`（Windows 的 `LocalLow\Ludeon Studios\...`、Linux 的 `~/.config/unity3d/...`、macOS 的 `~/Library/Logs/...`），可用 `RIMSORT_PLAYER_LOG` 覆盖；整份日志读进内存再切尾部，几十 MB 的大日志会占内存，后续改按块反向读。
   - 日志分类是子串近似（没有 regex），与前端 `logs.ts` 的正则在词边界上可能差一条；两边规则要改就一起改。

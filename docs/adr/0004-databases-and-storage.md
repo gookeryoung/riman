@@ -109,12 +109,13 @@ RimSort 的数据分成两类：**社区协作的 JSON 库**与**本机辅助数
 | P0 | 已落地 | `crates/core/src/db/model.rs`、`crates/core/src/db/io.rs`、`crates/core/src/db/write.rs`、`crates/core/src/aux_db/mod.rs` | `crates/core/tests/db_roundtrip.rs`、`crates/core/tests/db_atomic.rs`、`crates/core/tests/aux_compat.rs` | `e918eaf` |
 | P1 | 已落地 | `crates/core/src/db/merge.rs`、`crates/core/src/db/verify.rs`、`crates/cli/src/cmd/db.rs` | `crates/core/tests/db_merge.rs`、`crates/cli/tests/db_verify_e2e.rs` | `e918eaf` |
 | P2 | 已落地 | `crates/core/src/db/stream.rs` | `crates/core/tests/db_large.rs` | `e918eaf` |
+| 建库接线 | 已落地 | `crates/core/src/db/builder.rs`、`crates/server/src/db_build.rs`、`crates/cli/src/cmd/build_db.rs` | `crates/core/src/db/builder.rs`（单测）、`crates/cli/tests/build_db_e2e.rs`、`crates/server/tests/api_e2e.rs` | `061beb2` |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0–P2 全部完成；50 MB 库的流式更新与体检实测各约 0.43 s（预算 3 s）
-- 已完成：模型（未知字段 / `null` 保留、缺省省略）、gzip 魔数读取、XML 名单、原子写、`aux.db` 打开与补列、递归合并、`db verify` 与三种退出码、大库流式更新与流式体检
-- 下一步：把 `update_steam_db` 接到 `build-db` 命令；拿到真实 `aux.db` 样本后跑一次双向互读
+- 当前阶段：P0–P2 全部完成；50 MB 库的流式更新与体检实测各约 0.43 s（预算 3 s）；`rimsort build-db` 与 `/api/dbs/update` 的 Steam 全量发现已接（`061beb2`，流程见 S0004 §1.2）
+- 已完成：模型（未知字段 / `null` 保留、缺省省略）、gzip 魔数读取、XML 名单、原子写、`aux.db` 打开与补列、递归合并、`db verify` 与三种退出码、大库流式更新与流式体检、Steam 骨架 / 详情回填 / 缺失子项补拉 / DLC 软依赖合并
+- 下一步：拿到真实 `aux.db` 样本后跑一次双向互读；启用 Steamworks 时全量 DLC 依赖查询的并行化按需再做
 - 已知坑：
   - `aux.db` 的时间列是 SQLAlchemy `DateTime`，SQLite 里是文本；按列名读、按容错解析，不能按整数强解。
   - 旧库可能由更早版本 SQLAlchemy 建表，`ALTER TABLE ADD COLUMN` 必须带常量默认值（SQLite 限制）。
@@ -123,3 +124,4 @@ RimSort 的数据分成两类：**社区协作的 JSON 库**与**本机辅助数
   - 模块目录不能叫 `aux`：它是 Windows 保留设备名，`git add` / 检出时会报 `No such file or directory`，已改名 `aux_db`。
   - `serde_json` 的 `IoRead` 不做缓冲，`from_reader` 必须套 `BufReader`；否则按字节读文件，50 MB 库会从 0.4 s 退化到 60 s。
   - 工作区 `[profile.test] opt-level = 2`：性能用例要按产品级 codegen 量，未优化的 test profile 会把同一份 50 MB 库测成 4 s。
+  - 详情回填对同一批详情会重放一次：骨架里子条目先只有 url，父条目排在子条目之前时第一遍只能写 `UNKNOWN`，重放后才有标题；补拉到的缺失子项先写库再重放，否则父条目的依赖仍会缺。
