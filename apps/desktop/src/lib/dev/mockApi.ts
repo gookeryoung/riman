@@ -7,11 +7,14 @@ import type {
   DbKey,
   DetectedPaths,
   InstancePaths,
+  MigrationMode,
+  MigrationReport,
   ModDetail,
   ModSummary,
   PlayerLogReport,
   RulesDocument,
   RulesSource,
+  SettingsHealth,
   SettingsSummary,
   Task,
 } from "../types";
@@ -43,12 +46,21 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+export interface MockApiOptions {
+  /** `?mock=1&migration=1`：模拟首次启动时的 `migration_required` 状态（ADR 0014）。 */
+  migration?: boolean;
+}
+
 /**
  * 只在 `import.meta.env.DEV && ?mock=1` 时加载的假实现。
  * 生产构建里 `runtime.ts` 的死分支会把整个模块摇掉，不进包体。
  */
-export function createMockApi(): ApiClient {
+export function createMockApi(options: MockApiOptions = {}): ApiClient {
   const fixture = createFixture();
+  const dataRoot = "/home/demo/.rimsort-rs";
+  const legacyRoot = "/home/demo/.local/share/RimSort";
+  const legacyStats = { files: 4, bytes: 20_480 };
+  let migrationRequired = Boolean(options.migration);
   const mods: ModSummary[] = fixture.mods;
   const byId = new Map(mods.map((mod) => [mod.id, mod]));
   let activeOrder = mods.filter((mod) => mod.active).map((mod) => mod.id);
@@ -115,7 +127,42 @@ export function createMockApi(): ApiClient {
     return mods.filter((mod) => !activeOrder.includes(mod.id));
   }
 
+  function settingsHealth(): SettingsHealth {
+    if (migrationRequired) {
+      return {
+        schema_version: 0,
+        status: "migration_required",
+        read_only: true,
+        reason: "检测到旧数据目录，需要先迁移或选择全新开始",
+        settings_file: `${dataRoot}/settings.json`,
+        backup_dir: `${dataRoot}/backups/settings`,
+        warnings: [],
+        data_root: dataRoot,
+        root_source: "default",
+        migration_required: true,
+        legacy_roots: [legacyRoot],
+        pending_legacy: legacyRoot,
+        legacy_stats: { ...legacyStats },
+      };
+    }
+    return {
+      schema_version: 1,
+      status: "unchanged",
+      read_only: false,
+      settings_file: `${dataRoot}/settings.json`,
+      backup_dir: `${dataRoot}/backups/settings`,
+      warnings: [],
+      data_root: dataRoot,
+      root_source: "default",
+      migration_required: false,
+      legacy_roots: [legacyRoot],
+    };
+  }
+
   function bootstrap(): Bootstrap {
+    if (migrationRequired) {
+      throw new ApiError("conflict", "数据目录迁移尚未完成，请先完成迁移或选择全新开始", 409);
+    }
     const active = activeMods();
     return {
       version: "0.1.0-demo",
@@ -146,6 +193,49 @@ export function createMockApi(): ApiClient {
     async bootstrap() {
       await wait(DELAY_MS);
       return bootstrap();
+    },
+
+    async getSettingsHealth() {
+      await wait(DELAY_MS / 3);
+      return clone(settingsHealth());
+    },
+
+    async migrateData(mode: MigrationMode) {
+      await wait(DELAY_MS * 4);
+      if (mode !== "full" && mode !== "config") {
+        throw new ApiError("invalid_request", "mode 只能是 full 或 config", 400);
+      }
+      if (!migrationRequired) {
+        throw new ApiError("conflict", "当前数据目录已就绪，无需迁移", 409);
+      }
+      migrationRequired = false;
+      const report: MigrationReport = {
+        schema_version: 1,
+        migrated_at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+        source_root: legacyRoot,
+        target_root: dataRoot,
+        mode,
+        files: mode === "full" ? legacyStats.files : 2,
+        bytes: mode === "full" ? legacyStats.bytes : 4096,
+        rewritten: [
+          {
+            field: "current_instance_path",
+            from: `${legacyRoot}/instances/Demo`,
+            to: `${dataRoot}/instances/${currentInstance}`,
+          },
+        ],
+        warnings: [],
+      };
+      return report;
+    },
+
+    async initializeData() {
+      await wait(DELAY_MS * 2);
+      if (!migrationRequired) {
+        throw new ApiError("conflict", "当前数据目录已就绪，无需初始化", 409);
+      }
+      migrationRequired = false;
+      return { initialized: true };
     },
 
     async listMods(query, signal) {

@@ -5728,3 +5728,398 @@ async fn sort_task_warnings_only_cover_active_mods() {
     assert_eq!(detail["total"], 1);
     std::fs::remove_dir_all(&root).ok();
 }
+
+// ---- ADR 0014：用户数据根迁移态、HTTP 迁移与初始化 ----
+
+struct MigrationFixture {
+    base: PathBuf,
+    legacy: PathBuf,
+    target: PathBuf,
+}
+
+impl MigrationFixture {
+    fn new(tag: &str) -> Self {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("系统时间应晚于 UNIX_EPOCH")
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "rimsort-api-migration-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        let legacy = base.join("legacy");
+        let target = base.join(".rimsort-rs");
+        std::fs::create_dir_all(&legacy).expect("建旧根");
+        Self {
+            base,
+            legacy,
+            target,
+        }
+    }
+
+    fn state(&self) -> AppState {
+        let paths = Paths::from_root(&self.target).with_legacy_roots(vec![self.legacy.clone()]);
+        let state = AppState::with_token(paths, Token::new(TOKEN));
+        state.set_autodetect_probe(|| None);
+        state
+    }
+
+    fn seed(&self) {
+        let game = self.base.join("rimworld").join("game");
+        let config = self.base.join("rimworld").join("config");
+        let local = self.base.join("rimworld").join("Mods");
+        let workshop = self.base.join("rimworld").join("workshop");
+        for dir in [&game, &config, &local, &workshop] {
+            std::fs::create_dir_all(dir).expect("建 RimWorld 目录");
+        }
+        let mod_dir = local.join("TestMod").join("About");
+        std::fs::create_dir_all(&mod_dir).expect("建模目录");
+        std::fs::write(
+            mod_dir.join("About.xml"),
+            "<ModMetaData><packageId>test.mod</packageId><name>Test Mod</name><supportedVersions><li>1.5</li></supportedVersions></ModMetaData>",
+        )
+        .expect("写 About.xml");
+        let settings = serde_json::json!({
+            "schema_version": 1,
+            "current_instance": "Default",
+            "current_instance_path": self.legacy.join("instances").join("Default").display().to_string(),
+            "instances": {
+                "Default": {
+                    "name": "Default",
+                    "steamcmd_install_path": self.legacy.join("instances").join("Default").display().to_string(),
+                    "game_folder": game.display().to_string(),
+                    "config_folder": config.display().to_string(),
+                    "local_folder": local.display().to_string(),
+                    "workshop_folder": workshop.display().to_string()
+                }
+            }
+        });
+        write_test_file(
+            &self.legacy.join("settings.json"),
+            serde_json::to_string_pretty(&settings)
+                .expect("序列化 settings")
+                .as_bytes(),
+        );
+        write_test_file(
+            &self.legacy.join("ui-prefs.json"),
+            b"{\"theme\":\"dark\"}\n",
+        );
+        write_test_file(&self.legacy.join("modlists").join("default.json"), b"[]\n");
+        write_test_file(
+            &self
+                .legacy
+                .join("instances")
+                .join("Default")
+                .join("instances.json"),
+            b"{\"instances\":[]}\n",
+        );
+        write_test_file(&self.legacy.join("cache").join("cache.bin"), b"cache");
+        write_test_file(&self.legacy.join("Logs").join("old.log"), b"log");
+        write_test_file(&self.legacy.join("instances.lock"), b"pid=1\n");
+    }
+
+    fn snapshot(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut out = Vec::new();
+        collect_files(&self.legacy, &self.legacy, &mut out);
+        out
+    }
+}
+
+impl Drop for MigrationFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+        let _ = std::fs::remove_dir_all(self.base.join(".rimsort-rs.migrating"));
+        let _ = std::fs::remove_file(self.base.join(".rimsort-rs.migrate.lock"));
+    }
+}
+
+fn write_test_file(path: &std::path::Path, bytes: &[u8]) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("建父目录");
+    }
+    std::fs::write(path, bytes).expect("写文件");
+}
+
+fn collect_files(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+    for entry in std::fs::read_dir(dir).expect("读目录") {
+        let entry = entry.expect("目录项");
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path).expect("元数据");
+        if meta.is_dir() {
+            collect_files(root, &path, out);
+        } else if meta.is_file() {
+            out.push((
+                path.strip_prefix(root).expect("相对路径").to_path_buf(),
+                std::fs::read(&path).expect("读文件"),
+            ));
+        }
+    }
+    out.sort();
+}
+
+fn post_without_token(path: &str, body: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(path)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("构造请求")
+}
+
+#[tokio::test]
+async fn settings_health_reports_migration_required_and_health_gate() {
+    let fixture = MigrationFixture::new("health");
+    fixture.seed();
+    let before = fixture.snapshot();
+    let state = fixture.state();
+
+    assert!(
+        !fixture.target.exists(),
+        "迁移态启动不得创建目标根（ADR 0014 D3）"
+    );
+    let (status, body) = call(
+        router(state.clone()),
+        get_with_token("/api/settings/health"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "migration_required");
+    assert_eq!(body["schema_version"], 0);
+    assert_eq!(body["read_only"], true);
+    assert_eq!(body["migration_required"], true);
+    assert_eq!(body["root_source"], "default");
+    assert_eq!(
+        body["data_root"].as_str(),
+        Some(fixture.target.display().to_string().as_str())
+    );
+    assert_eq!(
+        body["pending_legacy"].as_str(),
+        Some(fixture.legacy.display().to_string().as_str())
+    );
+    assert_eq!(
+        body["legacy_roots"],
+        serde_json::json!([fixture.legacy.display().to_string()])
+    );
+    assert_eq!(body["legacy_stats"]["files"], 4);
+    assert!(
+        body["legacy_stats"]["bytes"]
+            .as_u64()
+            .is_some_and(|bytes| bytes > 0)
+    );
+    assert!(!fixture.target.exists(), "health 探测不得写盘");
+
+    // 迁移态除健康 / 事件 / 迁移 / 初始化外的受保护端点返回 409。
+    let (status, body) = call(router(state.clone()), get_with_token("/api/bootstrap")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "conflict");
+    assert_eq!(body["details"]["migration_required"], true);
+    let (status, body) = call(router(state.clone()), get_with_token("/api/settings")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // 无 token 仍是 401（鉴权先于门禁）。
+    let (status, _) = call(
+        router(state.clone()),
+        post_without_token("/api/data/migrate", "{\"mode\":\"full\"}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 全新开始：写默认设置并进入常规模式，旧根保持不动。
+    let (status, body) = call(
+        router(state.clone()),
+        post_with_token("/api/data/initialize"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["initialized"], true);
+    assert!(fixture.target.join("settings.json").is_file());
+    assert_eq!(fixture.snapshot(), before, "初始化不得修改旧根");
+
+    let (status, body) = call(
+        router(state.clone()),
+        get_with_token("/api/settings/health"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["migration_required"], false);
+    assert_eq!(body["read_only"], false);
+    assert_ne!(body["status"], "migration_required");
+    assert_eq!(
+        body["data_root"].as_str(),
+        Some(fixture.target.display().to_string().as_str())
+    );
+
+    let (status, body) = call(router(state.clone()), get_with_token("/api/bootstrap")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["read_only"], false);
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_with_token("/api/data/initialize"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, body) = call(
+        router(state),
+        post_json_with_token("/api/data/migrate", "{\"mode\":\"full\"}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+}
+
+#[tokio::test]
+async fn data_migrate_http_success_updates_health_bootstrap_and_events() {
+    let fixture = MigrationFixture::new("http-migrate");
+    fixture.seed();
+    let before = fixture.snapshot();
+    let state = fixture.state();
+    let mut events = state.subscribe();
+
+    // 非法 mode / 多余字段都是 400，且不触发迁移。
+    for invalid in [
+        "{\"mode\":\"bad\"}",
+        "{\"mode\":\"full\",\"extra\":1}",
+        "{}",
+        "{\"mode\":1}",
+    ] {
+        let (status, body) = call(
+            router(state.clone()),
+            post_json_with_token("/api/data/migrate", invalid),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{invalid} → {body}");
+        assert_eq!(body["code"], "invalid_request");
+    }
+    assert!(!fixture.target.exists());
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json_with_token("/api/data/migrate", "{\"mode\":\"full\"}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["schema_version"], 1);
+    assert_eq!(body["mode"], "full");
+    assert_eq!(
+        body["source_root"].as_str(),
+        Some(fixture.legacy.display().to_string().as_str())
+    );
+    assert_eq!(
+        body["target_root"].as_str(),
+        Some(fixture.target.display().to_string().as_str())
+    );
+    assert_eq!(body["files"], 4);
+    assert!(
+        body["rewritten"].as_array().is_some_and(|items| items
+            .iter()
+            .any(|item| item["field"] == "current_instance_path")),
+        "{body}"
+    );
+    assert!(fixture.target.join("settings.json").is_file());
+    assert!(fixture.target.join("migration.json").is_file());
+    assert!(!fixture.target.join("cache").join("cache.bin").exists());
+    assert!(!fixture.target.join("logs").join("old.log").exists());
+    assert!(!fixture.target.join("instances.lock").exists());
+    assert_eq!(fixture.snapshot(), before, "旧根逐字节未变");
+
+    let settings: Value = serde_json::from_str(
+        &std::fs::read_to_string(fixture.target.join("settings.json")).expect("读新设置"),
+    )
+    .expect("解析新设置");
+    assert_eq!(
+        settings["current_instance_path"],
+        serde_json::json!(
+            fixture
+                .target
+                .join("instances")
+                .join("Default")
+                .display()
+                .to_string()
+        )
+    );
+    assert_eq!(
+        settings["instances"]["Default"]["steamcmd_install_path"],
+        serde_json::json!(
+            fixture
+                .target
+                .join("instances")
+                .join("Default")
+                .display()
+                .to_string()
+        )
+    );
+    assert_eq!(
+        settings["instances"]["Default"]["game_folder"],
+        serde_json::json!(
+            fixture
+                .base
+                .join("rimworld")
+                .join("game")
+                .display()
+                .to_string()
+        ),
+        "游戏目录不在旧根下，不改写"
+    );
+
+    let (status, body) = call(
+        router(state.clone()),
+        get_with_token("/api/settings/health"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["migration_required"], false);
+    assert_eq!(body["read_only"], false);
+    assert_ne!(body["status"], "migration_required");
+
+    let (status, body) = call(router(state.clone()), get_with_token("/api/bootstrap")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["read_only"], false);
+    assert_eq!(body["instance"]["name"], "Default");
+    assert_eq!(body["counts"]["total"], 1, "迁移后应扫描到本地模组：{body}");
+
+    // 迁移完成事件已推到总线，且包含终止事件。
+    let mut phases = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let ServerEvent::MigrationProgress { phase, .. } = event {
+            phases.push(phase.to_string());
+        }
+    }
+    assert!(phases.contains(&"done".to_string()), "phases: {phases:?}");
+    assert!(
+        phases
+            .iter()
+            .any(|phase| phase == "copying" || phase == "verifying"),
+        "phases: {phases:?}"
+    );
+
+    let (status, body) = call(
+        router(state),
+        post_json_with_token("/api/data/migrate", "{\"mode\":\"full\"}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "conflict");
+}
+
+#[tokio::test]
+async fn data_migrate_reports_parse_error_for_broken_legacy_settings_without_writes() {
+    let fixture = MigrationFixture::new("broken-legacy");
+    write_test_file(&fixture.legacy.join("settings.json"), b"{ not json");
+    write_test_file(&fixture.legacy.join("ui-prefs.json"), b"{}\n");
+    let state = fixture.state();
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json_with_token("/api/data/migrate", "{\"mode\":\"full\"}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["code"], "parse_error");
+    assert!(!fixture.target.exists());
+    assert!(!fixture.base.join(".rimsort-rs.migrating").exists());
+
+    // 失败后状态仍是迁移态，可以重试或选择全新开始。
+    let (status, body) = call(router(state), get_with_token("/api/settings/health")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["migration_required"], true);
+}

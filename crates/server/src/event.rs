@@ -19,6 +19,16 @@ pub enum ServerEvent {
     DbsChanged,
     /// 领域错误（如 `sort_cycle`），与任务失败并行发送，方便 UI 直接弹提示。
     Error { code: &'static str, message: String },
+    /// 数据目录迁移进度（ADR 0014）；`phase` 终止值 `done` / `failed`。
+    MigrationProgress {
+        phase: &'static str,
+        copied_bytes: u64,
+        total_bytes: u64,
+        files_done: u64,
+        files_total: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
 }
 
 impl ServerEvent {
@@ -29,6 +39,7 @@ impl ServerEvent {
             Self::ModsChanged { .. } => "mods_changed",
             Self::DbsChanged => "dbs_changed",
             Self::Error { .. } => "error",
+            Self::MigrationProgress { .. } => "migration_progress",
         }
     }
 }

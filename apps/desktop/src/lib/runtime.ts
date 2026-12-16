@@ -5,6 +5,8 @@ export interface RuntimeConfig {
   token: string;
   /** 仅开发模式生效：`?mock=1` 使用内存语料。 */
   demo: boolean;
+  /** 仅开发模式生效：`?mock=1&migration=1` 模拟首次启动的迁移态（ADR 0014）。 */
+  migrationDemo: boolean;
 }
 
 declare global {
@@ -21,15 +23,16 @@ export function readRuntimeConfig(): RuntimeConfig {
       ? new URLSearchParams(window.location.search)
       : new URLSearchParams();
   const demo = Boolean(import.meta.env.DEV) && params.get("mock") === "1";
+  const migrationDemo = demo && params.get("migration") === "1";
   const baseUrl = (injected?.baseUrl ?? params.get("api") ?? "").replace(/\/+$/, "");
   const token = injected?.token ?? params.get("token") ?? "";
-  return { baseUrl, token, demo };
+  return { baseUrl, token, demo, migrationDemo };
 }
 
 export async function createRuntimeClient(config: RuntimeConfig): Promise<ApiClient> {
   if (config.demo) {
     const { createMockApi } = await import("./dev/mockApi");
-    return createMockApi();
+    return createMockApi({ migration: config.migrationDemo });
   }
   if (!config.baseUrl) {
     throw new ApiError("not_configured", "没有配置本地服务地址");

@@ -8,12 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
-use rimsort_core::settings::UiPrefsStore;
+use rimsort_core::migration::{self, LegacyStats, MigrationStatus};
+use rimsort_core::settings::{UiPrefs, UiPrefsStore};
 use rimsort_core::{ListedMod, LoadStatus, ModSummary, Paths, SettingsStore};
+use rimsort_integrations::autodetect::{self, DetectedPaths};
 use rimsort_integrations::github::DEFAULT_BASE_URL as GITHUB_BASE_URL;
 use rimsort_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
 use rimsort_integrations::steam::webapi::DEFAULT_BASE_URL;
@@ -44,6 +46,20 @@ pub struct SettingsHealth {
     pub settings_file: String,
     pub backup_dir: String,
     pub warnings: Vec<SettingsWarning>,
+    /// 当前解析的数据根（ADR 0014）。
+    pub data_root: String,
+    /// 数据根来源：`env` / `dev` / `default` / `fallback`。
+    pub root_source: String,
+    /// 旧根存在且新根未初始化：桌面壳 / serve 进入迁移模式。
+    pub migration_required: bool,
+    /// 探测到的旧根候选（含 `settings.json`，按修改时间从新到旧）。
+    pub legacy_roots: Vec<String>,
+    /// 默认旧根（多候选取最新）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pending_legacy: Option<String>,
+    /// 默认旧根的待复制规模（`migration_required` 时给出）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub legacy_stats: Option<LegacyStats>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,6 +97,9 @@ impl LaunchRequest {
 pub type LaunchFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 pub type LaunchHandler = Arc<dyn Fn(LaunchRequest) -> LaunchFuture + Send + Sync>;
 
+/// RimWorld 路径自动探测（默认走平台探测；测试注入 `|| None`，H14）。
+pub type AutodetectProbe = Arc<dyn Fn() -> Option<DetectedPaths> + Send + Sync>;
+
 impl SettingsHealth {
     fn from_loaded(loaded: rimsort_core::LoadedSettings) -> Self {
         let status = match loaded.status {
@@ -108,6 +127,12 @@ impl SettingsHealth {
                     detail: warning.detail,
                 })
                 .collect(),
+            data_root: String::new(),
+            root_source: String::new(),
+            migration_required: false,
+            legacy_roots: Vec::new(),
+            pending_legacy: None,
+            legacy_stats: None,
         }
     }
 
@@ -121,7 +146,34 @@ impl SettingsHealth {
             settings_file: paths.settings_file().display().to_string(),
             backup_dir: paths.settings_backups_dir().display().to_string(),
             warnings: Vec::new(),
+            data_root: String::new(),
+            root_source: String::new(),
+            migration_required: false,
+            legacy_roots: Vec::new(),
+            pending_legacy: None,
+            legacy_stats: None,
         }
+    }
+
+    /// 迁移态：不读取也不创建任何数据文件（ADR 0014 D3）。
+    fn migration_required(paths: &Paths, status: &MigrationStatus) -> Self {
+        Self {
+            schema_version: 0,
+            status: "migration_required",
+            read_only: true,
+            reason: Some("检测到旧数据目录，需要先迁移或选择全新开始".to_string()),
+            settings_file: String::new(),
+            backup_dir: String::new(),
+            warnings: Vec::new(),
+            data_root: String::new(),
+            root_source: String::new(),
+            migration_required: true,
+            legacy_roots: Vec::new(),
+            pending_legacy: None,
+            legacy_stats: None,
+        }
+        .with_paths(paths)
+        .with_context(paths, status)
     }
 
     fn with_paths(mut self, paths: &Paths) -> Self {
@@ -129,14 +181,64 @@ impl SettingsHealth {
         self.backup_dir = paths.settings_backups_dir().display().to_string();
         self
     }
+
+    fn with_context(mut self, paths: &Paths, status: &MigrationStatus) -> Self {
+        self.data_root = paths.root().display().to_string();
+        self.root_source = paths.root_source().as_str().to_string();
+        self.migration_required = status.required;
+        self.legacy_roots = status
+            .legacy_roots
+            .iter()
+            .map(|root| root.display().to_string())
+            .collect();
+        self.pending_legacy = status
+            .pending_legacy
+            .as_ref()
+            .map(|root| root.display().to_string());
+        self.legacy_stats = status.legacy_stats;
+        self
+    }
+}
+
+/// 启动时装载设置健康与摘要；迁移态只探测、不写盘，不调用 `SettingsStore::load`。
+fn load_health_and_summary(paths: &Paths) -> (SettingsHealth, SettingsSummary) {
+    let status = migration::inspect(paths);
+    if status.required {
+        return (
+            SettingsHealth::migration_required(paths, &status),
+            SettingsSummary::defaults(&UiPrefs::default()),
+        );
+    }
+    let prefs = UiPrefsStore::new(paths).load();
+    match SettingsStore::new(paths.clone()).load() {
+        Ok(loaded) => {
+            let summary = SettingsSummary::from_settings(&loaded.settings, &prefs);
+            (
+                SettingsHealth::from_loaded(loaded)
+                    .with_paths(paths)
+                    .with_context(paths, &status),
+                summary,
+            )
+        }
+        Err(error) => (
+            SettingsHealth::unavailable(paths, error.to_string())
+                .with_paths(paths)
+                .with_context(paths, &status),
+            SettingsSummary::defaults(&prefs),
+        ),
+    }
 }
 
 struct Inner {
     paths: Paths,
     token: Token,
-    settings: SettingsHealth,
+    /// 设置健康与数据根状态；迁移 / 初始化完成后就地刷新，避免重启。
+    settings: RwLock<SettingsHealth>,
     /// `/api/settings` 的内存快照；`PATCH` 成功落盘后同步更新。
     settings_summary: RwLock<SettingsSummary>,
+    /// 迁移 / 初始化是否进行中（同一时刻只允许一个）。
+    data_job_running: AtomicBool,
+    autodetect: RwLock<AutodetectProbe>,
     mods: RwLock<Vec<ListedMod>>,
     /// 激活顺序即加载顺序（排序结果落这里）。
     active: RwLock<Vec<PathBuf>>,
@@ -180,28 +282,17 @@ impl AppState {
     /// HTTP 面只负责把结果报给 UI（ADR 0008 D5 / P2）。读取失败不阻断启动，
     /// 记成 `status = "error"` 交给前端提示。
     pub fn with_token(paths: Paths, token: Token) -> Self {
-        let prefs = UiPrefsStore::new(&paths).load();
-        let (health, summary) = match SettingsStore::new(paths.clone()).load() {
-            Ok(loaded) => {
-                let summary = SettingsSummary::from_settings(&loaded.settings, &prefs);
-                (
-                    SettingsHealth::from_loaded(loaded).with_paths(&paths),
-                    summary,
-                )
-            }
-            Err(error) => (
-                SettingsHealth::unavailable(&paths, error.to_string()),
-                SettingsSummary::defaults(&prefs),
-            ),
-        };
+        let (health, summary) = load_health_and_summary(&paths);
         let (events, _receiver) = broadcast::channel(EVENT_BUFFER);
         let (shutting_down, _shutdown_receiver) = watch::channel(false);
         Self {
             inner: Arc::new(Inner {
                 paths,
                 token,
-                settings: health,
+                settings: RwLock::new(health),
                 settings_summary: RwLock::new(summary),
+                data_job_running: AtomicBool::new(false),
+                autodetect: RwLock::new(Arc::new(autodetect::detect)),
                 mods: RwLock::new(Vec::new()),
                 active: RwLock::new(Vec::new()),
                 instance: RwLock::new(None),
@@ -317,9 +408,40 @@ impl AppState {
         read_lock(&self.inner.github_env_token).clone()
     }
 
-    /// 启动时读到的设置状态（`/api/settings/health`）。
-    pub fn settings_health(&self) -> &SettingsHealth {
-        &self.inner.settings
+    /// 启动时读到的设置状态（`/api/settings/health`）。返回快照，避免持锁跨 await。
+    pub fn settings_health(&self) -> SettingsHealth {
+        read_lock(&self.inner.settings).clone()
+    }
+
+    /// 迁移 / 初始化完成后重读设置健康与摘要（调用方在 blocking 线程执行）。
+    pub(crate) fn refresh_settings(&self) {
+        let (health, summary) = load_health_and_summary(&self.inner.paths);
+        *write_lock(&self.inner.settings) = health;
+        *write_lock(&self.inner.settings_summary) = summary;
+    }
+
+    /// 占用数据目录迁移 / 初始化任务槽；已有任务进行中返回 `false`。
+    pub(crate) fn try_begin_data_job(&self) -> bool {
+        self.inner
+            .data_job_running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    pub(crate) fn end_data_job(&self) {
+        self.inner.data_job_running.store(false, Ordering::Release);
+    }
+
+    /// 注入自动探测实现（测试用 `|| None` 避免读取真实 Steam / 注册表，H14）。
+    pub fn set_autodetect_probe<F>(&self, probe: F)
+    where
+        F: Fn() -> Option<DetectedPaths> + Send + Sync + 'static,
+    {
+        *write_lock(&self.inner.autodetect) = Arc::new(probe);
+    }
+
+    pub(crate) fn autodetect_probe(&self) -> AutodetectProbe {
+        read_lock(&self.inner.autodetect).clone()
     }
 
     /// `/api/settings` 与 `/api/bootstrap` 用的设置摘要快照。

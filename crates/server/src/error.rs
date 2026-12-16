@@ -60,6 +60,26 @@ impl ApiError {
     }
 }
 
+impl From<rimsort_core::migration::MigrationError> for ApiError {
+    fn from(err: rimsort_core::migration::MigrationError) -> Self {
+        use rimsort_core::migration::MigrationError as M;
+        match err {
+            M::Locked { .. } | M::AlreadyInitialized { .. } | M::TargetNotEmpty { .. } => {
+                ApiError::conflict(err.to_string())
+            }
+            M::SourceMissing { .. } => ApiError::not_found(err.to_string()),
+            M::InvalidSettings { .. } => Self::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "parse_error",
+                err.to_string(),
+            ),
+            M::Io { .. } | M::Settings { .. } | M::Json { .. } | M::Verify { .. } => {
+                ApiError::internal(err.to_string())
+            }
+        }
+    }
+}
+
 impl From<CoreError> for ApiError {
     fn from(err: CoreError) -> Self {
         match &err {

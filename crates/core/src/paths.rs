@@ -1,4 +1,4 @@
-//! 路径解析与单实例锁（ADR 0001 D7、S0002 §1/§2）。
+//! 路径解析与单实例锁（ADR 0001 D7、S0002 §1/§2、ADR 0014）。
 //!
 //! 所有目录都从数据根派生，调用方不再自己拼字符串；Windows 反斜杠原样保留。
 
@@ -9,31 +9,103 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{CoreError, CoreResult};
 
-/// 数据根目录的解析顺序：`RIMSORT_HOME` > `RIMSORT_DEV=1` > 平台默认目录。
+/// 数据根的来源，供健康检查与 CLI 展示（ADR 0014 D1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootSource {
+    /// 显式 `RIMSORT_HOME`（或子命令的 `--data-dir`，由调用方构造 `Paths`）。
+    Env,
+    /// `RIMSORT_DEV=1`：`<cwd>/data`。
+    Dev,
+    /// 平台默认根：`<用户主目录>/.rimsort-rs`。
+    Default,
+    /// 无法确定用户主目录时的回退：`<cwd>/data`。
+    Fallback,
+}
+
+impl RootSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Env => "env",
+            Self::Dev => "dev",
+            Self::Default => "default",
+            Self::Fallback => "fallback",
+        }
+    }
+}
+
+/// 数据根目录的解析顺序：`RIMSORT_HOME` > `RIMSORT_DEV=1` > `<主目录>/.rimsort-rs`（ADR 0014 D1）。
 #[derive(Debug, Clone)]
 pub struct Paths {
     root: PathBuf,
+    source: RootSource,
+    /// 旧默认根候选（只读的迁移来源）；显式根为空，测试可显式注入。
+    legacy_roots: Vec<PathBuf>,
 }
 
 impl Paths {
     /// 按环境变量与平台默认值解析数据根。
     pub fn resolve() -> CoreResult<Self> {
         if let Some(home) = non_empty_var("RIMSORT_HOME") {
-            return Ok(Self::from_root(PathBuf::from(home)));
+            return Ok(Self::from_root_with_source(
+                PathBuf::from(home),
+                RootSource::Env,
+            ));
         }
         if non_empty_var("RIMSORT_DEV").as_deref() == Some("1") {
             let cwd = env::current_dir().map_err(|e| CoreError::io(".", e))?;
-            return Ok(Self::from_root(cwd.join("data")));
+            return Ok(Self::from_root_with_source(
+                cwd.join("data"),
+                RootSource::Dev,
+            ));
         }
-        Ok(Self::from_root(default_root()?))
+        if let Some(home) = user_home() {
+            let root = default_root_for(&home);
+            let legacy_roots = legacy_roots_from_env(&home);
+            return Ok(Self {
+                root,
+                source: RootSource::Default,
+                legacy_roots,
+            });
+        }
+
+        // 回退到当前目录下的 data/，并明确告警（S0001 §5 启动第 1 步）。
+        let cwd = env::current_dir().map_err(|e| CoreError::io(".", e))?;
+        let fallback = cwd.join("data");
+        tracing::warn!(
+            path = %fallback.display(),
+            "无法确定用户主目录，回退到当前目录"
+        );
+        Ok(Self::from_root_with_source(fallback, RootSource::Fallback))
     }
 
     pub fn from_root(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self::from_root_with_source(root, RootSource::Default)
+    }
+
+    fn from_root_with_source(root: impl Into<PathBuf>, source: RootSource) -> Self {
+        Self {
+            root: root.into(),
+            source,
+            legacy_roots: Vec::new(),
+        }
+    }
+
+    /// 测试或迁移工具显式指定旧根候选（生产由 [`Paths::resolve`] 按平台探测）。
+    pub fn with_legacy_roots(mut self, legacy_roots: Vec<PathBuf>) -> Self {
+        self.legacy_roots = legacy_roots;
+        self
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub fn root_source(&self) -> RootSource {
+        self.source
+    }
+
+    pub fn legacy_roots(&self) -> &[PathBuf] {
+        &self.legacy_roots
     }
 
     pub fn settings_file(&self) -> PathBuf {
@@ -73,20 +145,36 @@ impl Paths {
         self.root.join("cache")
     }
 
+    /// 运行日志目录（ADR 0014 D2：所有用户数据都收在根目录下）。
+    pub fn logs_dir(&self) -> PathBuf {
+        self.root.join("logs")
+    }
+
     /// 单实例锁文件；两个进程同时写 `ModsConfig.xml` 会互相覆盖。
     pub fn instance_lock_file(&self) -> PathBuf {
         self.root.join("instances.lock")
     }
 
-    /// 建出首版需要的目录。只创建，不清理。
+    /// 迁移暂存目录：与目标根同父目录、同文件系统，保证 rename 原子（ADR 0014 D4）。
+    pub fn migration_staging_dir(&self) -> PathBuf {
+        sibling_with_suffix(&self.root, "migrating")
+    }
+
+    /// 迁移互斥锁：独立于 `instances.lock`，迁移期间不创建目标根（ADR 0014 D6）。
+    pub fn migration_lock_file(&self) -> PathBuf {
+        sibling_with_suffix(&self.root, "migrate.lock")
+    }
+
+    /// 建出首版需要的目录。只创建，不清理；Unix 上新建根目录权限 `0700`。
     pub fn ensure_layout(&self) -> CoreResult<()> {
+        create_root_dir(&self.root)?;
         for dir in [
-            self.root.clone(),
             self.dbs_dir(),
             self.instances_dir(),
             self.modlists_dir(),
             self.settings_backups_dir(),
             self.cache_dir(),
+            self.logs_dir(),
         ] {
             std::fs::create_dir_all(&dir).map_err(|e| CoreError::io(&dir, e))?;
         }
@@ -146,43 +234,111 @@ impl Drop for InstanceLock {
     }
 }
 
-fn non_empty_var(name: &str) -> Option<String> {
-    env::var(name).ok().filter(|v| !v.trim().is_empty())
+/// 平台默认根：`<用户主目录>/.rimsort-rs`（三平台一致，ADR 0014 D1）。
+fn default_root_for(home: &Path) -> PathBuf {
+    home.join(".rimsort-rs")
 }
 
-fn default_root() -> CoreResult<PathBuf> {
+/// 旧默认根候选（ADR 0008 / 0014 D3）。纯函数便于在不依赖宿主环境的情况下单测三平台口径。
+fn legacy_roots_for(
+    platform: LegacyPlatform,
+    home: &Path,
+    xdg_data_home: Option<&Path>,
+    local_appdata: Option<&Path>,
+) -> Vec<PathBuf> {
+    match platform {
+        LegacyPlatform::Windows => local_appdata
+            .map(|dir| vec![dir.join("RimSort")])
+            .unwrap_or_default(),
+        LegacyPlatform::MacOs => vec![home.join("Library/Application Support/RimSort")],
+        LegacyPlatform::Linux => {
+            let mut roots = Vec::new();
+            if let Some(xdg) = xdg_data_home {
+                roots.push(xdg.join("RimSort"));
+            }
+            let default = home.join(".local/share/RimSort");
+            if !roots.contains(&default) {
+                roots.push(default);
+            }
+            roots
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+enum LegacyPlatform {
+    Windows,
+    MacOs,
+    Linux,
+}
+
+fn current_legacy_platform() -> LegacyPlatform {
     #[cfg(target_os = "windows")]
     {
-        // 与 Python 版 `PlatformDirs(appname="RimSort", appauthor=False).user_data_dir`
-        // 对齐：Windows 上是 `%LOCALAPPDATA%\RimSort`，不是漫游 `%APPDATA%`（ADR 0008 D1/D7）。
-        if let Some(local_appdata) = non_empty_var("LOCALAPPDATA") {
-            return Ok(PathBuf::from(local_appdata).join("RimSort"));
-        }
+        LegacyPlatform::Windows
     }
     #[cfg(target_os = "macos")]
     {
-        if let Some(home) = non_empty_var("HOME") {
-            return Ok(PathBuf::from(home).join("Library/Application Support/RimSort"));
-        }
+        LegacyPlatform::MacOs
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        if let Some(data) = non_empty_var("XDG_DATA_HOME") {
-            return Ok(PathBuf::from(data).join("RimSort"));
+        LegacyPlatform::Linux
+    }
+}
+
+fn legacy_roots_from_env(home: &Path) -> Vec<PathBuf> {
+    let xdg = non_empty_var("XDG_DATA_HOME").map(PathBuf::from);
+    let local_appdata = non_empty_var("LOCALAPPDATA").map(PathBuf::from);
+    legacy_roots_for(
+        current_legacy_platform(),
+        home,
+        xdg.as_deref(),
+        local_appdata.as_deref(),
+    )
+}
+
+fn user_home() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(profile) = non_empty_var("USERPROFILE") {
+            return Some(PathBuf::from(profile));
         }
-        if let Some(home) = non_empty_var("HOME") {
-            return Ok(PathBuf::from(home).join(".local/share/RimSort"));
+        match (non_empty_var("HOMEDRIVE"), non_empty_var("HOMEPATH")) {
+            (Some(drive), Some(path)) => Some(PathBuf::from(format!("{drive}{path}"))),
+            _ => None,
         }
     }
+    #[cfg(not(target_os = "windows"))]
+    {
+        non_empty_var("HOME").map(PathBuf::from)
+    }
+}
 
-    // 回退到当前目录下的 data/，并明确告警（S0001 §5 启动第 1 步）。
-    let cwd = env::current_dir().map_err(|e| CoreError::io(".", e))?;
-    let fallback = cwd.join("data");
-    tracing::warn!(
-        path = %fallback.display(),
-        "无法确定平台数据目录，回退到当前目录"
-    );
-    Ok(fallback)
+fn sibling_with_suffix(root: &Path, suffix: &str) -> PathBuf {
+    match (root.parent(), root.file_name()) {
+        (Some(parent), Some(name)) => parent.join(format!("{}.{suffix}", name.to_string_lossy())),
+        _ => root.with_extension(suffix),
+    }
+}
+
+fn create_root_dir(root: &Path) -> CoreResult<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true).mode(0o700);
+        builder.create(root).map_err(|e| CoreError::io(root, e))
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::create_dir_all(root).map_err(|e| CoreError::io(root, e))
+    }
+}
+
+fn non_empty_var(name: &str) -> Option<String> {
+    env::var(name).ok().filter(|v| !v.trim().is_empty())
 }
 
 #[cfg(test)]
@@ -212,17 +368,82 @@ mod tests {
             paths.settings_backups_dir(),
             root.join("backups").join("settings")
         );
+        assert_eq!(paths.logs_dir(), root.join("logs"));
         assert_eq!(paths.instance_lock_file(), root.join("instances.lock"));
+        assert_eq!(paths.root_source(), RootSource::Default);
     }
 
-    #[cfg(target_os = "windows")]
     #[test]
-    fn windows_default_root_matches_python_local_appdata() {
-        let Some(local) = non_empty_var("LOCALAPPDATA") else {
-            return;
-        };
-        let root = default_root().expect("LOCALAPPDATA 存在时应解析出默认根");
-        assert_eq!(root, PathBuf::from(local).join("RimSort"));
+    fn default_root_is_dot_rimsort_rs_under_home() {
+        let home = PathBuf::from("/home/tester");
+        assert_eq!(default_root_for(&home), home.join(".rimsort-rs"));
+        let windows_home = PathBuf::from(r"C:\Users\tester");
+        assert_eq!(
+            default_root_for(&windows_home),
+            windows_home.join(".rimsort-rs")
+        );
+    }
+
+    #[test]
+    fn legacy_roots_follow_platform_layouts() {
+        let home = PathBuf::from("/home/tester");
+        assert_eq!(
+            legacy_roots_for(
+                LegacyPlatform::Windows,
+                home.as_path(),
+                None,
+                Some(Path::new(r"C:\Users\tester\AppData\Local"))
+            ),
+            vec![PathBuf::from(r"C:\Users\tester\AppData\Local").join("RimSort")]
+        );
+        assert!(legacy_roots_for(LegacyPlatform::Windows, home.as_path(), None, None).is_empty());
+        assert_eq!(
+            legacy_roots_for(LegacyPlatform::MacOs, home.as_path(), None, None),
+            vec![home.join("Library/Application Support/RimSort")]
+        );
+        assert_eq!(
+            legacy_roots_for(
+                LegacyPlatform::Linux,
+                home.as_path(),
+                Some(Path::new("/xdg/data")),
+                None
+            ),
+            vec![
+                PathBuf::from("/xdg/data").join("RimSort"),
+                home.join(".local/share/RimSort")
+            ]
+        );
+        assert_eq!(
+            legacy_roots_for(
+                LegacyPlatform::Linux,
+                home.as_path(),
+                Some(Path::new("/home/tester/.local/share")),
+                None
+            ),
+            vec![home.join(".local/share/RimSort")],
+            "XDG 指向默认目录时不应重复"
+        );
+    }
+
+    #[test]
+    fn migration_paths_are_siblings_of_root() {
+        let home = PathBuf::from("/home/tester");
+        let paths = Paths::from_root(home.join(".rimsort-rs"));
+        assert_eq!(
+            paths.migration_staging_dir(),
+            home.join(".rimsort-rs.migrating")
+        );
+        assert_eq!(
+            paths.migration_lock_file(),
+            home.join(".rimsort-rs.migrate.lock")
+        );
+    }
+
+    #[test]
+    fn explicit_roots_have_no_legacy_candidates() {
+        let paths = Paths::from_root(temp_root("default"));
+        assert_eq!(paths.root_source(), RootSource::Default);
+        assert!(paths.legacy_roots().is_empty());
     }
 
     #[test]
@@ -233,7 +454,25 @@ mod tests {
         assert!(paths.dbs_dir().is_dir());
         assert!(paths.instances_dir().is_dir());
         assert!(paths.settings_backups_dir().is_dir());
+        assert!(paths.logs_dir().is_dir());
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_layout_creates_root_with_owner_only_permissions() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let base = temp_root("permissions");
+        let root = base.join(".rimsort-rs");
+        let paths = Paths::from_root(&root);
+        paths.ensure_layout().expect("建目录");
+        let mode = std::fs::metadata(&root)
+            .expect("元数据")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]

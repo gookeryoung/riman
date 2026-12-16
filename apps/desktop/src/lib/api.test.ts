@@ -530,3 +530,101 @@ describe("模组检查端点", () => {
     expect(new Headers(init.headers).get(TOKEN_HEADER)).toBe("t");
   });
 });
+
+describe("数据根迁移端点（ADR 0014）", () => {
+  it("settings health 走只读 GET 并返回数据根与迁移字段", async () => {
+    const health = {
+      schema_version: 0,
+      status: "migration_required",
+      read_only: true,
+      reason: "legacy data detected",
+      settings_file: "/home/u/.rimsort-rs/settings.json",
+      backup_dir: "/home/u/.rimsort-rs/backups/settings",
+      warnings: [],
+      data_root: "/home/u/.rimsort-rs",
+      root_source: "default",
+      migration_required: true,
+      legacy_roots: ["/home/u/.local/share/RimSort"],
+      pending_legacy: "/home/u/.local/share/RimSort",
+      legacy_stats: { files: 3, bytes: 1024 },
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse(health)) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await expect(api.getSettingsHealth()).resolves.toEqual(health);
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("http://x/api/settings/health");
+    expect(init.method).toBeUndefined();
+    expect(new Headers(init.headers).get(TOKEN_HEADER)).toBe("t");
+  });
+
+  it("migrateData 发送严格 {mode} 并返回迁移报告", async () => {
+    const report = {
+      schema_version: 1,
+      migrated_at: "2026-01-02T03:04:05Z",
+      source_root: "/old",
+      target_root: "/home/u/.rimsort-rs",
+      mode: "config",
+      files: 2,
+      bytes: 900,
+      rewritten: [],
+      warnings: [],
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse(report)) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await expect(api.migrateData("config")).resolves.toEqual(report);
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("http://x/api/data/migrate");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ mode: "config" });
+    expect(new Headers(init.headers).get(TOKEN_HEADER)).toBe("t");
+  });
+
+  it("initializeData 走 POST /api/data/initialize 并返回 initialized", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ initialized: true })) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await expect(api.initializeData()).resolves.toEqual({ initialized: true });
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("http://x/api/data/initialize");
+    expect(init.method).toBe("POST");
+    expect(new Headers(init.headers).get(TOKEN_HEADER)).toBe("t");
+  });
+
+  it("SSE 解析 migration_progress（含失败 error 字段）", () => {
+    const parser = new SseParser();
+    const events = parser.push(
+      'event: migration_progress\ndata: {"copied_bytes":64,"total_bytes":128,"files_done":1,"files_total":2,"phase":"copying"}\n\n' +
+        'event: migration_progress\ndata: {"copied_bytes":64,"total_bytes":128,"files_done":1,"files_total":2,"phase":"failed","error":"disk full"}\n\n',
+    );
+    expect(events).toEqual([
+      {
+        type: "migration_progress",
+        phase: "copying",
+        copied_bytes: 64,
+        total_bytes: 128,
+        files_done: 1,
+        files_total: 2,
+      },
+      {
+        type: "migration_progress",
+        phase: "failed",
+        copied_bytes: 64,
+        total_bytes: 128,
+        files_done: 1,
+        files_total: 2,
+        error: "disk full",
+      },
+    ] as ServerEvent[]);
+  });
+});

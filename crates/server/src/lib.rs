@@ -8,6 +8,7 @@
 mod api;
 mod check_view;
 mod cors;
+pub mod data;
 pub mod db_build;
 mod error;
 mod event;
@@ -42,7 +43,7 @@ use tokio::net::TcpListener;
 pub use error::ApiError;
 pub use event::ServerEvent;
 pub use player_log::default_player_log_path;
-pub use state::{AppState, InstanceRuntime, LaunchHandler, LaunchRequest};
+pub use state::{AppState, AutodetectProbe, InstanceRuntime, LaunchHandler, LaunchRequest};
 pub use steam::{STEAMCMD_ENV, resolve_steamcmd, steamcmd_from_env};
 pub use task::{Task, TaskStatus};
 pub use todds::{
@@ -55,13 +56,14 @@ pub const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 
 /// 组装路由：`/api/health` 免鉴权，其余端点都过 token 中间件。
 pub fn router(state: AppState) -> Router {
-    let protected = Router::new()
+    // 迁移态只开放健康、SSE 进度、迁移与初始化端点（ADR 0014 P1）；
+    // 其余受保护端点在迁移完成前返回 409 conflict。
+    let ready_only = Router::new()
         .route("/api/bootstrap", get(api::bootstrap))
         .route(
             "/api/settings",
             get(api::get_settings).patch(api::patch_settings),
         )
-        .route("/api/settings/health", get(api::settings_health))
         .route(
             "/api/instance",
             get(api::get_instance).patch(api::patch_instance),
@@ -109,7 +111,17 @@ pub fn router(state: AppState) -> Router {
         .route("/api/check", get(api::check_mods))
         .route("/api/tasks", get(api::list_tasks))
         .route("/api/tasks/{id}/cancel", post(api::cancel_task))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_ready));
+
+    let data_routes = Router::new()
+        .route("/api/settings/health", get(api::settings_health))
         .route("/api/events", get(api::events))
+        .route("/api/data/migrate", post(data::migrate))
+        .route("/api/data/initialize", post(data::initialize));
+
+    let protected = Router::new()
+        .merge(ready_only)
+        .merge(data_routes)
         // 规则库整份写回可能上 MB；默认 2 MB 的 body 限制会 413。
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_token));
@@ -121,6 +133,25 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
         // CORS 必须是最外层：预检（OPTIONS）不带 token，先于 `require_token` 处理。
         .layer(middleware::from_fn(cors::apply))
+}
+
+async fn require_ready(
+    state: axum::extract::State<AppState>,
+    request: Request,
+    next: Next,
+) -> Result<Response, ApiError> {
+    let health = state.settings_health();
+    if health.migration_required {
+        return Err(
+            ApiError::conflict("数据目录迁移尚未完成，请先完成迁移或选择全新开始").with_details(
+                serde_json::json!({
+                    "migration_required": true,
+                    "pending_legacy": health.pending_legacy,
+                }),
+            ),
+        );
+    }
+    Ok(next.run(request).await)
 }
 
 async fn require_token(

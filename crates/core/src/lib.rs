@@ -18,6 +18,7 @@ pub mod fs;
 pub mod hash;
 pub mod instances;
 pub mod logs;
+pub mod migration;
 pub mod mods;
 pub mod paths;
 pub mod settings;
@@ -35,5 +36,5 @@ pub use mods::{
     detect_mod_type, find_preview, is_csharp_mod, parse_save_mod_ids, resolve_import, scan_mod_dir,
     scan_root,
 };
-pub use paths::{InstanceLock, Paths};
+pub use paths::{InstanceLock, Paths, RootSource};
 pub use settings::{LoadStatus, LoadedSettings, Settings, SettingsStore};

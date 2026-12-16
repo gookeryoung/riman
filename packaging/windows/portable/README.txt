@@ -2,20 +2,22 @@ RimSort 便携版（Windows）
 =========================
 
 1. 启动
-   双击 rimsort-desktop.exe。数据目录与 Python 版共用（见下）：机器上已有 Python 版
-   实例配置时直接沿用其实例与模组列表。0.1.0 还没有首次启动的 RimWorld 目录自动探测，
-   全新机器需先在 %LOCALAPPDATA%\RimSort\settings.json 的 instances 里填好路径。
+   双击 rimsort-desktop.exe。首次启动若检测到旧版数据目录（%LOCALAPPDATA%\RimSort），
+   会显示迁移向导：可选择「完整迁移」或「仅迁移配置」把旧数据只读复制到新数据根，
+   也可以选择「全新开始」（旧目录不会被删除）。迁移不会修改或删除旧目录。
 
 2. 数据放在哪里
-   便携版不会把配置写在解压目录里，而是与安装版、Python 版共用同一个数据根：
-     %LOCALAPPDATA%\RimSort
-   想隔离试用（不影响现有配置），先设一个环境变量再启动：
-     set RIMSORT_HOME=D:\rimsort-test
+   便携版不会把配置写在解压目录里，默认使用用户主目录下的统一数据根：
+     %USERPROFILE%\.rimsort-rs
+   设置、模组列表、数据库、备份与实例工作空间都在这里。
+   想继续使用旧目录而不迁移，或隔离试用，先设一个环境变量再启动：
+     set RIMSORT_HOME=C:\Users\<用户名>\AppData\Local\RimSort
      rimsort-desktop.exe
+   设置 RIMSORT_HOME 会跳过旧目录探测与迁移向导。
 
 3. 卸载
-   删除本目录即可。若要连配置一起清掉，再删除 %LOCALAPPDATA%\RimSort
-   （日志也在它下面的 Logs 目录）。
+   删除本目录即可。若要连配置一起清掉，再删除 %USERPROFILE%\.rimsort-rs
+   （旧目录 %LOCALAPPDATA%\RimSort 如仍存在需自行处理）。
 
 4. 运行时依赖
    WebView2 在 Windows 10/11 上系统自带；缺失时程序会提示下载安装，便携版不内置。

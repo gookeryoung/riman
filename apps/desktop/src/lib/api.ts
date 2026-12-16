@@ -13,6 +13,9 @@ import type {
   InstanceList,
   InstancePaths,
   InstancePathsPatch,
+  InitializeResult,
+  MigrationMode,
+  MigrationReport,
   ModAuxPatch,
   ModDetail,
   ModListFormat,
@@ -28,6 +31,7 @@ import type {
   RulesDocument,
   RulesSource,
   ServerEvent,
+  SettingsHealth,
   SettingsPatch,
   SettingsSummary,
   SteamCollectionImportResult,
@@ -116,6 +120,12 @@ export function encodeModQuery(query: ModQuery): URLSearchParams {
 export interface ApiClient {
   health(): Promise<Health>;
   bootstrap(): Promise<Bootstrap>;
+  /** 设置健康与数据根状态（迁移态也开放，ADR 0014）。 */
+  getSettingsHealth(): Promise<SettingsHealth>;
+  /** 把旧数据目录只读复制到当前数据根；成功后 server 就地进入常规模式。 */
+  migrateData(mode: MigrationMode): Promise<MigrationReport>;
+  /** 迁移态下跳过旧数据，新建空根并写默认设置。 */
+  initializeData(): Promise<InitializeResult>;
   listMods(query: ModQuery, signal?: AbortSignal): Promise<ModListResponse>;
   getMod(id: string): Promise<ModDetail>;
   /** 编辑颜色 / 标签 / 备注 / 忽略警告，返回更新后的详情。 */
@@ -219,6 +229,17 @@ export function createApi(options: ApiOptions): ApiClient {
   return {
     health: () => request<Health>("/api/health"),
     bootstrap: () => request<Bootstrap>("/api/bootstrap"),
+    getSettingsHealth: () => request<SettingsHealth>("/api/settings/health"),
+    migrateData: (mode) =>
+      request<MigrationReport>("/api/data/migrate", {
+        method: "POST",
+        body: JSON.stringify({ mode }),
+      }),
+    initializeData: () =>
+      request<InitializeResult>("/api/data/initialize", {
+        method: "POST",
+        body: "{}",
+      }),
     listMods: (query, signal) =>
       request<ModListResponse>(`/api/mods?${encodeModQuery(query).toString()}`, { signal }),
     getMod: (id) => request<ModDetail>(`/api/mods/${encodeURIComponent(id)}`),

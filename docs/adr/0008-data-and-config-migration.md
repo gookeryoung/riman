@@ -21,13 +21,13 @@ Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子
 
 | # | 议题 | 结论 | 依据 | 被否决项（及理由） | 代码落点 |
 |---|---|---|---|---|---|
-| D1 | 目录名 | 沿用 `RimSort`，不新建 `rimsort-rs` 目录 | 用户已有数据与快捷方式（H10） | 新目录 + 首次导入：多一步且容易导入不全 | `crates/core/src/paths.rs` |
+| D1 | 目录名 | **已被 ADR 0014 取代**：默认根改为 `~/.rimsort-rs`（Windows `%USERPROFILE%\.rimsort-rs`），`RimSort` 旧目录仅作为只读迁移来源 | 用户要求统一可备份的用户根目录（ADR 0014）；旧目录继续只读保留，不破坏 Python 版数据（H10） | 沿用 `RimSort` 旧名：三平台路径分裂；自动迁移/改名旧目录：违反 H10 | `crates/core/src/paths.rs`、`docs/adr/0014-user-data-root.md` |
 | D2 | 配置文件 | 仍为 `settings.json`；新增 `schema_version`（整数）；保留全部旧字段名 | 字段名是用户脚本与文档的引用锚点（S0002） | 改成 TOML / 数据库：破坏所有外部引用 | `crates/core/src/settings/mod.rs` |
 | D3 | 读取策略 | 先备份 → 只读解析 → 补默认值 → 写回；未知字段原样保留 | 未知字段可能是旧版或未来版写的 | 严格 schema 校验：一次版本错位就无法启动 | `crates/core/src/settings/migrate.rs` |
 | D4 | 备份 | 首次迁移前复制到 `backups/settings/settings-<ts>.json`，保留最近 10 份 | 可回滚（I2） | 只在内存里留副本：进程崩溃即丢 | `crates/core/src/settings/backup.rs` |
 | D5 | 失败策略 | 迁移失败 → 不写回、以只读模式启动、顶部横幅提示「配置未能迁移，原因…」+ 打开备份目录 | 静默重置会毁掉用户配置 | 失败即重置为默认：不可接受 | `crates/server/src/routes/bootstrap.rs` |
 | D6 | 并发 | 单实例锁（`instances.lock`）；检测到已有实例时提示并退出 | 两个进程同时写 `ModsConfig.xml` 会互相覆盖 | 无锁：用户双击两次就复现 | `crates/core/src/paths.rs` |
-| D7 | 旧版共存 | 允许与 Python 版交替运行（读同一目录），不允许同时运行 | 迁移期用户需要回退验证 | 独立数据副本：用户改动会分叉 | `docs/development.md` |
+| D7 | 旧版共存 | **已被 ADR 0014 取代**：与 Python 版数据分叉（Rust 版只读写新根，迁移只读复制旧根，旧根留给 Python 版）；临时继续用旧根可设 `RIMSORT_HOME=<旧根>`，仍不允许两版同时运行 | 迁移需要只读保护旧根且 Rust 版 schema 需独立演进（ADR 0014 D7） | 继续共用目录双向同步：两端 schema 与字段互相覆盖 | `docs/development.md`、`docs/adr/0014-user-data-root.md` |
 | D8 | 实例目录 | `instances/<名字>/` 结构与字段名不变；`instance_folder_override` 继续生效 | 已有实例可直接打开 | 换布局 + 迁移：收益为零 | `crates/core/src/instances/mod.rs` |
 | D9 | 导出 / 导入 | 提供 `rimsort settings export <file>` 与 `import <file>`（JSON，含 schema_version） | 用户换机 / 排障需要 | 只靠手工复制：容易漏 dbs | `crates/cli/src/cmd/settings.rs` |
 | D10 | Rust 独有的界面偏好 | 单独放数据根 `ui-prefs.json`（`theme` / `show_tags`）；不进 `settings.json` | Python 版保存设置时只写自己认识的字段，塞进 `settings.json` 的值会被旧版抹掉；`settings.json` 只留与 Python 逐字同名的字段 | 往 `settings.json` 追加 Rust 字段：两版交替运行丢值 | `crates/core/src/settings/ui_prefs.rs` |
@@ -75,8 +75,10 @@ Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子
 
 ### 兼容与迁移
 
-- 与 Python 版共存：新版只写自己认识的字段，未知字段原样保留；Python 版读到新字段会忽略（`msgspec` 宽松解析）。
-- 回滚：停新版 → 用备份覆盖 `settings.json` → 启旧版。
+- 与 Python 版共存：**ADR 0014 起改为数据分叉**——迁移只读复制旧目录并改写根内路径，之后 Rust 版只读写
+  `~/.rimsort-rs`，Python 版继续用旧目录；D2–D6、D8–D10 的 `settings.json` 字段与 schema 兼容策略仍有效。
+- 旧版回滚：停新版 → 删除或改名 `~/.rimsort-rs`（或设 `RIMSORT_HOME=<旧目录>`）→ 旧版或新版立即使用旧目录
+  （旧目录未被修改）。
 
 ### 边界与例外
 

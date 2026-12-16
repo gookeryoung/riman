@@ -14,4 +14,7 @@
 - 改这里的文案等于改用户看到的东西：同步 `docs/development.md` 的打包章节，并在发布冒烟清单里核对。
 - Windows 安装包的安装模式在 `apps/desktop/src-tauri/tauri.conf.json` 的 `bundle.windows.nsis.installMode`
   设为 `perMachine`（装到 `%ProgramFiles%\RimSort`，需管理员）。不能改回 Tauri 默认的 `currentUser`：
-  那会装进 `$LOCALAPPDATA\RimSort`，与数据目录 `%LOCALAPPDATA%\RimSort`（与 Python 版共用，S0002 §1）冲突。
+  那会装进 `$LOCALAPPDATA\RimSort`，那里仍是 Python 版 / 旧版数据目录（默认数据根已改为
+  `%USERPROFILE%\.rimsort-rs`，旧目录作为只读迁移来源，S0002 §1 / ADR 0014）。
+- 便携版说明需同步数据根变化：默认 `~/.rimsort-rs`（Windows `%USERPROFILE%\.rimsort-rs`），首次启动检测到
+  旧目录时由向导确认迁移或全新开始；`RIMSORT_HOME=<旧目录>` 可继续使用旧数据不迁移。

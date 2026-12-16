@@ -79,8 +79,8 @@ rimsort-rs/
 
 | 变量 | 作用 | 默认 |
 |---|---|---|
-| `RIMSORT_HOME` | 数据根目录 | 平台标准目录（见 S0002） |
-| `RIMSORT_DEV` | `1` 时数据根为 `./data` | 空 |
+| `RIMSORT_HOME` | 数据根目录（显式根，不做旧根探测与迁移） | 默认根 `~/.rimsort-rs`（见 S0002、ADR 0014） |
+| `RIMSORT_DEV` | `1` 时数据根为 `./data`（不做旧根探测与迁移） | 空 |
 | `RIMSORT_PORT` | `rimsort serve` 端口 | `0`（系统分配） |
 | `RIMSORT_STEAMCMD` | SteamCMD 可执行文件或安装目录（`rimsort serve` / 桌面壳；`--steamcmd` 优先） | 空（下载入口关闭） |
 | `RIMSORT_TODDS` | TODDS 可执行文件或安装目录（`rimsort serve` / 桌面壳；`--todds` 优先） | 空（纹理优化入口关闭） |
@@ -91,9 +91,10 @@ rimsort-rs/
 
 ## 6. 数据与调试
 
-- 开发数据：`RIMSORT_DEV=1` 时写 `./data`，该目录已被 `.gitignore` 忽略。
-- 测试隔离：所有测试用临时目录作为 `RIMSORT_HOME`（H14），禁止读写真实用户目录。
-- 日志：`logs/` 下按天滚动；调试日志由 `debug_logging_enabled` 打开。
+- 开发数据：`RIMSORT_DEV=1` 时写 `./data`，该目录已被 `.gitignore` 忽略；默认数据根为 `~/.rimsort-rs`（Windows `%USERPROFILE%\.rimsort-rs`，ADR 0014）。
+- 测试隔离：所有测试用临时目录作为 `RIMSORT_HOME`（H14），禁止读写真实用户目录（含旧根 `%LOCALAPPDATA%\RimSort`）。
+- 旧数据迁移：默认根首次启动检测到平台旧目录时进入 `migration_required`，桌面端显示全屏向导；CLI 用 `rimsort data status` / `rimsort data migrate --from <旧根> [--mode full|config] [--yes]`，其余子命令退出码 4。迁移只读复制旧根，不改动、不删除旧数据。
+- 日志：`<数据根>/logs/` 下按天滚动；调试日志由 `debug_logging_enabled` 打开。
 - 只读模式：设置迁移失败时进入只读模式，写操作按钮禁用，顶部横幅给出原因与备份路径。
 
 ## 7. 前端开发
@@ -139,8 +140,8 @@ cargo run -p rimsort-cli -- serve --instance Default --open
   + 根 `LICENSE.md` 拷成的 `LICENSE.txt`）再压缩；随包文件的边界见 `packaging/README.md`。
 - Windows 安装包（NSIS）的 `bundle.windows.nsis.installMode` 固定为 `perMachine`：装到
   `%ProgramFiles%\RimSort`，需要管理员权限。不能改回 Tauri 默认的 `currentUser`——它装进
-  `$LOCALAPPDATA\RimSort`，与数据根 `%LOCALAPPDATA%\RimSort`（与 Python 版 `platformdirs` 一致，
-  见 S0002 §1）同名冲突；不想装安装包的用户用便携 zip。
+  `$LOCALAPPDATA\RimSort`，那里仍是 Python 版 / 旧版的数据目录（默认数据根已改为
+  `%USERPROFILE%\.rimsort-rs`，旧目录作为只读迁移来源，见 S0002 §1、ADR 0014）；不想装安装包的用户用便携 zip。
 - 产物目录按 `cargo metadata` 返回的真实 `target_directory` 定位：本仓 `.cargo/config.toml` 把
   `CARGO_TARGET_DIR` 指到工作区外（`F:\DevCache\cargo-target`），写死 `apps/desktop/src-tauri/target`
   会「构建成功但脚本找不到包」。

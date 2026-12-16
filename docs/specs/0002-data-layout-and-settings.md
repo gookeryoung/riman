@@ -1,30 +1,40 @@
 # S0002 数据目录、配置与环境变量
 
 规格编号：S0002
-来源代码：`crates/core/src/paths.rs`、`crates/core/src/settings/`、`crates/core/src/instances/mod.rs`（已落地）；对照 Python 版 `app/utils/app_info.py`、`app/models/settings.py`、`app/models/instance.py`
-最后核对：2026-12-16（校正 Windows 默认数据根为 `%LOCALAPPDATA%\RimSort`，补 NSIS 安装位置）
-相关 ADR：ADR 0008、ADR 0004、ADR 0005
+来源代码：`crates/core/src/paths.rs`、`crates/core/src/migration.rs`、`crates/core/src/settings/`、`crates/core/src/instances/mod.rs`（已落地）；对照 Python 版 `app/utils/app_info.py`、`app/models/settings.py`、`app/models/instance.py`
+最后核对：2026-12-16（ADR 0014：默认数据根统一为 `~/.rimsort-rs`，平台旧目录仅作只读迁移来源）
+相关 ADR：ADR 0014、ADR 0008、ADR 0004、ADR 0005
 相关约束：H10、H9、H13
 
 ## 1. 目录
 
-数据根目录（`RIMSORT_HOME` 可覆盖）：
+默认数据根统一为 `<用户主目录>/.rimsort-rs`（ADR 0014）：
 
 | 平台 | 默认路径 |
 |---|---|
-| Windows | `%LOCALAPPDATA%\RimSort` |
-| Linux | `~/.local/share/RimSort` |
+| Windows | `%USERPROFILE%\.rimsort-rs` |
+| Linux / macOS | `~/.rimsort-rs` |
 
-Windows 的默认根与 Python 版 `PlatformDirs(appname="RimSort", appauthor=False).user_data_dir` 一致，
-是本地（非漫游）目录 `%LOCALAPPDATA%\RimSort`：两版交替运行读的是同一份 `settings.json`（ADR 0008 D1/D7）。
-正因如此 Windows 安装包（NSIS）用 `perMachine` 装到 `%ProgramFiles%\RimSort`，不落进 `%LOCALAPPDATA%\RimSort`——
-Tauri 默认的 `currentUser` 会把程序装进 `$LOCALAPPDATA\<产品名>`，正好与数据目录同名冲突；
-不装安装包的用户用便携 zip（解压到任意目录，数据仍在 `%LOCALAPPDATA%\RimSort`）。
+解析优先级：`RIMSORT_HOME`（非空）> `RIMSORT_DEV=1`（`<cwd>/data`）> 默认根；子命令已有的
+`--data-dir`（如 `rimsort build-db`）最高优先。主目录无法确定时告警并回退 `<cwd>/data`。
+`Paths::resolve()` 的 `root_source()` 返回 `env` / `dev` / `default` / `fallback`。
+
+平台旧目录只作为首次启动的**只读迁移来源**（ADR 0014 D3）：
+Windows `%LOCALAPPDATA%\RimSort`；Linux `$XDG_DATA_HOME/RimSort`（若设置）与 `~/.local/share/RimSort`；
+macOS `~/Library/Application Support/RimSort`。只在默认根且新根未初始化时探测；新根已有
+`settings.json` 时正常启动、忽略旧根。显式 `RIMSORT_HOME` / `RIMSORT_DEV=1` / `--data-dir`
+不做探测与迁移。首次迁移向导或 `rimsort data migrate` 采用复制（不移动、不改写、不删除旧根），
+详见 §6。与 Python 版数据由此分叉，交替运行不再共享 `settings.json`（ADR 0014 D7 取代 ADR 0008 D1/D7）。
+
+Windows 安装包（NSIS）仍用 `perMachine` 装到 `%ProgramFiles%\RimSort`，不落进 `$LOCALAPPDATA\RimSort`——
+那里仍是 Python 版 / 旧版数据目录，且 Tauri 默认的 `currentUser` 会把程序装进 `$LOCALAPPDATA\<产品名>`，
+与旧目录同名；不装安装包的用户用便携 zip（解压到任意目录，数据仍在 `%USERPROFILE%\.rimsort-rs`）。
 
 | 相对路径 | 内容 | 由谁写 |
 |---|---|---|
 | `settings.json` | 全局设置 | 设置模块 |
 | `ui-prefs.json` | Rust 独有界面偏好：`theme`（`dark` / `light`，默认 `light`）、`show_tags`（bool，默认 `false`）；Python 版不读写（ADR 0008 D10） | 设置 PATCH |
+| `migration.json` | 仅显式迁移后存在：来源、模式、清单与路径改写记录（ADR 0014） | 迁移库 |
 | `dbs/steamDB.json` | Steam Workshop 库 | DB Builder / 库更新 |
 | `dbs/communityRules.json` | 社区规则库 | 库更新 |
 | `dbs/userRules.json` | 用户规则 | 规则编辑器 |
@@ -42,14 +52,14 @@ Tauri 默认的 `currentUser` 会把程序装进 `$LOCALAPPDATA\<产品名>`，�
 | `instances.lock` | 单实例锁（操作系统文件锁，不是「文件存在即锁定」） | 启动时 |
 | `cache/steam/` | WebAPI 缓存 | 集成层 |
 | `cache/todds.txt` | TODDS 每次运行前重写的路径列表（每行一个目录，最后作为位置参数传给 todds） | server |
-| `<platform-log-dir>/` | 日志：Windows 在 `%LOCALAPPDATA%\RimSort\Logs`，Linux 走平台日志目录 | 运行时 |
+| `logs/` | 运行日志，按天滚动；不迁移、不备份（ADR 0014） | 运行时 |
 
 ## 2. 环境变量
 
 | 变量 | 作用 | 优先级 |
 |---|---|---|
-| `RIMSORT_HOME` | 覆盖数据根目录 | 最高 |
-| `RIMSORT_DEV` | `1` 时使用 `./data` 作为数据根，隔离开发数据 | 高于默认目录 |
+| `RIMSORT_HOME` | 覆盖数据根目录（显式根，不做旧根探测与迁移） | 最高 |
+| `RIMSORT_DEV` | `1` 时使用 `./data` 作为数据根，隔离开发数据（不做旧根探测与迁移） | 高于默认目录 |
 | `RIMSORT_PORT` | 仅 `rimsort serve` 生效，指定端口（默认 0） | 高于配置 |
 | `RIMSORT_STEAM_API_KEY` | 仅 `rimsort build-db` 生效：Steam WebAPI key，`--api-key` 的下一级回退（S0004 §1.2） | 低于 `--api-key`、高于 `settings.json` 的 `steam_apikey` |
 | `RIMSORT_STEAMCMD` | SteamCMD 可执行文件或含 `steamcmd.exe`（Windows）/ `steamcmd.sh`（Linux）的安装目录；`rimsort serve` 与桌面壳读取，`--steamcmd` 优先。为空 / 文件不存在时下载能力关闭，其余功能不受影响 | 低于 `--steamcmd`、高于默认（无） |
@@ -266,6 +276,28 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 **备份**：`backups/settings/settings-<unix 秒>.json`，同秒冲突追加 `-1`、`-2`；只保留最近
 10 份，且只清理本前缀，不动 Python 版留下的 `settings.json.backup`。
 
+**数据根与旧数据迁移**（ADR 0014）：
+
+- 启动三态：新根已初始化 → 正常启动；新根未初始化且平台旧根有 `settings.json` →
+  `migration_required`（不写盘、不建目录、不取实例锁，只读探测）；都无 → 全新安装，按默认值创建新根。
+- 迁移采用只读复制：先在同文件系统兄弟目录 `<home>/.rimsort-rs.migrating/` 暂存，校验文件数与字节数后
+  原子 rename；旧根不修改、不删除。迁移锁为 `<home>/.rimsort-rs.migrate.lock`；Unix 上新根目录权限 `0700`。
+- 支持 `full`（默认，除 `cache/`、`logs/`、`browser/`、`instances.lock`、`*.tmp` 与符号链接外全部复制）
+  与 `config`（仅 `settings.json`、`ui-prefs.json`、`dbs/`、`modlists/`、`themes/`、`backups/settings/`）。
+- 路径改写仅针对「值位于旧根下」的字段：`current_instance_path`、各实例 `steamcmd_install_path` /
+  `instance_folder_override`，以及 `_metadata_source` 为 `Configured file path` 时的
+  `external_*_file_path`；游戏目录四字段不改。`config` 模式也把工作空间路径改到新根，避免再向旧根写入。
+- 成功后写 `<新根>/migration.json`：`schema_version`、`migrated_at`（UTC RFC 3339）、`source_root`、
+  `target_root`、`mode`、`files`、`bytes`、`rewritten`、`warnings`。目标根已初始化或非空时拒绝迁移。
+- CLI：`rimsort data migrate --from <DIR> [--mode full|config] [--dry-run] [--yes]`、`rimsort data status`；
+  `migration_required` 时其余子命令退出码 `4` 并提示迁移命令（`rimsort version` 与 `rimsort data` 除外）。
+- HTTP：迁移态仅开放 `/api/settings/health`、`/api/events`、`POST /api/data/migrate`（严格
+  `{ "mode": "full" | "config" }`）与 `POST /api/data/initialize`（跳过旧数据、写默认设置）；其余受保护端点
+  返回 `409 conflict`。迁移过程经 SSE 推 `migration_progress`（`scanning` / `copying` / `rewriting` /
+  `verifying` / `committing` / `done` / `failed`，含 `copied_bytes` / `total_bytes` / `files_done` /
+  `files_total` 与可选 `error`）。桌面端迁移态显示全屏向导。
+- 回滚：停用新版 → 删除或改名 `~/.rimsort-rs`（或设 `RIMSORT_HOME=<旧根>` 启动）；旧根始终完整可用。
+
 **迁移**（`settings/migrate.rs`，当前只有 0→1）：
 
 - 旧版扁平字段（顶层 `game_folder` / `config_folder` / `local_folder` / `workshop_folder` /
@@ -283,12 +315,16 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 两者都尊重 `--data-dir` 与环境变量优先级。`rimsort build-db` 的输出位置、覆盖 / 合并与 key 回退见 S0004 §1.2。
 
 **HTTP**：`GET /api/settings/health`（需 token）返回 `schema_version`、`status`
-（`created` / `unchanged` / `migrated` / `normalized` / `error`）、`read_only`、`reason`、
-`settings_file`、`backup_dir`、`warnings`。载荷在启动时读一次，之后不随文件变化；读取失败
-也返回 `200`，由 `status = "error"` 与 `reason` 表达，启动不被坏配置阻断。
+（`created` / `unchanged` / `migrated` / `normalized` / `error` / `migration_required`）、`read_only`、`reason`、
+`settings_file`、`backup_dir`、`warnings`，以及 ADR 0014 新增的 `data_root`、`root_source`
+（`env` / `dev` / `default` / `fallback`）、`migration_required`、`legacy_roots`、可选 `pending_legacy` /
+`legacy_stats { files, bytes }`。载荷在启动时读一次，之后不随文件变化（迁移 / 初始化完成后重新装配）；读取失败
+也返回 `200`，由 `status = "error"` 与 `reason` 表达，启动不被坏配置阻断。迁移态下该端点仍开放并返回
+`status = "migration_required"`、`schema_version = 0`、`read_only = true`。
 
 ## 7. 边界
 
 - `settings.json` 中未知字段原样保留；删除字段必须走 ADR。
 - 路径一律 `PathBuf`，不做字符串拼接；Windows 反斜杠在 JSON 中逐字保留。
 - `RIMSORT_DEV=1` 时数据根为仓库下 `./data`，已被 `.gitignore` 忽略。
+- 默认根与显式覆盖的解析顺序以 `crates/core/src/paths.rs` 为准；平台旧目录只读探测，不做自动迁移。

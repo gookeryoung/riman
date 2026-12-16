@@ -44,6 +44,15 @@ enum Target {
     All,
 }
 
+impl DbArgs {
+    /// 显式 `--data-dir` 时不做默认根的迁移门禁（ADR 0014 状态表 `explicit`）。
+    pub(crate) fn explicit_data_dir(&self) -> bool {
+        match &self.command {
+            DbCommand::Verify { data_dir, .. } => data_dir.is_some(),
+        }
+    }
+}
+
 pub fn run(args: DbArgs) -> anyhow::Result<ExitCode> {
     match args.command {
         DbCommand::Verify { target, data_dir } => verify_cmd(target, data_dir),

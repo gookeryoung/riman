@@ -12,6 +12,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rimsort_core::migration;
 use rimsort_core::{InstanceLock, Paths};
 use rimsort_server::{AppState, bind_local, instance, serve_with_shutdown};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -21,8 +22,8 @@ use tokio::sync::{OnceCell, oneshot};
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 struct Shell {
-    /// 单实例锁必须活到进程结束：两个进程同时写 `ModsConfig.xml` 会互相覆盖（ADR 0001 D7）。
-    _lock: InstanceLock,
+    /// 单实例锁活到进程结束（ADR 0001 D7）；迁移态不取锁，为 `None`。
+    _lock: Option<InstanceLock>,
     shutdown: Mutex<Option<oneshot::Sender<()>>>,
     server_done: Mutex<Option<oneshot::Receiver<()>>>,
     /// 收尾只做一次：连点两次关窗时后一次也等前一次完成，不能直接退出跳过等待。
@@ -75,30 +76,44 @@ fn main() {
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let paths = Paths::resolve()?;
-    paths.ensure_layout()?;
-    let lock = paths.acquire_instance_lock()?;
+    let migration_status = migration::inspect(&paths);
+    let migration_required = migration_status.required;
+    // 迁移态不写盘：不建目录、不取 instances.lock、不扫描实例；由前端向导显式确认（ADR 0014 D3）。
+    let lock = if migration_required {
+        None
+    } else {
+        paths.ensure_layout()?;
+        Some(paths.acquire_instance_lock()?)
+    };
     let state = AppState::new(paths.clone());
     // 桌面壳与 CLI 共用同一环境变量：未配置时下载能力关闭，其余功能不受影响（H19）。
     state.set_steamcmd(rimsort_server::steamcmd_from_env());
     state.set_todds(rimsort_server::todds_from_env_or_bundled());
 
-    // 首屏数据：读 settings.json 的 active instance，扫本地 / 创意工坊目录，
-    // 再按 ModsConfig.xml 还原启用顺序（ADR 0001 P2）。坏一块只记警告，不拦启动。
-    let boot = instance::bootstrap(&paths);
-    for warning in &boot.warnings {
-        eprintln!("warning: {warning}");
-    }
-    let scanned = boot.mods.len();
-    let active = boot.active.len();
-    state.set_mods(boot.mods);
-    if active > 0 {
-        state.set_active_order(boot.active);
-    }
-    if let Some(instance) = boot.instance {
-        state.set_instance(instance);
+    if migration_required {
+        eprintln!("info: 检测到旧数据目录，进入迁移模式");
+        if let Some(old) = &migration_status.pending_legacy {
+            eprintln!("info: 待迁移旧根 {}", old.display());
+        }
+    } else {
+        // 首屏数据：读 settings.json 的 active instance，扫本地 / 创意工坊目录，
+        // 再按 ModsConfig.xml 还原启用顺序（ADR 0001 P2）。坏一块只记警告，不拦启动。
+        let boot = instance::bootstrap(&paths);
+        for warning in &boot.warnings {
+            eprintln!("warning: {warning}");
+        }
+        let scanned = boot.mods.len();
+        let active = boot.active.len();
+        state.set_mods(boot.mods);
+        if active > 0 {
+            state.set_active_order(boot.active);
+        }
+        if let Some(instance) = boot.instance {
+            state.set_instance(instance);
+        }
+        eprintln!("info: 扫描到 {scanned} 个模组，激活 {active} 个");
     }
     state.set_player_log(rimsort_server::default_player_log_path());
-    eprintln!("info: 扫描到 {scanned} 个模组，激活 {active} 个");
 
     // 端口 0 由系统分配：同一台机器开两个实例也不会撞端口。
     let listener = tauri::async_runtime::block_on(bind_local(0))?;

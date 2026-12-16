@@ -37,6 +37,17 @@ enum SettingsCommand {
     },
 }
 
+impl SettingsArgs {
+    /// 显式 `--data-dir` 时不做默认根的迁移门禁（ADR 0014 状态表 `explicit`）。
+    pub(crate) fn explicit_data_dir(&self) -> bool {
+        match &self.command {
+            SettingsCommand::Export { data_dir, .. } | SettingsCommand::Import { data_dir, .. } => {
+                data_dir.is_some()
+            }
+        }
+    }
+}
+
 pub fn run(args: SettingsArgs) -> anyhow::Result<ExitCode> {
     match args.command {
         SettingsCommand::Export { file, data_dir } => export(&file, data_dir),

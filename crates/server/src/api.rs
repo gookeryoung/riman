@@ -50,7 +50,7 @@ pub async fn health() -> Json<Health> {
 /// 载荷在启动时定下，不实时读盘：设置改了要重启才反映，符合「文件是真值、
 /// 内存是快照」的口径；也避免健康检查本身触发迁移写盘。
 pub async fn settings_health(State(state): State<AppState>) -> Json<SettingsHealth> {
-    Json(state.settings_health().clone())
+    Json(state.settings_health())
 }
 
 /// `/api/bootstrap`：首屏一次拿齐的摘要（前端 `Bootstrap`，`apps/desktop/src/lib/types.ts`）。

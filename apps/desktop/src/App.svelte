@@ -7,6 +7,7 @@
   import StatusBar from "./components/StatusBar.svelte";
   import ToastStack from "./components/ToastStack.svelte";
   import DragLayer from "./components/DragLayer.svelte";
+import MigrationWizard from "./components/MigrationWizard.svelte";
   import DatabasePage from "./components/pages/DatabasePage.svelte";
   import LogPage from "./components/pages/LogPage.svelte";
   import ModsPage from "./components/pages/ModsPage.svelte";
@@ -86,6 +87,10 @@
     }
     if (event.type === "dbs_changed") {
       void app.refreshBootstrap();
+      return;
+    }
+    if (event.type === "migration_progress") {
+      app.handleMigrationProgress(event);
       return;
     }
     status.set(t("status.failed", { message: event.message }), "error");
@@ -210,6 +215,7 @@
 
   function onWindowKeydown(event: KeyboardEvent): void {
     if (event.defaultPrevented) return;
+    if (app.migrationHealth) return;
     const modifier = event.ctrlKey || event.metaKey;
     const key = event.key.toLowerCase();
 
@@ -270,6 +276,8 @@
       {t("action.retry")}
     </button>
   </div>
+{:else if app.migrationHealth}
+  <MigrationWizard />
 {:else if app.connection === "connecting"}
   <div class="connection-error">
     <Icon name="refresh" size={28} class="spin" />

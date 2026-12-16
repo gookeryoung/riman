@@ -402,12 +402,80 @@ export interface TaskRef {
   task_id: string;
 }
 
+/** 数据根来源（ADR 0014）。 */
+export type RootSource = "env" | "dev" | "default" | "fallback";
+
+export interface LegacyStats {
+  files: number;
+  bytes: number;
+}
+
+export type SettingsHealthStatus =
+  | "created"
+  | "unchanged"
+  | "migrated"
+  | "normalized"
+  | "error"
+  | "migration_required";
+
+/** `GET /api/settings/health`：只报状态与路径，不回传设置值（H12）。 */
+export interface SettingsHealth {
+  schema_version: number;
+  status: SettingsHealthStatus;
+  read_only: boolean;
+  reason?: string;
+  settings_file: string;
+  backup_dir: string;
+  warnings: { field: string; detail: string }[];
+  data_root: string;
+  root_source: RootSource;
+  migration_required: boolean;
+  legacy_roots: string[];
+  pending_legacy?: string;
+  legacy_stats?: LegacyStats;
+}
+
+export type MigrationMode = "full" | "config";
+
+export interface PathRewrite {
+  field: string;
+  from: string;
+  to: string;
+}
+
+/** `POST /api/data/migrate` 的响应，与 `<数据根>/migration.json` 同构。 */
+export interface MigrationReport {
+  schema_version: number;
+  migrated_at: string;
+  source_root: string;
+  target_root: string;
+  mode: MigrationMode;
+  files: number;
+  bytes: number;
+  rewritten: PathRewrite[];
+  warnings: string[];
+}
+
+export interface InitializeResult {
+  initialized: boolean;
+}
+
+export interface MigrationProgress {
+  phase: string;
+  copied_bytes: number;
+  total_bytes: number;
+  files_done: number;
+  files_total: number;
+  error?: string;
+}
+
 /** SSE `/api/events` 的事件形状。 */
 export type ServerEvent =
   | { type: "task"; task: Task }
   | { type: "mods_changed"; lists: ListId[] }
   | { type: "dbs_changed" }
-  | { type: "error"; code: string; message: string };
+  | { type: "error"; code: string; message: string }
+  | ({ type: "migration_progress" } & MigrationProgress);
 
 export type ApiErrorCode =
   // server 侧（S0001 §6）

@@ -8,13 +8,16 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use rimsort_core::{CoreError, ModType, Paths, ScanOptions, scan_root};
+use rimsort_core::migration;
+use rimsort_core::{CoreError, InstanceLock, ModType, Paths, ScanOptions, scan_root};
 use rimsort_server::{AppState, bind_local, serve_with_shutdown};
 
 mod cmd;
 
 /// 已有实例持锁时的退出码（S0001 §5 第 2 步）。
 const EXIT_LOCKED: u8 = 3;
+/// 默认根未初始化且检测到旧数据目录时的退出码（ADR 0014）。
+const EXIT_MIGRATION_REQUIRED: u8 = 4;
 
 #[derive(Debug, Parser)]
 #[command(name = "rimsort", version, about = "RimSort 命令行")]
@@ -59,6 +62,8 @@ enum Command {
     Settings(cmd::settings::SettingsArgs),
     /// 排序扫描到的模组并打印加载顺序
     Sort(cmd::sort::SortArgs),
+    /// 数据根状态与旧目录迁移
+    Data(cmd::data::DataArgs),
 }
 
 #[tokio::main]
@@ -79,8 +84,10 @@ async fn main() -> ExitCode {
 async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
         Command::Version => {
+            let paths = Paths::resolve()?;
             println!("rimsort {}", env!("CARGO_PKG_VERSION"));
-            println!("data {}", Paths::resolve()?.root().display());
+            println!("data {}", paths.root().display());
+            println!("source {}", paths.root_source().as_str());
             Ok(ExitCode::SUCCESS)
         }
         Command::Serve {
@@ -103,11 +110,57 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             )
             .await
         }
-        Command::Db(args) => cmd::db::run(args),
-        Command::BuildDb(args) => cmd::build_db::run(args).await,
-        Command::Settings(args) => cmd::settings::run(args),
-        Command::Sort(args) => cmd::sort::run(args),
+        Command::Db(args) => {
+            if !args.explicit_data_dir()
+                && let Some(code) = migration_gate(&Paths::resolve()?)
+            {
+                return Ok(code);
+            }
+            cmd::db::run(args)
+        }
+        Command::BuildDb(args) => {
+            if !args.explicit_data_dir()
+                && let Some(code) = migration_gate(&Paths::resolve()?)
+            {
+                return Ok(code);
+            }
+            cmd::build_db::run(args).await
+        }
+        Command::Settings(args) => {
+            if !args.explicit_data_dir()
+                && let Some(code) = migration_gate(&Paths::resolve()?)
+            {
+                return Ok(code);
+            }
+            cmd::settings::run(args)
+        }
+        Command::Sort(args) => {
+            if let Some(code) = migration_gate(&Paths::resolve()?) {
+                return Ok(code);
+            }
+            cmd::sort::run(args)
+        }
+        Command::Data(args) => {
+            let paths = Paths::resolve()?;
+            cmd::data::run(args, paths)
+        }
     }
+}
+
+/// 默认根处于 `migration_required` 时，非迁移类子命令退出码 4 并提示迁移命令。
+fn migration_gate(paths: &Paths) -> Option<ExitCode> {
+    let status = migration::inspect(paths);
+    if !status.required {
+        return None;
+    }
+    if let Some(old) = &status.pending_legacy {
+        eprintln!("error: 检测到需要迁移的旧数据目录：{}", old.display());
+        eprintln!(
+            "提示: 运行 `rimsort data migrate --from \"{}\"` 完成迁移，或设置 RIMSORT_HOME 指定数据根",
+            old.display()
+        );
+    }
+    Some(ExitCode::from(EXIT_MIGRATION_REQUIRED))
 }
 
 async fn serve(
@@ -130,10 +183,16 @@ async fn serve(
     }
 
     let paths = Paths::resolve()?;
-    paths.ensure_layout()?;
-
-    // 锁必须活到进程结束：两个实例同时写 ModsConfig.xml 会互相覆盖（ADR 0001 D7）。
-    let _lock = paths.acquire_instance_lock()?;
+    let migration_status = migration::inspect(&paths);
+    let migration_required = migration_status.required;
+    let _lock: Option<InstanceLock> = if migration_required {
+        // 迁移态不写盘：不建目录、不取 instances.lock、不扫描实例（ADR 0014 D3）。
+        None
+    } else {
+        paths.ensure_layout()?;
+        // 锁必须活到进程结束：两个实例同时写 ModsConfig.xml 会互相覆盖（ADR 0001 D7）。
+        Some(paths.acquire_instance_lock()?)
+    };
 
     let state = AppState::new(paths.clone());
     state.set_player_log(rimsort_server::default_player_log_path());
@@ -150,7 +209,13 @@ async fn serve(
     state.set_static_dir(static_dir.clone());
 
     let mut instance_name = None;
-    let count = if let Some(name) = instance {
+    let count = if migration_required {
+        eprintln!("info: 检测到旧数据目录，进入迁移模式（不写入新数据根）");
+        if let Some(old) = &migration_status.pending_legacy {
+            eprintln!("info: 待迁移旧根 {}", old.display());
+        }
+        0
+    } else if let Some(name) = instance {
         let boot =
             rimsort_server::instance::bootstrap_named(&paths, name).map_err(anyhow::Error::msg)?;
         for warning in &boot.warnings {

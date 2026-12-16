@@ -48,6 +48,13 @@ pub struct BuildDbArgs {
     quiet: bool,
 }
 
+impl BuildDbArgs {
+    /// 显式 `--data-dir` 时不做默认根的迁移门禁（ADR 0014 状态表 `explicit`）。
+    pub(crate) fn explicit_data_dir(&self) -> bool {
+        self.data_dir.is_some()
+    }
+}
+
 pub async fn run(args: BuildDbArgs) -> anyhow::Result<ExitCode> {
     let paths = match args.data_dir.clone() {
         Some(dir) => Paths::from_root(dir),
