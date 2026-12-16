@@ -4,6 +4,10 @@ import type {
   Bootstrap,
   DbKey,
   DetectedPaths,
+  GitHubPullRequestRequest,
+  GitHubPullRequestResult,
+  GitHubStatus,
+  GitInstallRequest,
   Health,
   InstanceList,
   InstancePaths,
@@ -20,8 +24,13 @@ import type {
   ServerEvent,
   SettingsPatch,
   SettingsSummary,
+  SteamCollectionImportResult,
+  SteamStatus,
   Task,
   TaskRef,
+  ToddsAction,
+  ToddsStatus,
+  UpdateCheckResult,
 } from "./types";
 
 export const TOKEN_HEADER = "X-RimSort-Token";
@@ -134,6 +143,24 @@ export interface ApiClient {
   importRentry(link: string): Promise<RentryImportResult>;
   /** 生成当前活动列表报告并上传到 Rentry。 */
   uploadRentry(options?: RentryUploadRequest): Promise<RentryUploadResult>;
+  /** Steam 能力探测（只回布尔值）。 */
+  getSteamStatus(): Promise<SteamStatus>;
+  /** 提交 SteamCMD 下载任务（返回 202 + task_id）。 */
+  downloadSteam(pfids: string[]): Promise<TaskRef>;
+  /** 展开 Steam 合集并把已装有效成员追加到活动列表末尾。 */
+  importSteamCollection(input: string): Promise<SteamCollectionImportResult>;
+  /** GitHub 凭据与更新检查能力（token 只给掩码）。 */
+  getGithubStatus(): Promise<GitHubStatus>;
+  /** 检查 RimSort 新版本。 */
+  checkGithubUpdate(): Promise<UpdateCheckResult>;
+  /** 建分支、写文本文件并创建 PR。 */
+  createGithubPullRequest(request: GitHubPullRequestRequest): Promise<GitHubPullRequestResult>;
+  /** 提交 Git 模组安装任务（返回 202 + task_id）。 */
+  installGit(request: GitInstallRequest): Promise<TaskRef>;
+  /** TODDS 可执行文件是否可用。 */
+  getToddsStatus(): Promise<ToddsStatus>;
+  /** 提交 TODDS 优化 / 清理任务（返回 202 + task_id）。 */
+  runTodds(action?: ToddsAction): Promise<TaskRef>;
 }
 
 export function createApi(options: ApiOptions): ApiClient {
@@ -222,6 +249,39 @@ export function createApi(options: ApiOptions): ApiClient {
       request<RentryUploadResult>("/api/rentry/upload", {
         method: "POST",
         body: JSON.stringify({ truncate: options.truncate ?? false }),
+      }),
+    getSteamStatus: () => request<SteamStatus>("/api/steam/status"),
+    downloadSteam: (pfids) =>
+      request<TaskRef>("/api/steam/download", {
+        method: "POST",
+        body: JSON.stringify({ pfids }),
+      }),
+    importSteamCollection: (input) =>
+      request<SteamCollectionImportResult>("/api/steam/collections/import", {
+        method: "POST",
+        body: JSON.stringify({ input }),
+      }),
+    getGithubStatus: () => request<GitHubStatus>("/api/github/status"),
+    checkGithubUpdate: () =>
+      request<UpdateCheckResult>("/api/github/update/check", {
+        method: "POST",
+        body: "{}",
+      }),
+    createGithubPullRequest: (pull) =>
+      request<GitHubPullRequestResult>("/api/github/pull-request", {
+        method: "POST",
+        body: JSON.stringify(pull),
+      }),
+    installGit: (requestBody) =>
+      request<TaskRef>("/api/git/install", {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      }),
+    getToddsStatus: () => request<ToddsStatus>("/api/todds/status"),
+    runTodds: (action = "optimize") =>
+      request<TaskRef>("/api/todds/run", {
+        method: "POST",
+        body: JSON.stringify({ action }),
       }),
   };
 }

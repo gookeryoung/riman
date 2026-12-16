@@ -237,6 +237,84 @@ describe("实例列表与切换端点", () => {
   });
 });
 
+describe("外部集成端点", () => {
+  it("Steam / Git / TODDS / GitHub 的请求方法、路径与请求体符合契约", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        task_id: "t1",
+        collections: ["c1"],
+        members: [],
+        missing: [],
+        appended: [],
+        already_active: [],
+        not_installed: [],
+        skipped_invalid: [],
+        available: false,
+        current_version: "0.1.0",
+        latest_version: null,
+        name: null,
+        published_at: null,
+        notes: null,
+        number: 7,
+        html_url: "https://github.com/o/r/pull/7",
+        state: "open",
+        title: "t",
+        metadata: true,
+        download: true,
+        token_configured: false,
+        token_source: "none",
+        token_masked: null,
+        update_check_enabled: true,
+      }),
+    ) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+    const pull = {
+      owner: "o",
+      repo: "r",
+      base: "main",
+      head: "feature",
+      title: "docs: rule",
+      body: "body",
+      files: [{ path: "rules/user.json", content: "{}" }],
+    };
+
+    await api.getSteamStatus();
+    await api.downloadSteam(["294100", "818773962"]);
+    await api.importSteamCollection("https://steamcommunity.com/sharedfiles/filedetails/?id=42");
+    await api.getGithubStatus();
+    await api.checkGithubUpdate();
+    await api.createGithubPullRequest(pull);
+    await api.installGit({ url: "https://github.com/o/r", branch: "main" });
+    await api.getToddsStatus();
+    await api.runTodds("clean");
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    const summary = calls.map(([url, init]) => [
+      url.replace("http://x", ""),
+      init.method ?? "GET",
+      init.body ? JSON.parse(String(init.body)) : null,
+    ]);
+    expect(summary).toEqual([
+      ["/api/steam/status", "GET", null],
+      ["/api/steam/download", "POST", { pfids: ["294100", "818773962"] }],
+      [
+        "/api/steam/collections/import",
+        "POST",
+        { input: "https://steamcommunity.com/sharedfiles/filedetails/?id=42" },
+      ],
+      ["/api/github/status", "GET", null],
+      ["/api/github/update/check", "POST", {}],
+      ["/api/github/pull-request", "POST", pull],
+      ["/api/git/install", "POST", { url: "https://github.com/o/r", branch: "main" }],
+      ["/api/todds/status", "GET", null],
+      ["/api/todds/run", "POST", { action: "clean" }],
+    ]);
+  });
+});
+
 describe("resolveMediaUrl", () => {
   it("相对地址拼 baseUrl，绝对地址原样返回", () => {
     expect(resolveMediaUrl("http://127.0.0.1:1", "/api/mods/x/preview")).toBe(

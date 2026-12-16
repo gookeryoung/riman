@@ -80,6 +80,21 @@ export function createMockApi(): ApiClient {
     return activeOrder.map((id) => byId.get(id)).filter((mod): mod is ModSummary => Boolean(mod));
   }
 
+  function demoTask(kind: string, message: string): { task_id: string } {
+    const now = Math.floor(Date.now() / 1000);
+    const task: Task = {
+      id: `demo-${kind}-${tasks.length + 1}`,
+      kind,
+      status: "succeeded",
+      progress: 100,
+      message,
+      started_at: now,
+      finished_at: now,
+    };
+    tasks.unshift(task);
+    return { task_id: task.id };
+  }
+
   function inactiveMods(): ModSummary[] {
     return mods.filter((mod) => !activeOrder.includes(mod.id));
   }
@@ -301,6 +316,101 @@ export function createMockApi(): ApiClient {
         mod_count: activeOrder.length,
         truncated: options.truncate ?? false,
       };
+    },
+
+    async getSteamStatus() {
+      await wait(DELAY_MS / 3);
+      return { metadata: true, download: true };
+    },
+
+    async downloadSteam(pfids) {
+      await wait(DELAY_MS);
+      const cleaned = pfids.map((value) => value.trim()).filter(Boolean);
+      if (cleaned.length === 0 || cleaned.some((value) => !/^\d+$/.test(value))) {
+        throw new ApiError("invalid_request", "Workshop ID 必须是数字", 400);
+      }
+      return demoTask("download", `Demo download finished (${cleaned.length})`);
+    },
+
+    async importSteamCollection(input) {
+      await wait(DELAY_MS * 2);
+      if (!/\d+/.test(input.trim())) {
+        throw new ApiError("invalid_request", "无效的 Steam 合集链接或 id", 400);
+      }
+      const already = [...activeOrder];
+      const pending = inactiveMods().slice(0, 1);
+      activeOrder = [...activeOrder, ...pending.map((mod) => mod.id)];
+      return {
+        collections: ["demo-collection"],
+        members: pending.map((mod) => mod.package_id),
+        missing: [],
+        appended: pending.map((mod) => mod.id),
+        already_active: already,
+        not_installed: [],
+        skipped_invalid: [],
+      };
+    },
+
+    async getGithubStatus() {
+      await wait(DELAY_MS / 3);
+      return {
+        token_configured: true,
+        token_source: "settings",
+        token_masked: "****demo",
+        update_check_enabled: true,
+      };
+    },
+
+    async checkGithubUpdate() {
+      await wait(DELAY_MS);
+      return {
+        available: false,
+        current_version: "0.1.0-demo",
+        latest_version: null,
+        name: null,
+        published_at: null,
+        notes: null,
+      };
+    },
+
+    async createGithubPullRequest(pull) {
+      await wait(DELAY_MS);
+      if (
+        !pull.owner.trim() ||
+        !pull.repo.trim() ||
+        !pull.head.trim() ||
+        !pull.title.trim() ||
+        pull.files.length === 0
+      ) {
+        throw new ApiError("invalid_request", "PR 参数不完整", 400);
+      }
+      return {
+        number: 42,
+        html_url: `https://github.com/${pull.owner.trim()}/${pull.repo.trim()}/pull/42`,
+        state: "open",
+        title: pull.title.trim(),
+      };
+    },
+
+    async installGit(request) {
+      await wait(DELAY_MS);
+      if (!request.url.trim()) {
+        throw new ApiError("invalid_request", "请输入仓库地址", 400);
+      }
+      return demoTask("git-install", "Demo git install finished");
+    },
+
+    async getToddsStatus() {
+      await wait(DELAY_MS / 3);
+      return { available: true };
+    },
+
+    async runTodds(action = "optimize") {
+      await wait(DELAY_MS);
+      if (action !== "optimize" && action !== "clean") {
+        throw new ApiError("invalid_request", "未知的 TODDS 操作", 400);
+      }
+      return demoTask("todds", `Demo TODDS ${action} finished`);
     },
 
     subscribeEvents(_onEvent, signal) {

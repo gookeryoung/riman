@@ -1,4 +1,5 @@
 <script lang="ts">
+  import IntegrationsPanel from "../IntegrationsPanel.svelte";
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
   import { t } from "$lib/i18n/index.svelte";
@@ -238,6 +239,8 @@
         </div>
       {/if}
     </section>
+
+    <IntegrationsPanel />
   </div>
 
   <div class="settings-actions">
