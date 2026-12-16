@@ -27,7 +27,6 @@
   import Icon from "$lib/ui/Icon.svelte";
 
   let page = $state<PageId>("mods");
-  let searchScope = $state<ListId>("active");
   let warningTask = $state<Task | null>(null);
   const warningDetail = $derived(
     warningTask && isSortWarningsDetail(warningTask.detail) ? warningTask.detail : null,
@@ -130,9 +129,10 @@
     input?.select();
   }
 
-  function setSearch(value: string): void {
-    const state = searchScope === "active" ? mods.active : mods.inactive;
-    state.setQuery({ query: value });
+  function focusList(list: ListId): void {
+    // 作用域为「全部」时保持两栏同时过滤，不跟随聚焦列表切换。
+    if (mods.searchScope === "all") return;
+    mods.setSearchScope(list);
   }
 
   async function refresh(): Promise<void> {
@@ -278,9 +278,9 @@
 {:else}
   <div class="app">
     <ShellHeader
-      scope={searchScope}
-      onscopechange={(scope) => (searchScope = scope)}
-      onsearch={setSearch}
+      scope={mods.searchScope}
+      onscopechange={(scope) => mods.setSearchScope(scope)}
+      onsearch={(value) => mods.setSearchQuery(value)}
       onrefresh={() => void refresh()}
     />
 
@@ -294,7 +294,7 @@
           onrun={() => void launch()}
           launching={launching}
           onrestore={() => void restore()}
-          onfocuslist={(list) => (searchScope = list)}
+          onfocuslist={focusList}
         />
       {:else if page === "rules"}
         <RulesPage />

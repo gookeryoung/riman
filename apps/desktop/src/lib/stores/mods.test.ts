@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ApiClient } from "../api";
 import { setApiClient } from "../client";
 import type { ModDetail, ModSummary } from "../types";
-import { defaultQuery, mods } from "./mods.svelte";
+import { defaultQuery, ModsStore, mods } from "./mods.svelte";
 
 function summary(id: string): ModSummary {
   return {
@@ -35,6 +35,57 @@ describe("defaultQuery", () => {
     expect(defaultQuery("active").desc).toBe(false);
     expect(defaultQuery("inactive").sort).toBe("modified_time");
     expect(defaultQuery("inactive").desc).toBe(true);
+  });
+});
+
+describe("mods 全局搜索作用域", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    mods.searchScope = "all";
+    mods.active.query = defaultQuery("active");
+    mods.inactive.query = defaultQuery("inactive");
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("默认作用域为全部", () => {
+    expect(new ModsStore().searchScope).toBe("all");
+  });
+
+  it("全部作用域下搜索词同时写入活动与未活动列表", () => {
+    mods.setSearchQuery("foo");
+    expect(mods.active.query.query).toBe("foo");
+    expect(mods.inactive.query.query).toBe("foo");
+  });
+
+  it("单栏作用域只写入对应列表", () => {
+    mods.setSearchScope("active");
+    mods.setSearchQuery("foo");
+    mods.setListQuery("inactive", "left");
+    expect(mods.active.query.query).toBe("foo");
+    expect(mods.inactive.query.query).toBe("left");
+  });
+
+  it("切换到全部时用当前作用域列表的搜索词统一两栏", () => {
+    mods.setSearchScope("inactive");
+    mods.setListQuery("inactive", "bar");
+    mods.setSearchScope("all");
+    expect(mods.active.query.query).toBe("bar");
+    expect(mods.inactive.query.query).toBe("bar");
+  });
+
+  it("全部作用域下列内搜索与清除筛选都会同步两栏", () => {
+    mods.setListQuery("inactive", "baz");
+    expect(mods.active.query.query).toBe("baz");
+    expect(mods.inactive.query.query).toBe("baz");
+
+    mods.active.query = { ...mods.active.query, tags: ["qol"] };
+    mods.resetListFilters("active");
+    expect(mods.active.query.tags).toEqual([]);
+    expect(mods.active.query.query).toBe("");
+    expect(mods.inactive.query.query).toBe("");
   });
 });
 

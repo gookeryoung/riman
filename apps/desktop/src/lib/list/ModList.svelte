@@ -366,12 +366,12 @@
           placeholder={t("list.search_placeholder")}
           aria-label={t("list.search_placeholder")}
           value={listState.query.query}
-          oninput={(event) => listState.setQuery({ query: event.currentTarget.value })}
+          oninput={(event) => mods.setListQuery(list, event.currentTarget.value)}
           onkeydown={(event) => {
             if (event.key === "Escape" && listState.query.query) {
               event.preventDefault();
               event.stopPropagation();
-              listState.setQuery({ query: "" });
+              mods.setListQuery(list, "");
             }
           }}
         />

@@ -155,7 +155,7 @@
     </div>
 
     {#if hasActiveFilters(listState.query)}
-      <button class="link-btn filter-clear" onclick={() => listState.resetFilters()}>
+      <button class="link-btn filter-clear" onclick={() => mods.resetListFilters(list)}>
         {t("filter.clear_all")}
       </button>
     {/if}

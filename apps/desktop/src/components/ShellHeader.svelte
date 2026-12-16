@@ -3,12 +3,12 @@
   import { app } from "$lib/stores/app.svelte";
   import { mods } from "$lib/stores/mods.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
-  import type { ListId } from "$lib/types";
+  import type { SearchScope } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
 
   interface Props {
-    scope: ListId;
-    onscopechange: (scope: ListId) => void;
+    scope: SearchScope;
+    onscopechange: (scope: SearchScope) => void;
     onsearch: (value: string) => void;
     onrefresh: () => void;
   }
@@ -17,7 +17,8 @@
 
   const busy = $derived(mods.active.loading || mods.inactive.loading);
   const counts = $derived(app.bootstrap?.counts ?? null);
-  const state = $derived(scope === "active" ? mods.active : mods.inactive);
+  const state = $derived(scope === "inactive" ? mods.inactive : mods.active);
+  // 作用域为「全部」时两栏搜索词保持同步，显示活动列表的查询即可。
   const query = $derived(state.query.query);
 
   async function onInstanceChange(event: Event): Promise<void> {
@@ -81,8 +82,9 @@
       class="search-scope"
       aria-label={t("header.search_scope")}
       value={scope}
-      onchange={(event) => onscopechange(event.currentTarget.value as ListId)}
+      onchange={(event) => onscopechange(event.currentTarget.value as SearchScope)}
     >
+      <option value="all">{t("list.all", { count: counts?.total ?? 0 })}</option>
       <option value="active">{t("list.active", { count: counts?.active ?? 0 })}</option>
       <option value="inactive">{t("list.inactive", { count: counts?.inactive ?? 0 })}</option>
     </select>

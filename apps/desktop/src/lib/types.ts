@@ -7,6 +7,9 @@
 
 export type ListId = "active" | "inactive";
 
+/** 顶栏全局搜索的作用域：all 同时过滤活动与未活动列表（ADR 0010 D4）。 */
+export type SearchScope = "all" | ListId;
+
 /** 侧栏一级页面（ADR 0010 D2）；只存内存，不进 URL / 配置。 */
 export type PageId = "mods" | "rules" | "databases" | "log" | "settings";
 

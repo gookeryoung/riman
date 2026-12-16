@@ -11,6 +11,7 @@ import {
   type ModDetail,
   type ModQuery,
   type ModSummary,
+  type SearchScope,
 } from "../types";
 import { toasts } from "./toast.svelte";
 import { status } from "./status.svelte";
@@ -121,7 +122,7 @@ export class ModListState {
   }
 }
 
-class ModsStore {
+export class ModsStore {
   readonly active = new ModListState("active");
   readonly inactive = new ModListState("inactive");
   details = $state<Record<string, ModDetail>>({});
@@ -129,6 +130,8 @@ class ModsStore {
   detailLoading = $state(false);
   detailError = $state<string | null>(null);
   knownTags = $state<string[]>([]);
+  /** 顶栏全局搜索作用域（只存内存）；默认「全部」：同时过滤活动与未活动列表。 */
+  searchScope = $state<SearchScope>("all");
   /** 内存里的活动列表或顺序已偏离磁盘上的 ModsConfig.xml；保存成功后清零（ADR 0010 I3）。 */
   dirty = $state(false);
   /** 移动后通知外层刷新 bootstrap 计数；由 App 注入，避免 store 之间循环依赖。 */
@@ -148,6 +151,52 @@ class ModsStore {
     for (const item of items) for (const tag of item.tags) merged.add(tag);
     const next = [...merged].sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
     if (next.length !== this.knownTags.length) this.knownTags = next;
+  }
+
+  /** 顶栏全局搜索：作用域为「全部」时同时写入两栏，否则只写对应列表。 */
+  setSearchQuery(query: string): void {
+    if (this.searchScope === "all") {
+      this.syncSearchQuery(query);
+      return;
+    }
+    this.listState(this.searchScope).setQuery({ query });
+  }
+
+  /** 切换顶栏搜索作用域；切到「全部」时以当前作用域列表的搜索词统一两栏。 */
+  setSearchScope(scope: SearchScope): void {
+    const previous = this.searchScope;
+    if (scope === previous) return;
+    if (scope === "all" && previous !== "all") {
+      this.syncSearchQuery(this.listState(previous).query.query);
+    }
+    this.searchScope = scope;
+  }
+
+  /** 列内搜索：作用域为「全部」时两栏共用同一搜索词，否则只改该列表。 */
+  setListQuery(list: ListId, query: string): void {
+    if (this.searchScope === "all") {
+      this.syncSearchQuery(query);
+      return;
+    }
+    this.listState(list).setQuery({ query });
+  }
+
+  /** 清空某列表的筛选条件；作用域为「全部」时两栏共用的搜索词一并清空。 */
+  resetListFilters(list: ListId): void {
+    this.listState(list).resetFilters();
+    if (this.searchScope === "all") {
+      const other = list === "active" ? this.inactive : this.active;
+      if (other.query.query !== "") other.setQuery({ query: "" });
+    }
+  }
+
+  private syncSearchQuery(query: string): void {
+    if (this.active.query.query !== query) this.active.setQuery({ query });
+    if (this.inactive.query.query !== query) this.inactive.setQuery({ query });
+  }
+
+  private listState(list: ListId): ModListState {
+    return list === "active" ? this.active : this.inactive;
   }
 
   async loadAll(): Promise<void> {
