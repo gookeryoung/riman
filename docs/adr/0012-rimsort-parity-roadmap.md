@@ -117,7 +117,7 @@ rimsort-rs 的 P0–P3 已落地：扫描、排序、`ModsConfig.xml` 写回、�
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `crates/server/src/api.rs`、`crates/server/src/settings.rs`、`crates/server/src/task.rs`、`crates/server/src/state.rs`、`crates/server/src/sort_detail.rs`、`crates/server/src/instance.rs`、`crates/server/src/mods_view.rs`、`crates/core/src/aux_db/mod.rs`、`crates/core/src/sort/compile.rs`、`crates/core/src/mods/scan.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/components/DetailDrawer.svelte`、`apps/desktop/src/components/SortWarningsDialog.svelte`、`apps/desktop/src/App.svelte`、`apps/desktop/src/lib/modaux.ts`、`apps/desktop/src/lib/types.ts` | `crates/server/tests/api_e2e.rs`、`crates/server/src/sort_detail.rs`、`crates/server/src/instance.rs`、`crates/server/src/settings.rs`、`crates/core/tests/`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/modaux.test.ts` | — |
+| P0 | 已落地 | `crates/server/src/api.rs`、`crates/server/src/settings.rs`、`crates/server/src/task.rs`、`crates/server/src/state.rs`、`crates/server/src/sort_detail.rs`、`crates/server/src/instance.rs`、`crates/server/src/mods_view.rs`、`crates/core/src/aux_db/mod.rs`、`crates/core/src/sort/compile.rs`、`crates/core/src/mods/scan.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/components/DetailDrawer.svelte`、`apps/desktop/src/components/SortWarningsDialog.svelte`、`apps/desktop/src/App.svelte`、`apps/desktop/src/lib/modaux.ts`、`apps/desktop/src/lib/types.ts` | `crates/server/tests/api_e2e.rs`、`crates/server/src/sort_detail.rs`、`crates/server/src/instance.rs`、`crates/server/src/settings.rs`、`crates/core/tests/`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/modaux.test.ts`；`make check`、`make ui`、`npm test -- --run` 全绿 | `a502fd4` |
 | P1 | 未开始 | `crates/server/src/api.rs`、`crates/integrations/src/steam/launch.rs`、`crates/core/src/mods/mods_config.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte` | `crates/server/tests/api_e2e.rs`、`crates/core/tests/`、`npm test`、`make ui` | — |
 | P2 | 未开始 | `crates/server/src/api.rs`、`crates/core/src/db/`、`crates/core/src/aux_db/mod.rs`、`apps/desktop/src/components/pages/DatabasePage.svelte` | `crates/server/tests/api_e2e.rs`、Python 互读用例 | — |
 | P3 | 未开始 | `crates/integrations/src/steam/acf.rs`、`crates/core/src/logs.rs`、`apps/desktop/src/components/pages/LogPage.svelte` | `cargo test -p rimsort-core`、`crates/server/tests/api_e2e.rs` | — |
@@ -128,7 +128,7 @@ rimsort-rs 的 P0–P3 已落地：扫描、排序、`ModsConfig.xml` 写回、�
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted，P0 代码与测试已落地并通过门禁（提交后回填提交号）；P1–P5 未开始。
-- 已完成：差距盘点与本 ADR；P0 接入 5 个排序 / 扫描设置开关（`SortOptions` / `ScanOptions`，扫描开关变化自动重扫并保留激活顺序）、排序成功写脱敏 `Task.detail`（`SortWarningsDetail`）、`PATCH /api/mods/{id}/aux`、前端设置开关 / 排序警告面板 / 详情抽屉 aux 编辑；规格书 S0001 的 HTTP 契约拆分为 S0006（核心）与 S0007（外部集成 / 前端 / CLI）。
+- 当前阶段：Accepted，P0 已落地（`a502fd4`）；P1–P5 未开始。
+- 已完成：差距盘点与本 ADR；P0 接入 5 个排序 / 扫描设置开关（`SortOptions` / `ScanOptions`，扫描开关变化自动重扫并保留激活顺序）、排序成功写脱敏 `Task.detail`（`SortWarningsDetail`）、`PATCH /api/mods/{id}/aux`、前端设置开关 / 排序警告面板 / 详情抽屉 aux 编辑；规格书 S0001 的 HTTP 契约拆分为 S0006（核心）与 S0007（外部集成 / 前端 / CLI）。验证：`make check`（含 workspace 测试、clippy、fmt、doc-lint、constraint-check、adr-check、ui-check）、`make ui`（svelte-check + build）、`npm test -- --run`（87 passed）全绿。
 - 下一步：按 D7 推进 P1（`POST /api/launch`、导入导出与设置摘要扩面）；P2–P5 动工前按 D2 补子 ADR。
 - 已知坑：`settings.json` 的排序 / 扫描字段名保留 Python 原始拼写（含大小写混合字段 `use_moddependencies_as_loadTheseBefore`）；`Task` 序列化同时服务于 SSE 与列表接口，新增 `detail` 时必须 `skip_serializing_if` 保持旧客户端兼容；前端不能回传绝对路径（I4），排序警告中的路径条目须先在 server 映射为 `path_hash` 或只回数量；扫描开关触发重扫只保留仍有效的旧激活路径，重扫失败不回滚已落盘设置；`settings.json` 的 `local_folder` 校验要求位于 `game_folder/Mods` 下（E2E fixture 需提供假游戏目录）。
