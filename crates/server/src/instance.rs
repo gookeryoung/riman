@@ -234,7 +234,14 @@ fn bootstrap_instance(
     let mut result = InstanceBootstrap::default();
     let local = optional_dir(&instance.local_folder);
     let workshop = optional_dir(&instance.workshop_folder);
+    let game = optional_dir(&instance.game_folder);
+    // 内置本体 / DLC 在 `<game_folder>/Data`，来源固定为 Ludeon；目录不存在时静默跳过。
+    let game_data = game
+        .as_deref()
+        .map(|dir| dir.join("Data"))
+        .filter(|dir| dir.is_dir());
     result.mods = scan_instance_dirs(
+        game_data.as_deref(),
         local.as_deref(),
         workshop.as_deref(),
         scan_options,
@@ -259,7 +266,6 @@ fn bootstrap_instance(
         }
     };
 
-    let game = optional_dir(&instance.game_folder);
     result.instance = Some(InstanceRuntime {
         name: instance.name.clone(),
         config_folder,
@@ -332,15 +338,23 @@ fn fill_from_detected(instance: &mut Instance, detected: &DetectedPaths) -> bool
     changed
 }
 
-/// 扫两个根目录并按 `path_hash` 去重；坏目录记警告后跳过。
+/// 扫三个根目录并按 `path_hash` 去重；坏目录记警告后跳过。
+///
+/// 顺序决定同一 packageId 多份副本的优先级（S0002 §5）：
+/// 官方 Data（`Ludeon`）→ 本地 → 创意工坊。
 fn scan_instance_dirs(
+    game_data: Option<&Path>,
     local: Option<&Path>,
     workshop: Option<&Path>,
     scan_options: &ScanOptions,
     warnings: &mut Vec<String>,
 ) -> Vec<ListedMod> {
     let mut mods = Vec::new();
-    for (dir, kind) in [(local, ModType::Local), (workshop, ModType::SteamWorkshop)] {
+    for (dir, kind) in [
+        (game_data, ModType::Ludeon),
+        (local, ModType::Local),
+        (workshop, ModType::SteamWorkshop),
+    ] {
         let Some(dir) = dir else { continue };
         match scan_root(dir, kind, scan_options) {
             Ok(mut scanned) => mods.append(&mut scanned),
@@ -355,12 +369,13 @@ fn scan_instance_dirs(
 /// 把 `ModsConfig.xml` 的启用顺序映射回本地路径。
 ///
 /// 配置里常见「装了但已删除」的 packageId：直接跳过，不报错——它本来就不在扫描结果里。
+/// packageId 按不区分大小写匹配（与游戏及 `PackageId` 口径一致）。
 pub fn active_order_from_config(config: &ModsConfig, mods: &[ListedMod]) -> Vec<PathBuf> {
     let mut by_package: HashMap<&str, &Path> = HashMap::new();
     for item in mods {
         if let Some(id) = item.package_id() {
-            // 同一个 packageId 装了两份时保留先扫到的那个（本地优先于创意工坊）。
-            by_package.entry(id.as_str()).or_insert(item.path.as_path());
+            // 同一个 packageId 装了两份时保留先扫到的那个（官方优先于本地，本地优先于创意工坊）。
+            by_package.entry(id.key()).or_insert(item.path.as_path());
         }
     }
 
@@ -368,7 +383,7 @@ pub fn active_order_from_config(config: &ModsConfig, mods: &[ListedMod]) -> Vec<
     config
         .active_mods()
         .iter()
-        .filter_map(|entry| by_package.get(entry.package_id().as_str()).copied())
+        .filter_map(|entry| by_package.get(entry.package_id().key()).copied())
         .filter(|path| seen.insert(path.to_path_buf()))
         .map(Path::to_path_buf)
         .collect()
@@ -377,8 +392,11 @@ pub fn active_order_from_config(config: &ModsConfig, mods: &[ListedMod]) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rimsort_core::check::{DependencyIssueKind, check};
     use rimsort_core::settings::{Settings, SettingsStore};
+    use rimsort_core::sort::SortOptions;
     use rimsort_core::{AboutXml, Instance, ModsConfig, PackageId, Rules};
+    use std::collections::BTreeMap;
 
     fn listed(dir: &str, package_id: &str) -> ListedMod {
         let about = AboutXml {
@@ -431,6 +449,163 @@ mod tests {
         let order = active_order_from_config(&config, &mods);
         assert_eq!(order.len(), 1);
         assert_eq!(order[0], PathBuf::from("C:/mods/first"));
+    }
+
+    #[test]
+    fn active_order_matches_package_ids_case_insensitively() {
+        let mods = vec![
+            listed("C:/game/Data/Anomaly", "Ludeon.RimWorld.Anomaly"),
+            listed("C:/mods/a", "Bob.Workbench"),
+        ];
+        let mut config = ModsConfig::new("1.6.0");
+        config.set_active_mods(["ludeon.rimworld.anomaly", "bob.workbench"]);
+
+        let order = active_order_from_config(&config, &mods);
+        assert_eq!(
+            order,
+            vec![
+                PathBuf::from("C:/game/Data/Anomaly"),
+                PathBuf::from("C:/mods/a")
+            ],
+            "ModsConfig 与 About.xml 的大小写差异不应把已加载 DLC 当作未加载"
+        );
+    }
+
+    #[test]
+    fn bootstrap_scans_builtin_dlc_and_check_recognizes_loaded_dlc() {
+        let root = scratch("dlc");
+        let paths = Paths::from_root(root.clone());
+        paths.ensure_layout().unwrap();
+
+        let game = root.join("game");
+        let data = game.join("Data");
+        let local = game.join("Mods");
+        let config_dir = root.join("config");
+        for dir in [
+            data.join("Core").join("About"),
+            data.join("Anomaly").join("About"),
+            local.join("Monolith").join("About"),
+            config_dir.clone(),
+            root.join("instances"),
+        ] {
+            std::fs::create_dir_all(&dir).unwrap();
+        }
+        std::fs::write(
+            data.join("Core").join("About").join("About.xml"),
+            "<ModMetaData><packageId>Ludeon.RimWorld</packageId></ModMetaData>",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("Anomaly").join("About").join("About.xml"),
+            "<ModMetaData><packageId>Ludeon.RimWorld.Anomaly</packageId></ModMetaData>",
+        )
+        .unwrap();
+        std::fs::write(
+            local.join("Monolith").join("About").join("About.xml"),
+            r#"<ModMetaData>
+                 <packageId>Test.Monolith</packageId>
+                 <name>Move Your Monolith</name>
+                 <modDependencies>
+                   <li><packageId>ludeon.rimworld.anomaly</packageId><displayName>Anomaly</displayName></li>
+                 </modDependencies>
+               </ModMetaData>"#,
+        )
+        .unwrap();
+        let mut mods_config = ModsConfig::new("1.6.0");
+        // 故意用小写写 ModsConfig，验证与 About.xml 的大小写差异不影响激活映射。
+        mods_config.set_active_mods([
+            "ludeon.rimworld",
+            "ludeon.rimworld.anomaly",
+            "Test.Monolith",
+        ]);
+        mods_config
+            .write_to(&config_dir.join("ModsConfig.xml"))
+            .unwrap();
+
+        let store = SettingsStore::new(paths.clone());
+        let mut settings: Settings = store.load().unwrap().settings;
+        let mut instance = Instance::new("Default", &root);
+        instance.game_folder = game.display().to_string();
+        instance.local_folder = local.display().to_string();
+        instance.config_folder = config_dir.display().to_string();
+        settings.instances.insert("Default".to_owned(), instance);
+        store.save(&settings).unwrap();
+
+        let boot = bootstrap_with(&paths, || None);
+        assert_eq!(boot.mods.len(), 3, "Data 下的本体与 DLC 应一并扫描");
+        let anomaly = boot
+            .mods
+            .iter()
+            .find(|item| item.path.ends_with("Anomaly"))
+            .expect("应扫描到 Anomaly");
+        assert_eq!(anomaly.mod_type, ModType::Ludeon);
+        assert_eq!(anomaly.name(), "RimWorld - Anomaly");
+        let core = boot
+            .mods
+            .iter()
+            .find(|item| item.path.ends_with("Core"))
+            .expect("应扫描到 Core");
+        assert_eq!(core.mod_type, ModType::Ludeon);
+        assert_eq!(core.name(), "RimWorld");
+        assert_eq!(
+            boot.mods[0].mod_type,
+            ModType::Ludeon,
+            "官方内容排在扫描结果最前"
+        );
+        assert_eq!(
+            boot.active,
+            vec![
+                data.join("Core"),
+                data.join("Anomaly"),
+                local.join("Monolith"),
+            ],
+            "ModsConfig 顺序映射到路径，DLC 也进入活动列表"
+        );
+
+        let rules: BTreeMap<PackageId, rimsort_core::sort::ExternalRule> = BTreeMap::new();
+        let report = check(
+            &boot.mods,
+            &boot.active,
+            SortOptions::default(),
+            &rules,
+            &rules,
+        );
+        assert!(
+            report.missing_dependencies.is_empty(),
+            "DLC 已加载时不应再提示依赖缺失：{:?}",
+            report.missing_dependencies
+        );
+
+        let anomaly_path = data.join("Anomaly");
+        let active_without_dlc: Vec<PathBuf> = boot
+            .active
+            .iter()
+            .filter(|path| path.as_path() != anomaly_path.as_path())
+            .cloned()
+            .collect();
+        let report = check(
+            &boot.mods,
+            &active_without_dlc,
+            SortOptions::default(),
+            &rules,
+            &rules,
+        );
+        assert_eq!(
+            report.missing_dependencies.len(),
+            1,
+            "不载入 DLC 后依赖方应提示未启用：{:?}",
+            report.missing_dependencies
+        );
+        let issue = &report.missing_dependencies[0];
+        assert_eq!(issue.owner.as_str(), "Test.Monolith");
+        assert_eq!(issue.declared.as_str(), "ludeon.rimworld.anomaly");
+        assert_eq!(issue.kind, DependencyIssueKind::NotActive);
+        assert_eq!(
+            issue.resolved.as_ref().map(PackageId::as_str),
+            Some("Ludeon.RimWorld.Anomaly")
+        );
+        assert_eq!(issue.resolved_path.as_deref(), Some(anomaly_path.as_path()));
+        std::fs::remove_dir_all(&root).ok();
     }
 
     fn scratch(tag: &str) -> PathBuf {

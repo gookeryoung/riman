@@ -22,6 +22,8 @@ pub struct DlcMetadata {
     pub name: &'static str,
     /// 依赖详情里使用的商店链接。
     pub steam_url: &'static str,
+    /// 官方 About.xml 缺 `<description>` 时的回落文案（与 Python 版一致）。
+    pub description: &'static str,
 }
 
 /// RimWorld 本体与五个官方 DLC，顺序与 Python 字典一致。
@@ -31,36 +33,42 @@ pub const RIMWORLD_DLC_METADATA: &[DlcMetadata] = &[
         package_id: "ludeon.rimworld",
         name: "RimWorld",
         steam_url: "https://store.steampowered.com/app/294100/RimWorld",
+        description: "Base game",
     },
     DlcMetadata {
         app_id: "1149640",
         package_id: "ludeon.rimworld.royalty",
         name: "RimWorld - Royalty",
         steam_url: "https://store.steampowered.com/app/1149640/RimWorld__Royalty",
+        description: "DLC #1",
     },
     DlcMetadata {
         app_id: "1392840",
         package_id: "ludeon.rimworld.ideology",
         name: "RimWorld - Ideology",
         steam_url: "https://store.steampowered.com/app/1392840/RimWorld__Ideology",
+        description: "DLC #2",
     },
     DlcMetadata {
         app_id: "1826140",
         package_id: "ludeon.rimworld.biotech",
         name: "RimWorld - Biotech",
         steam_url: "https://store.steampowered.com/app/1826140/RimWorld__Biotech",
+        description: "DLC #3",
     },
     DlcMetadata {
         app_id: "2380740",
         package_id: "ludeon.rimworld.anomaly",
         name: "RimWorld - Anomaly",
         steam_url: "https://store.steampowered.com/app/2380740/RimWorld__Anomaly/",
+        description: "DLC #4",
     },
     DlcMetadata {
         app_id: "3022790",
         package_id: "ludeon.rimworld.odyssey",
         name: "RimWorld - Odyssey",
         steam_url: "https://store.steampowered.com/app/3022790/RimWorld__Odyssey/",
+        description: "DLC #5",
     },
 ];
 
@@ -69,6 +77,14 @@ pub fn dlc_metadata(app_id: &str) -> Option<&'static DlcMetadata> {
     RIMWORLD_DLC_METADATA
         .iter()
         .find(|meta| meta.app_id == app_id)
+}
+
+/// 按 packageId（不区分大小写）查官方本体 / DLC 元数据。
+pub fn dlc_by_package_id(package_id: &str) -> Option<&'static DlcMetadata> {
+    let key = package_id.trim().to_lowercase();
+    RIMWORLD_DLC_METADATA
+        .iter()
+        .find(|meta| meta.package_id == key)
 }
 
 /// Workshop 页面链接（与 integrations 的 `SteamWebApi::workshop_url` 同口径）。

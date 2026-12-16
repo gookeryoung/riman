@@ -5,6 +5,7 @@
 //! `*ByVersion` 是**非叠加**覆盖：命中后整段替换基础值，`forceLoad*` 例外，永远追加
 //! （ADR 0002 D6）。
 
+use crate::db::dlc_by_package_id;
 use crate::xml::XmlNode;
 
 use super::model::{AboutXml, InvalidReason, ModDependency, Rules};
@@ -75,11 +76,13 @@ pub fn parse(root: &XmlNode, opts: &AboutOptions) -> ParsedAbout {
         .is_missing()
         .then_some(InvalidReason::MissingPackageId);
 
-    // Python 版在缺 <name> 时回落到 packageId（官方 DLC 的 About.xml 就没有 <name>），
-    // 因此这里不判无效，只是名称不好看。
+    // 官方本体 / DLC 的 About.xml 没有 <name> / <description>：先回落到官方元数据里的
+    // 显示名与描述，未知 packageId 再回落到 packageId（对齐 Python `_parse_basic`）。
+    let dlc = dlc_by_package_id(package_id.as_str());
     let name = root
         .child_text("name")
         .map(str::to_string)
+        .or_else(|| dlc.map(|meta| meta.name.to_string()))
         .unwrap_or_else(|| package_id.as_str().to_string());
 
     let mut authors: Vec<String> = Vec::new();
@@ -98,7 +101,10 @@ pub fn parse(root: &XmlNode, opts: &AboutOptions) -> ParsedAbout {
         .map(str::to_string)
         .collect();
 
-    let mut description = root.child_text("description").map(clamp_description);
+    let mut description = root
+        .child_text("description")
+        .map(clamp_description)
+        .or_else(|| dlc.map(|meta| meta.description.to_string()));
     if let Some(node) = root.child("descriptionsByVersion")
         && let Some(matched) = match_version(node, &opts.target_version)
     {
@@ -300,12 +306,31 @@ mod tests {
     }
 
     #[test]
-    fn name_falls_back_to_package_id() {
+    fn name_and_description_fall_back_to_official_dlc_metadata() {
         let parsed = about(
-            "<ModMetaData><packageId>ludeon.rimworld.royalty</packageId></ModMetaData>",
+            "<ModMetaData><packageId>Ludeon.RimWorld.Anomaly</packageId></ModMetaData>",
             &AboutOptions::default(),
         );
-        assert_eq!(parsed.about.name, "ludeon.rimworld.royalty");
+        assert_eq!(parsed.about.name, "RimWorld - Anomaly");
+        assert_eq!(parsed.about.description.as_deref(), Some("DLC #4"));
+        assert!(parsed.invalid.is_none());
+
+        let lower = about(
+            "<ModMetaData><packageId>ludeon.rimworld</packageId></ModMetaData>",
+            &AboutOptions::default(),
+        );
+        assert_eq!(lower.about.name, "RimWorld");
+        assert_eq!(lower.about.description.as_deref(), Some("Base game"));
+    }
+
+    #[test]
+    fn name_falls_back_to_package_id_for_unknown_mods() {
+        let parsed = about(
+            "<ModMetaData><packageId>someone.unknown.mod</packageId></ModMetaData>",
+            &AboutOptions::default(),
+        );
+        assert_eq!(parsed.about.name, "someone.unknown.mod");
+        assert_eq!(parsed.about.description, None);
         assert!(parsed.invalid.is_none());
     }
 

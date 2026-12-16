@@ -29,8 +29,8 @@ pub mod verify;
 pub mod write;
 
 pub use builder::{
-    DlcMetadata, RIMWORLD_DLC_METADATA, WorkshopDetail, apply_workshop_details, dlc_metadata,
-    merge_app_dependencies, pfids_needing_dlc_deps, skeleton_steam_db, workshop_url,
+    DlcMetadata, RIMWORLD_DLC_METADATA, WorkshopDetail, apply_workshop_details, dlc_by_package_id,
+    dlc_metadata, merge_app_dependencies, pfids_needing_dlc_deps, skeleton_steam_db, workshop_url,
 };
 pub use error::{DbError, DbResult};
 pub use io::{

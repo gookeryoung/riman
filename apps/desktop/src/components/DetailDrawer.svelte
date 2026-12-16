@@ -1,5 +1,6 @@
 <script lang="ts">
   import { resolveMediaUrl } from "$lib/api";
+  import { BASE_GAME_PACKAGE_ID } from "$lib/clear";
   import { errorMessage } from "$lib/errors";
   import { formatBytes, formatUnix, formatVersionTag } from "$lib/format";
   import { t } from "$lib/i18n/index.svelte";
@@ -25,6 +26,10 @@
   const versionTag = $derived(detail ? formatVersionTag(detail.version) : null);
   const hasIssues = $derived(
     Boolean(detail && (detail.errors.length > 0 || detail.warnings.length > 0)),
+  );
+  const isOfficial = $derived(detail?.source === "expansion");
+  const officialBadge = $derived(
+    isOfficial ? (detail?.package_id.toLowerCase() === BASE_GAME_PACKAGE_ID ? "CORE" : "DLC") : null,
   );
   // 多选时（且当前详情属于所选集合）颜色标记应用到全部所选模组。
   const bulkColorTargets = $derived(
@@ -155,8 +160,8 @@
               <span class="tag-chip soft" title={t("detail.supported")}>{supported}</span>
             {/each}
           {/if}
-          <span class="tag-chip source" title={t("filter.source")}>
-            {t(`list.source.${detail.source}`)}
+          <span class="tag-chip source" class:official={isOfficial} title={t("filter.source")}>
+            {officialBadge ?? t(`list.source.${detail.source}`)}
           </span>
           <span class="tag-chip soft mono" title={t("filter.type")}>
             {detail.kind === "csharp" ? "C#" : "XML"}
@@ -419,3 +424,13 @@
     </div>
   {/if}
 </aside>
+
+<style>
+  :global(.tag-chip.source.official) {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+</style>

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
+  import { BASE_GAME_PACKAGE_ID } from "$lib/clear";
   import { formatVersionTag, safeCssColor } from "$lib/format";
   import type { ModSource, ModSummary } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
@@ -25,9 +26,15 @@
 
   const color = $derived(safeCssColor(mod.color));
   const versionTag = $derived(formatVersionTag(mod.version));
+  // 官方本体 / DLC（来自 `<game_folder>/Data`）在列表里单独标记；DLC 可从活动列表移出以不载入。
+  const isOfficial = $derived(mod.source === "expansion");
+  const isBaseGame = $derived(
+    isOfficial && mod.package_id.toLowerCase() === BASE_GAME_PACKAGE_ID,
+  );
   const rowTitle = $derived(
     [
       mod.name,
+      isOfficial ? t("list.source.expansion") : null,
       `${t("detail.package_id")}: ${mod.package_id}`,
       mod.authors.length > 0 ? `${t("detail.authors")}: ${mod.authors.join(", ")}` : null,
       mod.version ? `${t("detail.version")}: ${mod.version}` : null,
@@ -43,6 +50,7 @@
 
 <div
   class="mod-row {selected ? 'selected' : ''} {mod.valid ? '' : 'invalid'}"
+  class:official={isOfficial}
   role="option"
   aria-selected={selected}
   data-id={mod.id}
@@ -52,7 +60,11 @@
   {#if color}
     <span class="mod-color" style:background={color}></span>
   {/if}
-  {#if mod.source !== "workshop"}
+  {#if isOfficial}
+    <span class="badge kind source official-badge" title={t("list.source.expansion")}>
+      {isBaseGame ? "CORE" : "DLC"}
+    </span>
+  {:else if mod.source !== "workshop"}
     <span class="badge kind source" title={t(`list.source.${mod.source}`)}>
       {SOURCE_SHORT[mod.source]}
     </span>
@@ -86,3 +98,33 @@
     {/if}
   </div>
 </div>
+
+<style>
+  :global(.mod-row.official:not(.selected)) {
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--accent) 12%, transparent),
+      transparent 58%
+    );
+  }
+
+  :global(.mod-row.official:not(.selected):hover) {
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--accent) 18%, transparent),
+      var(--hover) 58%
+    );
+  }
+
+  :global(.mod-row.official .mod-name) {
+    font-weight: 600;
+  }
+
+  :global(.badge.official-badge) {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+    color: var(--accent);
+    font-weight: 600;
+    letter-spacing: 0.03em;
+  }
+</style>

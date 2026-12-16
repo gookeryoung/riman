@@ -42,6 +42,7 @@
 | [S0005](0005-migration-roadmap.md) | 迁移路线与验收 | 阶段、工作流、验收矩阵、基准方法、风险登记 | `docs/adr/`、Python 原版 |
 | [S0006](0006-http-api.md) | HTTP 接口契约（核心） | 端点表、任务 / 事件、模组与 aux、启动与导入导出、设置、实例、日志 | `crates/server/src/lib.rs`、`crates/server/src/api.rs` |
 | [S0007](0007-http-api-integrations.md) | HTTP 接口契约（外部集成与前端 / CLI） | 数据库更新、Steam / GitHub / Git / TODDS / Rentry、启动直启、前端契约、`serve` | `crates/server/src/api.rs`、`apps/desktop/src/lib/types.ts` |
+| [S0008](0008-builtin-dlc.md) | 内置 DLC 与依赖判定 | `Data` 目录扫描、活动列表映射与显示、DLC 依赖判定 | `crates/server/src/instance.rs`、`crates/core/src/mods/about.rs`、`crates/core/src/db/builder.rs` |
 
 ## 什么时候写规格书
 
