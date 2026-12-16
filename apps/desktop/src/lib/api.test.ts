@@ -489,3 +489,44 @@ describe("启动与模组列表导入导出端点", () => {
     expect(calls[2]?.[1].method).toBeUndefined();
   });
 });
+
+describe("模组检查端点", () => {
+  it("checkMods 走只读 GET /api/check 并返回完整报告", async () => {
+    const report = {
+      active_mods: 2,
+      inactive_mods: 3,
+      total_issues: 1,
+      missing_dependencies: [
+        {
+          owner_id: "mod-0001",
+          owner_name: "Owner",
+          owner_package_id: "owner.mod",
+          owner_active: true,
+          declared_package_id: "missing.mod",
+          declared_name: "Missing",
+          kind: "not_installed",
+          resolved_id: null,
+          resolved_name: null,
+          resolved_package_id: null,
+        },
+      ],
+      incompatibilities: [],
+      load_order_violations: [],
+      invalid_mods: [],
+      duplicate_packages: [],
+      cycles: [],
+      unknown_active_paths: 0,
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse(report)) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await expect(api.checkMods()).resolves.toEqual(report);
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("http://x/api/check");
+    expect(init.method).toBeUndefined();
+    expect(new Headers(init.headers).get(TOKEN_HEADER)).toBe("t");
+  });
+});

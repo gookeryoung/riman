@@ -307,6 +307,85 @@ export interface InvalidModWarning {
   reason: string;
 }
 
+/** `GET /api/check` 响应：活动 + 未活动模组的依赖、冲突、加载顺序与无效条目检查。 */
+export interface CheckReport {
+  active_mods: number;
+  inactive_mods: number;
+  total_issues: number;
+  missing_dependencies: CheckDependencyIssue[];
+  incompatibilities: CheckIncompatibilityIssue[];
+  load_order_violations: CheckLoadOrderIssue[];
+  invalid_mods: CheckInvalidModIssue[];
+  duplicate_packages: CheckDuplicatePackageIssue[];
+  cycles: CheckCycle[];
+  unknown_active_paths: number;
+}
+
+export interface CheckDependencyIssue {
+  owner_id: string;
+  owner_name: string;
+  owner_package_id: string;
+  owner_active: boolean;
+  declared_package_id: string;
+  declared_name: string | null;
+  /** `not_installed` = 本地未安装；`not_active` = 已安装但未启用。 */
+  kind: "not_installed" | "not_active";
+  resolved_id: string | null;
+  resolved_name: string | null;
+  resolved_package_id: string | null;
+}
+
+export interface CheckIncompatibilityIssue {
+  left_id: string;
+  left_name: string;
+  left_package_id: string;
+  left_active: boolean;
+  right_id: string;
+  right_name: string;
+  right_package_id: string;
+  right_active: boolean;
+  both_active: boolean;
+}
+
+export interface CheckLoadOrderIssue {
+  owner_id: string;
+  owner_name: string;
+  owner_package_id: string;
+  target_id: string;
+  target_name: string;
+  target_package_id: string;
+  /** `load_before` = 应排在目标前；`load_after` = 应排在目标后。 */
+  kind: "load_before" | "load_after";
+}
+
+export interface CheckInvalidModIssue {
+  id: string;
+  name: string;
+  package_id: string | null;
+  active: boolean;
+  reason: string;
+}
+
+export interface CheckDuplicatePackageIssue {
+  package_id: string;
+  kept_id: string;
+  kept_name: string;
+  kept_active: boolean;
+  duplicate_id: string;
+  duplicate_name: string;
+  duplicate_active: boolean;
+}
+
+export interface CheckCycle {
+  nodes: CheckCycleNode[];
+}
+
+export interface CheckCycleNode {
+  package_id: string;
+  name: string;
+  id: string | null;
+}
+
 /** `PATCH /api/mods/{id}/aux` 请求体（字段均可选）。 */
 export interface ModAuxPatch {
   /** `#rrggbb`；传 null 清除颜色。 */

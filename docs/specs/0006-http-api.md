@@ -1,9 +1,9 @@
 # S0006 HTTP 接口契约（核心）
 
 规格编号：S0006
-来源代码：`crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/launch.rs`、`crates/server/src/mods_io.rs`、`crates/server/src/sort_detail.rs`、`crates/server/src/task.rs`、`crates/server/src/state.rs`、`crates/server/src/settings.rs`、`crates/server/src/instance.rs`
-最后核对：2026-12-16（含 ADR 0012 P0 / P1：设置开关与摘要扩面、`Task.detail`、`/api/launch`、`/api/mods/import` / `export`）
-相关 ADR：ADR 0001、ADR 0009、ADR 0011、ADR 0012
+来源代码：`crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/launch.rs`、`crates/server/src/mods_io.rs`、`crates/server/src/sort_detail.rs`、`crates/server/src/check_view.rs`、`crates/server/src/task.rs`、`crates/server/src/state.rs`、`crates/server/src/settings.rs`、`crates/server/src/instance.rs`
+最后核对：2026-12-16（含 ADR 0012 P0 / P1 与 ADR 0013：排序警告仅活动模组、`GET /api/check`）
+相关 ADR：ADR 0001、ADR 0009、ADR 0011、ADR 0012、ADR 0013
 相关约束：H11、H12、H18、H19
 
 所有端点前缀 `/api`，除 `/api/health` 外都要求 `X-RimSort-Token`。
@@ -21,6 +21,7 @@
 | POST | `/api/launch` | 启动游戏任务（Steam 协议 / 直启，可选备份与 TODDS） |
 | POST | `/api/sort` | 触发排序（返回任务 id） |
 | POST | `/api/sort/apply` | 写回 `ModsConfig.xml` |
+| GET | `/api/check` | 检查活动 + 未活动模组的依赖、冲突、加载顺序、无效条目与重复 packageId（只读） |
 | GET | `/api/dbs` | 数据库状态（版本、条目数、更新时间） |
 | POST | `/api/dbs/update` | 更新指定库（任务） |
 | GET | `/api/rules/{source}` | 读取社区 / 用户规则库 |
@@ -47,7 +48,8 @@
 
 已落地的任务与事件（2026-12-15，ADR 0001 P1）：
 
-- `POST /api/sort` → `202 { task_id }`。任务 `kind = sort`，跑完把顺序写进「激活顺序」并推 `mods_changed`；有环时任务 `failed`，同时推 `error`（`code = sort_cycle`）。算法取设置快照的 `sorting_algorithm`（`PATCH /api/settings` 可改，越界值回落 `Topological`），请求体忽略；同时按设置快照构造 `SortOptions`（`use_moddependencies_as_loadTheseBefore` → `use_moddependencies_as_load_these_before`、`use_alternative_package_ids_as_satisfying_dependencies`），`check_dependencies_on_sort=false` 时仍完成排序但抑制缺失依赖警告。排序成功时任务 `detail` 写入脱敏后的 `SortWarningsDetail = { missing_dependencies[], incompatibilities[], invalid_mods[], unknown_active_paths, ignored_inferred_edges, total }`：缺失依赖项为 `{ owner_package_id, owner_name, owner_id?, declared_package_id }`、不兼容对为 `{ left_package_id, left_name, right_package_id, right_name }`、无效模组为 `{ id: path_hash, reason: "missing.about" | "duplicate.packageid" }`，未知激活路径只回数量、被忽略的推断边只回数量，不含任何文件系统路径；`total` 为各分组计数之和（被抑制的缺失依赖不计）。外置规则每次排序现读 `dbs/communityRules.json` 与 `dbs/userRules.json`，按 About → Community → User 合并（S0003 §2）；文件不存在视为空库，文件存在但读取或解析失败时任务 `failed` 且 `message` 以「读取社区规则库失败 / 读取用户规则库失败」开头。
+- `POST /api/sort` → `202 { task_id }`。任务 `kind = sort`，跑完把顺序写进「激活顺序」并推 `mods_changed`；有环时任务 `failed`，同时推 `error`（`code = sort_cycle`）。算法取设置快照的 `sorting_algorithm`（`PATCH /api/settings` 可改，越界值回落 `Topological`），请求体忽略；同时按设置快照构造 `SortOptions`（`use_moddependencies_as_loadTheseBefore` → `use_moddependencies_as_load_these_before`、`use_alternative_package_ids_as_satisfying_dependencies`），`check_dependencies_on_sort=false` 时仍完成排序但抑制缺失依赖警告。排序警告与排序本身都只覆盖激活集合：未活动模组的无效条目、重复 packageId、缺失依赖、不兼容与推断边均不出现；活动模组依赖已安装但未激活的模组按激活集合判定为缺失依赖（ADR 0013 D1）。排序成功时任务 `detail` 写入脱敏后的 `SortWarningsDetail = { missing_dependencies[], incompatibilities[], invalid_mods[], unknown_active_paths, ignored_inferred_edges, total }`：缺失依赖项为 `{ owner_package_id, owner_name, owner_id?, declared_package_id }`、不兼容对为 `{ left_package_id, left_name, right_package_id, right_name }`、无效模组为 `{ id: path_hash, reason: "missing.about" | "duplicate.packageid" }`，未知激活路径只回数量、被忽略的推断边只回数量，不含任何文件系统路径；`total` 为各分组计数之和（被抑制的缺失依赖不计）。外置规则每次排序现读 `dbs/communityRules.json` 与 `dbs/userRules.json`，按 About → Community → User 合并（S0003 §2）；文件不存在视为空库，文件存在但读取或解析失败时任务 `failed` 且 `message` 以「读取社区规则库失败 / 读取用户规则库失败」开头。
+- `GET /api/check` → `200 + CheckReport = { active_mods, inactive_mods, total_issues, missing_dependencies[], incompatibilities[], load_order_violations[], invalid_mods[], duplicate_packages[], cycles[], unknown_active_paths }`（只读，不加任务、不写任何文件，设置只读仍可用）。显式检查不受 `check_dependencies_on_sort` 影响，规则合一口径与排序相同（About → Community → User），环检测复用 `Sorter`；读取规则库失败返回 `500 internal_error`。各分组条目：`missing_dependencies` 为 `{ owner_id, owner_name, owner_package_id, owner_active, declared_package_id, declared_name?, kind: "not_installed" | "not_active", resolved_id?, resolved_name?, resolved_package_id? }`（活动模组按激活集合判定，已安装但未启用为 `not_active` 并给出实际命中的 `resolved_*`，未活动模组只在依赖完全未安装时上报 `not_installed`；备选 packageId 仍受 `use_alternative_package_ids_as_satisfying_dependencies` 控制）；`incompatibilities` 为 `{ left_id, left_name, left_package_id, left_active, right_id, right_name, right_package_id, right_active, both_active }`（已安装模组间的对称去重对，`both_active=false` 表示潜在冲突）；`load_order_violations` 为 `{ owner_id, owner_name, owner_package_id, target_id, target_name, target_package_id, kind: "load_before" | "load_after" }`（仅当前激活顺序与显式加载顺序规则冲突）；`invalid_mods` 为 `{ id, name, package_id?, active, reason }`（原因码 `missing.about` / `broken.xml` / `missing.packageid` / `missing.name`）；`duplicate_packages` 为 `{ package_id, kept_id, kept_name, kept_active, duplicate_id, duplicate_name, duplicate_active }`（按路径排序第一份保留）；`cycles` 为 `[{ nodes: [{ package_id, name, id? }] }]`；`unknown_active_paths` 只回数量。所有条目只含 `path_hash` / 名称 / packageId，不含真实路径；`total_issues` 为各分组条目数、循环数与 `unknown_active_paths` 之和。
 - `POST /api/sort/apply` → `202 { task_id }`（`kind = apply`）。把激活顺序按 packageId 写回实例的 `ModsConfig.xml`：先备份到 `backups/mods_config/`，成功写回后按设置 `max_backups`（1–10，默认 3）清理最旧备份，再原子写；无 packageId 的项跳过并在消息里报数。没有实例上下文时 `400 invalid_request`，激活列表为空或没有任何可写 packageId 时任务 `failed`（不回落为全部模组），`ModsConfig.xml` 不存在或解析失败时任务 `failed`。
 - `GET /api/tasks` → `{ items: Task[] }`，最新在前。`Task = { id, kind, status, progress, message, started_at, finished_at, detail? }`，时间为 unix 秒，`progress` 0–100 或 `null`，`detail` 缺省省略（排序成功任务写入上述 `SortWarningsDetail`，启动任务写入 `LaunchTaskDetail`，其余任务不带该键）。
 - `POST /api/tasks/{id}/cancel` → `200 + Task`；未知 id 是 `404 not_found`，已结束的任务原样返回（幂等）。取消是协作式的：排序毫秒级，取消只在落状态前生效。

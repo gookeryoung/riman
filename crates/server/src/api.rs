@@ -604,6 +604,36 @@ pub struct TaskRef {
     pub task_id: String,
 }
 
+/// `GET /api/check`：检查活动 + 未活动模组的依赖、不兼容、加载顺序、无效条目与重复 packageId。
+///
+/// 显式检查动作，不受 `check_dependencies_on_sort` 开关影响；只读、不修改任何状态。
+/// 规则合并与环检测复用 `rimsort_core::check`，对外只回脱敏视图（不含真实路径）。
+pub async fn check_mods(
+    State(state): State<AppState>,
+) -> Result<Json<crate::check_view::CheckReportView>, ApiError> {
+    let mods = state.mods();
+    let active_order = state.active_order();
+    let summary = state.settings_summary();
+    let sort_options = SortOptions {
+        use_moddependencies_as_load_these_before: summary.use_moddependencies_as_loadTheseBefore,
+        use_alternative_package_ids: summary.use_alternative_package_ids_as_satisfying_dependencies,
+    };
+    let dbs_dir = state.paths().dbs_dir().to_path_buf();
+    let view = tokio::task::spawn_blocking(move || {
+        let (community, user) = load_sort_rules(&dbs_dir).map_err(ApiError::internal)?;
+        let report =
+            rimsort_core::check::check(&mods, &active_order, sort_options, &community, &user);
+        Ok::<_, ApiError>(crate::check_view::CheckReportView::from_report(
+            &report,
+            &mods,
+            &active_order,
+        ))
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("检查模组失败：{error}")))??;
+    Ok(Json(view))
+}
+
 /// `/api/sort`：起一个排序任务，立刻返回 `202 + task_id`（S0001 §4）。
 ///
 /// 请求体忽略：排序算法取设置快照的 `sorting_algorithm`（`PATCH /api/settings` 可改）。

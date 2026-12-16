@@ -6,6 +6,7 @@
 //! 真值以 `GET /api/tasks` 为准（S0001 §4）。
 
 mod api;
+mod check_view;
 mod cors;
 pub mod db_build;
 mod error;
@@ -105,6 +106,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/todds/run", post(todds::run))
         .route("/api/sort", post(api::start_sort))
         .route("/api/sort/apply", post(api::apply_sort))
+        .route("/api/check", get(api::check_mods))
         .route("/api/tasks", get(api::list_tasks))
         .route("/api/tasks/{id}/cancel", post(api::cancel_task))
         .route("/api/events", get(api::events))

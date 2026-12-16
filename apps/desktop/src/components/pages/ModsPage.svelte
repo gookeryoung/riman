@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
+  import CheckDialog from "../CheckDialog.svelte";
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import DetailDrawer from "../DetailDrawer.svelte";
   import FilterCard from "../FilterCard.svelte";
@@ -35,6 +36,7 @@
   let confirmClear = $state(false);
   let rentryOpen = $state(false);
   let ioOpen = $state(false);
+  let checkOpen = $state(false);
   let narrowList = $state<ListId>("active");
   let isNarrow = $state(false);
 
@@ -82,6 +84,7 @@
     if (confirmClear) confirmClear = false;
     else if (ioOpen) ioOpen = false;
     else if (rentryOpen) rentryOpen = false;
+    else if (checkOpen) checkOpen = false;
     else if (detailOpen) closeDetail();
   }
 </script>
@@ -149,6 +152,15 @@
       >
         <Icon name="chevron-left" size={15} />
         <span class="label">{t("action.restore")}</span>
+      </button>
+      <button
+        class="btn ghost"
+        title={t("action.check")}
+        aria-label={t("action.check")}
+        onclick={() => (checkOpen = true)}
+      >
+        <Icon name="search" size={15} />
+        <span class="label">{t("action.check")}</span>
       </button>
       <button
         class="btn"
@@ -249,6 +261,10 @@
 
 {#if ioOpen}
   <ModListIoDialog onclose={() => (ioOpen = false)} />
+{/if}
+
+{#if checkOpen}
+  <CheckDialog onclose={() => (checkOpen = false)} />
 {/if}
 
 {#if confirmClear}

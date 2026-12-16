@@ -20,7 +20,17 @@ use crate::mods::{ListedMod, PackageId};
 pub use compile::{ExternalRule, SortOptions};
 pub use error::SortError;
 
+pub(crate) use compile::EffectiveRules;
 use compile::{SortMod, compile as compile_rules, merge_rules};
+
+/// 合并单个模组的三层排序规则；检查模块复用同一口径，避免规则合并分叉（S0003 §2）。
+pub(crate) fn merged_rules(
+    about: &crate::mods::Rules,
+    community: Option<&ExternalRule>,
+    user: Option<&ExternalRule>,
+) -> EffectiveRules {
+    merge_rules(about, community, user)
+}
 
 /// 排序算法，与 `settings.json` 的 `sorting_algorithm` 同名（S0002 §3.3）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -152,6 +162,7 @@ impl<'a> Sorter<'a> {
         let mut path_to_pid: BTreeMap<PathBuf, PackageId> = BTreeMap::new();
         let mut seen: BTreeSet<PackageId> = BTreeSet::new();
         let mut unsortable: BTreeSet<PathBuf> = BTreeSet::new();
+        let mut duplicate_paths: BTreeSet<PathBuf> = BTreeSet::new();
 
         for listed in by_path.values() {
             let Some(about) = listed.about.as_ref() else {
@@ -159,10 +170,14 @@ impl<'a> Sorter<'a> {
                 continue;
             };
             if !seen.insert(about.package_id.clone()) {
-                warnings.invalid_mods.push(InvalidMod {
-                    path: listed.path.clone(),
-                    reason: InvalidModReason::DuplicatePackageId,
-                });
+                duplicate_paths.insert(listed.path.clone());
+                // 排序只针对激活列表：未活动副本即使 packageId 重复也不进排序警告。
+                if self.active.contains(&listed.path) {
+                    warnings.invalid_mods.push(InvalidMod {
+                        path: listed.path.clone(),
+                        reason: InvalidModReason::DuplicatePackageId,
+                    });
+                }
                 continue;
             }
             let community = self
@@ -187,12 +202,18 @@ impl<'a> Sorter<'a> {
                     path: path.clone(),
                     reason: InvalidModReason::NoAboutXml,
                 });
-            } else {
+            } else if !duplicate_paths.contains(path) {
                 warnings.unknown_active_paths.push(path.clone());
             }
         }
 
-        let compiled = compile_rules(&sortable, self.options);
+        // 排序与警告都只覆盖激活集合：未活动模组的规则 / 依赖 / 冲突不参与排序，
+        // 也不出现在排序警告里（缺失依赖按激活集合判定，已安装但未启用同样算缺失）。
+        let active_mods: Vec<SortMod> = sortable
+            .into_iter()
+            .filter(|module| active_pids.contains(&module.package_id))
+            .collect();
+        let compiled = compile_rules(&active_mods, self.options);
         warnings.missing_dependencies = compiled.missing_dependencies.clone();
         warnings.ignored_inferred_edges = compiled.ignored_inferred_edges;
         warnings.incompatibilities = compiled.incompatibility_pairs();
@@ -204,7 +225,7 @@ impl<'a> Sorter<'a> {
         }
 
         let tiers = tiers::build(&compiled, &active_pids);
-        let names = NameIndex::new(&sortable);
+        let names = NameIndex::new(&active_mods);
         let mut order: Vec<PathBuf> = Vec::with_capacity(active_pids.len());
         for graph in &tiers.graphs {
             let sorted = match self.algorithm {

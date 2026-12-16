@@ -5521,3 +5521,210 @@ async fn mods_export_renders_active_order_without_rewriting_file() {
     std::fs::remove_dir_all(&root).ok();
     std::fs::remove_dir_all(&fallback_root).ok();
 }
+
+#[tokio::test]
+async fn check_reports_active_and_inactive_mod_problems_without_paths() {
+    let root = unique_root("check-report");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+
+    let mut owner = listed("C:/secret/Owner", "owner.mod", "Owner", true);
+    {
+        let about = owner.about.as_mut().expect("构造的模组带 About");
+        about.rules.dependencies.push(rimsort_core::ModDependency {
+            package_id: PackageId::new("local.mod"),
+            display_name: Some("Local".to_string()),
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+        about.rules.dependencies.push(rimsort_core::ModDependency {
+            package_id: PackageId::new("absent.mod"),
+            display_name: None,
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+        about
+            .rules
+            .incompatible_with
+            .push(PackageId::new("other.mod"));
+    }
+    let mut active_second = listed("C:/secret/Active2", "active2.mod", "Active2", true);
+    active_second
+        .about
+        .as_mut()
+        .expect("构造的模组带 About")
+        .rules
+        .load_after
+        .push(PackageId::new("owner.mod"));
+    let local = listed("C:/secret/Local", "local.mod", "Local", true);
+    let other = listed("C:/secret/Other", "other.mod", "Other", true);
+    let mut inactive = listed("C:/secret/Inactive", "inactive.mod", "Inactive", true);
+    inactive
+        .about
+        .as_mut()
+        .expect("构造的模组带 About")
+        .rules
+        .dependencies
+        .push(rimsort_core::ModDependency {
+            package_id: PackageId::new("missing.mod"),
+            display_name: None,
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+    let duplicate = listed("C:/secret/Zdup", "owner.mod", "DupOwner", true);
+    let mut broken = listed("C:/secret/Broken", "broken.mod", "Broken", false);
+    broken.about = None;
+    broken.invalid_reason = Some(rimsort_core::InvalidReason::BrokenXml {
+        message: "bad xml".to_string(),
+    });
+
+    state.set_mods(vec![
+        owner,
+        active_second,
+        local,
+        other,
+        inactive,
+        duplicate,
+        broken,
+    ]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/secret/Active2"),
+        PathBuf::from("C:/secret/Owner"),
+        PathBuf::from("C:/secret/Ghost"),
+    ]);
+
+    let (status, body) = call(router(state), get_with_token("/api/check")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["active_mods"], 2);
+    assert_eq!(body["inactive_mods"], 5);
+    assert_eq!(body["unknown_active_paths"], 1);
+    assert_eq!(body["cycles"], serde_json::json!([]));
+
+    let missing = body["missing_dependencies"]
+        .as_array()
+        .expect("missing_dependencies 是数组");
+    assert_eq!(missing.len(), 3);
+    let owner_local = missing
+        .iter()
+        .find(|item| {
+            item["owner_package_id"] == "owner.mod" && item["declared_package_id"] == "local.mod"
+        })
+        .expect("活动模组依赖未活动本地模组");
+    assert_eq!(owner_local["kind"], "not_active");
+    assert_eq!(owner_local["owner_active"], true);
+    assert_eq!(owner_local["owner_id"], "C:-secret-Owner");
+    assert_eq!(owner_local["resolved_package_id"], "local.mod");
+    assert_eq!(owner_local["resolved_id"], "C:-secret-Local");
+    assert_eq!(owner_local["declared_name"], "Local");
+
+    let owner_absent = missing
+        .iter()
+        .find(|item| {
+            item["owner_package_id"] == "owner.mod" && item["declared_package_id"] == "absent.mod"
+        })
+        .expect("活动模组缺失依赖");
+    assert_eq!(owner_absent["kind"], "not_installed");
+    assert_eq!(owner_absent["owner_active"], true);
+    assert!(owner_absent["resolved_id"].is_null());
+
+    let inactive_missing = missing
+        .iter()
+        .find(|item| item["owner_package_id"] == "inactive.mod")
+        .expect("未活动模组依赖缺失也应报告");
+    assert_eq!(inactive_missing["kind"], "not_installed");
+    assert_eq!(inactive_missing["owner_active"], false);
+    assert_eq!(inactive_missing["owner_id"], "C:-secret-Inactive");
+
+    let incompatibilities = body["incompatibilities"]
+        .as_array()
+        .expect("incompatibilities 是数组");
+    assert_eq!(incompatibilities.len(), 1);
+    assert_eq!(incompatibilities[0]["both_active"], false);
+    let pair = [
+        incompatibilities[0]["left_package_id"]
+            .as_str()
+            .unwrap_or_default(),
+        incompatibilities[0]["right_package_id"]
+            .as_str()
+            .unwrap_or_default(),
+    ];
+    assert!(pair.contains(&"owner.mod") && pair.contains(&"other.mod"));
+
+    let order = body["load_order_violations"]
+        .as_array()
+        .expect("load_order_violations 是数组");
+    assert_eq!(order.len(), 1);
+    assert_eq!(order[0]["owner_package_id"], "active2.mod");
+    assert_eq!(order[0]["target_package_id"], "owner.mod");
+    assert_eq!(order[0]["kind"], "load_after");
+
+    let invalid = body["invalid_mods"]
+        .as_array()
+        .expect("invalid_mods 是数组");
+    assert_eq!(invalid.len(), 1);
+    assert_eq!(invalid[0]["id"], "C:-secret-Broken");
+    assert_eq!(invalid[0]["reason"], "broken.xml");
+    assert_eq!(invalid[0]["active"], false);
+
+    let duplicates = body["duplicate_packages"]
+        .as_array()
+        .expect("duplicate_packages 是数组");
+    assert_eq!(duplicates.len(), 1);
+    assert_eq!(duplicates[0]["package_id"], "owner.mod");
+    assert_eq!(duplicates[0]["kept_id"], "C:-secret-Owner");
+    assert_eq!(duplicates[0]["duplicate_id"], "C:-secret-Zdup");
+    assert_eq!(duplicates[0]["kept_active"], true);
+    assert_eq!(duplicates[0]["duplicate_active"], false);
+
+    let serialized = body.to_string();
+    assert!(
+        !serialized.contains("C:/secret") && !serialized.contains("Ghost"),
+        "检查结果不得泄露真实路径：{serialized}"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn sort_task_warnings_only_cover_active_mods() {
+    let root = unique_root("sort-active-only");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let mut owner = listed("C:/mods/Owner", "owner.mod", "Owner", true);
+    owner
+        .about
+        .as_mut()
+        .expect("构造的模组带 About")
+        .rules
+        .dependencies
+        .push(rimsort_core::ModDependency {
+            package_id: PackageId::new("inactive.mod"),
+            display_name: None,
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+    let inactive = listed("C:/mods/Inactive", "inactive.mod", "Inactive", true);
+    let mut broken = listed("C:/mods/Broken", "broken.mod", "Broken", false);
+    broken.about = None;
+    broken.invalid_reason = Some(rimsort_core::InvalidReason::MissingAbout);
+    state.set_mods(vec![owner, inactive, broken]);
+    state.set_active_order(vec![PathBuf::from("C:/mods/Owner")]);
+
+    let app = router(state);
+    let (status, body) = call(app.clone(), post_with_token("/api/sort")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id 是字符串");
+    let task = wait_for_task(app, task_id).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    let detail = &task["detail"];
+    // 活动模组依赖已安装但未活动的模组：排序警告按激活集合判定为缺失。
+    let missing = detail["missing_dependencies"]
+        .as_array()
+        .expect("missing_dependencies 是数组");
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0]["owner_package_id"], "owner.mod");
+    assert_eq!(missing[0]["declared_package_id"], "inactive.mod");
+    // 未活动的无效模组 / 未活动规则不产生排序警告。
+    assert_eq!(detail["incompatibilities"], serde_json::json!([]));
+    assert_eq!(detail["invalid_mods"], serde_json::json!([]));
+    assert_eq!(detail["unknown_active_paths"], 0);
+    assert_eq!(detail["total"], 1);
+    std::fs::remove_dir_all(&root).ok();
+}

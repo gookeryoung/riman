@@ -2,6 +2,7 @@ import type {
   ApiErrorBody,
   ApiErrorCode,
   Bootstrap,
+  CheckReport,
   DbKey,
   DetectedPaths,
   GitHubPullRequestRequest,
@@ -123,6 +124,8 @@ export interface ApiClient {
   setActive(active: string[]): Promise<void>;
   startSort(): Promise<TaskRef>;
   applySort(): Promise<TaskRef>;
+  /** 检查活动 + 未活动模组的依赖、冲突、加载顺序与无效条目（只读）。 */
+  checkMods(): Promise<CheckReport>;
   /** 创建启动游戏任务（202 + task_id，kind = launch）。 */
   launchGame(): Promise<TaskRef>;
   /** 导入 ModsConfig.xml / `.rws` 存档里的模组列表（只替换内存激活顺序）。 */
@@ -228,6 +231,7 @@ export function createApi(options: ApiOptions): ApiClient {
       request<void>("/api/mods/active", { method: "POST", body: JSON.stringify({ active }) }),
     startSort: () => request<TaskRef>("/api/sort", { method: "POST", body: "{}" }),
     applySort: () => request<TaskRef>("/api/sort/apply", { method: "POST", body: "{}" }),
+    checkMods: () => request<CheckReport>("/api/check"),
     launchGame: () => request<TaskRef>("/api/launch", { method: "POST", body: "{}" }),
     importModList: (format, content) =>
       request<ModListImportResult>("/api/mods/import", {

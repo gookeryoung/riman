@@ -398,3 +398,46 @@ fn about_xml_type_is_reachable() {
     let about: &AboutXml = module.about.as_ref().expect("about 存在");
     assert_eq!(about.name, "A");
 }
+
+#[test]
+fn inactive_mods_do_not_produce_sort_warnings() {
+    let mut broken = listed("mods/broken", "broken.mod", "Broken");
+    broken.about = None;
+    let mods = vec![
+        listed("mods/a", "a.mod", "A"),
+        with_rules(listed("mods/b", "b.mod", "B"), |rules| {
+            dependency(rules, "absent.mod", &[]);
+        }),
+        with_rules(listed("mods/c", "c.mod", "C"), |rules| {
+            incompatible_with(rules, &["a.mod"]);
+        }),
+        listed("mods/z-dupe", "a.mod", "Duplicate A"),
+        broken,
+    ];
+    let active = active(&["mods/a"]);
+    let result = sort(&mods, &active, SortAlgorithm::Topological);
+    assert_eq!(paths(&result), vec!["mods/a"]);
+    assert_eq!(result.warnings, SortWarnings::default());
+}
+
+#[test]
+fn active_mod_dependency_on_inactive_installed_mod_is_reported_missing() {
+    let mods = vec![
+        with_rules(listed("mods/a", "a.mod", "A"), |rules| {
+            dependency(rules, "b.mod", &[]);
+        }),
+        listed("mods/b", "b.mod", "B"),
+    ];
+    let active = active(&["mods/a"]);
+    let result = sort(&mods, &active, SortAlgorithm::Topological);
+    assert_eq!(paths(&result), vec!["mods/a"]);
+    assert_eq!(result.warnings.missing_dependencies.len(), 1);
+    assert_eq!(
+        result.warnings.missing_dependencies[0].owner.as_str(),
+        "a.mod"
+    );
+    assert_eq!(
+        result.warnings.missing_dependencies[0].declared.as_str(),
+        "b.mod"
+    );
+}

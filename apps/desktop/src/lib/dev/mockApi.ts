@@ -1,6 +1,9 @@
 import { ApiError, type ApiClient } from "../api";
 import type {
   Bootstrap,
+  CheckDependencyIssue,
+  CheckDuplicatePackageIssue,
+  CheckReport,
   DbKey,
   DetectedPaths,
   InstancePaths,
@@ -223,6 +226,165 @@ export function createMockApi(): ApiClient {
       };
       tasks.unshift(task);
       return { task_id: task.id };
+    },
+
+    async checkMods() {
+      await wait(DELAY_MS * 2);
+      const active = activeMods();
+      const inactive = inactiveMods();
+      const activeIds = new Set(active.map((mod) => mod.id));
+      const byPackage = new Map<string, ModSummary>();
+      for (const mod of mods) {
+        const key = mod.package_id.toLowerCase();
+        if (key && !byPackage.has(key)) byPackage.set(key, mod);
+      }
+      const missing: CheckDependencyIssue[] = [];
+      const seen = new Set<string>();
+      for (const owner of active.slice(0, 24)) {
+        const detail = fixture.detail(owner.id);
+        if (!detail) continue;
+        for (const dep of detail.dependencies) {
+          const key = `${owner.id}|${dep.package_id.toLowerCase()}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const resolved = dep.id
+            ? byId.get(dep.id)
+            : byPackage.get(dep.package_id.toLowerCase());
+          if (resolved && activeIds.has(resolved.id)) continue;
+          missing.push({
+            owner_id: owner.id,
+            owner_name: owner.name,
+            owner_package_id: owner.package_id,
+            owner_active: true,
+            declared_package_id: dep.package_id,
+            declared_name: dep.name || null,
+            kind: resolved ? "not_active" : "not_installed",
+            resolved_id: resolved?.id ?? null,
+            resolved_name: resolved?.name ?? null,
+            resolved_package_id: resolved?.package_id ?? null,
+          });
+          if (missing.length >= 10) break;
+        }
+        if (missing.length >= 10) break;
+      }
+      let inactiveMissing = 0;
+      for (const owner of inactive.slice(0, 16)) {
+        if (inactiveMissing >= 4) break;
+        const detail = fixture.detail(owner.id);
+        if (!detail) continue;
+        for (const dep of detail.dependencies) {
+          if (inactiveMissing >= 4) break;
+          const key = `${owner.id}|${dep.package_id.toLowerCase()}`;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const installed = dep.id
+            ? byId.get(dep.id)
+            : byPackage.get(dep.package_id.toLowerCase());
+          if (installed) continue;
+          missing.push({
+            owner_id: owner.id,
+            owner_name: owner.name,
+            owner_package_id: owner.package_id,
+            owner_active: false,
+            declared_package_id: dep.package_id,
+            declared_name: dep.name || null,
+            kind: "not_installed",
+            resolved_id: null,
+            resolved_name: null,
+            resolved_package_id: null,
+          });
+          inactiveMissing += 1;
+        }
+      }
+      missing.sort((left, right) => {
+        if (left.owner_active !== right.owner_active) return left.owner_active ? -1 : 1;
+        return left.owner_name.localeCompare(right.owner_name);
+      });
+
+      const [firstActive, secondActive, thirdActive] = active;
+      const incompatibilities =
+        firstActive && secondActive
+          ? [
+              {
+                left_id: firstActive.id,
+                left_name: firstActive.name,
+                left_package_id: firstActive.package_id,
+                left_active: true,
+                right_id: secondActive.id,
+                right_name: secondActive.name,
+                right_package_id: secondActive.package_id,
+                right_active: true,
+                both_active: true,
+              },
+            ]
+          : [];
+      const load_order_violations =
+        secondActive && thirdActive
+          ? [
+              {
+                owner_id: thirdActive.id,
+                owner_name: thirdActive.name,
+                owner_package_id: thirdActive.package_id,
+                target_id: secondActive.id,
+                target_name: secondActive.name,
+                target_package_id: secondActive.package_id,
+                kind: "load_after" as const,
+              },
+            ]
+          : [];
+      const invalid_mods = mods
+        .filter((mod) => !mod.valid)
+        .slice(0, 8)
+        .map((mod) => ({
+          id: mod.id,
+          name: mod.name,
+          package_id: mod.package_id || null,
+          active: activeIds.has(mod.id),
+          reason: mod.errors[0] ?? "missing.about",
+        }));
+      const duplicate_packages: CheckDuplicatePackageIssue[] = [];
+      const grouped = new Map<string, ModSummary[]>();
+      for (const mod of mods) {
+        const key = mod.package_id.toLowerCase();
+        if (!key) continue;
+        grouped.set(key, [...(grouped.get(key) ?? []), mod]);
+      }
+      for (const group of grouped.values()) {
+        if (group.length < 2 || duplicate_packages.length >= 4) continue;
+        const [kept, ...rest] = group;
+        if (!kept) continue;
+        for (const duplicate of rest) {
+          duplicate_packages.push({
+            package_id: kept.package_id,
+            kept_id: kept.id,
+            kept_name: kept.name,
+            kept_active: activeIds.has(kept.id),
+            duplicate_id: duplicate.id,
+            duplicate_name: duplicate.name,
+            duplicate_active: activeIds.has(duplicate.id),
+          });
+        }
+      }
+      const cycles: CheckReport["cycles"] = [];
+      const total_issues =
+        missing.length +
+        incompatibilities.length +
+        load_order_violations.length +
+        invalid_mods.length +
+        duplicate_packages.length +
+        cycles.length;
+      return clone({
+        active_mods: active.length,
+        inactive_mods: inactive.length,
+        total_issues,
+        missing_dependencies: missing,
+        incompatibilities,
+        load_order_violations,
+        invalid_mods,
+        duplicate_packages,
+        cycles,
+        unknown_active_paths: 0,
+      } satisfies CheckReport);
     },
 
     async launchGame() {

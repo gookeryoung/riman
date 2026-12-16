@@ -18,7 +18,8 @@
 
 输出：`SortResult { order: Vec<PathBuf>, warnings }`（顺序即加载顺序），或 `SortError`。
 `warnings` 含 `missing_dependencies`、`invalid_mods`、`unknown_active_paths`、`incompatibilities`、
-`ignored_inferred_edges`（S0003 §6）。
+`ignored_inferred_edges`（S0003 §6）。**排序与 warnings 都只覆盖激活集合**：未活动模组的无效条目、
+重复 packageId、缺失依赖、不兼容与推断边都不进入排序警告（ADR 0013 D1）。
 
 ## 2. 规则合并
 
@@ -65,8 +66,9 @@ tier1：`adaptive.storage.framework`、`aoba.framework`、`aoba.exosuit.framewor
 | `A.modDependencies = {B}`（开关打开） | `A → B`，但 A 属 tier1 / tier3 时不建；与显式反向边冲突时丢弃并计数 |
 | `A.incompatibleWith = {B}` | 不建排序边；记入不兼容报告（对称） |
 
-只对「两端都在激活集合内」的规则建边；未满足的依赖进 `missing_dependencies`。
-未安装依赖的统计与 `use_moddependencies_as_load_these_before` 无关：即使不转成边，也照常报告。
+只对「两端都在激活集合内」的规则建边并生成警告；缺失依赖、不兼容对、推断边都只在激活集合上统计。
+活动模组的依赖按激活集合判定：已安装但未激活同样计入 `missing_dependencies`（未活动模组不产生排序警告）。
+未满足的依赖是否统计与 `use_moddependencies_as_load_these_before` 无关：即使不转成边，也照常报告。
 
 ## 5. 算法
 
@@ -90,11 +92,12 @@ tier1：`adaptive.storage.framework`、`aoba.framework`、`aoba.exosuit.framewor
 | 错误 | 触发 | 返回 |
 |---|---|---|
 | `Cycle { cycles }` | 存在环 | 422 / CLI 退出码 4；`cycles` 为闭合的 packageId 路径列表（首尾相同） |
-| `InvalidMod { path, reason }` | 条目无法参与排序（无 About / 重复 packageId） | 包含在结果 `warnings`，不中断 |
+| `InvalidMod { path, reason }` | 激活集合内条目无法参与排序（无 About / 重复 packageId；未活动同包名副本不告警） | 包含在结果 `warnings`，不中断 |
 
 **不返回部分结果**：有环时整次排序失败（I3）。环检测在激活子图上、任何 tier 排序之前完成；
 因此两种算法对同一个环的结论一致（Python 的 Alphabetical 不检测环，见 §9）。
-`missing_dependencies` 不是错误：声明了但未安装的依赖只进 `warnings`（ADR 0003 D8）。
+`missing_dependencies` 不是错误：声明了但不在激活集合（未安装或已安装未激活）的依赖只进 `warnings`（ADR 0003 D8 / ADR 0013 D1）；`check_dependencies_on_sort=false` 只抑制上报，不改变排序结果。
+全量（活动 + 未活动）问题分析由独立的 `GET /api/check` 提供（S0006 / ADR 0013 D2–D3），不复用排序 warnings。
 
 ### 6.1 命令行
 

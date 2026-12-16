@@ -11,6 +11,7 @@
 
 pub mod aux_db;
 pub mod backups;
+pub mod check;
 pub mod db;
 pub mod error;
 pub mod fs;
