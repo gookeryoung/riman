@@ -1,7 +1,7 @@
 //! `rimsort` 命令行：薄封装，只做参数解析与进程编排（H5）。
 //!
-//! 目前落地 `serve`、`version`、`db verify`、`settings export|import` 与 `sort`；
-//! `build-db` 随 S0005 的 P3 接入。
+//! 目前落地 `serve`、`version`、`db verify`、`settings export|import`、`sort`
+//! 与 `build-db`。
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -37,6 +37,8 @@ enum Command {
     Version,
     /// 元数据库体检（只读，不改文件）
     Db(cmd::db::DbArgs),
+    /// 从 Steam WebAPI 构建 Workshop 元数据库
+    BuildDb(cmd::build_db::BuildDbArgs),
     /// 设置导出 / 导入
     Settings(cmd::settings::SettingsArgs),
     /// 排序扫描到的模组并打印加载顺序
@@ -67,6 +69,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::Serve { port, mods } => serve(port, &mods).await,
         Command::Db(args) => cmd::db::run(args),
+        Command::BuildDb(args) => cmd::build_db::run(args).await,
         Command::Settings(args) => cmd::settings::run(args),
         Command::Sort(args) => cmd::sort::run(args),
     }

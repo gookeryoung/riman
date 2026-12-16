@@ -51,6 +51,7 @@ Tauri 默认的 `currentUser` 会把程序装进 `$LOCALAPPDATA\<产品名>`，�
 | `RIMSORT_HOME` | 覆盖数据根目录 | 最高 |
 | `RIMSORT_DEV` | `1` 时使用 `./data` 作为数据根，隔离开发数据 | 高于默认目录 |
 | `RIMSORT_PORT` | 仅 `rimsort serve` 生效，指定端口（默认 0） | 高于配置 |
+| `RIMSORT_STEAM_API_KEY` | 仅 `rimsort build-db` 生效：Steam WebAPI key，`--api-key` 的下一级回退（S0004 §1.2） | 低于 `--api-key`、高于 `settings.json` 的 `steam_apikey` |
 | `RIMSORT_GITHUB_TOKEN` | GitHub token（CI / 高级用户） | 兜底：低于 keyring 与 `settings.json`（ADR 0006 D3） |
 | `RUST_LOG` | 日志过滤（`tracing` 语法） | 运行时 |
 
@@ -263,7 +264,7 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 
 **命令行**：`rimsort settings export --file <路径>` 导出一份归一化后的完整文档（含
 `schema_version`）；`rimsort settings import --file <路径>` 先备份当前设置再导入，未知字段保留。
-两者都尊重 `--data-dir` 与环境变量优先级。
+两者都尊重 `--data-dir` 与环境变量优先级。`rimsort build-db` 的输出位置、覆盖 / 合并与 key 回退见 S0004 §1.2。
 
 **HTTP**：`GET /api/settings/health`（需 token）返回 `schema_version`、`status`
 （`created` / `unchanged` / `migrated` / `normalized` / `error`）、`read_only`、`reason`、

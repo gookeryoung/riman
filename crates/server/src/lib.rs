@@ -7,6 +7,7 @@
 
 mod api;
 mod cors;
+pub mod db_build;
 mod error;
 mod event;
 pub mod instance;

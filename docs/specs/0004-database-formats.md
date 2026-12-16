@@ -1,8 +1,8 @@
 # S0004 数据库文件格式
 
 规格编号：S0004
-来源代码：`crates/core/src/db/model.rs`、`crates/core/src/db/io.rs`、`crates/core/src/db/write.rs`、`crates/core/src/db/merge.rs`、`crates/core/src/db/stream.rs`、`crates/core/src/db/verify.rs`、`crates/core/src/aux_db/mod.rs`、`crates/cli/src/cmd/db.rs`
-最后核对：2026-12-15（P0–P2 已实现，代码待提交）
+来源代码：`crates/core/src/db/model.rs`、`crates/core/src/db/io.rs`、`crates/core/src/db/write.rs`、`crates/core/src/db/merge.rs`、`crates/core/src/db/stream.rs`、`crates/core/src/db/verify.rs`、`crates/core/src/db/builder.rs`、`crates/core/src/aux_db/mod.rs`、`crates/server/src/db_build.rs`、`crates/cli/src/cmd/db.rs`、`crates/cli/src/cmd/build_db.rs`
+最后核对：2026-12-16（P0–P2 已实现；P3 的 `rimsort build-db` 与 Steam 全量发现已接）
 相关 ADR：ADR 0004、ADR 0005
 相关约束：H9、H10、H18
 
@@ -12,7 +12,7 @@
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `version` | int | 库版本号（当前 0） |
+| `version` | int | 库版本号（unix 秒；建库 / 在线更新时写 `当前时间 + database_expiry`，旧静态样本可为 0） |
 | `database` | map | 键为 pfid 或 Steam AppID（DLC 条目） |
 
 条目（`SteamDbEntry`）：
@@ -41,6 +41,32 @@ DLC 条目由建库初始化时写入（键为 AppID，如 `294100`），字段�
 - **`null` 与缺失不等价**：`gameVersions` / `authors` 读入 `null` 时保留 `null`，不改成 `[]` 或 `""`。
 - **键序**：已知字段按上表顺序输出；`database` 条目按读入顺序（`IndexMap`），新增条目追加在末尾。
 - **依赖写法**：`["a.b", "https://..."]` 与 `{"name": "...", "url": "..."}` 都按原样写回，不统一成同一种形态。
+
+### 1.2 建库（`rimsort build-db` / Steam 全量发现）
+
+代码：纯数据变换在 `rimsort_core::db::builder`，网络编排在 `rimsort_server::db_build`，
+CLI 与 `POST /api/dbs/update` 共用同一流程（Python 版 `init_empty_db_from_publishedfileids` /
+`_process_mod_details` / `_merge_app_deps` 口径）。
+
+1. **发现**：`IPublishedFileService/QueryFiles` 按 cursor 分页，pfid 去重保序；`--limit N` 只截取前 N 个。
+2. **骨架**：先写 6 个官方条目（`294100` 本体 + `1149640` Royalty + `1392840` Ideology +
+   `1826140` Biotech + `2380740` Anomaly + `3022790` Odyssey，字段 `appid` / `url` / `packageid` / `name`），
+   再按发现顺序补 Workshop 条目（`url` 为 Workshop 链接）；`version = 当前 unix 秒 + expiry`
+   （CLI 的 expiry 为 0，server 取设置 `database_expiry`）。
+3. **详情**：`IPublishedFileService/GetDetails` 每批 200；`result != 1` 只写 `unpublished = true`；
+   正常条目写 `steamName` / `url` / 按 `tag` 排序的 `tags`，子项解析进
+   `dependencies[child] = [显示名, url]`（显示名取 `name` > `steamName` > `UNKNOWN`，已下架子项跳过）。
+   第一轮查不到的子项去重收集后补拉一轮，并重放全部缓存详情；补拉失败保留已有结果记 warning。
+4. **DLC 软依赖**（`--dlc-data`，默认开）：Steamworks 可用时查询未齐备条目的 `GetAppDependencies`，
+   只合并 6 个官方 AppID 且不覆盖已有依赖；默认构建未编译 Steamworks 时跳过并记 warning。
+5. **写盘**：默认整份覆盖（`save_steam_db`）；`--update` 要求目标已存在并走 `update_steam_db`
+   流式合并（保留 `packageId` 等本地字段与旧条目）。`POST /api/dbs/update` 配了 `steam_apikey`
+   时走全量发现并与现有库合并，写前备份到 `backups/db/`，失败不动旧库。
+
+CLI 参数：`--api-key <KEY>`（缺省依次回退 `RIMSORT_STEAM_API_KEY`、`settings.json` 的 `steam_apikey`）、
+`--output <FILE>`（缺省 `<数据根>/dbs/steamDB.json`，父目录须已存在）、`--data-dir <DIR>`、
+`--limit N`、`--update` / `--overwrite`（默认覆盖）、`--dlc-data` / `--no-dlc-data`、
+`--api-base <URL>`（测试 / 代理）、`--quiet`。
 
 ## 2. communityRules.json / userRules.json
 

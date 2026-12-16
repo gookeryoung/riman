@@ -19,6 +19,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod builder;
 pub mod error;
 pub mod io;
 pub mod merge;
@@ -27,6 +28,10 @@ pub mod stream;
 pub mod verify;
 pub mod write;
 
+pub use builder::{
+    DlcMetadata, RIMWORLD_DLC_METADATA, WorkshopDetail, apply_workshop_details, dlc_metadata,
+    merge_app_dependencies, pfids_needing_dlc_deps, skeleton_steam_db, workshop_url,
+};
 pub use error::{DbError, DbResult};
 pub use io::{
     load_external_rules, load_ignore, load_mod_ids_to_fix, load_replacements, load_steam_db,
