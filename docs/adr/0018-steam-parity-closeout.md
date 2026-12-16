@@ -1,6 +1,6 @@
 # ADR 0018: Steam 收尾：ACF 写回接线、订阅面与启动就绪（ADR 0012 P4 子 ADR）
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-16
 Related: ADR 0005、ADR 0012（D2 / D5 / P4）、ADR 0016；`crates/integrations/src/steam/{acf,acf_ops,steamworks,client,launch}.rs`、`crates/server/src/{api,launch,steam,task,settings,lib}.rs`、`apps/desktop/src/`、`docs/specs/0007-http-api-integrations.md`、`docs/specs/0002-data-layout-and-settings.md`
 
@@ -45,7 +45,7 @@ ADR 0012 把第 4 批（P4）定为「Workshop 更新检查与更新面板、Ste
 
 ### P0：ACF 写操作接线
 
-1. `SettingsSummary` / `SettingsPatch` 增加 `steamcmd_auto_clear_depot_cache: bool`（全局设置字段，同名透传）。
+1. `SettingsSummary` / `SettingsPatch` 增加 `steamcmd_auto_clear_depot_cache: bool`（当前实例字段，默认 `true`，与 Python 版同名；无当前实例且值非默认时 `409`）。
 2. `POST /api/steam/depotcache/clear`：解析当前实例的 SteamCMD 路径（`crates/server/src/steam.rs` 已有配置来源）；未配置 / 目录缺失 400 `invalid_request`；调用 `acf_ops::clear_depot_cache`，成功返回 `{ "cleared": bool }`；设置只读不影响（清的是 SteamCMD 缓存目录，`steamcmd_ignore` 等其他保护沿用现有实例校验）。
 3. `POST /api/steam/acf/import`：body `{ "content": string }`（大小上限 16 MiB，超限 400）；要求当前实例配置了 SteamCMD ACF 路径且文件存在（否则 400）；把 `content` 写入 `RIMSORT_HOME/tmp/` 下的临时 ACF 文件后调用 `acf_ops::import_workshop_sections(steamcmd_acf_path, temp_path)`，返回 `ImportReport`；`applied=false` 时也返回 200 与前后计数（表示无变化）。若后续删除模组入口存在则在该任务里接 `acf_ops::purge_mods`（传入 `steamcmd_auto_clear_depot_cache` 门控与 depotcache 目录），否则本期内保持库函数 + 单测并在 ADR 交接里注明。
 4. `steam.rs` 增加一个解析 SteamCMD 路径的辅助函数（acf / depotcache / install 三个路径），供 P0–P2 端点共用。
@@ -109,16 +109,17 @@ ADR 0012 把第 4 批（P4）定为「Workshop 更新检查与更新面板、Ste
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/integrations/src/steam/acf_ops.rs`、`crates/server/src/api.rs`、`crates/server/src/steam.rs`、`crates/server/src/settings.rs` | `crates/server/tests/api_e2e.rs` | — |
-| P1 | 未开始 | `crates/integrations/src/steam/availability.rs`、`crates/integrations/src/steam/launch.rs`、`crates/server/src/steam.rs`、`crates/server/src/launch.rs`、`crates/server/src/settings.rs` | `crates/server/tests/api_e2e.rs` | — |
-| P2 | 未开始 | `crates/server/src/api.rs`、`crates/server/src/steam.rs`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/components/` | `crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | — |
-| P3 | 未开始 | `crates/server/src/steam.rs`、`crates/server/src/settings.rs`、`apps/desktop/src/lib/stores/mods.svelte.ts` | `crates/server/tests/api_e2e.rs` | — |
+| P0 | 进行中 | `crates/integrations/src/steam/acf_ops.rs`、`crates/server/src/steam.rs`、`crates/server/src/settings.rs`、`apps/desktop/src/components/IntegrationsPanel.svelte` | `crates/server/tests/api_e2e.rs`、`crates/integrations/src/steam/acf_ops.rs` | — |
+| P1 | 进行中 | `crates/integrations/src/steam/availability.rs`、`crates/integrations/src/steam/launch.rs`、`crates/server/src/steam.rs`、`crates/server/src/launch.rs`、`crates/server/src/settings.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte` | `crates/server/tests/api_e2e.rs`、`crates/integrations/src/steam/availability.rs` | — |
+| P2 | 进行中 | `crates/server/src/steam.rs`、`crates/integrations/src/steam/steamworks.rs`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/steamSubscriptions.ts`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/components/DetailDrawer.svelte`、`apps/desktop/src/components/ModListIoDialog.svelte` | `crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | — |
+| P3 | 进行中 | `crates/server/src/steam.rs`、`crates/server/src/settings.rs`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/components/IntegrationsPanel.svelte` | `crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | — |
 
-> 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
+> 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径，且「提交」列填真实 commit sha；本轮因工作区有并行会话的暂存改动按 AGENTS §6.2 只 `git add` 不提交，四期实现与测试均已完成并留在工作区，提交后把状态改为「已落地」并回填 sha、Status 改为 `Implemented`。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Proposed，待人工评审；评审通过后把 Status 改为 `Accepted`，按 P0 → P1 → P2 → P3 实现。
-- 已完成（前置库层，已在工作区、未提交——工作区有并行在途改动）：`acf.rs` 保序可写模型 + `to_acf_string` / `write_to_file`；`acf_ops.rs` 四个 ACF 写操作与 `clear_depot_cache` / 路径校验；`steamworks.rs` 重订阅第 5 阶段 `download_item`（`ResubscribeReport.downloads`）与批量订阅 / 取消的「整批排队 + 共用 30 秒等待窗口」；相关单测 129 项通过、`cargo check --features steamworks` 通过。
-- 下一步：人工评审本 ADR；通过后实现 P0（设置字段 + 两个端点）。
-- 已知坑：`crates/server/src/settings.rs` 的 `SettingsSummary` 是扁平白名单，新增字段须同时改 `from_settings` / `defaults` / `SettingsPatch` 解析与 `apply_settings`；测试必须临时 `RIMSORT_HOME` 与临时 SteamCMD 目录并设置 `steamcmd_ignore` 避免触碰真实路径（H14）；`steamworks` feature 只在 `cargo check --features steamworks` 下编译，CI 默认构建不含它。
+- 当前阶段：`Accepted`（依据用户本轮「继续到结束」确认按本 ADR 施工）；P0–P3 的实现、前端入口、规格书（S0002 / S0007）与测试均已在工作区完成并通过内环检查，等待并行会话的在途改动提交后由本工作区落一次提交并回填落地表 sha。
+- 已落地（工作区，未提交）：P0 设置字段 `steamcmd_auto_clear_depot_cache` + `POST /api/steam/depotcache/clear` + `POST /api/steam/acf/import`（写前 `.backup` + 失败恢复）+ `IntegrationsPanel` 清理 / 导入入口；P1 `availability.rs`、`GET /api/steam/status` 扩展 `steamworks` / `steam_running`、`POST /api/steam/ensure`、`steam_client_integration`、协议启动前置 400、直启 `steam_appid.txt` 管理写入 `detail.steam_appid`、设置页开关与提示；P2 `subscribe` / `unsubscribe` / `resubscribe` 端点（门控 + 黑名单过滤 `ignored` + `kind="steamworks"`）、右键菜单 / 详情抽屉 / 缺失条目列表入口（置灰提示 + 二次确认 + toast）；P3 `POST /api/steam/workshop/check-updates`（`steam_apikey` 校验、500 分块、aux 外部时间戳回写、`kind="workshop_update"`）、`steam_mods_update_check` 自动触发（30 秒冷却、409 静默、失败仅 toast）与 IntegrationsPanel 手动入口。
+- 验证：`cargo check --workspace --all-targets`、`cargo test -p rimsort-server`（含新增 8 个 Steam 收尾 e2e）、`cargo test -p rimsort-integrations --lib`（含 `--features steamworks` 检查）、`npm run check` / `npm test`（119→新增 api 调用断言）通过；文档脚本 `check-docs` / `check-constraints` / `check-adr` / `check-deps` 见提交前记录。
+- 下一步：并行会话的暂存改动落盘后，`git add` 本次路径并提交（建议 `feat(steam): 完成 ADR 0018 Steam 收尾接线`），把落地表四期改为「已落地」+ commit sha、Status 改为 `Implemented`；手动验证真实 Windows + Steam 客户端的订阅 / 取消 / 重订阅与 `steam_appid.txt` 行为。
+- 已知坑：`steam_apikey` 不进 `SettingsSummary`，前端只通过 `GET /api/steam/status.metadata` 判断；`steam_mods_update_check` 自动触发放在 `mods.loadAll / refreshAll` 成功后（冷却 30 秒防任务完成刷新回环）；`steamworks` feature 未编译时 `ensure` 仍可拉起 Steam 但状态保持 `disabled`，订阅接口按 400 门控；工作区有并行暂存改动时禁止 `git commit`。

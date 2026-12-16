@@ -6,9 +6,61 @@
 //! 参数按 Steam 的写法接在 `//` 之后（如 `-quicktest`），空格与引号做百分号编码；
 //! 与 Python 版「协议启动忽略 run_args」不同，这里按 ADR 0005 的决策透传。
 
+use std::path::{Path, PathBuf};
+
 use tokio::process::Command;
 
 use crate::{Error, Result};
+
+/// RimWorld 的 Steam AppID（`steam_appid.txt` 内容）。
+pub const RIMWORLD_APP_ID_TEXT: &str = "294100";
+
+/// 同步游戏目录的 `steam_appid.txt`（对齐 Python 版 `_do_run_game`，ADR 0018 D4）。
+///
+/// - `enabled = true`：文件不存在或内容不是 `294100` 时写入 `294100`（内容一致不重写）；
+/// - `enabled = false`：文件存在时删除；
+/// - macOS 放在 `.app` 的上一级目录，Windows / Linux 放在游戏目录内；
+/// - 返回实际写入 / 删除的路径；无需改动时为 `None`。
+pub fn sync_steam_appid_txt(game_folder: &Path, enabled: bool) -> Result<Option<PathBuf>> {
+    let path = appid_txt_path(game_folder);
+    if enabled {
+        if let Ok(existing) = std::fs::read(&path)
+            && existing == RIMWORLD_APP_ID_TEXT.as_bytes()
+        {
+            return Ok(None);
+        }
+        rimsort_core::fs::atomic_write(&path, RIMWORLD_APP_ID_TEXT.as_bytes()).map_err(
+            |error| {
+                let source = match error {
+                    rimsort_core::CoreError::Io { source, .. } => source,
+                    other => std::io::Error::other(other.to_string()),
+                };
+                Error::io(&path, source)
+            },
+        )?;
+        Ok(Some(path))
+    } else if path.exists() {
+        std::fs::remove_file(&path).map_err(|error| Error::io(&path, error))?;
+        Ok(Some(path))
+    } else {
+        Ok(None)
+    }
+}
+
+fn appid_txt_path(game_folder: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    {
+        // macOS：`steam_appid.txt` 必须放在 `.app` 包外。
+        game_folder
+            .parent()
+            .unwrap_or(game_folder)
+            .join("steam_appid.txt")
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        game_folder.join("steam_appid.txt")
+    }
+}
 
 /// 拼出 `steam://` URI；参数为空时只启动游戏本体。
 pub fn rungame_uri(app_id: u32, args: &str) -> String {
@@ -99,5 +151,55 @@ mod tests {
             rungame_uri(294_100, "  -logfile out.log  "),
             "steam://rungameid/294100//-logfile%20out.log"
         );
+    }
+
+    #[test]
+    fn steam_appid_txt_is_created_kept_and_removed() {
+        let base = std::env::temp_dir().join(format!(
+            "rimsort-steam-appid-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or_default()
+        ));
+        let game_folder = base.join("Game");
+        std::fs::create_dir_all(&game_folder).expect("建游戏目录");
+
+        // 开启：写入 294100。
+        let path = sync_steam_appid_txt(&game_folder, true)
+            .expect("应写入")
+            .expect("首次应改动");
+        assert_eq!(path, appid_txt_path(&game_folder));
+        assert_eq!(std::fs::read(&path).expect("读回"), b"294100");
+        // 内容一致：不重写，返回 None。
+        assert!(
+            sync_steam_appid_txt(&game_folder, true)
+                .expect("无改动")
+                .is_none()
+        );
+        // 内容不同：覆盖成 294100。
+        std::fs::write(&path, b"123").expect("写旧内容");
+        assert!(
+            sync_steam_appid_txt(&game_folder, true)
+                .expect("应覆盖")
+                .is_some()
+        );
+        assert_eq!(std::fs::read(&path).expect("读回"), b"294100");
+        // 关闭：删除已存在的文件。
+        assert!(
+            sync_steam_appid_txt(&game_folder, false)
+                .expect("应删除")
+                .is_some()
+        );
+        assert!(!path.exists());
+        // 再关闭：无文件，无改动。
+        assert!(
+            sync_steam_appid_txt(&game_folder, false)
+                .expect("无改动")
+                .is_none()
+        );
+
+        std::fs::remove_dir_all(&base).ok();
     }
 }

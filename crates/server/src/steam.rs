@@ -8,22 +8,28 @@
 //! - 合集展开复用 `SteamClient::import_collection`，匹配到的已装有效模组按合集顺序追加到
 //!   激活列表末尾（ADR 0005 D7）。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rimsort_core::{Paths, SettingsStore};
+use rimsort_core::{AuxStore, ModType, Paths, SettingsStore};
 use rimsort_integrations::CancelToken;
 use rimsort_integrations::Error as IntegrationError;
+use rimsort_integrations::http::HttpClientConfig;
 use rimsort_integrations::steam::ApiKey;
+use rimsort_integrations::steam::acf::AcfWorkshop;
+use rimsort_integrations::steam::acf_ops;
 use rimsort_integrations::steam::client::{SteamClient, SteamClientConfig};
 use rimsort_integrations::steam::cmd::{DownloadEvent, SteamCmd, SteamCmdConfig};
 use rimsort_integrations::steam::collection::{CollectionExpansion, extract_collection_id};
+use rimsort_integrations::steam::public_api::SteamPublicApi;
+use rimsort_integrations::steam::steamworks::{DownloadOutcome, Steamworks, SubscriptionOutcome};
 use rimsort_integrations::steam::validate_published_file_id;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::api::TaskRef;
 use crate::error::ApiError;
@@ -107,7 +113,34 @@ fn load_steam_settings(paths: &Paths) -> Result<SteamSettings, String> {
     })
 }
 
-fn download_config(paths: &Paths, executable: Option<PathBuf>) -> Result<SteamCmdConfig, ApiError> {
+/// SteamCMD 的 Workshop ACF 路径：`<install_dir>/steamapps/workshop/appworkshop_294100.acf`。
+pub fn steamcmd_acf_path(install_dir: &Path) -> PathBuf {
+    install_dir
+        .join("steamapps")
+        .join("workshop")
+        .join("appworkshop_294100.acf")
+}
+
+/// SteamCMD 的 depotcache 目录：`<install_dir>/depotcache`。
+pub fn steamcmd_depotcache_dir(install_dir: &Path) -> PathBuf {
+    install_dir.join("depotcache")
+}
+
+/// SteamCMD 已下载的 Workshop 内容根目录：
+/// `<install_dir>/steamapps/workshop/content/294100`。
+pub fn steamcmd_workshop_content_dir(install_dir: &Path) -> PathBuf {
+    install_dir
+        .join("steamapps")
+        .join("workshop")
+        .join("content")
+        .join("294100")
+}
+
+/// 校验 SteamCMD 可执行文件并读取当前实例的 Steam 路径设置。
+fn require_steamcmd(
+    paths: &Paths,
+    executable: Option<PathBuf>,
+) -> Result<(PathBuf, SteamSettings), ApiError> {
     let Some(executable) = executable else {
         return Err(ApiError::invalid_request(
             "SteamCMD 不可用：未配置 SteamCMD 路径（用 `rimsort serve --steamcmd <路径>` 或环境变量 RIMSORT_STEAMCMD 指定）",
@@ -120,6 +153,11 @@ fn download_config(paths: &Paths, executable: Option<PathBuf>) -> Result<SteamCm
         )));
     }
     let steam = load_steam_settings(paths).map_err(ApiError::invalid_request)?;
+    Ok((executable, steam))
+}
+
+fn download_config(paths: &Paths, executable: Option<PathBuf>) -> Result<SteamCmdConfig, ApiError> {
+    let (executable, steam) = require_steamcmd(paths, executable)?;
     let mut config = SteamCmdConfig::new(executable, steam.install_dir);
     config.validate = steam.validate;
     config.delete_before_update = steam.delete_before_update;
@@ -146,21 +184,90 @@ pub struct SteamStatus {
     pub metadata: bool,
     /// 注入的 SteamCMD 可执行文件存在：可发起下载任务。
     pub download: bool,
+    /// Steamworks 三态：`disabled` / `unavailable` / `ready`（不触发初始化）。
+    pub steamworks: &'static str,
+    /// Steam 客户端进程是否在运行（只读探测）。
+    pub steam_running: bool,
 }
 
-/// `GET /api/steam/status`：能力探测，只返回布尔值，不回显 key 或路径（H12）。
+/// `GET /api/steam/status`：能力探测，只返回布尔值与状态枚举，不回显 key 或路径（H12）。
 pub async fn status(State(state): State<AppState>) -> Json<SteamStatus> {
     let paths = state.paths().clone();
-    let metadata = tokio::task::spawn_blocking(move || {
+    let metadata_task = tokio::task::spawn_blocking(move || {
         SettingsStore::new(paths).load().ok().is_some_and(|loaded| {
             let key = loaded.settings.steam_apikey.trim();
             !key.is_empty() && ApiKey::parse(key).is_ok()
         })
-    })
-    .await
-    .unwrap_or(false);
+    });
+    let probe_state = state.clone();
+    let running_task = tokio::task::spawn_blocking(move || probe_state.steam_is_running());
+    let (metadata, steam_running) = tokio::join!(metadata_task, running_task);
     let download = state.steamcmd().is_some_and(|path| path.is_file());
-    Json(SteamStatus { metadata, download })
+    Json(SteamStatus {
+        metadata: metadata.unwrap_or(false),
+        download,
+        steamworks: state.steamworks_state(),
+        steam_running: steam_running.unwrap_or(false),
+    })
+}
+
+/// `POST /api/steam/ensure` 的响应。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct SteamEnsureResult {
+    /// 本次调用是否拉起了 Steam 客户端。
+    pub started: bool,
+    /// 调用结束前最近一次探测的 Steam 进程状态。
+    pub steam_running: bool,
+}
+
+/// 拉起 Steam 后等待进程出现的轮询次数与间隔（共约 5 秒）。
+const ENSURE_RUNNING_POLLS: u32 = 10;
+const ENSURE_POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// Steamworks 初始化重试次数（Steam 刚启动时可能还没就绪）。
+const ENSURE_INIT_ATTEMPTS: u32 = 3;
+
+/// `POST /api/steam/ensure`：未运行则拉起 Steam，随后带重试地初始化 Steamworks。
+///
+/// 拉起失败返回 `400 invalid_request`；Steamworks 初始化失败不报错（原因经
+/// `GET /api/steam/status` 的 `steamworks = "unavailable"` 体现）。
+pub async fn ensure(State(state): State<AppState>) -> Result<Json<SteamEnsureResult>, ApiError> {
+    let mut started = false;
+    let mut running = state.steam_is_running();
+    if !running {
+        state
+            .launch_steam_client()
+            .map_err(ApiError::invalid_request)?;
+        started = true;
+        for _ in 0..ENSURE_RUNNING_POLLS {
+            tokio::time::sleep(ENSURE_POLL_INTERVAL).await;
+            if state.steam_is_running() {
+                running = true;
+                break;
+            }
+        }
+    }
+    if running {
+        let worker = state.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            for attempt in 0..ENSURE_INIT_ATTEMPTS {
+                if worker.init_steamworks().is_ok() {
+                    break;
+                }
+                if worker.steamworks_state() == "disabled" {
+                    break;
+                }
+                if attempt + 1 < ENSURE_INIT_ATTEMPTS {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+        })
+        .await;
+    }
+    let steam_running = state.steam_is_running();
+    Ok(Json(SteamEnsureResult {
+        started,
+        steam_running,
+    }))
 }
 
 /// `POST /api/steam/download` 请求体。
@@ -472,8 +579,546 @@ fn merge_collection_into_active(
     }
 }
 
+/// `POST /api/steam/depotcache/clear` 的响应。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct DepotCacheResult {
+    /// 是否真的删除了 depotcache（目录不存在时为 `false`）。
+    pub cleared: bool,
+}
+
+/// `POST /api/steam/depotcache/clear`：清理 SteamCMD 的 depotcache 目录（ADR 0018 D2）。
+///
+/// SteamCMD 未配置 / 不存在或内容目录不存在 `400`；目录本身缺失返回 `{ cleared: false }`。
+pub async fn clear_depotcache(
+    State(state): State<AppState>,
+) -> Result<Json<DepotCacheResult>, ApiError> {
+    let paths = state.paths().clone();
+    let executable = state.steamcmd();
+    let install_dir = tokio::task::spawn_blocking(move || {
+        require_steamcmd(&paths, executable).map(|(_, steam)| steam.install_dir)
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("读取 SteamCMD 设置失败：{error}")))??;
+    if !install_dir.is_dir() {
+        return Err(ApiError::invalid_request(format!(
+            "SteamCMD 目录不存在：{}",
+            install_dir.display()
+        )));
+    }
+    let depotcache = steamcmd_depotcache_dir(&install_dir);
+    let cleared = tokio::task::spawn_blocking(move || acf_ops::clear_depot_cache(&depotcache))
+        .await
+        .map_err(|error| ApiError::internal(format!("清理 depotcache 失败：{error}")))?
+        .map_err(|error| ApiError::internal(format!("清理 depotcache 失败：{error}")))?;
+    Ok(Json(DepotCacheResult { cleared }))
+}
+
+/// `POST /api/steam/acf/import` 的 `content` 大小上限（16 MiB）。
+pub const ACF_IMPORT_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+/// `POST /api/steam/acf/import`：把客户端读出的 ACF 文本合并进当前 SteamCMD ACF。
+///
+/// 只接受 `{ "content": string }`（未知字段 / 缺字段 / 超限 `400`）；目标 ACF 缺失 `400`；
+/// 目标 ACF 或导入内容解析失败 `422 parse_error` 且不写任何文件；写前复制 `<acf>.backup`。
+pub async fn import_acf(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<Json<acf_ops::ImportReport>, ApiError> {
+    let Some(map) = body.as_object() else {
+        return Err(ApiError::invalid_request("请求体必须是 JSON 对象"));
+    };
+    if let Some(key) = map.keys().find(|key| key.as_str() != "content") {
+        return Err(ApiError::invalid_request(format!("未知字段：{key}")));
+    }
+    let Some(content) = map.get("content").and_then(Value::as_str) else {
+        return Err(ApiError::invalid_request("缺少字符串字段 content"));
+    };
+    if content.len() > ACF_IMPORT_MAX_BYTES {
+        return Err(ApiError::invalid_request("content 过大：最多 16 MiB"));
+    }
+
+    let paths = state.paths().clone();
+    let root = state.paths().root().to_path_buf();
+    let steam = tokio::task::spawn_blocking(move || load_steam_settings(&paths))
+        .await
+        .map_err(|error| ApiError::internal(format!("读取 Steam 设置失败：{error}")))?
+        .map_err(ApiError::invalid_request)?;
+    let acf_path = steamcmd_acf_path(&steam.install_dir);
+    if !acf_path.is_file() {
+        return Err(ApiError::invalid_request(format!(
+            "SteamCMD ACF 文件不存在：{}",
+            acf_path.display()
+        )));
+    }
+    if let Err(error) = AcfWorkshop::from_file(&acf_path) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "parse_error",
+            format!("目标 ACF 解析失败：{error}"),
+        ));
+    }
+    if let Err(error) = AcfWorkshop::parse(content) {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "parse_error",
+            format!("导入内容解析失败：{error}"),
+        ));
+    }
+
+    let content = content.to_string();
+    let report = tokio::task::spawn_blocking(move || -> Result<acf_ops::ImportReport, ApiError> {
+        let tmp_dir = root.join("tmp");
+        std::fs::create_dir_all(&tmp_dir)
+            .map_err(|error| ApiError::internal(format!("创建临时目录失败：{error}")))?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default();
+        let tmp_path = tmp_dir.join(format!("acf-import-{}-{nanos}.acf", std::process::id()));
+        std::fs::write(&tmp_path, content.as_bytes())
+            .map_err(|error| ApiError::internal(format!("写入临时 ACF 失败：{error}")))?;
+        let result = acf_ops::import_workshop_sections(&acf_path, &tmp_path);
+        let _ = std::fs::remove_file(&tmp_path);
+        result.map_err(api_error_from_steam)
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("导入 ACF 失败：{error}")))??;
+    Ok(Json(report))
+}
+
+/// 解析 `{ pfids: string[] }`（仅允许该字段；去重保序、纯数字校验）。
+fn parse_pfids_body(body: &Value) -> Result<Vec<String>, String> {
+    let Some(map) = body.as_object() else {
+        return Err("请求体必须是 JSON 对象".to_string());
+    };
+    if let Some(key) = map.keys().find(|key| key.as_str() != "pfids") {
+        return Err(format!("未知字段：{key}"));
+    }
+    let Some(items) = map.get("pfids").and_then(Value::as_array) else {
+        return Err("缺少字符串数组字段 pfids".to_string());
+    };
+    let mut raw = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(text) = item.as_str() else {
+            return Err("pfids 的元素必须是字符串".to_string());
+        };
+        raw.push(text.to_string());
+    }
+    normalize_pfids(&raw)
+}
+
+/// 按 SteamDB 黑名单过滤 pfid（被忽略的 id 不进入 Steamworks 原生调用）。
+fn blacklisted_pfids(state: &AppState, pfids: &[String]) -> Vec<String> {
+    let path = rimsort_core::db::db_path(&state.paths().dbs_dir(), rimsort_core::db::DbKind::Steam);
+    let Ok(db) = rimsort_core::db::load_steam_db(&path) else {
+        return Vec::new();
+    };
+    pfids
+        .iter()
+        .filter(|pfid| db.get(pfid).is_some_and(|entry| entry.blacklist.value))
+        .cloned()
+        .collect()
+}
+
+/// 订阅类动作（三个端点的共同骨架）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SubscriptionAction {
+    Subscribe,
+    Unsubscribe,
+    Resubscribe,
+}
+
+impl SubscriptionAction {
+    fn verb(self) -> &'static str {
+        match self {
+            Self::Subscribe => "订阅",
+            Self::Unsubscribe => "取消订阅",
+            Self::Resubscribe => "重新订阅",
+        }
+    }
+}
+
+async fn start_subscription(
+    state: AppState,
+    body: Value,
+    action: SubscriptionAction,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let pfids = parse_pfids_body(&body).map_err(ApiError::invalid_request)?;
+    let handle = state
+        .require_steamworks()
+        .map_err(ApiError::invalid_request)?;
+    let ignored = blacklisted_pfids(&state, &pfids);
+    let targets: Vec<String> = pfids
+        .into_iter()
+        .filter(|pfid| !ignored.iter().any(|item| item == pfid))
+        .collect();
+    let task = state
+        .try_create_task("steamworks")
+        .ok_or_else(|| ApiError::conflict("已有订阅类任务进行中"))?;
+    let task_id = task.id.clone();
+    let worker = state.clone();
+    tokio::spawn(async move {
+        run_subscription(worker, task_id, handle, action, targets, ignored).await;
+    });
+    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+}
+
+/// `POST /api/steam/subscribe`：批量订阅工坊条目（`kind = "steamworks"` 任务）。
+pub async fn subscribe(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    start_subscription(state, body, SubscriptionAction::Subscribe).await
+}
+
+/// `POST /api/steam/unsubscribe`：批量取消订阅工坊条目。
+pub async fn unsubscribe(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    start_subscription(state, body, SubscriptionAction::Unsubscribe).await
+}
+
+/// `POST /api/steam/resubscribe`：批量重订阅（取消 → 等待 → 订阅 → 等待 → 高优先级下载）。
+pub async fn resubscribe(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    start_subscription(state, body, SubscriptionAction::Resubscribe).await
+}
+
+fn outcome_failures<T>(outcomes: &[T], failed: impl Fn(&T) -> bool) -> usize {
+    outcomes.iter().filter(|outcome| failed(outcome)).count()
+}
+
+async fn run_subscription(
+    state: AppState,
+    task_id: String,
+    handle: Steamworks,
+    action: SubscriptionAction,
+    pfids: Vec<String>,
+    ignored: Vec<String>,
+) {
+    let verb = action.verb();
+    let count = pfids.len();
+    let start_message = if count == 0 {
+        format!("没有需要{verb}的条目（全部被黑名单忽略）")
+    } else {
+        format!("正在{verb} {count} 个条目")
+    };
+    if state
+        .update_task(&task_id, TaskStatus::Running, Some(10), start_message)
+        .is_none()
+    {
+        return;
+    }
+
+    let ignored_for_error = ignored.clone();
+    if count == 0 {
+        let detail = json!({
+            "ignored": ignored,
+            "results": Vec::<SubscriptionOutcome>::new(),
+        });
+        state.update_task_with_detail(
+            &task_id,
+            TaskStatus::Succeeded,
+            Some(100),
+            format!("{verb}完成：没有需要处理的条目"),
+            Some(detail),
+        );
+        return;
+    }
+
+    let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        match action {
+            SubscriptionAction::Subscribe => handle
+                .subscribe_items(&pfids)
+                .map(|outcomes| json!({ "ignored": ignored, "results": outcomes })),
+            SubscriptionAction::Unsubscribe => handle
+                .unsubscribe_items(&pfids)
+                .map(|outcomes| json!({ "ignored": ignored, "results": outcomes })),
+            SubscriptionAction::Resubscribe => handle.resubscribe_items(&pfids).map(|report| {
+                json!({
+                    "ignored": ignored,
+                    "unsubscribed": report.unsubscribed,
+                    "subscribed": report.subscribed,
+                    "downloads": report.downloads,
+                })
+            }),
+        }
+        .map_err(|error| error.to_string())
+    })
+    .await;
+
+    match result {
+        Ok(Ok(detail)) => {
+            let (success, failures) = outcome_counts(action, &detail);
+            let message = if failures == 0 {
+                format!("{verb}完成：{success} 个条目")
+            } else {
+                format!("{verb}完成：成功 {success} 个，失败 {failures} 个")
+            };
+            let status = if success == 0 && failures > 0 {
+                TaskStatus::Failed
+            } else {
+                TaskStatus::Succeeded
+            };
+            state.update_task_with_detail(&task_id, status, Some(100), message, Some(detail));
+        }
+        Ok(Err(error)) => {
+            let detail = json!({ "ignored": ignored_for_error, "error": error });
+            state.update_task_with_detail(
+                &task_id,
+                TaskStatus::Failed,
+                None,
+                format!("{verb}失败：{error}"),
+                Some(detail),
+            );
+        }
+        Err(error) => {
+            let message = format!("{verb}任务异常：{error}");
+            let detail = json!({ "ignored": ignored_for_error, "error": message });
+            state.update_task_with_detail(
+                &task_id,
+                TaskStatus::Failed,
+                None,
+                message,
+                Some(detail),
+            );
+        }
+    }
+}
+
+/// 从任务 detail 里统计成功 / 失败条目（重订阅看 `subscribed`）。
+fn outcome_counts(action: SubscriptionAction, detail: &Value) -> (usize, usize) {
+    match action {
+        SubscriptionAction::Subscribe | SubscriptionAction::Unsubscribe => {
+            let outcomes: Vec<SubscriptionOutcome> =
+                serde_json::from_value(detail.get("results").cloned().unwrap_or(Value::Null))
+                    .unwrap_or_default();
+            let failures = outcome_failures(&outcomes, |item| !item.ok);
+            (outcomes.len().saturating_sub(failures), failures)
+        }
+        SubscriptionAction::Resubscribe => {
+            let outcomes: Vec<SubscriptionOutcome> =
+                serde_json::from_value(detail.get("subscribed").cloned().unwrap_or(Value::Null))
+                    .unwrap_or_default();
+            let failed_subscribes = outcome_failures(&outcomes, |item| !item.ok);
+            let downloads: Vec<DownloadOutcome> =
+                serde_json::from_value(detail.get("downloads").cloned().unwrap_or(Value::Null))
+                    .unwrap_or_default();
+            let failed_downloads = outcome_failures(&downloads, |item| !item.queued);
+            let success = outcomes
+                .len()
+                .saturating_sub(failed_subscribes)
+                .min(downloads.len());
+            (success, failed_subscribes + failed_downloads)
+        }
+    }
+}
+
+/// `POST /api/steam/workshop/check-updates` 的响应（`detail` 里的计数口径）。
+pub const WORKSHOP_UPDATE_CHUNK: usize = 500;
+
+/// `POST /api/steam/workshop/check-updates`：起一个 Workshop 更新检查任务（ADR 0018 D7）。
+///
+/// 需要合法 `steam_apikey` 与当前实例（缺失 `400`）；已有未终态任务 `409`。
+pub async fn check_workshop_updates(
+    State(state): State<AppState>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let paths = state.paths().clone();
+    let steam = tokio::task::spawn_blocking(move || load_steam_settings(&paths))
+        .await
+        .map_err(|error| ApiError::internal(format!("读取 Steam 设置失败：{error}")))?
+        .map_err(ApiError::invalid_request)?;
+    if steam.api_key.is_empty() {
+        return Err(ApiError::invalid_request(
+            "未配置 Steam API key，无法检查 Workshop 更新（设置项 steam_apikey）",
+        ));
+    }
+    ApiKey::parse(&steam.api_key)
+        .map_err(|error| ApiError::invalid_request(format!("{error}（设置项 steam_apikey）")))?;
+
+    let task = state
+        .try_create_task("workshop_update")
+        .ok_or_else(|| ApiError::conflict("已有 Workshop 更新检查任务进行中"))?;
+    let task_id = task.id.clone();
+    let worker = state.clone();
+    let base = state.steam_base();
+    tokio::spawn(async move {
+        run_workshop_update_check(worker, task_id, base).await;
+    });
+    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+}
+
+async fn run_workshop_update_check(state: AppState, task_id: String, base: String) {
+    if state
+        .update_task(&task_id, TaskStatus::Running, Some(5), "正在收集工坊模组")
+        .is_none()
+    {
+        return;
+    }
+
+    let mut pfid_paths: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for item in state.mods() {
+        if !matches!(item.mod_type, ModType::SteamWorkshop | ModType::SteamCmd) {
+            continue;
+        }
+        let Some(pfid) = item
+            .published_file_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            continue;
+        };
+        pfid_paths
+            .entry(pfid.to_string())
+            .or_default()
+            .push(item.path.to_string_lossy().into_owned());
+    }
+    let pfids: Vec<String> = pfid_paths.keys().cloned().collect();
+    let checked = pfids.len();
+    if checked == 0 {
+        state.update_task_with_detail(
+            &task_id,
+            TaskStatus::Succeeded,
+            Some(100),
+            "没有可检查的工坊模组",
+            Some(json!({ "checked": 0, "updated": 0, "failed_pfids": [] })),
+        );
+        return;
+    }
+
+    state.update_task(
+        &task_id,
+        TaskStatus::Running,
+        Some(20),
+        format!("正在查询 {checked} 个工坊条目"),
+    );
+    let api = match SteamPublicApi::new(base, HttpClientConfig::default(), CancelToken::new()) {
+        Ok(api) => api,
+        Err(error) => {
+            state.update_task_with_detail(
+                &task_id,
+                TaskStatus::Failed,
+                None,
+                format!("检查 Workshop 更新失败：{error}"),
+                Some(json!({ "checked": 0, "updated": 0, "failed_pfids": pfids })),
+            );
+            return;
+        }
+    };
+
+    let mut details = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    for chunk in pfids.chunks(WORKSHOP_UPDATE_CHUNK) {
+        match api.get_details(chunk).await {
+            Ok(found) => details.extend(found),
+            Err(_) => failed.extend(chunk.iter().cloned()),
+        }
+    }
+    let returned: BTreeSet<String> = details
+        .iter()
+        .map(|detail| detail.publishedfileid.clone())
+        .collect();
+    for pfid in &pfids {
+        if !returned.contains(pfid) && !failed.iter().any(|item| item == pfid) {
+            failed.push(pfid.clone());
+        }
+    }
+    failed.sort();
+    failed.dedup();
+
+    let dbs_dir = state.paths().dbs_dir();
+    let paths_for_write = pfid_paths.clone();
+    let write_result = tokio::task::spawn_blocking(move || -> Result<usize, String> {
+        let store = AuxStore::open(dbs_dir.join("aux.db")).map_err(|error| error.to_string())?;
+        let mut updated = 0usize;
+        for detail in &details {
+            let Some(paths) = paths_for_write.get(&detail.publishedfileid) else {
+                continue;
+            };
+            let created = i64::try_from(detail.time_created).unwrap_or(0);
+            let updated_time = i64::try_from(detail.time_updated).unwrap_or(0);
+            if created <= 0 && updated_time <= 0 {
+                continue;
+            }
+            for key in paths {
+                let current = store
+                    .get_or_create(key)
+                    .map_err(|error| error.to_string())?;
+                let new_created = if created > 0 {
+                    created
+                } else {
+                    current.external_time_created
+                };
+                let new_updated = if updated_time > 0 {
+                    updated_time
+                } else {
+                    current.external_time_updated
+                };
+                store
+                    .set_external_times(key, new_created, new_updated)
+                    .map_err(|error| error.to_string())?;
+                updated += 1;
+            }
+        }
+        Ok(updated)
+    })
+    .await;
+
+    match write_result {
+        Ok(Ok(updated)) => {
+            let message = if failed.is_empty() {
+                format!("更新检查完成：检查 {checked} 个，写入 {updated} 个")
+            } else {
+                format!(
+                    "更新检查完成：检查 {checked} 个，写入 {updated} 个，失败 {} 个",
+                    failed.len()
+                )
+            };
+            let status = if updated == 0 && !failed.is_empty() {
+                TaskStatus::Failed
+            } else {
+                TaskStatus::Succeeded
+            };
+            state.update_task_with_detail(
+                &task_id,
+                status,
+                Some(100),
+                message,
+                Some(json!({ "checked": checked, "updated": updated, "failed_pfids": failed })),
+            );
+        }
+        Ok(Err(error)) => {
+            state.update_task_with_detail(
+                &task_id,
+                TaskStatus::Failed,
+                None,
+                format!("写入 aux 时间戳失败：{error}"),
+                Some(json!({ "checked": checked, "updated": 0, "failed_pfids": failed })),
+            );
+        }
+        Err(error) => {
+            state.update_task_with_detail(
+                &task_id,
+                TaskStatus::Failed,
+                None,
+                format!("更新检查任务异常：{error}"),
+                Some(json!({ "checked": checked, "updated": 0, "failed_pfids": failed })),
+            );
+        }
+    }
+}
+
 fn api_error_from_steam(error: IntegrationError) -> ApiError {
     match &error {
+        IntegrationError::Acf { .. } => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "parse_error",
+            error.to_string(),
+        ),
         IntegrationError::InvalidPublishedFileId(_)
         | IntegrationError::NotACollection(_)
         | IntegrationError::MissingApiKey
@@ -533,5 +1178,69 @@ mod tests {
         assert_eq!(progress_percent(2, 4), 50);
         assert_eq!(progress_percent(4, 4), 95);
         assert_eq!(progress_percent(9, 4), 95);
+    }
+
+    #[test]
+    fn steamcmd_path_helpers_match_layout() {
+        let install = Path::new("/opt/steamcmd");
+        assert_eq!(
+            steamcmd_acf_path(install),
+            install
+                .join("steamapps")
+                .join("workshop")
+                .join("appworkshop_294100.acf")
+        );
+        assert_eq!(steamcmd_depotcache_dir(install), install.join("depotcache"));
+        assert_eq!(
+            steamcmd_workshop_content_dir(install),
+            install
+                .join("steamapps")
+                .join("workshop")
+                .join("content")
+                .join("294100")
+        );
+    }
+
+    #[test]
+    fn parse_pfids_body_rejects_unknown_and_bad_shapes() {
+        assert!(parse_pfids_body(&json!({"pfids": ["123"], "x": 1})).is_err());
+        assert!(parse_pfids_body(&json!({"pfids": "123"})).is_err());
+        assert!(parse_pfids_body(&json!({"pfids": [123]})).is_err());
+        assert!(parse_pfids_body(&json!({"pfids": []})).is_err());
+        assert!(parse_pfids_body(&json!({"pfids": ["../x"]})).is_err());
+        assert_eq!(
+            parse_pfids_body(&json!({"pfids": [" 123 ", "456", "123"]})).expect("合法"),
+            vec!["123".to_string(), "456".to_string()]
+        );
+    }
+
+    #[test]
+    fn blacklist_filter_keeps_order_and_ignores_unknown_db() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default();
+        let root = std::env::temp_dir().join(format!(
+            "rimsort-steam-blacklist-{}-{nanos}",
+            std::process::id()
+        ));
+        let paths = Paths::from_root(root.clone());
+        let state = AppState::with_token(paths.clone(), crate::token::Token::new("t"));
+        let pfids = vec!["111".to_string(), "222".to_string(), "333".to_string()];
+        // 没有 steamDB.json：不过滤。
+        assert!(blacklisted_pfids(&state, &pfids).is_empty());
+
+        std::fs::create_dir_all(paths.dbs_dir()).expect("建 dbs");
+        let db = json!({
+            "version": 1,
+            "database": {
+                "111": {"packageId": "A", "blacklist": {"value": true}},
+                "222": {"packageId": "B"},
+                "333": {"packageId": "C", "blacklist": {"value": false}}
+            }
+        });
+        std::fs::write(paths.dbs_dir().join("steamDB.json"), db.to_string()).expect("写库");
+        assert_eq!(blacklisted_pfids(&state, &pfids), vec!["111".to_string()]);
+        std::fs::remove_dir_all(&root).ok();
     }
 }

@@ -18,6 +18,8 @@
 //! | `auto_run_todds_before_launch` / `backup_saves_on_launch` / `auto_backup_retention_count` | `settings.json` 同名键 | P1：启动前 TODDS 与存档备份 |
 //! | `max_backups` / `clear_moves_dlc` | `settings.json` 同名键 | P1：排序写回备份上限与清除语义 |
 //! | 20 个 `external_*` 字段 | `settings.json` 同名键 | P2（ADR 0016 D7）：五个库的来源 / 路径 / URL / 仓库 |
+//! | `steamcmd_auto_clear_depot_cache` / `steam_client_integration` | 当前实例的同名字段 | P4（ADR 0018 D2 / D4）：删 SteamCMD 模组时清残留、启动就绪 |
+//! | `steam_mods_update_check` | `settings.json` 同名键 | P4（ADR 0018 D7）：刷新列表后自动检查 Workshop 更新 |
 
 use std::collections::BTreeMap;
 
@@ -74,6 +76,10 @@ pub struct SettingsSummary {
     pub external_rimworld_versions_file_path: String,
     pub external_rimworld_versions_repo_path: String,
     pub external_rimworld_versions_url: String,
+    /// 以下 3 个字段为 P4（ADR 0018）：Steam 收尾。
+    pub steamcmd_auto_clear_depot_cache: bool,
+    pub steam_client_integration: bool,
+    pub steam_mods_update_check: bool,
 }
 
 /// `SettingsSummary` / `settings.json` 同名的 20 个外部元数据来源字段。
@@ -208,6 +214,13 @@ impl SettingsSummary {
                 .external_rimworld_versions_repo_path
                 .clone(),
             external_rimworld_versions_url: settings.external_rimworld_versions_url.clone(),
+            steamcmd_auto_clear_depot_cache: instance
+                .map(|item| item.steamcmd_auto_clear_depot_cache)
+                .unwrap_or(true),
+            steam_client_integration: instance
+                .map(|item| item.steam_client_integration)
+                .unwrap_or(false),
+            steam_mods_update_check: settings.steam_mods_update_check,
         }
     }
 
@@ -508,6 +521,10 @@ pub struct SettingsPatch {
     pub clear_moves_dlc: Option<bool>,
     /// 五个外部库的 20 个同名字段（键必须在 [`EXTERNAL_SETTING_KEYS`] 内）。
     pub external: BTreeMap<String, String>,
+    /// P4（ADR 0018）：Steam 收尾字段。
+    pub steamcmd_auto_clear_depot_cache: Option<bool>,
+    pub steam_client_integration: Option<bool>,
+    pub steam_mods_update_check: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -597,6 +614,15 @@ impl SettingsPatch {
                 "clear_moves_dlc" => {
                     patch.clear_moves_dlc = Some(expect_bool(key, value)?);
                 }
+                "steamcmd_auto_clear_depot_cache" => {
+                    patch.steamcmd_auto_clear_depot_cache = Some(expect_bool(key, value)?);
+                }
+                "steam_client_integration" => {
+                    patch.steam_client_integration = Some(expect_bool(key, value)?);
+                }
+                "steam_mods_update_check" => {
+                    patch.steam_mods_update_check = Some(expect_bool(key, value)?);
+                }
                 other if is_external_setting_key(other) => {
                     let raw = expect_str(other, value)?;
                     if raw.chars().count() > 2048 {
@@ -648,6 +674,9 @@ impl SettingsPatch {
             || self.auto_backup_retention_count.is_some()
             || self.max_backups.is_some()
             || self.clear_moves_dlc.is_some()
+            || self.steamcmd_auto_clear_depot_cache.is_some()
+            || self.steam_client_integration.is_some()
+            || self.steam_mods_update_check.is_some()
             || !self.external.is_empty()
     }
 
@@ -738,6 +767,15 @@ impl SettingsPatch {
                 .external_rimworld_versions_repo_path
                 .clone(),
             external_rimworld_versions_url: current.external_rimworld_versions_url.clone(),
+            steamcmd_auto_clear_depot_cache: self
+                .steamcmd_auto_clear_depot_cache
+                .unwrap_or(current.steamcmd_auto_clear_depot_cache),
+            steam_client_integration: self
+                .steam_client_integration
+                .unwrap_or(current.steam_client_integration),
+            steam_mods_update_check: self
+                .steam_mods_update_check
+                .unwrap_or(current.steam_mods_update_check),
         };
         for (key, value) in &self.external {
             set_external_field!(next, key.as_str(), value);
@@ -833,6 +871,9 @@ pub fn persist(
         if let Some(value) = patch.clear_moves_dlc {
             settings.clear_moves_dlc = value;
         }
+        if let Some(value) = patch.steam_mods_update_check {
+            settings.steam_mods_update_check = value;
+        }
         for (key, value) in &patch.external {
             set_external_field!(settings, key.as_str(), value);
         }
@@ -840,12 +881,18 @@ pub fn persist(
             normalize_settings_sources(&mut settings);
             validate_external_sources(&settings).map_err(ApiError::invalid_request)?;
         }
-        if patch.run_args.is_some() || patch.launch_via_steam_protocol.is_some() {
+        if patch.run_args.is_some()
+            || patch.launch_via_steam_protocol.is_some()
+            || patch.steam_client_integration.is_some()
+            || patch.steamcmd_auto_clear_depot_cache.is_some()
+        {
             let has_non_default = patch
                 .run_args
                 .as_deref()
                 .is_some_and(|args| !args.trim().is_empty())
-                || patch.launch_via_steam_protocol == Some(true);
+                || patch.launch_via_steam_protocol == Some(true)
+                || patch.steam_client_integration == Some(true)
+                || patch.steamcmd_auto_clear_depot_cache == Some(false);
             let current_name = settings.current_instance.clone();
             match settings.instances.get_mut(&current_name) {
                 Some(instance) => {
@@ -855,10 +902,16 @@ pub fn persist(
                     if let Some(value) = patch.launch_via_steam_protocol {
                         instance.launch_via_steam_protocol = value;
                     }
+                    if let Some(value) = patch.steam_client_integration {
+                        instance.steam_client_integration = value;
+                    }
+                    if let Some(value) = patch.steamcmd_auto_clear_depot_cache {
+                        instance.steamcmd_auto_clear_depot_cache = value;
+                    }
                 }
                 None if has_non_default => {
                     return Err(ApiError::conflict(
-                        "当前没有活动实例，无法保存启动参数或启动方式",
+                        "当前没有活动实例，无法保存启动参数、启动方式或 Steam 集成设置",
                     ));
                 }
                 None => {}
@@ -966,6 +1019,35 @@ mod tests {
         assert_eq!(patch.max_backups, Some(10));
         assert_eq!(patch.auto_backup_retention_count, Some(-1));
         assert_eq!(patch.run_args.as_deref(), Some("-quicktest"));
+    }
+
+    #[test]
+    fn p4_steam_fields_parse_and_apply() {
+        for key in [
+            "steamcmd_auto_clear_depot_cache",
+            "steam_client_integration",
+            "steam_mods_update_check",
+        ] {
+            let mut object = serde_json::Map::new();
+            object.insert(key.to_string(), json!("yes"));
+            assert!(
+                SettingsPatch::parse(&Value::Object(object)).is_err(),
+                "应拒绝非布尔的 {key}"
+            );
+        }
+        let patch = SettingsPatch::parse(&json!({
+            "steamcmd_auto_clear_depot_cache": false,
+            "steam_client_integration": true,
+            "steam_mods_update_check": true
+        }))
+        .expect("P4 字段均应合法");
+        assert!(patch.touches_settings());
+        let current = SettingsSummary::defaults(&UiPrefs::default());
+        assert!(current.steamcmd_auto_clear_depot_cache);
+        let next = patch.apply_to(&current);
+        assert!(!next.steamcmd_auto_clear_depot_cache);
+        assert!(next.steam_client_integration);
+        assert!(next.steam_mods_update_check);
     }
 
     #[test]

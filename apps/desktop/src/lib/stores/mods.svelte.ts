@@ -1,4 +1,5 @@
 import { getApi } from "../client";
+import { ApiError } from "../api";
 import { clearKeepModIds } from "../clear";
 import { errorMessage } from "../errors";
 import { t } from "../i18n/index.svelte";
@@ -15,6 +16,8 @@ import {
 } from "../types";
 import { toasts } from "./toast.svelte";
 import { status } from "./status.svelte";
+import { settings } from "./settings.svelte";
+import { tasks } from "./tasks.svelte";
 
 const PAGE_LIMIT = 10_000;
 const SEARCH_DEBOUNCE_MS = 160;
@@ -201,10 +204,59 @@ export class ModsStore {
 
   async loadAll(): Promise<void> {
     await Promise.all([this.active.load(), this.inactive.load()]);
+    this.maybeCheckWorkshopUpdates();
   }
 
   async refreshAll(): Promise<void> {
     await Promise.all([this.active.load(true), this.inactive.load(true)]);
+    this.maybeCheckWorkshopUpdates();
+  }
+
+  private workshopCheckInFlight = false;
+  private workshopCheckStartedAt = 0;
+
+  /**
+   * P3（ADR 0018 D7）：列表刷新成功后按 `steam_mods_update_check` 自动检查 Workshop 更新。
+   * 失败只弹 toast、不阻塞列表；409（已有未终态检查任务）静默忽略；30 秒冷却避免刷新回环。
+   */
+  maybeCheckWorkshopUpdates(): void {
+    if (!settings.data.steam_mods_update_check) return;
+    if (this.workshopCheckInFlight) return;
+    if (this.active.error || this.inactive.error) return;
+    if (Date.now() - this.workshopCheckStartedAt < 30_000) return;
+    if (
+      tasks.items.some(
+        (item) =>
+          item.kind === "workshop_update" &&
+          (item.status === "queued" || item.status === "running"),
+      )
+    ) {
+      return;
+    }
+    this.workshopCheckStartedAt = Date.now();
+    this.workshopCheckInFlight = true;
+    void getApi()
+      .checkWorkshopUpdates()
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 409) return;
+        toasts.push(errorMessage(error), "error");
+      })
+      .finally(() => {
+        this.workshopCheckInFlight = false;
+      });
+  }
+
+  /** 取模组的 Workshop 编号：优先详情缓存，没有则请求详情并写入缓存。 */
+  async lookupPublishedFileId(id: string): Promise<string | null> {
+    const cached = this.details[id]?.published_file_id;
+    if (cached) return cached;
+    try {
+      const detail = await getApi().getMod(id);
+      this.details = { ...this.details, [id]: detail };
+      return detail.published_file_id;
+    } catch {
+      return null;
+    }
   }
 
   async select(id: string | null): Promise<void> {

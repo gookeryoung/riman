@@ -145,6 +145,7 @@ mod tests {
                 sortorder: 0,
                 filetype: 0,
             }],
+            time_created: 1_600_000_000,
             time_updated: 1_700_000_000,
             file_size: 1024,
             creator: "76561198000000000".to_string(),

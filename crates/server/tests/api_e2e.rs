@@ -3627,13 +3627,19 @@ fn listed_with_pfid(
 async fn steam_status_reports_capabilities_without_leaking_secrets() {
     let root = unique_root("steam-status");
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_probe(|| false);
     let app = router(state.clone());
 
     let (status, body) = call(app.clone(), get_with_token("/api/steam/status")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        serde_json::json!({"metadata": false, "download": false})
+        serde_json::json!({
+            "metadata": false,
+            "download": false,
+            "steamworks": "disabled",
+            "steam_running": false
+        })
     );
 
     let fake = write_fake_steamcmd(&root, false);
@@ -3955,6 +3961,497 @@ async fn steam_collection_import_expands_nested_and_appends_active_mods() {
         "新成员按合集顺序追加到激活列表末尾"
     );
 
+    std::fs::remove_dir_all(&root).ok();
+}
+
+// ---------------------------------------------------------------------------
+// Steam 收尾（ADR 0018：ACF 写操作、可用性探测、订阅门控、更新检查）
+// ---------------------------------------------------------------------------
+
+const STEAM_CURRENT_ACF: &str = "\"AppWorkshop\"\n{\n\t\"appid\"\t\t\"294100\"\n\t\"WorkshopItemsInstalled\"\n\t{\n\t\t\"1001\"\n\t\t{\n\t\t\t\"manifestid\"\t\t\"111\"\n\t\t\t\"timeupdated\"\t\t\"1\"\n\t\t}\n\t}\n}\n";
+
+#[tokio::test]
+async fn steam_status_reports_running_and_steamworks_states() {
+    let root = unique_root("steam-status-p1");
+    std::fs::write(
+        root.join("settings.json"),
+        serde_json::json!({
+            "schema_version": 1,
+            "current_instance": "Default",
+            "instances": {
+                "Default": {"name": "Default", "steam_client_integration": true}
+            }
+        })
+        .to_string(),
+    )
+    .expect("写设置");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_probe(|| true);
+    let app = router(state);
+
+    let (status, body) = call(app, get_with_token("/api/steam/status")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["steam_running"], true, "{body}");
+    // 启用集成但尚未初始化：unavailable（不触发初始化）。
+    assert_eq!(body["steamworks"], "unavailable", "{body}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steam_ensure_launches_once_and_reports_failure() {
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    let root = unique_root("steam-ensure");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let running = Arc::new(AtomicBool::new(false));
+    let launches = Arc::new(AtomicU32::new(0));
+    {
+        let running_for_probe = running.clone();
+        let running_for_launcher = running.clone();
+        let launches_for_launcher = launches.clone();
+        state.set_steam_probe(move || running_for_probe.load(Ordering::SeqCst));
+        state.set_steam_launcher(move || {
+            launches_for_launcher.fetch_add(1, Ordering::SeqCst);
+            running_for_launcher.store(true, Ordering::SeqCst);
+            Ok(())
+        });
+    }
+    let app = router(state);
+    let (status, body) = call(app.clone(), post_with_token("/api/steam/ensure")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({"started": true, "steam_running": true})
+    );
+    assert_eq!(launches.load(Ordering::SeqCst), 1);
+
+    let (status, body) = call(app, post_with_token("/api/steam/ensure")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({"started": false, "steam_running": true})
+    );
+    assert_eq!(launches.load(Ordering::SeqCst), 1);
+
+    let fail_root = unique_root("steam-ensure-fail");
+    let fail_state = AppState::with_token(Paths::from_root(fail_root.clone()), Token::new(TOKEN));
+    fail_state.set_steam_probe(|| false);
+    fail_state.set_steam_launcher(|| Err("找不到 Steam 客户端".to_string()));
+    let fail_app = router(fail_state);
+    let (status, body) = call(fail_app, post_with_token("/api/steam/ensure")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_request");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Steam 客户端")
+    );
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&fail_root).ok();
+}
+
+#[tokio::test]
+async fn steam_depotcache_clear_requires_steamcmd_and_clears_directory() {
+    let root = unique_root("steam-depotcache");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state.clone());
+
+    // 未配置 SteamCMD → 400。
+    let (status, body) = call(app.clone(), post_with_token("/api/steam/depotcache/clear")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_request");
+
+    let fake = write_fake_steamcmd(&root, false);
+    state.set_steamcmd(Some(fake));
+    let install = root.join("scmd");
+    let depotcache = install.join("depotcache");
+    std::fs::create_dir_all(&depotcache).expect("建 depotcache");
+    std::fs::write(depotcache.join("294100_111.manifest"), b"m").expect("写 manifest");
+    write_steam_settings(&root, Some(&install), None);
+
+    let (status, body) = call(app.clone(), post_with_token("/api/steam/depotcache/clear")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({"cleared": true}));
+    assert!(!depotcache.exists());
+
+    let (status, body) = call(app.clone(), post_with_token("/api/steam/depotcache/clear")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({"cleared": false}));
+
+    // 内容目录不存在 → 400。
+    write_steam_settings(&root, Some(&root.join("missing-install")), None);
+    let (status, body) = call(app, post_with_token("/api/steam/depotcache/clear")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("SteamCMD 目录不存在")
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steam_acf_import_merges_and_validates_input() {
+    let root = unique_root("steam-acf-import");
+    let install = root.join("scmd");
+    let workshop = install.join("steamapps").join("workshop");
+    std::fs::create_dir_all(&workshop).expect("建 workshop 目录");
+    let acf_path = workshop.join("appworkshop_294100.acf");
+    std::fs::write(&acf_path, STEAM_CURRENT_ACF).expect("写当前 ACF");
+    write_steam_settings(&root, Some(&install), None);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+
+    let import = "\"AppWorkshop\"\n{\n\t\"WorkshopItemsInstalled\"\n\t{\n\t\t\"2002\"\n\t\t{\n\t\t\t\"manifestid\"\t\t\"222\"\n\t\t\t\"timeupdated\"\t\t\"2\"\n\t\t}\n\t}\n}\n";
+    let body = serde_json::json!({"content": import}).to_string();
+    let (status, report) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/acf/import", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(report["applied"], true);
+    assert_eq!(report["items_installed_before"], 1);
+    assert_eq!(report["items_installed_after"], 2);
+    let saved = std::fs::read_to_string(&acf_path).expect("读回 ACF");
+    assert!(saved.contains("\"2002\""), "{saved}");
+    assert!(workshop.join("appworkshop_294100.acf.backup").is_file());
+
+    // 同一份再导入：200 且 applied = false。
+    let (status, report) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/acf/import", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(report["applied"], false);
+
+    // 非法 ACF 内容 → 422 parse_error，不写文件。
+    let before_invalid = std::fs::read_to_string(&acf_path).expect("读回 ACF");
+    let (status, error) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/steam/acf/import",
+            r#"{"content":"\"AppWorkshop\" {"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{error}");
+    assert_eq!(error["code"], "parse_error");
+    assert_eq!(
+        std::fs::read_to_string(&acf_path).expect("读回 ACF"),
+        before_invalid
+    );
+
+    // 未知字段 / 缺字段 → 400。
+    let (status, error) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/steam/acf/import",
+            r#"{"content":"x","path":"/etc/passwd"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["code"], "invalid_request");
+    let (status, _) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/acf/import", r#"{}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // 目标 ACF 缺失 → 400。
+    write_steam_settings(&root, Some(&root.join("no-acf")), None);
+    let (status, error) = call(app, post_json_with_token("/api/steam/acf/import", &body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("ACF 文件不存在")
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steam_subscription_endpoints_validate_and_gate_before_creating_tasks() {
+    let root = unique_root("steam-subscribe-gate");
+    write_steam_settings(&root, None, None);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state.clone());
+
+    for body in [
+        serde_json::json!({"pfids": ["123"], "extra": true}).to_string(),
+        serde_json::json!({"pfids": []}).to_string(),
+        serde_json::json!({"pfids": ["../escape"]}).to_string(),
+        serde_json::json!({"pfids": "123"}).to_string(),
+    ] {
+        let (status, error) = call(
+            app.clone(),
+            post_json_with_token("/api/steam/subscribe", &body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body} -> {error}");
+        assert_eq!(error["code"], "invalid_request");
+    }
+
+    // 未开启集成 → 400，不建任务。
+    let (status, error) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/subscribe", r#"{"pfids":["123"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("steam_client_integration")
+    );
+    assert!(state.tasks().is_empty());
+
+    // 开启集成但 Steamworks 未就绪 → 三个端点均 400，且不建任务。
+    let root2 = unique_root("steam-subscribe-gate-2");
+    std::fs::write(
+        root2.join("settings.json"),
+        serde_json::json!({
+            "schema_version": 1,
+            "current_instance": "Default",
+            "instances": {
+                "Default": {"name": "Default", "steam_client_integration": true}
+            }
+        })
+        .to_string(),
+    )
+    .expect("写设置");
+    let state2 = AppState::with_token(Paths::from_root(root2.clone()), Token::new(TOKEN));
+    let app2 = router(state2.clone());
+    for endpoint in [
+        "/api/steam/subscribe",
+        "/api/steam/unsubscribe",
+        "/api/steam/resubscribe",
+    ] {
+        let (status, error) = call(
+            app2.clone(),
+            post_json_with_token(endpoint, r#"{"pfids":["123"]}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{endpoint} -> {error}");
+        assert_eq!(error["code"], "invalid_request");
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Steamworks"),
+            "{error}"
+        );
+    }
+    assert!(state2.tasks().is_empty());
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&root2).ok();
+}
+
+async fn workshop_update_stub() -> String {
+    use axum::extract::Form;
+    use axum::routing::post;
+    use std::collections::HashMap;
+
+    async fn details(Form(form): Form<HashMap<String, String>>) -> axum::Json<Value> {
+        let count: usize = form
+            .get("itemcount")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        let mut items = Vec::new();
+        for index in 0..count {
+            let pfid = form
+                .get(&format!("publishedfileids[{index}]"))
+                .cloned()
+                .unwrap_or_default();
+            match pfid.as_str() {
+                "111" => items.push(serde_json::json!({
+                    "publishedfileid": "111",
+                    "result": 1,
+                    "title": "Alpha",
+                    "time_created": "1600000000",
+                    "time_updated": "1700000000"
+                })),
+                "222" => items.push(serde_json::json!({
+                    "publishedfileid": "222",
+                    "result": 1,
+                    "title": "Beta",
+                    "time_updated": 1700000222u64
+                })),
+                // "333" 不返回：计入 failed_pfids。
+                _ => {}
+            }
+        }
+        axum::Json(serde_json::json!({
+            "response": {
+                "resultcount": items.len(),
+                "publishedfiledetails": items
+            }
+        }))
+    }
+
+    let app = Router::new().route(
+        "/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
+        post(details),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定 stub 端口");
+    let addr = listener.local_addr().expect("stub 地址");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("stub 服务");
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn steam_workshop_check_updates_requires_key_and_writes_aux_timestamps() {
+    // 缺 key → 400 且不建任务。
+    let no_key_root = unique_root("steam-update-nokey");
+    write_steam_settings(&no_key_root, Some(&no_key_root.join("inst")), None);
+    let no_key_state =
+        AppState::with_token(Paths::from_root(no_key_root.clone()), Token::new(TOKEN));
+    let (status, error) = call(
+        router(no_key_state.clone()),
+        post_with_token("/api/steam/workshop/check-updates"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert_eq!(error["code"], "invalid_request");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("steam_apikey")
+    );
+    assert!(no_key_state.tasks().is_empty());
+    std::fs::remove_dir_all(&no_key_root).ok();
+
+    let root = unique_root("steam-update-check");
+    write_steam_settings(&root, Some(&root.join("inst")), Some(STEAM_TEST_KEY));
+    let dbs = root.join("dbs");
+    std::fs::create_dir_all(&dbs).expect("建 dbs");
+    {
+        let store = rimsort_core::AuxStore::open(dbs.join("aux.db")).expect("开 aux");
+        let mut entry = rimsort_core::AuxEntry::new("C:/mods/Alpha");
+        entry.user_notes = "keep me".to_string();
+        entry.external_time_created = 111;
+        store.upsert(&entry).expect("写初始 aux");
+    }
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_base(workshop_update_stub().await);
+    let mut alpha = listed_with_pfid("C:/mods/Alpha", "Alpha.Mod", "Alpha", true, "111");
+    alpha.mod_type = ModType::SteamWorkshop;
+    let mut beta = listed_with_pfid("C:/mods/Beta", "Beta.Mod", "Beta", true, "222");
+    beta.mod_type = ModType::SteamCmd;
+    let mut gamma = listed_with_pfid("C:/mods/Gamma", "Gamma.Mod", "Gamma", true, "333");
+    gamma.mod_type = ModType::SteamWorkshop;
+    let local = listed("C:/mods/Local", "Local.Mod", "Local", true);
+    state.set_mods(vec![alpha, beta, gamma, local]);
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        post_with_token("/api/steam/workshop/check-updates"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["kind"], "workshop_update");
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["detail"]["checked"], 3, "{task}");
+    assert_eq!(task["detail"]["updated"], 2, "{task}");
+    assert_eq!(task["detail"]["failed_pfids"], serde_json::json!(["333"]));
+
+    let store = rimsort_core::AuxStore::open_read_only(dbs.join("aux.db")).expect("只读打开");
+    let alpha = store
+        .get("C:/mods/Alpha")
+        .expect("读 alpha")
+        .expect("Alpha 行存在");
+    assert_eq!(alpha.external_time_created, 1_600_000_000);
+    assert_eq!(alpha.external_time_updated, 1_700_000_000);
+    assert_eq!(alpha.user_notes, "keep me");
+    let beta = store
+        .get("C:/mods/Beta")
+        .expect("读 beta")
+        .expect("Beta 行存在");
+    assert_eq!(beta.external_time_created, -1, "缺失字段不写");
+    assert_eq!(beta.external_time_updated, 1_700_000_222);
+    assert!(store.get("C:/mods/Gamma").expect("读 gamma").is_none());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn launch_protocol_requires_steam_client_integration() {
+    let root = unique_root("launch-protocol-gate");
+    let mut settings = launch_base_settings(&root);
+    settings["instances"]["Default"]["launch_via_steam_protocol"] = Value::Bool(true);
+    settings["instances"]["Default"]["steam_client_integration"] = Value::Bool(false);
+    let state = launch_app(&root, settings);
+    let app = router(state.clone());
+
+    let (status, body) = call(app, post_with_token("/api/launch")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_request");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("steam_client_integration")
+    );
+    assert!(state.tasks().is_empty());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn launch_direct_syncs_steam_appid_txt_from_integration_flag() {
+    let root = unique_root("launch-appid");
+    let mut settings = launch_base_settings(&root);
+    settings["instances"]["Default"]["steam_client_integration"] = Value::Bool(true);
+    let state = launch_app(&root, settings);
+    let (recorded, handler) = recording_launcher();
+    state.set_launch_handler(Some(handler));
+    let app = router(state);
+    let appid_path = if cfg!(target_os = "macos") {
+        root.join("steam_appid.txt")
+    } else {
+        root.join("game").join("steam_appid.txt")
+    };
+
+    // 开启集成 + 直启：写入 294100。
+    let (status, body) = call(app.clone(), post_with_token("/api/launch")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["detail"]["steam_appid"]["status"], "created");
+    assert_eq!(
+        std::fs::read_to_string(&appid_path).expect("读 steam_appid.txt"),
+        "294100"
+    );
+
+    // 已存在且内容一致：不重写。
+    let (_, body) = call(app.clone(), post_with_token("/api/launch")).await;
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["detail"]["steam_appid"]["status"], "unchanged");
+
+    // 关闭集成后直启：删除已存在的文件。
+    let (status, body) = call(
+        app.clone(),
+        patch_json_with_token(r#"{"steam_client_integration":false}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, body) = call(app.clone(), post_with_token("/api/launch")).await;
+    let task = wait_for_task(app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["detail"]["steam_appid"]["status"], "removed");
+    assert!(!appid_path.exists());
+    assert_eq!(recorded.lock().expect("锁").len(), 3);
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -6222,6 +6719,7 @@ async fn launch_protocol_runs_todds_failure_without_blocking() {
     settings["auto_run_todds_before_launch"] = Value::Bool(true);
     settings["instances"]["Default"]["run_args"] = Value::String("-quicktest".to_string());
     settings["instances"]["Default"]["launch_via_steam_protocol"] = Value::Bool(true);
+    settings["instances"]["Default"]["steam_client_integration"] = Value::Bool(true);
     let state = launch_app(&root, settings);
     let (recorded, handler) = recording_launcher();
     state.set_launch_handler(Some(handler));

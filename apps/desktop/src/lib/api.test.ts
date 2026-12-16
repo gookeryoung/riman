@@ -287,6 +287,11 @@ describe("外部集成端点", () => {
     await api.getSteamStatus();
     await api.downloadSteam(["294100", "818773962"]);
     await api.importSteamCollection("https://steamcommunity.com/sharedfiles/filedetails/?id=42");
+    await api.ensureSteam();
+    await api.clearSteamDepotCache();
+    await api.importSteamAcf("AppWorkshop{}");
+    await api.steamSubscription("resubscribe", ["294100"]);
+    await api.checkWorkshopUpdates();
     await api.getGithubStatus();
     await api.checkGithubUpdate();
     await api.createGithubPullRequest(pull);
@@ -311,6 +316,11 @@ describe("外部集成端点", () => {
         "POST",
         { input: "https://steamcommunity.com/sharedfiles/filedetails/?id=42" },
       ],
+      ["/api/steam/ensure", "POST", {}],
+      ["/api/steam/depotcache/clear", "POST", {}],
+      ["/api/steam/acf/import", "POST", { content: "AppWorkshop{}" }],
+      ["/api/steam/resubscribe", "POST", { pfids: ["294100"] }],
+      ["/api/steam/workshop/check-updates", "POST", {}],
       ["/api/github/status", "GET", null],
       ["/api/github/update/check", "POST", {}],
       ["/api/github/pull-request", "POST", pull],

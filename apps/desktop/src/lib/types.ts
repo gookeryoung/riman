@@ -221,6 +221,12 @@ export interface SettingsSummary {
   external_rimworld_versions_file_path: string;
   external_rimworld_versions_url: string;
   external_rimworld_versions_repo_path: string;
+  /** P0/P3（ADR 0018）：当前实例的 SteamCMD 删模组自动清理开关。 */
+  steamcmd_auto_clear_depot_cache: boolean;
+  /** P1/P2（ADR 0018）：当前实例的 Steam 客户端集成开关。 */
+  steam_client_integration: boolean;
+  /** P3（ADR 0018）：列表刷新后自动检查 Workshop 更新（全局设置）。 */
+  steam_mods_update_check: boolean;
 }
 
 export type SettingsPatch = Partial<SettingsSummary>;
@@ -293,7 +299,7 @@ export interface Task {
   finished_at: number | null;
 }
 
-export type TaskDetail = SortWarningsDetail | LaunchTaskDetail;
+export type TaskDetail = SortWarningsDetail | LaunchTaskDetail | SteamWorkshopUpdateDetail;
 
 export function isSortWarningsDetail(
   detail: TaskDetail | null | undefined,
@@ -306,7 +312,14 @@ export interface LaunchTaskDetail {
   via_protocol?: boolean;
   backup?: LaunchBackupDetail;
   todds?: LaunchToddsDetail;
+  /** 直启时 `steam_appid.txt` 的管理结果（协议启动不出现）。 */
+  steam_appid?: LaunchSteamAppidDetail;
   /** 启动失败原因（失败时）。 */
+  reason?: string;
+}
+
+export interface LaunchSteamAppidDetail {
+  status: "created" | "removed" | "unchanged" | "failed";
   reason?: string;
 }
 
@@ -689,12 +702,46 @@ export const ALL_SOURCES: readonly ModSource[] = [
   "git",
 ] as const;
 
-/** `GET /api/steam/status`：Steam 能力探测（ADR 0005 I1，按此隐藏不可用入口）。 */
+/** `GET /api/steam/status`：Steam 能力探测（ADR 0005 I1 / ADR 0018 D3，按此隐藏不可用入口）。 */
 export interface SteamStatus {
   /** 配置了合法的 `steam_apikey`：可导入合集、可全量建库。 */
   metadata: boolean;
   /** 注入的 SteamCMD 可执行文件存在：可发起下载任务。 */
   download: boolean;
+  /** Steamworks 原生库状态；`disabled` = 当前构建未编译该 feature。 */
+  steamworks: "disabled" | "unavailable" | "ready";
+  /** Steam 客户端进程是否在运行（只读探测，不拉起）。 */
+  steam_running: boolean;
+}
+
+/** `POST /api/steam/ensure` 响应。 */
+export interface SteamEnsureResult {
+  /** 本次是否由 server 拉起了 Steam。 */
+  started: boolean;
+  steam_running: boolean;
+}
+
+/** `POST /api/steam/depotcache/clear` 响应。 */
+export interface SteamDepotCacheClearResult {
+  cleared: boolean;
+}
+
+/** `POST /api/steam/acf/import` 响应（合并报告；`applied=false` 表示无变化）。 */
+export interface SteamAcfImportResult {
+  applied: boolean;
+  items_installed_before: number;
+  items_installed_after: number;
+  item_details_before: number;
+  item_details_after: number;
+}
+
+export type SteamSubscriptionAction = "subscribe" | "unsubscribe" | "resubscribe";
+
+/** `POST /api/steam/workshop/check-updates` 任务的 `detail`。 */
+export interface SteamWorkshopUpdateDetail {
+  checked: number;
+  updated: number;
+  failed_pfids: string[];
 }
 
 /** `POST /api/steam/download` 请求体（202 返回 `{ task_id }`，kind = `download`）。 */

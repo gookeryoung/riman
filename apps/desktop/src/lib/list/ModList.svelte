@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+
+  import ConfirmDialog from "../../components/ConfirmDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
   import { computeWindow, DEFAULT_ROW_HEIGHT, maxScrollTop } from "./windowing";
   import ModRow from "./ModRow.svelte";
@@ -7,13 +10,21 @@
   import { selection } from "$lib/stores/selection.svelte";
   import { drag } from "$lib/stores/drag.svelte";
   import { settings } from "$lib/stores/settings.svelte";
+  import { steamStatus } from "$lib/stores/steam.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
+  import {
+    runSteamSubscription,
+    subscriptionConfirmKey,
+    subscriptionMessageKey,
+    subscriptionTitleKey,
+  } from "$lib/steamSubscriptions";
   import {
     ALL_SOURCES,
     type ListId,
     type ModQuery,
     type SearchField,
     type SortKey,
+    type SteamSubscriptionAction,
   } from "$lib/types";
 
   interface Props {
@@ -59,6 +70,26 @@
     if (!menu) return null;
     const id = menu.id;
     return listState.items.find((item) => item.id === id) ?? null;
+  });
+  let confirmSub = $state<{
+    action: SteamSubscriptionAction;
+    pfids: string[];
+    count: number;
+  } | null>(null);
+  const menuCanSubscribe = $derived(
+    steamStatus.canSubscribe &&
+      Boolean(
+        menuMod && (menuMod.source === "workshop" || menuMod.source === "steamcmd"),
+      ),
+  );
+  const subscriptionDisabledHint = $derived(
+    steamStatus.canSubscribe
+      ? t("integrations.steam.subscribe.no_pfid")
+      : t("integrations.steam.subscribe.unavailable"),
+  );
+
+  onMount(() => {
+    void steamStatus.load();
   });
 
   const win = $derived(
@@ -176,8 +207,8 @@
     selection.selectOnly(list, mod.id);
     void mods.select(mod.id);
     onfocuslist?.();
-    const width = 188;
-    const height = 190;
+    const width = 196;
+    const height = 292;
     menu = {
       x: Math.max(4, Math.min(event.clientX, window.innerWidth - width)),
       y: Math.max(4, Math.min(event.clientY, window.innerHeight - height)),
@@ -229,6 +260,29 @@
     } catch {
       toasts.push(t("status.failed", { message: mod.package_id }), "error");
     }
+  }
+
+  async function menuSteamAction(action: SteamSubscriptionAction): Promise<void> {
+    const mod = menuMod;
+    if (!mod) return;
+    if (!steamStatus.canSubscribe) {
+      menu = null;
+      toasts.push(t("integrations.steam.subscribe.unavailable"), "error", 2600);
+      return;
+    }
+    menu = null;
+    const pfid = await mods.lookupPublishedFileId(mod.id);
+    if (!pfid) {
+      toasts.push(t("integrations.steam.subscribe.no_pfid"), "error", 2600);
+      return;
+    }
+    confirmSub = { action, pfids: [pfid], count: 1 };
+  }
+
+  function confirmSubscription(): void {
+    const request = confirmSub;
+    confirmSub = null;
+    if (request) void runSteamSubscription(request.action, request.pfids);
   }
 
   function scrollRowIntoView(index: number): void {
@@ -482,5 +536,43 @@
       <Icon name="copy" size={13} />
       {t("context.copy_package_id")}
     </button>
+    <div class="context-sep"></div>
+    <button
+      class="context-item"
+      role="menuitem"
+      disabled={!menuCanSubscribe}
+      title={menuCanSubscribe ? undefined : subscriptionDisabledHint}
+      onclick={() => void menuSteamAction("subscribe")}
+    >
+      {t("integrations.steam.subscribe")}
+    </button>
+    <button
+      class="context-item"
+      role="menuitem"
+      disabled={!menuCanSubscribe}
+      title={menuCanSubscribe ? undefined : subscriptionDisabledHint}
+      onclick={() => void menuSteamAction("unsubscribe")}
+    >
+      {t("integrations.steam.unsubscribe")}
+    </button>
+    <button
+      class="context-item"
+      role="menuitem"
+      disabled={!menuCanSubscribe}
+      title={menuCanSubscribe ? undefined : subscriptionDisabledHint}
+      onclick={() => void menuSteamAction("resubscribe")}
+    >
+      {t("integrations.steam.resubscribe")}
+    </button>
   </div>
+{/if}
+
+{#if confirmSub}
+  <ConfirmDialog
+    title={t(subscriptionTitleKey(confirmSub.action))}
+    message={t(subscriptionMessageKey(confirmSub.action), { count: confirmSub.count })}
+    confirmLabel={t(subscriptionConfirmKey(confirmSub.action))}
+    onconfirm={confirmSubscription}
+    oncancel={() => (confirmSub = null)}
+  />
 {/if}

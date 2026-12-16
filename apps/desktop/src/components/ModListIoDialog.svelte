@@ -1,20 +1,29 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
   import { t } from "$lib/i18n/index.svelte";
   import { app } from "$lib/stores/app.svelte";
   import { mods } from "$lib/stores/mods.svelte";
   import { settings } from "$lib/stores/settings.svelte";
+  import { steamStatus } from "$lib/stores/steam.svelte";
   import { status } from "$lib/stores/status.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
+  import {
+    runSteamSubscription,
+    subscriptionConfirmKey,
+    subscriptionMessageKey,
+    subscriptionTitleKey,
+  } from "$lib/steamSubscriptions";
   import type {
     ModListExportResult,
     ModListFormat,
     ModListImportResult,
     SteamCollectionImportResult,
     SteamStatus,
+    SteamSubscriptionAction,
   } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
   import { untrack } from "svelte";
@@ -46,12 +55,32 @@
   let steamBusy = $state(false);
   let steamError = $state<string | null>(null);
   let steamResult = $state<SteamCollectionImportResult | null>(null);
+  let confirmSub = $state<{
+    action: SteamSubscriptionAction;
+    pfids: string[];
+  } | null>(null);
 
   const canImportCollection = $derived(Boolean(steam?.metadata));
 
   onMount(() => {
     void loadSteamStatus();
+    void steamStatus.load();
   });
+
+  function requestSubscribe(pfids: string[]): void {
+    if (!steamStatus.canSubscribe) {
+      toasts.push(t("integrations.steam.subscribe.unavailable"), "error", 2600);
+      return;
+    }
+    if (pfids.length === 0) return;
+    confirmSub = { action: "subscribe", pfids };
+  }
+
+  function confirmSubscription(): void {
+    const request = confirmSub;
+    confirmSub = null;
+    if (request) void runSteamSubscription(request.action, request.pfids);
+  }
 
   async function loadSteamStatus(): Promise<void> {
     steamLoading = true;
@@ -433,10 +462,64 @@
             skipped_invalid: steamResult.skipped_invalid.length,
           })}
         </p>
+        {#if steamResult.not_installed.length > 0}
+          <div class="modio-missing">
+            <span class="dlg-list-label">{t("integrations.steam.subscribe.missing_title")}</span>
+            <ul class="modio-missing-list">
+              {#each steamResult.not_installed as pfid (pfid)}
+                <li class="modio-missing-item">
+                  <code class="dlg-code">{pfid}</code>
+                  <a
+                    class="link"
+                    href={`https://steamcommunity.com/sharedfiles/filedetails/?id=${pfid}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    {t("detail.open_steam")}
+                  </a>
+                  <button
+                    class="btn sm"
+                    type="button"
+                    disabled={!steamStatus.canSubscribe}
+                    title={steamStatus.canSubscribe
+                      ? undefined
+                      : t("integrations.steam.subscribe.unavailable")}
+                    onclick={() => requestSubscribe([pfid])}
+                  >
+                    {t("integrations.steam.subscribe")}
+                  </button>
+                </li>
+              {/each}
+            </ul>
+            <div class="modio-missing-actions">
+              <button
+                class="btn sm"
+                type="button"
+                disabled={!steamStatus.canSubscribe}
+                title={steamStatus.canSubscribe
+                  ? undefined
+                  : t("integrations.steam.subscribe.unavailable")}
+                onclick={() => requestSubscribe([...(steamResult?.not_installed ?? [])])}
+              >
+                {t("integrations.steam.subscribe")} ({steamResult.not_installed.length})
+              </button>
+            </div>
+          </div>
+        {/if}
       </div>
     {/if}
   {/if}
 </Modal>
+
+{#if confirmSub}
+  <ConfirmDialog
+    title={t(subscriptionTitleKey(confirmSub.action))}
+    message={t(subscriptionMessageKey(confirmSub.action), { count: confirmSub.pfids.length })}
+    confirmLabel={t(subscriptionConfirmKey(confirmSub.action))}
+    onconfirm={confirmSubscription}
+    oncancel={() => (confirmSub = null)}
+  />
+{/if}
 
 <style>
   .modio-toolbar {
@@ -503,6 +586,36 @@
 
   .modio-steam-input {
     width: 100%;
+  }
+
+  .modio-missing {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 6px;
+  }
+
+  .modio-missing-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 180px;
+    overflow-y: auto;
+  }
+
+  .modio-missing-item {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .modio-missing-actions {
+    display: flex;
+    gap: 8px;
   }
 
   .modio-loading {

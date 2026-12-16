@@ -23,7 +23,7 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
   import { status } from "$lib/stores/status.svelte";
   import { tasks } from "$lib/stores/tasks.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
-  import type { ListId, PageId, ServerEvent, Task } from "$lib/types";
+  import type { ListId, PageId, ServerEvent, SteamWorkshopUpdateDetail, Task } from "$lib/types";
   import { isSortWarningsDetail } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
 
@@ -125,6 +125,22 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
       mods.dirty = true;
       status.set(t("status.sorted"), "success");
       if (isSortWarningsDetail(task.detail) && task.detail.total > 0) warningTask = task;
+    } else if (kind === "workshop_update") {
+      const detail = task.detail as unknown as SteamWorkshopUpdateDetail | null | undefined;
+      if (detail && typeof detail.checked === "number") {
+        toasts.push(
+          t("integrations.steam.update_check.done", {
+            checked: detail.checked,
+            updated: detail.updated,
+            failed: detail.failed_pfids?.length ?? 0,
+          }),
+          "success",
+        );
+      }
+      status.set(task.message || t("status.ready"));
+    } else if (kind === "steamworks") {
+      toasts.push(t("integrations.steam.subscribe.done"), "success");
+      status.set(task.message || t("status.ready"));
     } else status.set(task.message || t("status.ready"));
   }
 

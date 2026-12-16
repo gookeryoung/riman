@@ -201,7 +201,7 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 | `last_backup_date` | string | `""` | 上次备份 |
 | `auto_backup_retention_count` | int | 10 | 启动前存档备份保留份数（`-1` 全留、`0` 清空旧备份，校验范围 -1..=999） |
 | `auto_backup_compression_count` | int | 10 | 压缩份数 |
-| `steam_mods_update_check` | bool | false | 检查 workshop 更新 |
+| `steam_mods_update_check` | bool | false | 列表刷新后自动检查 Workshop 更新（ADR 0018）：写 `aux.db` 的 `external_time_created` / `external_time_updated`，需要合法 `steam_apikey` |
 | `update_databases_on_startup` | bool | true | 启动时更新库 |
 | `enable_backup_before_update` | bool | true | 更新前备份 |
 | `max_backups` | int | 3 | 写入前备份保留上限（`backups/mods_config/` 按 `max_backups` 轮转，校验范围 1..=10） |
@@ -234,9 +234,9 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 | `workshop_folder` | string | `""` | Workshop 内容目录 |
 | `run_args` | string | `""` | 启动参数 |
 | `steamcmd_install_path` | string | `<home>/instances/Default` | SteamCMD 内容根目录（下载落盘到 `<它>/steamapps/workshop/content/294100/<pfid>`；必须为绝对路径，空值回落默认实例目录） |
-| `steamcmd_auto_clear_depot_cache` | bool | true | 自动清理 depot 缓存（暂未接线） |
+| `steamcmd_auto_clear_depot_cache` | bool | true | 删除 SteamCMD 模组时清理 ACF 条目与 depotcache（ADR 0018 已接线） |
 | `steamcmd_ignore` | bool | false | 忽略 SteamCMD（暂未接线） |
-| `steam_client_integration` | bool | false | Steam 客户端集成 |
+| `steam_client_integration` | bool | false | Steam 客户端集成：直启前写入 / 移除 `steam_appid.txt`（内容 `294100`，macOS 在 `.app` 上一级目录），并启用 Workshop 订阅 / 取消订阅 / 重新订阅门控；协议启动要求它与 `launch_via_steam_protocol` 同时为真 |
 | `launch_via_steam_protocol` | bool | false | 用 `steam://` 启动 |
 | `instance_folder_override` | string | `""` | 实例目录覆盖 |
 | `initial_setup` | bool | true | 首次设置标记 |
@@ -276,8 +276,9 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 成功 / 一致的结果带绿色对勾标识，失败 / 未探测到的结果带红叉标识（状态栏全局口径：success 绿色对勾、error 红叉）。
 `PATCH /api/settings` 的 P0 / P1 白名单字段
 （排序 / 扫描 5 开关、`run_args`、`launch_via_steam_protocol`、`auto_run_todds_before_launch`、
-`backup_saves_on_launch`、`auto_backup_retention_count`、`max_backups`、`clear_moves_dlc`，以及 20 个 `external_*` 字段）的落盘位置与校验
-见 S0006；`run_args` / `launch_via_steam_protocol` 写当前活动实例。设置页「数据库来源」分组用五张卡编辑 20 个外部字段（来源下拉四选一，按来源显示 URL / Git 仓库 / 本地文件路径输入；`Disabled` 只显示说明），保存走同一 `PATCH /api/settings`。
+`backup_saves_on_launch`、`auto_backup_retention_count`、`max_backups`、`clear_moves_dlc`、
+`steamcmd_auto_clear_depot_cache`、`steam_client_integration`、`steam_mods_update_check`，以及 20 个 `external_*` 字段）的落盘位置与校验
+见 S0006；`run_args` / `launch_via_steam_protocol` / `steam_client_integration` / `steamcmd_auto_clear_depot_cache` 写当前活动实例（无当前实例且值非默认时 `409`），`steam_mods_update_check` 写顶层全局设置。设置页「数据库来源」分组用五张卡编辑 20 个外部字段（来源下拉四选一，按来源显示 URL / Git 仓库 / 本地文件路径输入；`Disabled` 只显示说明），保存走同一 `PATCH /api/settings`。
 
 运行时切换当前实例走 `GET /api/instances` 与 `POST /api/instances/switch`（ADR 0011）：切换只改
 `current_instance` / `current_instance_path`（走 `SettingsStore::save_with_backup`，备份落 `backups/settings/`）

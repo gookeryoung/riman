@@ -6,6 +6,7 @@
 
 pub mod acf;
 pub mod acf_ops;
+pub mod availability;
 pub mod cache;
 pub mod client;
 pub mod cmd;

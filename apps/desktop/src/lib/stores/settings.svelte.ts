@@ -47,6 +47,9 @@ const DEFAULTS: SettingsSummary = {
   external_rimworld_versions_url:
     "https://github.com/bukforks/rimworld-versions/archive/refs/heads/main.zip",
   external_rimworld_versions_repo_path: "https://github.com/bukforks/rimworld-versions",
+  steamcmd_auto_clear_depot_cache: true,
+  steam_client_integration: false,
+  steam_mods_update_check: false,
 };
 
 class SettingsStore {

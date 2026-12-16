@@ -34,6 +34,12 @@ pub async fn start(State(state): State<AppState>) -> Result<(StatusCode, Json<Ta
             "当前没有活动实例，无法启动游戏（请先配置实例路径）",
         ));
     };
+    let summary = state.settings_summary();
+    if summary.launch_via_steam_protocol && !summary.steam_client_integration {
+        return Err(ApiError::invalid_request(
+            "Steam 协议启动需要先开启 Steam 客户端集成（设置项 steam_client_integration）",
+        ));
+    }
     let task = state
         .try_create_task("launch")
         .ok_or_else(|| ApiError::conflict("已有启动任务进行中"))?;
@@ -138,6 +144,27 @@ async fn run_launch(state: AppState, task_id: String, instance: InstanceRuntime)
             );
             return;
         };
+        // 直启前按 steam_client_integration 写入或移除 steam_appid.txt（失败不阻断，记入 detail）。
+        let enabled = summary.steam_client_integration;
+        let target_folder = game_folder.clone();
+        let appid_detail = match tokio::task::spawn_blocking(move || {
+            rimsort_integrations::steam::launch::sync_steam_appid_txt(&target_folder, enabled)
+        })
+        .await
+        {
+            Ok(Ok(Some(_))) if enabled => json!({ "status": "created" }),
+            Ok(Ok(Some(_))) => json!({ "status": "removed" }),
+            Ok(Ok(None)) => json!({ "status": "unchanged" }),
+            Ok(Err(_)) => json!({
+                "status": "failed",
+                "reason": "写入或移除 steam_appid.txt 失败"
+            }),
+            Err(_) => json!({
+                "status": "failed",
+                "reason": "steam_appid.txt 任务异常"
+            }),
+        };
+        detail.insert("steam_appid".to_string(), appid_detail);
         LaunchRequest::Direct {
             game_folder,
             args: summary.run_args.clone(),

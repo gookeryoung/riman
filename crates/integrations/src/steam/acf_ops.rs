@@ -20,6 +20,7 @@ use std::path::{Path, PathBuf};
 use super::acf::{AcfWorkshop, VdfMap, VdfValue, write_document};
 use super::validate_published_file_id;
 use crate::{Error, Result};
+use serde::Serialize;
 
 const ITEMS_INSTALLED: &str = "WorkshopItemsInstalled";
 const ITEM_DETAILS: &str = "WorkshopItemDetails";
@@ -48,7 +49,7 @@ pub struct CleanupReport {
 }
 
 /// [`import_workshop_sections`] 的结果报告。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ImportReport {
     /// 是否实际写回了文件（合并后内容有变化才写）。
     pub applied: bool,
@@ -291,7 +292,13 @@ pub fn import_workshop_sections(acf_path: &Path, import_path: &Path) -> Result<I
 
     let applied = document != before;
     if applied {
-        write_document(acf_path, &document)?;
+        // 写前留一份 `<acf>.backup`：导入改的是用户 SteamCMD 目录里的文件，写坏时可直接恢复。
+        let backup_path = backup_path_for(acf_path);
+        fs::copy(acf_path, &backup_path).map_err(|error| Error::io(&backup_path, error))?;
+        if let Err(error) = write_document(acf_path, &document) {
+            let _ = fs::copy(&backup_path, acf_path);
+            return Err(error);
+        }
     }
 
     Ok(ImportReport {
@@ -678,6 +685,8 @@ mod tests {
 
         let report = import_workshop_sections(&acf_path, &import_path).expect("导入应成功");
         assert!(report.applied);
+        let backup = dir.join("current.acf.backup");
+        assert!(backup.is_file(), "写前应生成 <acf>.backup");
         assert_eq!(report.items_installed_before, 1);
         assert_eq!(report.items_installed_after, 2);
         assert_eq!(report.item_details_before, 1);

@@ -39,7 +39,11 @@ import type {
   SettingsPatch,
   SettingsSummary,
   SteamCollectionImportResult,
+  SteamEnsureResult,
+  SteamDepotCacheClearResult,
+  SteamAcfImportResult,
   SteamStatus,
+  SteamSubscriptionAction,
   Task,
   TaskRef,
   ToddsAction,
@@ -185,6 +189,16 @@ export interface ApiClient {
   downloadSteam(pfids: string[]): Promise<TaskRef>;
   /** 展开 Steam 合集并把已装有效成员追加到活动列表末尾。 */
   importSteamCollection(input: string): Promise<SteamCollectionImportResult>;
+  /** 确保 Steam 客户端运行（未运行时拉起并尝试初始化 Steamworks）。 */
+  ensureSteam(): Promise<SteamEnsureResult>;
+  /** 清理 SteamCMD 的 depotcache 目录（仅 SteamCMD 已配置时可用）。 */
+  clearSteamDepotCache(): Promise<SteamDepotCacheClearResult>;
+  /** 把界面读出的 ACF 文本合并进 SteamCMD 的 appworkshop ACF。 */
+  importSteamAcf(content: string): Promise<SteamAcfImportResult>;
+  /** 通过 Steamworks 订阅 / 取消订阅 / 重新订阅 Workshop 条目（返回 202 + task_id）。 */
+  steamSubscription(action: SteamSubscriptionAction, pfids: string[]): Promise<TaskRef>;
+  /** 触发 Workshop 更新检查任务（202 返回 `{ task_id }`，kind = workshop_update）。 */
+  checkWorkshopUpdates(): Promise<TaskRef>;
   /** GitHub 凭据与更新检查能力（token 只给掩码）。 */
   getGithubStatus(): Promise<GitHubStatus>;
   /** 检查 RimSort 新版本。 */
@@ -336,6 +350,25 @@ export function createApi(options: ApiOptions): ApiClient {
         method: "POST",
         body: JSON.stringify({ input }),
       }),
+    ensureSteam: () =>
+      request<SteamEnsureResult>("/api/steam/ensure", { method: "POST", body: "{}" }),
+    clearSteamDepotCache: () =>
+      request<SteamDepotCacheClearResult>("/api/steam/depotcache/clear", {
+        method: "POST",
+        body: "{}",
+      }),
+    importSteamAcf: (content) =>
+      request<SteamAcfImportResult>("/api/steam/acf/import", {
+        method: "POST",
+        body: JSON.stringify({ content }),
+      }),
+    steamSubscription: (action, pfids) =>
+      request<TaskRef>(`/api/steam/${action}`, {
+        method: "POST",
+        body: JSON.stringify({ pfids }),
+      }),
+    checkWorkshopUpdates: () =>
+      request<TaskRef>("/api/steam/workshop/check-updates", { method: "POST", body: "{}" }),
     getGithubStatus: () => request<GitHubStatus>("/api/github/status"),
     checkGithubUpdate: () =>
       request<UpdateCheckResult>("/api/github/update/check", {

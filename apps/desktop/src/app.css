@@ -860,6 +860,15 @@ input[type="radio"]:disabled {
   line-height: 1.45;
 }
 
+.settings-warning {
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--danger);
+  max-width: none;
+}
+
 .settings-row-input {
   grid-template-columns: minmax(0, 1fr) minmax(200px, 300px);
 }
@@ -1456,6 +1465,17 @@ input[type="radio"]:disabled {
   background: var(--accent-soft);
   color: var(--accent);
   outline: none;
+}
+
+.context-item:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.context-item:disabled:hover {
+  background: transparent;
+  color: var(--muted);
 }
 
 .context-sep {

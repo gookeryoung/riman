@@ -9,6 +9,7 @@
   import type {
     GitHubPullRequestResult,
     GitHubStatus,
+    SteamAcfImportResult,
     SteamStatus,
     ToddsAction,
     ToddsStatus,
@@ -31,6 +32,8 @@
   let gitBranch = $state("");
 
   let updateResult = $state<UpdateCheckResult | null>(null);
+  let acfResult = $state<SteamAcfImportResult | null>(null);
+  let acfInput = $state<HTMLInputElement | null>(null);
 
   let prOwner = $state("");
   let prRepo = $state("");
@@ -43,6 +46,11 @@
   let prResult = $state<GitHubPullRequestResult | null>(null);
 
   const canDownload = $derived(Boolean(steam?.download));
+  const canEnsureSteam = $derived(Boolean(settings.data.steam_client_integration));
+  const canCheckWorkshop = $derived(Boolean(steam?.metadata));
+  const steamworksLabel = $derived(
+    steam ? t(`integrations.steam.steamworks_state.${steam.steamworks}`) : "",
+  );
   const canCheckUpdate = $derived(Boolean(github?.update_check_enabled));
   const canCreatePr = $derived(Boolean(github?.token_configured));
   const canRunTodds = $derived(Boolean(todds?.available));
@@ -82,6 +90,100 @@
       await getApi().downloadSteam(ids);
       const message = t("integrations.steam.download.queued", { count: ids.length });
       status.set(message, "success", 4000);
+    } catch (error) {
+      steamError = errorMessage(error);
+      status.set(t("status.failed", { message: steamError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function refreshSteamStatus(): Promise<void> {
+    try {
+      steam = await getApi().getSteamStatus();
+    } catch {
+      // 状态刷新失败保留旧值，错误已由动作本身提示。
+    }
+  }
+
+  async function ensureSteam(): Promise<void> {
+    steamError = null;
+    busy = "steam-ensure";
+    try {
+      const result = await getApi().ensureSteam();
+      const message = t(
+        result.started ? "integrations.steam.ensure.started" : "integrations.steam.ensure.running",
+      );
+      status.set(message, "success", 4000);
+    } catch (error) {
+      steamError = errorMessage(error);
+      status.set(t("status.failed", { message: steamError }), "error");
+    } finally {
+      busy = null;
+    }
+    await refreshSteamStatus();
+  }
+
+  async function clearDepotCache(): Promise<void> {
+    steamError = null;
+    acfResult = null;
+    busy = "steam-depotcache";
+    try {
+      const result = await getApi().clearSteamDepotCache();
+      status.set(
+        t(
+          result.cleared
+            ? "integrations.steam.depotcache.done"
+            : "integrations.steam.depotcache.nothing",
+        ),
+        "success",
+        4000,
+      );
+    } catch (error) {
+      steamError = errorMessage(error);
+      status.set(t("status.failed", { message: steamError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function importAcf(result: SteamAcfImportResult): Promise<void> {
+    acfResult = result;
+    const message = result.applied
+      ? t("integrations.steam.acf.done", {
+          before: result.items_installed_before,
+          after: result.items_installed_after,
+        })
+      : t("integrations.steam.acf.unchanged", { count: result.items_installed_after });
+    status.set(message, "success", 4000);
+  }
+
+  async function onAcfSelected(event: Event): Promise<void> {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    steamError = null;
+    acfResult = null;
+    busy = "steam-acf";
+    try {
+      const content = await file.text();
+      const result = await getApi().importSteamAcf(content);
+      await importAcf(result);
+    } catch (error) {
+      steamError = errorMessage(error);
+      status.set(t("status.failed", { message: steamError }), "error");
+    } finally {
+      busy = null;
+      input.value = "";
+    }
+  }
+
+  async function checkWorkshopUpdates(): Promise<void> {
+    steamError = null;
+    busy = "steam-update-check";
+    try {
+      await getApi().checkWorkshopUpdates();
+      status.set(t("integrations.steam.update_check.queued"), "success", 4000);
     } catch (error) {
       steamError = errorMessage(error);
       status.set(t("status.failed", { message: steamError }), "error");
@@ -192,7 +294,74 @@
           {t("integrations.steam.download_cap")}
           {steam?.download ? t("integrations.status.available") : t("integrations.status.unavailable")}
         </span>
+        <span class="cap" class:ok={steam?.steamworks === "ready"}>
+          {t("integrations.steam.steamworks")} {steamworksLabel}
+        </span>
+        <span class="cap" class:ok={steam?.steam_running}>
+          {t("integrations.steam.steam_running")}
+          {steam?.steam_running
+            ? t("integrations.steam.running")
+            : t("integrations.steam.not_running")}
+        </span>
       </div>
+
+      <div class="row">
+        <button
+          class="btn"
+          onclick={() => void ensureSteam()}
+          disabled={busy !== null || !canEnsureSteam || Boolean(steam?.steam_running)}
+        >
+          {t("integrations.steam.ensure.action")}
+        </button>
+        <button
+          class="btn"
+          onclick={() => void clearDepotCache()}
+          disabled={busy !== null || !canDownload}
+        >
+          {t("integrations.steam.depotcache.action")}
+        </button>
+        <button
+          class="btn"
+          onclick={() => acfInput?.click()}
+          disabled={busy !== null || !canDownload}
+        >
+          {t("integrations.steam.acf.action")}
+        </button>
+        <input
+          bind:this={acfInput}
+          class="visually-hidden"
+          type="file"
+          accept=".acf,.txt,text/plain"
+          tabindex="-1"
+          aria-hidden="true"
+          onchange={(event) => void onAcfSelected(event)}
+        />
+      </div>
+      {#if !canEnsureSteam}
+        <p class="field-hint">{t("integrations.steam.ensure.needs_integration")}</p>
+      {/if}
+      <div class="row">
+        <button
+          class="btn"
+          onclick={() => void checkWorkshopUpdates()}
+          disabled={busy !== null || !canCheckWorkshop}
+        >
+          {t("integrations.steam.update_check.action")}
+        </button>
+        {#if steam && !steam.metadata}
+          <span class="field-hint">{t("integrations.steam.update_check.no_key")}</span>
+        {/if}
+      </div>
+      {#if acfResult}
+        <p class="field-hint" role="status">
+          {acfResult.applied
+            ? t("integrations.steam.acf.done", {
+                before: acfResult.items_installed_before,
+                after: acfResult.items_installed_after,
+              })
+            : t("integrations.steam.acf.unchanged", { count: acfResult.items_installed_after })}
+        </p>
+      {/if}
 
       <div class="row">
         <input
@@ -603,6 +772,18 @@
     font-size: 12px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
   }
 
   @media (max-width: 900px) {

@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use crate::{Error, Result};
+use serde::{Deserialize, Serialize};
 
 /// 单次批量订阅 / 取消订阅的回调等待窗口；与 Python 版 `STEAMWORKS_TIMEOUT` 对齐。
 ///
@@ -42,7 +43,7 @@ pub enum SteamworksStatus {
 }
 
 /// 单条订阅 / 取消订阅的结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubscriptionOutcome {
     /// Workshop id，保持调用方传入的字符串形式。
     pub published_file_id: String,
@@ -64,7 +65,7 @@ pub struct ResubscribeReport {
 }
 
 /// 重订阅第 5 阶段（`DownloadItem`）的单条结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadOutcome {
     /// Workshop id，保持调用方传入的字符串形式。
     pub published_file_id: String,

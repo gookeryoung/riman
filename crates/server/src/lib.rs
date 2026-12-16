@@ -95,7 +95,17 @@ pub fn router(state: AppState) -> Router {
         .route("/api/rentry/import", post(rentry::import))
         .route("/api/rentry/upload", post(rentry::upload))
         .route("/api/steam/status", get(steam::status))
+        .route("/api/steam/ensure", post(steam::ensure))
         .route("/api/steam/download", post(steam::download))
+        .route("/api/steam/depotcache/clear", post(steam::clear_depotcache))
+        .route("/api/steam/acf/import", post(steam::import_acf))
+        .route("/api/steam/subscribe", post(steam::subscribe))
+        .route("/api/steam/unsubscribe", post(steam::unsubscribe))
+        .route("/api/steam/resubscribe", post(steam::resubscribe))
+        .route(
+            "/api/steam/workshop/check-updates",
+            post(steam::check_workshop_updates),
+        )
         .route(
             "/api/steam/collections/import",
             post(steam::import_collection),

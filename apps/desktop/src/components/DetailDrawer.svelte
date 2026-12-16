@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import { resolveMediaUrl } from "$lib/api";
   import { BASE_GAME_PACKAGE_ID } from "$lib/clear";
   import { errorMessage } from "$lib/errors";
@@ -10,8 +13,15 @@
   import { mods } from "$lib/stores/mods.svelte";
   import { selection } from "$lib/stores/selection.svelte";
   import { settings } from "$lib/stores/settings.svelte";
+  import { steamStatus } from "$lib/stores/steam.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
-  import type { ModAuxPatch } from "$lib/types";
+  import {
+    runSteamSubscription,
+    subscriptionConfirmKey,
+    subscriptionMessageKey,
+    subscriptionTitleKey,
+  } from "$lib/steamSubscriptions";
+  import type { ModAuxPatch, SteamSubscriptionAction } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
 
   interface Props {
@@ -35,6 +45,14 @@
   const bulkColorTargets = $derived(
     detail && selection.count > 1 && selection.has(detail.id) ? [...selection.ids] : [],
   );
+  const steamReady = $derived(steamStatus.canSubscribe);
+  const canSteamAction = $derived(steamReady && Boolean(detail?.published_file_id));
+  const steamActionHint = $derived(
+    steamReady
+      ? t("integrations.steam.subscribe.no_pfid")
+      : t("integrations.steam.subscribe.unavailable"),
+  );
+  let confirmSub = $state<SteamSubscriptionAction | null>(null);
   let previewFailed = $state(false);
   let savingAux = $state(false);
   let colorEnabled = $state(false);
@@ -129,6 +147,30 @@
     if (!detail) return;
     void mods.moveToEdge(detail.id, detail.active, edge);
   }
+
+  onMount(() => {
+    void steamStatus.load();
+  });
+
+  function requestSteamAction(action: SteamSubscriptionAction): void {
+    if (!detail) return;
+    if (!steamStatus.canSubscribe) {
+      toasts.push(t("integrations.steam.subscribe.unavailable"), "error", 2600);
+      return;
+    }
+    if (!detail.published_file_id) {
+      toasts.push(t("integrations.steam.subscribe.no_pfid"), "error", 2600);
+      return;
+    }
+    confirmSub = action;
+  }
+
+  function confirmSubscription(): void {
+    const action = confirmSub;
+    confirmSub = null;
+    const pfid = detail?.published_file_id;
+    if (action && pfid) void runSteamSubscription(action, [pfid]);
+  }
 </script>
 
 <aside class="detail-drawer" aria-label={t("view.detail")}>
@@ -200,7 +242,34 @@
         <Icon name="chevron-down" size={13} />
         {t("detail.move_bottom")}
       </button>
+      <button
+        class="btn sm"
+        disabled={!canSteamAction}
+        title={canSteamAction ? undefined : steamActionHint}
+        onclick={() => requestSteamAction("subscribe")}
+      >
+        {t("integrations.steam.subscribe")}
+      </button>
+      <button
+        class="btn sm"
+        disabled={!canSteamAction}
+        title={canSteamAction ? undefined : steamActionHint}
+        onclick={() => requestSteamAction("unsubscribe")}
+      >
+        {t("integrations.steam.unsubscribe")}
+      </button>
+      <button
+        class="btn sm"
+        disabled={!canSteamAction}
+        title={canSteamAction ? undefined : steamActionHint}
+        onclick={() => requestSteamAction("resubscribe")}
+      >
+        {t("integrations.steam.resubscribe")}
+      </button>
     </div>
+    {#if !steamReady}
+      <p class="field-hint detail-steam-hint">{t("integrations.steam.subscribe.unavailable")}</p>
+    {/if}
 
     <div class="detail-scroll">
       <div class="preview" class:empty={!preview || previewFailed}>
@@ -472,7 +541,20 @@
   {/if}
 </aside>
 
+{#if confirmSub}
+  <ConfirmDialog
+    title={t(subscriptionTitleKey(confirmSub))}
+    message={t(subscriptionMessageKey(confirmSub), { count: 1 })}
+    confirmLabel={t(subscriptionConfirmKey(confirmSub))}
+    onconfirm={confirmSubscription}
+    oncancel={() => (confirmSub = null)}
+  />
+{/if}
+
 <style>
+  .detail-steam-hint {
+    margin: 4px 2px 0;
+  }
   :global(.tag-chip.source.official) {
     color: var(--accent);
     border-color: color-mix(in srgb, var(--accent) 40%, transparent);

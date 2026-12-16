@@ -555,6 +555,20 @@
               </div>
               <label class="settings-row settings-row-toggle">
                 <span class="settings-row-copy">
+                  <span class="settings-label">{t("settings.steam_client_integration")}</span>
+                  <span class="settings-hint">
+                    {t("settings.steam_client_integration_hint")}
+                  </span>
+                </span>
+                <input
+                  class="settings-switch"
+                  type="checkbox"
+                  bind:checked={draft.steam_client_integration}
+                  disabled={saving || settings.readOnly}
+                />
+              </label>
+              <label class="settings-row settings-row-toggle">
+                <span class="settings-row-copy">
                   <span class="settings-label">{t("settings.launch_via_steam_protocol")}</span>
                   <span class="settings-hint">
                     {t("settings.launch_via_steam_protocol_hint")}
@@ -567,6 +581,11 @@
                   disabled={saving || settings.readOnly}
                 />
               </label>
+              {#if draft.launch_via_steam_protocol && !draft.steam_client_integration}
+                <p class="settings-hint settings-warning" role="alert">
+                  {t("settings.launch_protocol_requires_integration")}
+                </p>
+              {/if}
               <label class="settings-row settings-row-toggle">
                 <span class="settings-row-copy">
                   <span class="settings-label">{t("settings.auto_run_todds_before_launch")}</span>
@@ -578,6 +597,34 @@
                   class="settings-switch"
                   type="checkbox"
                   bind:checked={draft.auto_run_todds_before_launch}
+                  disabled={saving || settings.readOnly}
+                />
+              </label>
+              <label class="settings-row settings-row-toggle">
+                <span class="settings-row-copy">
+                  <span class="settings-label">{t("settings.steamcmd_auto_clear_depot_cache")}</span>
+                  <span class="settings-hint">
+                    {t("settings.steamcmd_auto_clear_depot_cache_hint")}
+                  </span>
+                </span>
+                <input
+                  class="settings-switch"
+                  type="checkbox"
+                  bind:checked={draft.steamcmd_auto_clear_depot_cache}
+                  disabled={saving || settings.readOnly}
+                />
+              </label>
+              <label class="settings-row settings-row-toggle">
+                <span class="settings-row-copy">
+                  <span class="settings-label">{t("settings.steam_mods_update_check")}</span>
+                  <span class="settings-hint">
+                    {t("settings.steam_mods_update_check_hint")}
+                  </span>
+                </span>
+                <input
+                  class="settings-switch"
+                  type="checkbox"
+                  bind:checked={draft.steam_mods_update_check}
                   disabled={saving || settings.readOnly}
                 />
               </label>

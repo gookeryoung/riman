@@ -111,6 +111,9 @@ pub struct PublishedFileDetails {
     /// 合集的子项（普通模组为空）。
     #[serde(default)]
     pub children: Vec<SteamChild>,
+    /// 创建时间（Unix 秒）。公开端点会把它序列化成字符串，两种都收；缺失为 `0`。
+    #[serde(default, deserialize_with = "de_u64_or_string")]
+    pub time_created: u64,
     /// 上次更新时间（Unix 秒）。公开端点会把它序列化成字符串，两种都收。
     #[serde(default, deserialize_with = "de_u64_or_string")]
     pub time_updated: u64,
@@ -494,6 +497,7 @@ mod tests {
             title: String::new(),
             tags: Vec::new(),
             children: Vec::new(),
+            time_created: 0,
             time_updated: 0,
             file_size: 0,
             creator: String::new(),

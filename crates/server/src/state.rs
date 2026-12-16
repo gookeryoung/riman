@@ -18,6 +18,8 @@ use rimsort_core::{ListedMod, LoadStatus, ModSummary, Paths, SettingsStore};
 use rimsort_integrations::autodetect::{self, DetectedPaths};
 use rimsort_integrations::github::DEFAULT_BASE_URL as GITHUB_BASE_URL;
 use rimsort_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
+use rimsort_integrations::steam::availability;
+use rimsort_integrations::steam::steamworks::{Steamworks, SteamworksStatus};
 use rimsort_integrations::steam::webapi::DEFAULT_BASE_URL;
 use serde::Serialize;
 use tokio::sync::{broadcast, watch};
@@ -99,6 +101,15 @@ pub type LaunchHandler = Arc<dyn Fn(LaunchRequest) -> LaunchFuture + Send + Sync
 
 /// RimWorld 路径自动探测（默认走平台探测；测试注入 `|| None`，H14）。
 pub type AutodetectProbe = Arc<dyn Fn() -> Option<DetectedPaths> + Send + Sync>;
+
+/// Steam 进程探测（默认读真实进程；测试注入固定值，H14）。
+pub type SteamProbe = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// 拉起 Steam 客户端（默认按平台拉起；测试注入，H14）。
+pub type SteamLauncher = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+/// RimWorld 的 Steam AppID（ACF / Steamworks 统一口径）。
+pub const RIMWORLD_APP_ID: u32 = 294_100;
 
 impl SettingsHealth {
     fn from_loaded(loaded: rimsort_core::LoadedSettings) -> Self {
@@ -284,6 +295,12 @@ struct Inner {
     steam_base: RwLock<String>,
     /// SteamCMD 可执行文件；`None` 表示未配置（下载入口关闭，H19）。
     steamcmd: RwLock<Option<PathBuf>>,
+    /// Steam 进程探测；默认读真实进程，测试注入固定值（H14）。
+    steam_probe: RwLock<SteamProbe>,
+    /// 拉起 Steam 客户端；默认按平台拉起，测试注入（H14）。
+    steam_launcher: RwLock<SteamLauncher>,
+    /// 进程内共享的 Steamworks 句柄；首次 ensure / 订阅前初始化并缓存。
+    steamworks: RwLock<Option<Steamworks>>,
     /// TODDS 可执行文件；`None` 表示未配置（纹理优化入口关闭，H19）。
     todds: RwLock<Option<PathBuf>>,
     /// 启动游戏的可注入实现；`None` 时走真实 Steam 协议 / 直启。
@@ -333,6 +350,11 @@ impl AppState {
                 player_log: RwLock::new(None),
                 steam_base: RwLock::new(DEFAULT_BASE_URL.to_string()),
                 steamcmd: RwLock::new(None),
+                steam_probe: RwLock::new(Arc::new(availability::is_steam_running)),
+                steam_launcher: RwLock::new(Arc::new(|| {
+                    availability::launch_steam().map_err(|error| error.to_string())
+                })),
+                steamworks: RwLock::new(None),
                 todds: RwLock::new(None),
                 launch_handler: RwLock::new(None),
                 static_dir: RwLock::new(None),
@@ -386,6 +408,94 @@ impl AppState {
 
     pub fn steamcmd(&self) -> Option<PathBuf> {
         read_lock(&self.inner.steamcmd).clone()
+    }
+
+    /// 注入 Steam 进程探测（测试用，H14）。
+    pub fn set_steam_probe<F>(&self, probe: F)
+    where
+        F: Fn() -> bool + Send + Sync + 'static,
+    {
+        *write_lock(&self.inner.steam_probe) = Arc::new(probe);
+    }
+
+    /// 当前 Steam 客户端是否运行（只读探测，不拉起）。
+    pub fn steam_is_running(&self) -> bool {
+        let probe = read_lock(&self.inner.steam_probe).clone();
+        probe()
+    }
+
+    /// 注入拉起 Steam 客户端的实现（测试用，H14）。
+    pub fn set_steam_launcher<F>(&self, launcher: F)
+    where
+        F: Fn() -> Result<(), String> + Send + Sync + 'static,
+    {
+        *write_lock(&self.inner.steam_launcher) = Arc::new(launcher);
+    }
+
+    /// 拉起 Steam 客户端（是否等待由调用方决定）。
+    pub fn launch_steam_client(&self) -> Result<(), String> {
+        let launcher = read_lock(&self.inner.steam_launcher).clone();
+        launcher()
+    }
+
+    /// 已缓存的 Steamworks 句柄（尚未初始化或未编译时为 `None`）。
+    pub fn steamworks_handle(&self) -> Option<Steamworks> {
+        read_lock(&self.inner.steamworks).clone()
+    }
+
+    /// 尝试初始化并缓存 Steamworks 句柄；已就绪直接复用，失败时缓存原因供状态查询。
+    pub fn init_steamworks(&self) -> Result<Steamworks, String> {
+        if let Some(handle) = read_lock(&self.inner.steamworks).as_ref()
+            && handle.is_available()
+        {
+            return Ok(handle.clone());
+        }
+        let handle = Steamworks::init(RIMWORLD_APP_ID);
+        let status = handle.status();
+        *write_lock(&self.inner.steamworks) = Some(handle.clone());
+        match status {
+            SteamworksStatus::Ready => Ok(handle),
+            SteamworksStatus::Unavailable(reason) => Err(reason),
+            SteamworksStatus::Disabled => {
+                Err("Steamworks 支持未编译（需要用 --features steamworks 构建）".to_string())
+            }
+        }
+    }
+
+    /// `GET /api/steam/status` 的 `steamworks` 三态（ADR 0018 D3）：`disabled` / `unavailable` / `ready`。
+    pub fn steamworks_state(&self) -> &'static str {
+        if !self.settings_summary().steam_client_integration {
+            return "disabled";
+        }
+        match read_lock(&self.inner.steamworks).as_ref() {
+            Some(handle) => match handle.status() {
+                SteamworksStatus::Ready => "ready",
+                SteamworksStatus::Unavailable(_) => "unavailable",
+                SteamworksStatus::Disabled => "disabled",
+            },
+            None => "unavailable",
+        }
+    }
+
+    /// 订阅类端点门控：未启用、未初始化、未编译或初始化失败都返回可读原因（400）。
+    pub fn require_steamworks(&self) -> Result<Steamworks, String> {
+        if !self.settings_summary().steam_client_integration {
+            return Err(
+                "当前实例未启用 Steam 客户端集成（设置项 steam_client_integration）".to_string(),
+            );
+        }
+        let Some(handle) = self.steamworks_handle() else {
+            return Err(
+                "Steamworks 未就绪：请先启动 Steam 客户端并调用 POST /api/steam/ensure".to_string(),
+            );
+        };
+        match handle.status() {
+            SteamworksStatus::Ready => Ok(handle),
+            SteamworksStatus::Unavailable(reason) => Err(format!("Steamworks 未就绪：{reason}")),
+            SteamworksStatus::Disabled => {
+                Err("Steamworks 支持未编译（需要用 --features steamworks 构建）".to_string())
+            }
+        }
     }
 
     /// 注入 TODDS 可执行文件（CLI `--todds` / 环境变量 / 测试）；`None` 关闭纹理优化能力。

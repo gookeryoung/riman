@@ -113,6 +113,9 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     external_rimworld_versions_url:
       "https://github.com/bukforks/rimworld-versions/archive/refs/heads/main.zip",
     external_rimworld_versions_repo_path: "https://github.com/bukforks/rimworld-versions",
+    steamcmd_auto_clear_depot_cache: true,
+    steam_client_integration: true,
+    steam_mods_update_check: false,
   };
   const tasks: Task[] = [];
   const dbs = fixture.dbs.map((db) => ({ ...db }));
@@ -925,7 +928,60 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     async getSteamStatus() {
       await wait(DELAY_MS / 3);
-      return { metadata: true, download: true };
+      return {
+        metadata: true,
+        download: true,
+        steamworks: settings.steam_client_integration ? "ready" : "disabled",
+        steam_running: true,
+      };
+    },
+
+    async ensureSteam() {
+      await wait(DELAY_MS);
+      return { started: false, steam_running: true };
+    },
+
+    async clearSteamDepotCache() {
+      await wait(DELAY_MS);
+      return { cleared: true };
+    },
+
+    async importSteamAcf(content) {
+      await wait(DELAY_MS);
+      if (!content.includes("AppWorkshop")) {
+        throw new ApiError("parse_error", "ACF 内容缺少 AppWorkshop 节", 422);
+      }
+      return {
+        applied: true,
+        items_installed_before: 1,
+        items_installed_after: 2,
+        item_details_before: 1,
+        item_details_after: 2,
+      };
+    },
+
+    async steamSubscription(action, pfids) {
+      await wait(DELAY_MS);
+      const cleaned = pfids.map((value) => value.trim()).filter(Boolean);
+      if (cleaned.length === 0 || cleaned.some((value) => !/^\d+$/.test(value))) {
+        throw new ApiError("invalid_request", "Workshop ID 必须是数字", 400);
+      }
+      if (!settings.steam_client_integration) {
+        throw new ApiError("invalid_request", "需启用 Steam 客户端集成并保持 Steam 运行", 400);
+      }
+      const label =
+        action === "subscribe" ? "subscribe" : action === "unsubscribe" ? "unsubscribe" : "resubscribe";
+      return demoTask("steamworks", `Demo Steamworks ${label} finished (${cleaned.length})`);
+    },
+
+    async checkWorkshopUpdates() {
+      await wait(DELAY_MS / 2);
+      const result = demoTask("workshop_update", "Demo workshop update check finished");
+      const stored = tasks.find((item) => item.id === result.task_id);
+      if (stored) {
+        stored.detail = { checked: 2, updated: 0, failed_pfids: [] };
+      }
+      return result;
     },
 
     async downloadSteam(pfids) {
