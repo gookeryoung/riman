@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
+  import { settings } from "$lib/stores/settings.svelte";
   import { theme } from "$lib/theme.svelte";
   import type { PageId } from "$lib/types";
   import Icon, { type IconName } from "$lib/ui/Icon.svelte";
@@ -23,7 +24,8 @@
   );
 
   function toggleTheme(): void {
-    theme.apply(theme.current === "dark" ? "light" : "dark");
+    const next = theme.current === "dark" ? "light" : "dark";
+    void settings.setTheme(next);
   }
 </script>
 

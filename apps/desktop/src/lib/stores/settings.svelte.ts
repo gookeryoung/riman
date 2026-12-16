@@ -1,7 +1,7 @@
 import { getApi } from "../client";
 import { i18n } from "../i18n/index.svelte";
 import { theme } from "../theme.svelte";
-import type { SettingsPatch, SettingsSummary } from "../types";
+import type { SettingsPatch, SettingsSummary, ThemeName } from "../types";
 
 const DEFAULTS: SettingsSummary = {
   theme: "light",
@@ -27,6 +27,16 @@ class SettingsStore {
   async save(patch: SettingsPatch): Promise<void> {
     const next = await getApi().patchSettings(patch);
     this.apply(next);
+  }
+
+  /** 主题切换：先本地生效，再写回 server，避免侧栏开关与设置页 / bootstrap 不一致。 */
+  async setTheme(next: ThemeName): Promise<void> {
+    this.apply({ ...this.data, theme: next });
+    try {
+      this.apply(await getApi().patchSettings({ theme: next }));
+    } catch {
+      // 只读模式或离线：保留本地切换效果，不打断操作。
+    }
   }
 }
 

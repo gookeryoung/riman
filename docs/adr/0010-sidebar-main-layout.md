@@ -23,7 +23,7 @@ Related: `apps/desktop/src/App.svelte`、`apps/desktop/src/app.css`、`apps/desk
 
 | # | 议题 | 结论 | 依据 | 被否决项（及理由） | 代码落点 |
 |---|---|---|---|---|---|
-| D1 | 整体外壳 | 左侧 64px 深色图标导航栏 + 顶部 48px 栏 + 主内容区（浅灰画布白色卡片）+ 26px 状态栏；取消底部操作栏，页面级动作收进页面标题行 | 纵向常驻外壳从 118px 降到约 74px；对齐参考形态 | 保留三栏工作区只换肤（纵向占位与入口分散未解决）；纯顶部标签导航（与参考形态不符，760 档横向不够） | `apps/desktop/src/App.svelte`、`apps/desktop/src/app.css` |
+| D1 | 整体外壳 | 左侧 64px 图标导航栏（随主题：浅色白底 / 深色暗底）+ 顶部 48px 栏 + 主内容区（浅灰画布白色卡片）+ 26px 状态栏；取消底部操作栏，页面级动作收进页面标题行 | 纵向常驻外壳从 118px 降到约 74px；对齐参考形态；侧栏与顶栏 / 画布随主题同步切换 | 保留三栏工作区只换肤（纵向占位与入口分散未解决）；纯顶部标签导航（与参考形态不符，760 档横向不够）；侧栏固定深色（浅色主题下与其余界面割裂） | `apps/desktop/src/App.svelte`、`apps/desktop/src/app.css` |
 | D2 | 一级导航 | 侧栏一级页 = 模组 / 规则 / 数据库 / 日志；侧栏底部 = 主题切换 / 设置；工具弹窗解散为整页，设置由弹窗改整页 | 菜单与现有功能一一对应，不新增后端接口 | 保留工具弹窗（入口不直观、受 980×720 尺寸限制）；新增「概览 / 仪表盘」一级页（没有新数据源，徒增跳转） | `apps/desktop/src/components/NavRail.svelte`、`apps/desktop/src/components/pages/` |
 | D3 | 模组页布局 | 页面标题行（标题 + 计数摘要 + 还原 / 排序 / 保存）；可折叠筛选卡片；一张白卡内左右两栏列表；右侧 400px 详情抽屉（非模态） | 仿 SPEEDA Find Companies 的条件区 + 密集表格；保留双列表拖拽上下文 | 详情改独立页面（丢失拖拽与连续浏览上下文）；筛选留右侧常驻栏（挤占列表宽度、与卡片布局冲突） | `apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/components/FilterCard.svelte`、`apps/desktop/src/components/DetailDrawer.svelte` |
 | D4 | 搜索口径（用户已确认「先并存」） | 顶栏全局搜索带作用域切换（活动 / 未活动，跟随最近聚焦列表），与两栏列内搜索并存；两个入口写同一列表的 `query.query`，以最后编辑为准 | 先验证交互，再决定是否收敛为单一入口 | 立即合并为单一全局搜索（需改两个 `ModListState` 的查询模型）；只保留列内搜索（失去参考形态的搜索优先观感） | `apps/desktop/src/components/ShellHeader.svelte`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts` |
@@ -50,7 +50,7 @@ Related: `apps/desktop/src/App.svelte`、`apps/desktop/src/app.css`、`apps/desk
 
 | 区域 | 尺寸 | 说明 |
 |---|---|---|
-| 侧栏 | 64px，≤1024px 为 52px 纯图标 | 深色 `#1f2733`；顶部品牌标；一级项图标 + 文字；当前项蓝色高亮胶囊；底部主题切换与设置 |
+| 侧栏 | 64px，≤1024px 为 52px 纯图标 | 随主题：浅色白底 `#ffffff`（右边框 `#dfe5ed`），深色 `#0f131a`；顶部品牌标；一级项图标 + 文字；当前项蓝色高亮胶囊；底部主题切换与设置 |
 | 顶栏 | 48px | 白色；左：RIMSORT 字标 + 实例名；中：全局搜索（带作用域切换）；右：演示徽章、连接状态、刷新 |
 | 内容区 | 1fr | 浅灰画布 `#f4f6f9`，内边距 16，卡片间距 12，卡片白底 1px 浅边框、圆角 8 |
 | 状态栏 | 26px | 状态文案（错误可点击直达日志页）+ 任务进度与取消 |
@@ -79,7 +79,8 @@ Related: `apps/desktop/src/App.svelte`、`apps/desktop/src/app.css`、`apps/desk
 | `--text` / `--muted` / `--faint` | `#1c2430` / `#5a6676` / `#6b7686` | `#e7e9ee` / `#9aa2b1` / `#8a93a3` |
 | `--accent` / `--accent-strong` | `#1f6feb` / `#1558c9` | `#4c9aff` / `#2f6fd0` |
 | `--accent-soft` | `rgba(31,111,235,0.10)` | `rgba(76,154,255,0.14)` |
-| `--rail` / `--rail-text` | `#1f2733` / `#aeb8c6` | `#0f131a` / `#8b95a5` |
+| `--rail` / `--rail-text` | `#ffffff` / `#5a6676` | `#0f131a` / `#8b95a5` |
+| `--rail-border` / `--rail-hover` | `#dfe5ed` / `rgba(20,40,70,0.05)` | `rgba(255,255,255,0.08)` / `rgba(255,255,255,0.07)` |
 | `--selected` | `#e8f1ff` | `#213a55` |
 
 排版：正文 13px；页面标题 17px / 600；卡片标题 13px / 600；列头 11px / 600 灰色；中文去掉 `uppercase` 与 `letter-spacing`；计数统一使用等宽数字。
