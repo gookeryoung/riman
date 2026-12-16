@@ -40,8 +40,8 @@
 | [S0003](0003-sorting-contract.md) | 排序契约 | 规则合并、tier 定义、两种算法、错误、golden 语料 | `crates/core/src/sort/` |
 | [S0004](0004-database-formats.md) | 数据库文件格式 | steamDB / 规则库 / 名单 / 替换库 / aux.db 表结构 | `crates/core/src/db/`、`crates/core/src/aux_db/` |
 | [S0005](0005-migration-roadmap.md) | 迁移路线与验收 | 阶段、工作流、验收矩阵、基准方法、风险登记 | `docs/adr/`、Python 原版 |
-| [S0006](0006-http-api.md) | HTTP 接口契约（核心） | 端点表、任务 / 事件、模组与 aux、设置、实例、日志 | `crates/server/src/lib.rs`、`crates/server/src/api.rs` |
-| [S0007](0007-http-api-integrations.md) | HTTP 接口契约（外部集成与前端 / CLI） | 数据库更新、Steam / GitHub / Git / TODDS / Rentry、前端契约、`serve` | `crates/server/src/api.rs`、`apps/desktop/src/lib/types.ts` |
+| [S0006](0006-http-api.md) | HTTP 接口契约（核心） | 端点表、任务 / 事件、模组与 aux、启动与导入导出、设置、实例、日志 | `crates/server/src/lib.rs`、`crates/server/src/api.rs` |
+| [S0007](0007-http-api-integrations.md) | HTTP 接口契约（外部集成与前端 / CLI） | 数据库更新、Steam / GitHub / Git / TODDS / Rentry、启动直启、前端契约、`serve` | `crates/server/src/api.rs`、`apps/desktop/src/lib/types.ts` |
 
 ## 什么时候写规格书
 

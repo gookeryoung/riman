@@ -36,7 +36,7 @@ Tauri 默认的 `currentUser` 会把程序装进 `$LOCALAPPDATA\<产品名>`，�
 | `modlists/` | 保存的模组列表（`*.json` / `*.rkw` 等用户文件） | 用户操作 |
 | `themes/` | 用户主题 | 用户操作 |
 | `backups/settings/` | 设置备份（保留 10 份） | 迁移与备份 |
-| `backups/saves/` | 存档备份 | 备份功能 |
+| `backups/saves/` | 启动前存档目录备份（`<UTC 时间戳>/`，按 `auto_backup_retention_count` 清理） | 启动功能 |
 | `backups/rimsort_installation/` | 安装目录备份 | 更新前备份 |
 | `instances/<名字>/` | 实例工作区 | 实例管理 |
 | `instances.lock` | 单实例锁（操作系统文件锁，不是「文件存在即锁定」） | 启动时 |
@@ -153,12 +153,12 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 |---|---|---|---|
 | `backup_saves_on_launch` | bool | false | 启动时备份存档 |
 | `last_backup_date` | string | `""` | 上次备份 |
-| `auto_backup_retention_count` | int | 10 | 保留份数 |
+| `auto_backup_retention_count` | int | 10 | 启动前存档备份保留份数（`-1` 全留、`0` 清空旧备份，校验范围 -1..=999） |
 | `auto_backup_compression_count` | int | 10 | 压缩份数 |
 | `steam_mods_update_check` | bool | false | 检查 workshop 更新 |
 | `update_databases_on_startup` | bool | true | 启动时更新库 |
 | `enable_backup_before_update` | bool | true | 更新前备份 |
-| `max_backups` | int | 3 | 应用备份上限 |
+| `max_backups` | int | 3 | 写入前备份保留上限（`backups/mods_config/` 按 `max_backups` 轮转，校验范围 1..=10） |
 
 ### 3.8 其他
 
@@ -171,7 +171,7 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 | `color_background_instead_of_text_toggle` | bool | true | 用背景色标记 |
 | `include_mod_notes_in_mod_name_filter` | bool | false | 搜索含备注 |
 | `show_save_comparison_indicators` | bool | true | 存档对比标记 |
-| `clear_moves_dlc` | bool | false | 清空时移动 DLC |
+| `clear_moves_dlc` | bool | false | 清除时同时停用 DLC：`true` 仅保留本体，`false` 保留本体 + 已安装 DLC（Python `_do_clear` 口径） |
 | `auto_load_player_log_on_startup` | bool | false | 启动加载日志 |
 | `enable_aux_db_behavior_editing` | bool | false | 允许编辑辅助库 |
 | `aux_db_time_limit` | int | -1 | 辅助库清理阈值 |
@@ -222,7 +222,10 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
   `steam_client_integration` 与 `launch_via_steam_protocol`。
 
 设置页的路径编辑走独立接口 `GET|PATCH /api/instance` 与 `POST /api/instance/autodetect`（不混进
-`PATCH /api/settings`；校验口径与重新扫描行为见 S0006）。
+`PATCH /api/settings`；校验口径与重新扫描行为见 S0006）。`PATCH /api/settings` 的 P0 / P1 白名单字段
+（排序 / 扫描 5 开关、`run_args`、`launch_via_steam_protocol`、`auto_run_todds_before_launch`、
+`backup_saves_on_launch`、`auto_backup_retention_count`、`max_backups`、`clear_moves_dlc`）的落盘位置与校验
+见 S0006；`run_args` / `launch_via_steam_protocol` 写当前活动实例。
 
 运行时切换当前实例走 `GET /api/instances` 与 `POST /api/instances/switch`（ADR 0011）：切换只改
 `current_instance` / `current_instance_path`（走 `SettingsStore::save_with_backup`，备份落 `backups/settings/`）
