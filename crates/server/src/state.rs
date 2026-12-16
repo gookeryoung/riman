@@ -130,6 +130,8 @@ struct Inner {
     steamcmd: RwLock<Option<PathBuf>>,
     /// TODDS 可执行文件；`None` 表示未配置（纹理优化入口关闭，H19）。
     todds: RwLock<Option<PathBuf>>,
+    /// 前端构建产物目录；`Some` 时由回退路由托管静态资源（`rimsort serve`）。
+    static_dir: RwLock<Option<PathBuf>>,
     /// GitHub API 根地址；测试指向本地 stub，生产用官方地址。
     github_base: RwLock<String>,
     /// `RIMSORT_GITHUB_TOKEN` 的启动快照；测试可显式覆盖，避免受宿主环境影响（H14）。
@@ -180,6 +182,7 @@ impl AppState {
                 steam_base: RwLock::new(DEFAULT_BASE_URL.to_string()),
                 steamcmd: RwLock::new(None),
                 todds: RwLock::new(None),
+                static_dir: RwLock::new(None),
                 github_base: RwLock::new(GITHUB_BASE_URL.to_string()),
                 github_env_token: RwLock::new(rimsort_integrations::github::env_token()),
                 tasks: RwLock::new(BTreeMap::new()),
@@ -237,6 +240,15 @@ impl AppState {
 
     pub fn todds(&self) -> Option<PathBuf> {
         read_lock(&self.inner.todds).clone()
+    }
+
+    /// 前端构建产物目录（含 `index.html`）；`None` 时未知路径直接 404。
+    pub fn set_static_dir(&self, dir: Option<PathBuf>) {
+        *write_lock(&self.inner.static_dir) = dir;
+    }
+
+    pub fn static_dir(&self) -> Option<PathBuf> {
+        read_lock(&self.inner.static_dir).clone()
     }
 
     /// 覆盖 GitHub API 根地址（只给测试 / 代理用）。

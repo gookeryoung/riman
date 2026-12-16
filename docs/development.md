@@ -106,6 +106,14 @@ npm run check        # svelte-check
 npm run tauri dev    # 或直接用 make dev
 ```
 
+浏览器模式（独立 server 托管 `make ui` 的构建产物）：
+
+```bash
+make ui
+cargo run -p rimsort-cli -- serve --instance Default --open
+# 或指定构建产物目录 / 自定义端口：serve --static-dir apps/desktop/dist --port 8765 --open
+```
+
 约定：不引入组件库（H2）；新增端点先加 `src/lib/types.ts`；所有请求走 `src/lib/api.ts`。
 
 ## 8. 打包与版本

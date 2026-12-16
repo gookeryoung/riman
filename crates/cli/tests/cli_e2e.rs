@@ -28,14 +28,50 @@ fn version_prints_version_and_data_home() {
 }
 
 #[test]
-fn serve_help_documents_port_and_mods() {
+fn serve_help_documents_port_mods_and_browser_flags() {
     let output = run(&["serve", "--help"]);
     assert!(output.status.success());
     let text = stdout(&output);
-    assert!(text.contains("--port"), "缺少 --port：{text}");
-    assert!(text.contains("--mods"), "缺少 --mods：{text}");
-    assert!(text.contains("--steamcmd"), "缺少 --steamcmd：{text}");
-    assert!(text.contains("--todds"), "缺少 --todds：{text}");
+    for flag in [
+        "--port",
+        "--mods",
+        "--instance",
+        "--open",
+        "--static-dir",
+        "--steamcmd",
+        "--todds",
+    ] {
+        assert!(text.contains(flag), "缺少 {flag}：{text}");
+    }
+}
+
+#[test]
+fn serve_rejects_missing_static_dir_before_starting() {
+    let output = run(&["serve", "--open", "--static-dir", "definitely-missing-dir"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("静态资源目录缺少 index.html"),
+        "应给出静态目录错误：{stderr}"
+    );
+}
+
+#[test]
+fn serve_rejects_unknown_instance_before_starting() {
+    let home =
+        std::env::temp_dir().join(format!("rimsort-cli-e2e-instance-{}", std::process::id()));
+    let output = Command::new(env!("CARGO_BIN_EXE_rimsort"))
+        .args(["serve", "--instance", "NoSuchInstance"])
+        .env("RIMSORT_HOME", &home)
+        .output()
+        .expect("运行 rimsort 二进制");
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("NoSuchInstance"),
+        "错误应带实例名：{stderr}"
+    );
+    std::fs::remove_dir_all(&home).ok();
 }
 
 #[test]

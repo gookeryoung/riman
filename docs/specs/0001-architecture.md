@@ -1,8 +1,8 @@
 # S0001 架构总览
 
 规格编号：S0001
-来源代码：`crates/core/src/lib.rs`、`crates/server/src/lib.rs`、`crates/cli/src/main.rs`；`apps/desktop/src-tauri/src/main.rs`（规划中）
-最后核对：2026-12-16（P0–P2 已落地：workspace + core 读取链 + server 回环面、排序任务与 SSE、`/api/dbs` + CLI `serve` / `sort` + Tauri 2 壳；P3 已接规则库、日志、本地元数据、Steam 公开详情刷新与 Steam 全量发现（`QueryFiles` + `steam_apikey`）+ CLI `build-db`，SteamCMD / Git 网络面未接，Svelte 界面 P0/P1 已落地）
+来源代码：`crates/core/src/lib.rs`、`crates/server/src/lib.rs`、`crates/server/src/static_files.rs`、`crates/cli/src/main.rs`、`apps/desktop/src-tauri/src/main.rs`
+最后核对：2026-12-16（P0–P2 已落地；P3 已接规则库、日志、本地元数据、Steam 公开详情 / 全量发现与 SteamCMD、Git / GitHub 状态 / 更新检查 / PR、TODDS、CLI `serve --instance --open --static-dir` 与静态资源托管；rentry 适配未接）
 相关 ADR：ADR 0001、ADR 0007、ADR 0009
 相关约束：H4、H5、H11
 
@@ -14,7 +14,7 @@ RimSort（Rust 版）是一个桌面应用：Tauri 2 窗口承载 Svelte 5 界�
 | 进程 | 职责 | 生命周期 |
 |---|---|---|
 | 桌面主进程 | 窗口 + 内嵌 server + 领域调用 | 用户启动到关闭 |
-| `rimsort serve` | 独立 server（无窗口），供浏览器 / 自动化 | 命令行控制 |
+| `rimsort serve` | 独立 server（无窗口），供浏览器 / 自动化；`--open` 同时托管并打开前端页面 | 命令行控制 |
 | SteamCMD | 子进程，按需拉起 | 单次下载任务 |
 | 游戏进程 | 由 `steam://` 协议拉起 | 游戏自身 |
 
@@ -63,6 +63,8 @@ CORS（`crates/server/src/cors.rs`）：webview 文档页（`http://tauri.localh
 PUT, PATCH, DELETE, OPTIONS`，`Allow-Headers` 只回 `content-type` / `accept` / `x-rimsort-token` 的交集，
 `Max-Age: 600`）；实际响应补 `Access-Control-Allow-Origin` 与 `Vary: Origin`。非白名单 Origin 不加任何 CORS 头（预检落到
 token 检查得 `401`）。SSE 的 `GET /api/events` 同样带 `Access-Control-Allow-Origin`。
+
+静态资源托管（`crates/server/src/static_files.rs`）：`rimsort serve` 可用 `--static-dir <DIR>` 指定前端构建产物目录（缺省自动在可执行文件旁的 `dist` / `static` / `ui`、当前目录及上级的 `apps/desktop/dist` 查找含 `index.html` 的目录；仅 `--open` 要求必须找到）。托管不要求 token，只接受 `GET` / `HEAD`（其他方法 `405`，`Allow: GET, HEAD`）；`/` 回 `index.html`，资源按扩展名给 `Content-Type`（`index.html` / 无扩展名 `no-cache`，`assets/**` 长缓存 `immutable`，响应带 `X-Content-Type-Options: nosniff`）。未知路径与 `/api/**` 未匹配路径都是 `404`，不做 SPA 回退；路径百分号解码后拒绝空段、`.` / `..`、反斜杠、控制字符、`:` 与盘符，并用 canonicalize 确认文件仍在静态根目录内。`--open` 用默认浏览器打开 `http://<addr>/?api=<api>&token=<token>`（走前端已有的查询参数注入），API 仍强制 `X-RimSort-Token`。
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
@@ -128,6 +130,7 @@ token 检查得 `401`）。SSE 的 `GET /api/events` 同样带 `Access-Control-A
 - `GET /api/todds/status` → `ToddsStatus = { available }`：注入的 TODDS 可执行文件存在时为 `true`，只回布尔值，不回显路径（H12 / H19）。路径来自 `rimsort serve --todds <路径>`、环境变量 `RIMSORT_TODDS`，或可执行文件旁的 `todds/todds(.exe)` / `resources/todds/todds(.exe)`；可传可执行文件或含 todds 的目录。
 - `POST /api/todds/run`：body `{ action? }`，`action` 为 `optimize`（缺省，按设置 `todds_preset` / `todds_custom_command` / `todds_dry_run` / `todds_overwrite`）或 `clean`（强制 clean 预设，仍受 `todds_dry_run` 控制）。参与目录按 `todds_active_mods_target`：`true` 取当前激活列表里存在的目录，`false` 取当前实例的 `local_folder` 与 `workshop_folder`；目录去重后写到 `<root>/cache/todds.txt`（每行一个绝对路径），最后作为位置参数传给 TODDS。未配置 / 可执行文件不存在、未知 `action`、自定义命令引号不配对、没有可处理目录均 `400 invalid_request`（不起任务）；已有未终态 `kind = todds` 任务 `409 conflict`。返回 `202 { task_id }`；任务 `succeeded / progress = 100` 消息为 `TODDS 优化完成（N 个目录）` / `TODDS 清理完成（N 个目录）`，`todds_dry_run` 时为 `TODDS 试运行完成（N 个目录）`；退出码非 0 任务 `failed`，消息带退出码与输出尾部；取消走协作式杀子进程。
 - 前端契约以 `apps/desktop/src/lib/types.ts` 为唯一类型源（字段 snake_case）：`/api/bootstrap`、`/api/settings`、`/api/instance`、`/api/mods`、`/api/mods/{id}`、`/api/logs/player` 已按契约落地（见上）；Steam 新增 `SteamStatus` / `SteamDownloadRequest` / `SteamCollectionImportRequest` / `SteamCollectionImportResult` 类型，GitHub / Git 新增 `GitHubStatus` / `UpdateCheckResult` / `GitInstallRequest` / `GitHubPullRequestFile` / `GitHubPullRequestRequest` / `GitHubPullRequestResult` 类型，TODDS 新增 `ToddsStatus` / `ToddsAction` / `ToddsRunRequest` 类型；`/api/dbs` 与 `/api/rules` 为超集（多 `exists` / `error` 字段，前端忽略）。桌面界面默认走真 server，`?mock=1` 只用于无 server 的纯前端调试。
+- CLI `rimsort serve`：`--mods <DIR>`（可重复，直接扫描本地模组，与 `--instance` 互斥）或 `--instance <NAME>`（读 `settings.json` 里同名实例，扫其 `local_folder` / `workshop_folder` 并按 `ModsConfig.xml` 还原激活顺序；不自动探测、不写 `settings.json`，名字不存在报错退出）；`--static-dir <DIR>` 显式指定前端构建产物目录（缺少 `index.html` 时启动前报错）；`--open` 要求找到构建产物并打开默认浏览器（Windows `rundll32 url.dll,FileProtocolHandler` / macOS `open` / Linux `xdg-open`），启动失败只告警不拦服务。`--steamcmd` / `--todds` 仍分别注入外部工具。
 
 ## 5. 启动与关闭
 

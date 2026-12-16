@@ -70,7 +70,7 @@ where
             .warnings
             .push(format!("保存自动探测的路径失败：{error}"));
     }
-    let Some(instance) = settings.active_instance() else {
+    let Some(instance) = settings.active_instance().cloned() else {
         result.warnings.push(format!(
             "没有名为 {} 的实例，模组列表为空",
             settings.current_instance
@@ -78,6 +78,40 @@ where
         return result;
     };
 
+    let mut boot = bootstrap_instance(paths, &instance);
+    boot.warnings.splice(0..0, result.warnings);
+    boot
+}
+
+/// 按指定实例名装配，不自动探测路径、不写 `settings.json`（CLI `serve --instance`）。
+///
+/// 名字不存在或设置读取失败返回面向用户的错误；坏目录 / 缺 `ModsConfig.xml` 仍只记警告。
+pub fn bootstrap_named(paths: &Paths, name: &str) -> Result<InstanceBootstrap, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("实例名不能为空".to_string());
+    }
+    let store = SettingsStore::new(paths.clone());
+    let loaded = store
+        .load()
+        .map_err(|error| format!("读取设置失败：{error}"))?;
+    let mut settings = loaded.settings;
+    settings.ensure_instance_defaults(paths.root());
+    let Some(instance) = settings.instances.get(name).cloned() else {
+        return Err(format!("没有名为 {name} 的实例"));
+    };
+    let mut result = bootstrap_instance(paths, &instance);
+    if let Some(read_only) = loaded.read_only {
+        result
+            .warnings
+            .push(format!("设置处于只读模式：{}", read_only.reason));
+    }
+    Ok(result)
+}
+
+/// 读一个实例的目录与 `ModsConfig.xml`；规则与 [`bootstrap_with`] 完全一致。
+fn bootstrap_instance(paths: &Paths, instance: &Instance) -> InstanceBootstrap {
+    let mut result = InstanceBootstrap::default();
     let local = optional_dir(&instance.local_folder);
     let workshop = optional_dir(&instance.workshop_folder);
     result.mods = scan_instance_dirs(local.as_deref(), workshop.as_deref(), &mut result.warnings);
@@ -215,7 +249,8 @@ pub fn active_order_from_config(config: &ModsConfig, mods: &[ListedMod]) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rimsort_core::{AboutXml, PackageId, Rules};
+    use rimsort_core::settings::{Settings, SettingsStore};
+    use rimsort_core::{AboutXml, Instance, ModsConfig, PackageId, Rules};
 
     fn listed(dir: &str, package_id: &str) -> ListedMod {
         let about = AboutXml {
@@ -290,6 +325,58 @@ mod tests {
             workshop_folder: root.join("workshop"),
             game_folder,
         }
+    }
+
+    #[test]
+    fn bootstrap_named_loads_requested_instance_without_changing_settings() {
+        let root = scratch("named");
+        let paths = Paths::from_root(root.clone());
+        paths.ensure_layout().unwrap();
+        let store = SettingsStore::new(paths.clone());
+        let mut settings: Settings = store.load().unwrap().settings;
+
+        let config = root.join("config-second");
+        let local = root.join("mods-second");
+        let about_dir = local.join("A.Test").join("About");
+        std::fs::create_dir_all(&about_dir).unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(
+            about_dir.join("About.xml"),
+            "<ModMetaData><packageId>A.Test</packageId><name>A Test</name></ModMetaData>",
+        )
+        .unwrap();
+        let mut mods_config = ModsConfig::new("1.6.0");
+        mods_config.set_active_mods(["A.Test"]);
+        mods_config
+            .write_to(&config.join("ModsConfig.xml"))
+            .unwrap();
+
+        let mut second = Instance::new("Second", &root);
+        second.config_folder = config.display().to_string();
+        second.local_folder = local.display().to_string();
+        settings.instances.insert("Second".to_owned(), second);
+        store.save(&settings).unwrap();
+
+        let boot = bootstrap_named(&paths, "Second").unwrap();
+        assert_eq!(
+            boot.instance.as_ref().map(|item| item.name.as_str()),
+            Some("Second")
+        );
+        assert_eq!(boot.mods.len(), 1);
+        assert_eq!(
+            boot.mods[0].package_id().map(|id| id.as_str()),
+            Some("A.Test")
+        );
+        assert_eq!(boot.active, vec![boot.mods[0].path.clone()]);
+
+        let reloaded = store.load().unwrap().settings;
+        assert_eq!(
+            reloaded.current_instance, "Default",
+            "--instance 只影响本次运行，不改写 current_instance"
+        );
+        let error = bootstrap_named(&paths, "Missing").unwrap_err();
+        assert!(error.contains("Missing"), "错误应带实例名：{error}");
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]

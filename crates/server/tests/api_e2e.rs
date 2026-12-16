@@ -3523,3 +3523,140 @@ async fn github_pull_request_maps_auth_failure_to_upstream_error() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[tokio::test]
+async fn static_files_serve_index_assets_and_reject_traversal() {
+    let root = unique_root("static-files");
+    let ui = root.join("dist");
+    std::fs::create_dir_all(ui.join("assets")).expect("建静态目录");
+    let index = "<!doctype html><title>RimSort UI</title>";
+    let script = "console.log('rimsort');";
+    std::fs::write(ui.join("index.html"), index).expect("写 index");
+    std::fs::write(ui.join("assets").join("app-abc.js"), script).expect("写 js");
+    std::fs::write(root.join("secret.txt"), "top-secret").expect("写越界文件");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_static_dir(Some(ui));
+    let app = router(state);
+
+    let response = app
+        .clone()
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get("content-type").unwrap(),
+        "text/html; charset=utf-8"
+    );
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-cache");
+    assert_eq!(
+        response.headers().get("x-content-type-options").unwrap(),
+        "nosniff"
+    );
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&body[..], index.as_bytes());
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/assets/app-abc.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get("content-type").unwrap(),
+        "text/javascript; charset=utf-8"
+    );
+    assert!(
+        response
+            .headers()
+            .get("cache-control")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("immutable")
+    );
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&body[..], script.as_bytes());
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("HEAD")
+                .uri("/")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get("content-length").unwrap(),
+        index.len().to_string().as_str()
+    );
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    assert!(body.is_empty(), "HEAD 不返回正文");
+
+    for uri in [
+        "/assets/missing.js",
+        "/assets/%2e%2e/%2e%2e/secret.txt",
+        "/api/unknown",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "应 404：{uri}");
+    }
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(response.headers().get("allow").unwrap(), "GET, HEAD");
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/bootstrap")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        response.status(),
+        StatusCode::UNAUTHORIZED,
+        "静态托管不能绕过 API 鉴权"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn static_files_are_disabled_by_default() {
+    let state = AppState::with_token(
+        Paths::from_root(unique_root("static-off")),
+        Token::new(TOKEN),
+    );
+    let response = router(state)
+        .oneshot(Request::builder().uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}

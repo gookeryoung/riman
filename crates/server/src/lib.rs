@@ -18,6 +18,7 @@ mod mods_view;
 pub mod player_log;
 mod settings;
 mod state;
+mod static_files;
 pub mod steam;
 mod task;
 pub mod todds;
@@ -102,6 +103,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(api::health))
         .merge(protected)
+        .fallback(static_files::serve)
         .with_state(state)
         // CORS 必须是最外层：预检（OPTIONS）不带 token，先于 `require_token` 处理。
         .layer(middleware::from_fn(cors::apply))
