@@ -39,14 +39,6 @@
 </script>
 
 <div class="db-panel">
-  <div class="tool-intro">
-    <Icon name="database" size={18} />
-    <div>
-      <h3>{t("db.title")}</h3>
-      <p>{t("db.intro")}</p>
-    </div>
-  </div>
-
   {#if readOnly}
     <div class="read-only-banner">{t("db.read_only")}</div>
   {/if}

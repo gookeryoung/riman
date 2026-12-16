@@ -49,7 +49,7 @@ export function createMockApi(): ApiClient {
   const byId = new Map(mods.map((mod) => [mod.id, mod]));
   let activeOrder = mods.filter((mod) => mod.active).map((mod) => mod.id);
   let settings: SettingsSummary = {
-    theme: "dark",
+    theme: "light",
     locale: "zh",
     mod_type_filter: true,
     show_tags: false,

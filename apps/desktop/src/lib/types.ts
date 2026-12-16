@@ -7,6 +7,9 @@
 
 export type ListId = "active" | "inactive";
 
+/** 侧栏一级页面（ADR 0010 D2）；只存内存，不进 URL / 配置。 */
+export type PageId = "mods" | "rules" | "databases" | "log" | "settings";
+
 export type ModSource = "workshop" | "local" | "expansion" | "steamcmd" | "git" | "unknown";
 
 /** 模组形态：是否含 C# 程序集。筛选面板用 radio 二选一。 */

@@ -6,6 +6,22 @@ export const en: Record<string, string> = {
   "app.demo": "Demo data",
   "app.version": "v{version}",
 
+  "nav.title": "Primary navigation",
+  "nav.mods": "Mods",
+  "nav.rules": "Rules",
+  "nav.databases": "Databases",
+  "nav.log": "Log",
+  "nav.settings": "Settings",
+  "nav.theme": "Theme",
+  "nav.theme_to_dark": "Switch to dark theme",
+  "nav.theme_to_light": "Switch to light theme",
+
+  "header.search_scope": "Search scope",
+  "header.search_placeholder": "Search mods / PackageId…",
+
+  "mods.title": "Mod manager",
+  "mods.meta": "{active} active · {inactive} inactive · {warnings} warnings · {errors} errors",
+
   "list.active": "Active [{count}]",
   "list.inactive": "Inactive [{count}]",
   "list.search_placeholder": "Search by…",
@@ -145,6 +161,8 @@ export const en: Record<string, string> = {
   "settings.read_only": "Read-only mode: {reason}",
 
   "settings.paths": "RimWorld paths",
+  "settings.section.general": "Appearance & language",
+  "settings.section.sorting": "Sorting",
   "settings.paths.hint": "Auto-detected on first launch; only empty fields are filled. Saving rescans mods with the new paths.",
   "settings.paths.loading": "Loading paths…",
   "settings.paths.game": "Game folder",

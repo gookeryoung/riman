@@ -4,7 +4,7 @@ import { theme } from "../theme.svelte";
 import type { SettingsPatch, SettingsSummary } from "../types";
 
 const DEFAULTS: SettingsSummary = {
-  theme: "dark",
+  theme: "light",
   locale: "zh",
   mod_type_filter: true,
   show_tags: false,

@@ -177,7 +177,7 @@ async fn bootstrap_matches_frontend_contract() {
         "bootstrap 应带五库状态"
     );
     let settings = &body["settings"];
-    assert_eq!(settings["theme"], "dark");
+    assert_eq!(settings["theme"], "light");
     assert_eq!(settings["locale"], "en");
     assert_eq!(settings["mod_type_filter"], true);
     assert_eq!(settings["show_tags"], false);
@@ -193,7 +193,7 @@ async fn settings_get_returns_frontend_summary() {
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
     let (status, body) = call(router(state), get_with_token("/api/settings")).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["theme"], "dark");
+    assert_eq!(body["theme"], "light");
     assert_eq!(body["locale"], "en");
     assert_eq!(body["mod_type_filter"], true);
     assert_eq!(body["show_tags"], false);

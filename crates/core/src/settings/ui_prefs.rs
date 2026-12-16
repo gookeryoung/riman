@@ -15,8 +15,8 @@ use crate::paths::Paths;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum UiTheme {
-    #[default]
     Dark,
+    #[default]
     Light,
 }
 

@@ -25,7 +25,10 @@
     | "file-text"
     | "plus"
     | "trash"
-    | "download";
+    | "download"
+    | "layers"
+    | "sun"
+    | "moon";
 
   interface Props {
     name: IconName;
@@ -126,6 +129,15 @@
     <path d="M12 4v11" />
     <path d="m7 10 5 5 5-5" />
     <path d="M4 19h16" />
+  {:else if name === "layers"}
+    <path d="M12 3 3 7.5 12 12l9-4.5z" />
+    <path d="m3 12 9 4.5 9-4.5" />
+    <path d="m3 16.5 9 4.5 9-4.5" />
+  {:else if name === "sun"}
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+  {:else if name === "moon"}
+    <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" />
   {:else}
     <circle cx="12" cy="12" r="9" />
     <path d="M12 11v5" />

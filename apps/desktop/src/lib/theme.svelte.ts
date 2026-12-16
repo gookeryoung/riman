@@ -28,7 +28,7 @@ class ThemeStore {
     } catch {
       stored = null;
     }
-    this.apply(stored === "light" ? "light" : "dark");
+    this.apply(stored === "dark" ? "dark" : "light");
   }
 }
 

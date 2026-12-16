@@ -6,6 +6,22 @@ export const zh: Record<string, string> = {
   "app.demo": "演示数据",
   "app.version": "v{version}",
 
+  "nav.title": "主导航",
+  "nav.mods": "模组",
+  "nav.rules": "规则",
+  "nav.databases": "数据库",
+  "nav.log": "日志",
+  "nav.settings": "设置",
+  "nav.theme": "主题",
+  "nav.theme_to_dark": "切换到深色主题",
+  "nav.theme_to_light": "切换到浅色主题",
+
+  "header.search_scope": "搜索范围",
+  "header.search_placeholder": "搜索模组 / PackageId…",
+
+  "mods.title": "模组管理",
+  "mods.meta": "活动 {active} · 未活动 {inactive} · 警告 {warnings} · 错误 {errors}",
+
   "list.active": "活动 [{count}]",
   "list.inactive": "未活动 [{count}]",
   "list.search_placeholder": "按…搜索",
@@ -145,6 +161,8 @@ export const zh: Record<string, string> = {
   "settings.read_only": "只读模式：{reason}",
 
   "settings.paths": "RimWorld 路径",
+  "settings.section.general": "外观与语言",
+  "settings.section.sorting": "排序",
   "settings.paths.hint": "首次启动会自动探测；只填空字段，保存后按新路径重新扫描模组。",
   "settings.paths.loading": "正在读取路径…",
   "settings.paths.game": "游戏目录",

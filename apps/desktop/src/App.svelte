@@ -1,46 +1,36 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
-  import ActionBar from "./components/ActionBar.svelte";
-  import AppHeader from "./components/AppHeader.svelte";
-  import ConfirmDialog from "./components/ConfirmDialog.svelte";
-  import DetailPanel from "./components/DetailPanel.svelte";
-  import DragLayer from "./components/DragLayer.svelte";
-  import SettingsDialog from "./components/SettingsDialog.svelte";
-  import Sidebar from "./components/Sidebar.svelte";
+  import NavRail from "./components/NavRail.svelte";
+  import ShellHeader from "./components/ShellHeader.svelte";
   import StatusBar from "./components/StatusBar.svelte";
   import ToastStack from "./components/ToastStack.svelte";
-  import ToolsDialog from "./components/ToolsDialog.svelte";
-  import ModList from "$lib/list/ModList.svelte";
+  import DragLayer from "./components/DragLayer.svelte";
+  import DatabasePage from "./components/pages/DatabasePage.svelte";
+  import LogPage from "./components/pages/LogPage.svelte";
+  import ModsPage from "./components/pages/ModsPage.svelte";
+  import RulesPage from "./components/pages/RulesPage.svelte";
+  import SettingsPage from "./components/pages/SettingsPage.svelte";
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
   import { t } from "$lib/i18n/index.svelte";
   import { app } from "$lib/stores/app.svelte";
   import { drag } from "$lib/stores/drag.svelte";
   import { mods } from "$lib/stores/mods.svelte";
-  import { selection } from "$lib/stores/selection.svelte";
   import { settings } from "$lib/stores/settings.svelte";
   import { status } from "$lib/stores/status.svelte";
   import { tasks } from "$lib/stores/tasks.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
-  import type { ListId, ServerEvent, Task } from "$lib/types";
+  import type { ListId, PageId, ServerEvent, Task } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
 
-  let sidebarList = $state<ListId>("inactive");
-  let sidebarOpen = $state(false);
-  let detailOpen = $state(false);
-  let settingsOpen = $state(false);
-  let toolsOpen = $state(false);
-  let confirmClear = $state(false);
+  let page = $state<PageId>("mods");
+  let searchScope = $state<ListId>("active");
 
   let disposed = false;
   let pumping = false;
   let eventsController: AbortController | null = null;
   const completedTasks = new Set<string>();
-
-  $effect(() => {
-    if (mods.selectedId) detailOpen = true;
-  });
 
   onMount(() => {
     void app.init();
@@ -119,19 +109,15 @@
     else status.set(task.message || t("status.ready"));
   }
 
-  function openFilters(list: ListId): void {
-    sidebarList = list;
-    sidebarOpen = true;
-  }
-
   function focusSearch(): void {
-    const target = selection.list;
-    document.querySelector<HTMLInputElement>(`[data-search="${target}"]`)?.focus();
+    const input = document.querySelector<HTMLInputElement>("[data-global-search]");
+    input?.focus();
+    input?.select();
   }
 
-  function closeDetail(): void {
-    detailOpen = false;
-    void mods.select(null);
+  function setSearch(value: string): void {
+    const state = searchScope === "active" ? mods.active : mods.inactive;
+    state.setQuery({ query: value });
   }
 
   async function refresh(): Promise<void> {
@@ -196,13 +182,6 @@
     if (event.key === "F5") {
       event.preventDefault();
       void refresh();
-      return;
-    }
-    if (event.key === "Escape") {
-      if (settingsOpen) settingsOpen = false;
-      else if (toolsOpen) toolsOpen = false;
-      else if (confirmClear) confirmClear = false;
-      else if (detailOpen) closeDetail();
     }
   }
 </script>
@@ -226,63 +205,36 @@
   </div>
 {:else}
   <div class="app">
-    <AppHeader
+    <ShellHeader
+      scope={searchScope}
+      onscopechange={(scope) => (searchScope = scope)}
+      onsearch={setSearch}
       onrefresh={() => void refresh()}
-      onsettings={() => (settingsOpen = true)}
-      ontools={() => (toolsOpen = true)}
-      onshowfilters={() => (sidebarOpen = !sidebarOpen)}
     />
 
-    <div class="workspace">
-      <div class="lists">
-        <ModList list="active" onopenfilters={openFilters} />
-        <ModList list="inactive" onopenfilters={openFilters} />
-      </div>
+    <NavRail page={page} onselect={(next) => (page = next)} />
 
-      <DetailPanel open={detailOpen} onclose={closeDetail} />
-
-      <Sidebar
-        list={sidebarList}
-        open={sidebarOpen}
-        onlistchange={(list) => (sidebarList = list)}
-        onclose={() => (sidebarOpen = false)}
-      />
-    </div>
-
-    <ActionBar
-      onrefresh={() => void refresh()}
-      onclear={() => (confirmClear = true)}
-      onrestore={() => void restore()}
-      onsort={() => void sort()}
-      onsave={() => void save()}
-      onsettings={() => (settingsOpen = true)}
-    />
+    <main class="app-main">
+      {#if page === "mods"}
+        <ModsPage
+          onsort={() => void sort()}
+          onsave={() => void save()}
+          onrestore={() => void restore()}
+        />
+      {:else if page === "rules"}
+        <RulesPage />
+      {:else if page === "databases"}
+        <DatabasePage />
+      {:else if page === "log"}
+        <LogPage />
+      {:else}
+        <SettingsPage />
+      {/if}
+    </main>
 
     <StatusBar />
   </div>
 
   <ToastStack />
   <DragLayer />
-
-  {#if settingsOpen}
-    <SettingsDialog onclose={() => (settingsOpen = false)} />
-  {/if}
-
-  {#if toolsOpen}
-    <ToolsDialog onclose={() => (toolsOpen = false)} />
-  {/if}
-
-  {#if confirmClear}
-    <ConfirmDialog
-      title={t("confirm.clear.title")}
-      message={t("confirm.clear.body")}
-      confirmLabel={t("confirm.clear.confirm")}
-      danger
-      onconfirm={() => {
-        confirmClear = false;
-        void mods.clearActive();
-      }}
-      oncancel={() => (confirmClear = false)}
-    />
-  {/if}
 {/if}

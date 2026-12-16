@@ -25,7 +25,7 @@ Tauri 默认的 `currentUser` 会把程序装进 `$LOCALAPPDATA\<产品名>`，�
 | 相对路径 | 内容 | 由谁写 |
 |---|---|---|
 | `settings.json` | 全局设置 | 设置模块 |
-| `ui-prefs.json` | Rust 独有界面偏好：`theme`（`dark` / `light`）、`show_tags`（bool）；Python 版不读写（ADR 0008 D10） | 设置 PATCH |
+| `ui-prefs.json` | Rust 独有界面偏好：`theme`（`dark` / `light`，默认 `light`）、`show_tags`（bool，默认 `false`）；Python 版不读写（ADR 0008 D10） | 设置 PATCH |
 | `dbs/steamDB.json` | Steam Workshop 库 | DB Builder / 库更新 |
 | `dbs/communityRules.json` | 社区规则库 | 库更新 |
 | `dbs/userRules.json` | 用户规则 | 规则编辑器 |
