@@ -89,7 +89,7 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `VERSION`、`scripts/version.mjs`、`scripts/package.mjs`、`.github/workflows/ci.yml` | `make check-fast`、`make dist DRY=1` | 901f1ce |
-| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/SettingsDialog.svelte` | `make check`、`make ui`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过；全新安装包复测、第 2–5 项与 Linux / macOS 待首个 tag） | 0ddde64、d331d67、00da332、8cd3914、c0ca35f |
+| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/SettingsDialog.svelte` | `make check`、`make ui`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过）与 §7（便携包全新目录首启、冷启动 0.516 s）；NSIS 双击安装、第 2–5 项与 Linux / macOS 待首个 tag | 0ddde64、d331d67、00da332、8cd3914、c0ca35f |
 | P2 | 已落地 | `crates/core/benches/sort.rs`、`crates/core/benches/scan.rs`、`scripts/check-bench.mjs`、`docs/benchmarks/README.md`、`docs/releases/README.md` | `make bench`、`make bench-check`（基线 `docs/benchmarks/baseline.json`） | 88a0976 |
 
 > P1 预检（2026-12-16，Windows 真机，记录见 `docs/releases/smoke-2026-12-16-windows.md`）：**未通过，不进 beta**。
@@ -105,6 +105,11 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
 > 空数据根上自动探测经注册表找到 Steam 根 `D:\Games\Steam` → `libraryfolders.vdf` → `E:\SteamLibrary`，
 > 写回 4 个路径并扫描 325 个模组 / 激活 31 个（0 警告）。仍未做：全新安装包（NSIS / 便携 zip）双击复测、
 > 冷启动到首屏 ≤ 1.2 s 计时、冒烟第 2–5 项。
+>
+> P1 再现（同日晚，记录见同一文档 §7）：`node scripts/package.mjs` 重打 `dist/` 产物（NSIS 4.8 MB / 便携 zip 6.5 MB）。
+> 便携 zip 解压到全新目录 + 空 `RIMSORT_HOME` 首次启动：首屏「实例：Default」、活动 31 / 总计 325，自动探测写回
+> 4 个路径并生成备份；冷启动到首屏三次 0.584 / 0.516 / 0.491 s，**中位数 0.516 s（≤ 1.2 s 达标）**，
+> 空数据根首启 0.484 s。NSIS 安装包已用 7-Zip 解包确认含新 exe，但本会话无管理员权限，双击安装（UAC）仍待人工复测。
 
 ## 交接（会话结束更新）
 
@@ -127,11 +132,13 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
     `scripts/check-bench.mjs`（超 H3 预算失败；同平台相对基线退化 > 20% 失败）、`make bench` /
     `make bench-check`、CI `bench` 作业、`docs/releases/README.md`（灰度三阶段 / 回退演练 / 发布说明模板）。
 - 实测数字（2000 模组合成数据，三次取中位数）：Windows x64 排序 28.5 / 35.1 ms、扫描 147.3 ms、
-  安装包 4.7 MB（`perMachine`）、便携 zip 6.3 MB；Linux x64（WSL Ubuntu 26.04，ext4）排序 14.9 / 23.3 ms、
+  安装包 4.8 MB（`perMachine`）、便携 zip 6.5 MB；Linux x64（WSL Ubuntu 26.04，ext4）排序 14.9 / 23.3 ms、
   扫描 6.9 ms、deb 6.68 MB。扫描差约 20 倍来自文件系统（NTFS vs ext4）——这也是「跨平台只判预算、不比相对退化」的实证理由。
+  冷启动到首屏（Windows 真机、325 模组真数据、WebView2 调试端口轮询 DOM，三次取中位数）：0.516 s。
 - 下一步（首个 tag 之前）：
-  1. 重跑冒烟第 1 项的全新安装包路径：重打 `dist/` 的便携 zip 与 NSIS 安装包并实跑（本轮复测用
-     `cargo build` 的 release exe + 既有数据根；NSIS 需管理员提权），同时计冷启动到首屏 ≤ 1.2 s；
+  1. ~~重打 `dist/` 的便携 zip 与 NSIS 安装包并实跑便携包；计冷启动到首屏~~（2026-12-16 晚完成：
+     便携 zip 全新目录 + 空数据根首启通过，冷启动中位数 0.516 s）；**剩余**：NSIS 双击安装在管理员提权下复测
+     （已解包核对含新 exe，待人工 UAC）；
   2. 补第 2–5 项（需 2000+ 模组列表）与第 6 项的旧版实跑；macOS / Linux 各补一份；
   3. 推 tag 触发 `release.yml`，确认 AppImage（本地因 GitHub 下载 linuxdeploy 不可达未能出包）与
      macOS（x64 / arm64 dmg）真实出包，并检查 AppImage ≤ 35 MB；

@@ -114,6 +114,7 @@
 | 2026-12-15 | 0.1.0（`make bench`） | 147.3 ms | 28.5 ms | 35.1 ms | 未测 | 未测 | 4.1 MB（NSIS）/ 1.4 MB（便携 zip） |
 | 2026-12-15 | 0.1.0（WSL Ubuntu 26.04, ext4） | 6.9 ms | 14.9 ms | 23.3 ms | 未测 | 未测 | 6.68 MB（deb） |
 | 2026-12-16 | 0.1.0（数据根 / 安装模式 / 便携包修正后） | 147.3 ms | 28.5 ms | 35.1 ms | 未测 | 未测 | 4.7 MB（NSIS）/ 6.3 MB（便携 zip） |
+| 2026-12-16 | 0.1.0（P1 路径/契约修复后重打） | 147.3 ms | 28.5 ms | 35.1 ms | 0.516 s | 未测 | 4.8 MB（NSIS）/ 6.5 MB（便携 zip） |
 
 > 只填实测数字；未测写「未测」，不写估算值。
 >
@@ -134,6 +135,11 @@
 > Windows 文件系统大小写不敏感，`existsSync("RimSort.exe")` 命中了 `rimsort.exe`。现在按 `cargo metadata`
 > 的 bin 名取 `rimsort-desktop.exe`（17.9 MB），zip 6.3 MB；NSIS 改为 `perMachine`（4.7 MB），装到
 > `%ProgramFiles%\RimSort`，不再与数据目录 `%LOCALAPPDATA%\RimSort` 撞名。
+>
+> 第六行：`node scripts/package.mjs` 用修复后的代码重打产物后，便携 zip 解压到全新目录并以空 `RIMSORT_HOME`
+> 首启（自动探测写回 4 路径、扫描 325 模组 / 激活 31）；首屏 0.516 s 为进程 spawn → 列表行渲染且状态栏就绪的
+> 三次中位数（0.584 / 0.516 / 0.491 s，经 WebView2 远程调试端口轮询首屏 DOM；空数据根首启单次 0.484 s）。
+> 扫描 / 排序沿用 `make bench` 的 2000 合成数据中位数；内存仍未测。
 
 ## 9. 交付物清单
 

@@ -5,6 +5,9 @@
 
 > 同日复测：§2 的首屏阻断（CORS / `/api/bootstrap` / `/api/settings` / `/api/mods` 契约）与 §5 的
 > RimWorld 路径自动探测、设置页路径编辑均已修复并在真机复测通过（见 §6）；第 2–5 项仍未执行。
+>
+> 当晚重打产物复测（见 §7）：`dist/` 的 NSIS 与便携 zip 已用修复后的代码重打；便携 zip 在全新目录 +
+> 空数据根下首次启动自动探测并显示首屏，冷启动到首屏中位数 0.516 s；NSIS 双击安装仍需管理员提权。
 
 ## 1. 结果
 
@@ -97,3 +100,34 @@
    按 `ModsConfig.xml` 激活 31 个、0 条警告；`backups/settings/` 生成 1 份改前备份。
 5. **仍未做**：全新安装包（NSIS / 便携 zip）路径下的双击复测（本轮用 `cargo build` 的 release exe + 既有
    数据根；便携 zip 未重打）；冷启动到首屏 ≤ 1.2 s 仍未计时；第 2–5 项未执行。
+
+## 7. 复测：重打产物后的第 1 项（同日晚）
+
+按 ADR 0009「下一步 1」重打 `dist/` 产物并复测第 1 项（同一工作树，HEAD `f445cab`）：
+
+1. **产物**：`node scripts/package.mjs`（`tauri build --bundles nsis`）重打：
+   `RimSort-0.1.0-windows-x64-setup.exe` 4.8 MB（5,053,807 B，≤ 25 MB）、
+   `RimSort-0.1.0-windows-x64-portable.zip` 6.5 MB（6,770,512 B，内含 `rimsort-desktop.exe` 18,355,712 B +
+   `README.txt` + `LICENSE.txt`）。zip 内 exe 与 `target/release/rimsort-desktop.exe` SHA-256 一致
+   （`75F724EA…`）；NSIS 安装包用 7-Zip 解包得到同尺寸同版本（0.1.0）的 `rimsort-desktop.exe`，仅 3 字节
+   bundle 类型标记不同。
+2. **便携 zip 全新目录 + 空数据根首启**：解压到 `F:\DevCache\rimsort-smoke\portable-1217`（新建空目录），
+   `RIMSORT_HOME=F:\DevCache\rimsort-smoke\fresh-home-1220`（空目录）启动。窗口首屏显示「实例：Default」、
+   活动 `[31]` 与已渲染的模组列表，stderr 记录「扫描到 325 个模组，激活 31 个」。首次启动自动探测并写回
+   `settings.json`：`game_folder = E:\SteamLibrary\steamapps\common\RimWorld`、
+   `config_folder = …\Ludeon Studios\RimWorld by Ludeon Studios\Config`、`local_folder = …\RimWorld\Mods`、
+   `workshop_folder = E:\SteamLibrary\steamapps\workshop\content\294100`，并置
+   `steam_client_integration` / `launch_via_steam_protocol = true`；`backups/settings/` 生成 1 份改前备份（5,520 B）。
+   新数据根默认语言为 `en_US`，首屏文案为英文（「Mod manager」「ACTIVE」），不是缺陷。
+3. **冷启动到首屏**：口径为进程 spawn → 首屏列表行已渲染且状态栏就绪（`就绪` / `Ready`），经 WebView2
+   远程调试端口轮询 DOM 计时（`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=…`），
+   关闭走 `CloseMainWindow` 正常收尾。
+   - 真机真数据（`%LOCALAPPDATA%\RimSort`，325 模组 / 31 激活）三次：0.584 s / 0.516 s / 0.491 s，**中位数 0.516 s**；
+     页面内 `performance.now()` 约 112–124 ms。
+   - 空数据根首次启动 1 次：0.484 s（含自动探测 + 写回 + 扫描）。
+   均 ≤ 1.2 s（H3）。
+4. **NSIS 安装仍未实跑**：当前会话非提权（`IsInRole(Administrator) = False`），`perMachine` 安装包
+   （`installer.nsi` 仍为 `!define INSTALLMODE "perMachine"` / `RequestExecutionLevel admin`）双击会弹 UAC，
+   留待人工管理员双击复测；已完成的替代核对是 7-Zip 解包确认内含新 exe。
+5. **仍未做**：探测失败时的空白表单手动指定（本机自动探测总能命中，仅 §6 验证过非法路径校验）、
+   第 2–5 项、Linux / macOS 冒烟。
