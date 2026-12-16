@@ -83,6 +83,10 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/github/status", get(github::status))
         .route("/api/github/update/check", post(github::check_update))
+        .route(
+            "/api/github/pull-request",
+            post(github::create_pull_request),
+        )
         .route("/api/git/install", post(git::install))
         .route("/api/todds/status", get(todds::status))
         .route("/api/todds/run", post(todds::run))

@@ -4,16 +4,19 @@
 //! HTTP 面只回布尔值 / 来源 / 掩码，绝不回显 token（H12）。更新检查没有 token 也能用
 //! 公开的 Releases 接口（H19）。
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
 use rimsort_core::{Paths, SettingsStore};
 use rimsort_integrations::github::auth::{ResolvedToken, resolve_token};
-use rimsort_integrations::github::{GitHubClient, GitHubConfig, GitHubError};
+use rimsort_integrations::github::{
+    FileChange, GitHubClient, GitHubConfig, GitHubError, PullRequestRequest,
+};
 use rimsort_integrations::secret::system_store;
 use rimsort_integrations::update::{UpdateError, check_for_app_update};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
 use crate::state::AppState;
@@ -189,6 +192,237 @@ fn truncate_notes(text: &str) -> String {
     out
 }
 
+/// `POST /api/github/pull-request` 里的一个待写入文件（UTF-8 文本）。
+#[derive(Debug, Clone, Deserialize)]
+pub struct GitHubPullRequestFile {
+    pub path: String,
+    pub content: String,
+}
+
+/// `POST /api/github/pull-request` 请求体：建分支 → 写文件 → 建 PR。
+#[derive(Debug, Clone, Deserialize)]
+pub struct GitHubPullRequestBody {
+    pub owner: String,
+    pub repo: String,
+    #[serde(default)]
+    pub base: Option<String>,
+    pub head: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: Option<String>,
+    pub files: Vec<GitHubPullRequestFile>,
+}
+
+/// `POST /api/github/pull-request` 响应（前端 `GitHubPullRequestResult`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GitHubPullRequestResult {
+    pub number: u64,
+    pub html_url: String,
+    pub state: String,
+    pub title: String,
+}
+
+const MAX_PR_TITLE_CHARS: usize = 256;
+const MAX_PR_FILES: usize = 100;
+const MAX_PR_PATH_CHARS: usize = 1024;
+
+/// 校验并规范化 PR 请求（纯函数；失败返回 `400 invalid_request`）。
+fn normalize_pull_request(body: GitHubPullRequestBody) -> Result<PullRequestRequest, ApiError> {
+    let owner = body.owner.trim();
+    let repo = body.repo.trim();
+    if owner.is_empty() || repo.is_empty() {
+        return Err(ApiError::invalid_request(
+            "创建 PR 需要非空的 owner 与 repo",
+        ));
+    }
+
+    let head = normalize_head(&body.head)?;
+    let base = match body.base.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(base) => Some(validate_branch_name(base, "base")?),
+    };
+
+    let title = body.title.trim();
+    if title.is_empty() {
+        return Err(ApiError::invalid_request("PR 标题 title 不能为空"));
+    }
+    if title.chars().count() > MAX_PR_TITLE_CHARS {
+        return Err(ApiError::invalid_request(format!(
+            "PR 标题最长 {MAX_PR_TITLE_CHARS} 个字符"
+        )));
+    }
+    if title.chars().any(char::is_control) {
+        return Err(ApiError::invalid_request("PR 标题不能包含控制字符或换行"));
+    }
+
+    if body.files.is_empty() {
+        return Err(ApiError::invalid_request("PR 至少需要一个文件（files）"));
+    }
+    if body.files.len() > MAX_PR_FILES {
+        return Err(ApiError::invalid_request(format!(
+            "一次最多提交 {MAX_PR_FILES} 个文件"
+        )));
+    }
+    let mut seen = HashSet::new();
+    let mut files = Vec::with_capacity(body.files.len());
+    for file in body.files {
+        let path = validate_file_path(&file.path)?;
+        if !seen.insert(path.clone()) {
+            return Err(ApiError::invalid_request(format!(
+                "PR 文件路径重复：{path}"
+            )));
+        }
+        files.push(FileChange {
+            path,
+            content: file.content.into_bytes(),
+        });
+    }
+
+    Ok(PullRequestRequest {
+        owner: owner.to_string(),
+        repo: repo.to_string(),
+        base,
+        head,
+        title: title.to_string(),
+        body: body.body,
+        files,
+    })
+}
+
+fn normalize_head(raw: &str) -> Result<String, ApiError> {
+    let head = raw.trim();
+    if head.is_empty() {
+        return Err(ApiError::invalid_request("head 分支不能为空"));
+    }
+    let mut parts = head.split(':');
+    let first = parts.next().unwrap_or_default();
+    let second = parts.next();
+    if parts.next().is_some() {
+        return Err(ApiError::invalid_request(
+            "head 分支格式应为 branch 或 owner:branch",
+        ));
+    }
+    match second {
+        Some(branch) => {
+            if first.is_empty()
+                || !first
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+            {
+                return Err(ApiError::invalid_request(
+                    "head 里的 fork owner 只能包含字母、数字、- 与 _",
+                ));
+            }
+            let branch = validate_branch_name(branch, "head 分支")?;
+            Ok(format!("{first}:{branch}"))
+        }
+        None => validate_branch_name(first, "head 分支"),
+    }
+}
+
+fn validate_branch_name(raw: &str, label: &str) -> Result<String, ApiError> {
+    let branch = raw.trim();
+    if branch.is_empty() {
+        return Err(ApiError::invalid_request(format!("{label} 不能为空")));
+    }
+    if branch.chars().count() > 255 {
+        return Err(ApiError::invalid_request(format!("{label} 过长")));
+    }
+    let invalid_shape = branch == "@"
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.starts_with('.')
+        || branch.ends_with('.')
+        || branch.contains("..")
+        || branch.contains("//")
+        || branch.contains("@{")
+        || branch.contains('\\')
+        || branch
+            .split('/')
+            .any(|segment| segment.is_empty() || segment.ends_with(".lock"));
+    let invalid_chars = branch.chars().any(|ch| {
+        ch.is_control()
+            || ch.is_whitespace()
+            || matches!(ch, '~' | '^' | ':' | '?' | '*' | '[' | ']')
+    });
+    if invalid_shape || invalid_chars {
+        return Err(ApiError::invalid_request(format!(
+            "{label} 不是合法的 Git 分支名：{branch}"
+        )));
+    }
+    Ok(branch.to_string())
+}
+
+fn validate_file_path(raw: &str) -> Result<String, ApiError> {
+    if raw.is_empty() || raw.trim() != raw {
+        return Err(ApiError::invalid_request("PR 文件路径不能为空或带首尾空白"));
+    }
+    if raw.chars().count() > MAX_PR_PATH_CHARS {
+        return Err(ApiError::invalid_request(format!(
+            "PR 文件路径最长 {MAX_PR_PATH_CHARS} 个字符"
+        )));
+    }
+    let invalid = raw.starts_with('/')
+        || raw.ends_with('/')
+        || raw.contains('\\')
+        || raw.chars().any(char::is_control)
+        || raw
+            .split('/')
+            .any(|segment| segment.is_empty() || segment == "." || segment == "..");
+    if invalid {
+        return Err(ApiError::invalid_request(format!(
+            "PR 文件路径不合法（需为仓库内相对路径）：{raw}"
+        )));
+    }
+    Ok(raw.to_string())
+}
+
+/// `POST /api/github/pull-request`：用配置的 token 建分支 → 写文件 → 建 PR。
+///
+/// 参数不合法 / 未配置 token `400 invalid_request`；GitHub 认证、权限、限流、5xx 与
+/// 网络失败 `502 upstream_error`（不回显 token，H12）。成功 `200 + GitHubPullRequestResult`。
+pub async fn create_pull_request(
+    State(state): State<AppState>,
+    Json(body): Json<GitHubPullRequestBody>,
+) -> Result<Json<GitHubPullRequestResult>, ApiError> {
+    let request = normalize_pull_request(body)?;
+
+    let paths = state.paths().clone();
+    let env_token = state.github_env_token();
+    let (_, resolved) = tokio::task::spawn_blocking(move || {
+        let settings = load_github_settings(&paths).map_err(ApiError::invalid_request)?;
+        let resolved = resolve_github_token(&settings, env_token.as_deref());
+        Ok::<_, ApiError>((settings, resolved))
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("读取 GitHub 设置失败：{error}")))??;
+
+    if resolved.token.is_none() {
+        return Err(ApiError::invalid_request(
+            "未配置 GitHub token，无法创建 PR（可在设置中填写 github_token 或使用 RIMSORT_GITHUB_TOKEN）",
+        ));
+    }
+
+    let mut config = GitHubConfig::new()
+        .with_base_url_str(&state.github_base())
+        .map_err(api_error_from_github)?;
+    config.request_timeout = Duration::from_secs(30);
+    if let Some(token) = resolved.token {
+        config = config.with_token(token);
+    }
+    let client = GitHubClient::new(config).map_err(api_error_from_github)?;
+    let pull = client
+        .publish_pull_request(&request)
+        .await
+        .map_err(api_error_from_github)?;
+    Ok(Json(GitHubPullRequestResult {
+        number: pull.number,
+        html_url: pull.html_url,
+        state: pull.state,
+        title: pull.title,
+    }))
+}
+
 fn api_error_from_github(error: GitHubError) -> ApiError {
     match error {
         GitHubError::Validation { .. } => ApiError::invalid_request(error.to_string()),
@@ -254,5 +488,88 @@ mod tests {
         );
         assert_eq!(env_status.token_source, "environment");
         assert_eq!(env_status.token_masked.as_deref(), Some("****3333"));
+    }
+
+    fn valid_body() -> GitHubPullRequestBody {
+        GitHubPullRequestBody {
+            owner: " RimSort ".to_string(),
+            repo: " Community-Rules ".to_string(),
+            base: None,
+            head: " rimsort/update-rules ".to_string(),
+            title: " Update rules ".to_string(),
+            body: Some("generated by RimSort".to_string()),
+            files: vec![GitHubPullRequestFile {
+                path: "dbs/communityRules.json".to_string(),
+                content: "{}".to_string(),
+            }],
+        }
+    }
+
+    #[test]
+    fn normalizes_pull_request_and_accepts_fork_head() {
+        let request = normalize_pull_request(valid_body()).expect("请求应合法");
+        assert_eq!(request.owner, "RimSort");
+        assert_eq!(request.repo, "Community-Rules");
+        assert_eq!(request.head, "rimsort/update-rules");
+        assert_eq!(request.title, "Update rules");
+        assert_eq!(request.base, None);
+        assert_eq!(request.files.len(), 1);
+
+        let mut fork = valid_body();
+        fork.base = Some(" main ".to_string());
+        fork.head = " alice:feature/pr-1 ".to_string();
+        let request = normalize_pull_request(fork).expect("fork head 应合法");
+        assert_eq!(request.base.as_deref(), Some("main"));
+        assert_eq!(request.head, "alice:feature/pr-1");
+    }
+
+    #[test]
+    fn rejects_unsafe_branch_and_file_path_values() {
+        for head in [
+            "",
+            "bad branch",
+            "a..b",
+            "/leading",
+            "trailing/",
+            "a//b",
+            "head.lock",
+            "a:b:c",
+            "owner:",
+        ] {
+            let mut body = valid_body();
+            body.head = head.to_string();
+            assert!(
+                normalize_pull_request(body).is_err(),
+                "head={head:?} 应被拒绝"
+            );
+        }
+        for path in [
+            "",
+            "/abs.json",
+            "a/../b.json",
+            "a/./b.json",
+            "a//b.json",
+            "a\\b.json",
+            "dir/",
+            "  leading.json",
+        ] {
+            let mut body = valid_body();
+            body.files[0].path = path.to_string();
+            assert!(
+                normalize_pull_request(body).is_err(),
+                "path={path:?} 应被拒绝"
+            );
+        }
+
+        let mut duplicate = valid_body();
+        duplicate.files.push(GitHubPullRequestFile {
+            path: "dbs/communityRules.json".to_string(),
+            content: "{}".to_string(),
+        });
+        assert!(normalize_pull_request(duplicate).is_err());
+
+        let mut empty_files = valid_body();
+        empty_files.files.clear();
+        assert!(normalize_pull_request(empty_files).is_err());
     }
 }

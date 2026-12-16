@@ -385,3 +385,31 @@ export interface ToddsRunRequest {
   /** 缺省为 optimize。 */
   action?: ToddsAction;
 }
+
+/** `POST /api/github/pull-request` 里的一个待写入文件（UTF-8 文本）。 */
+export interface GitHubPullRequestFile {
+  /** 仓库内相对路径（不允许绝对路径、反斜杠、`.` / `..` 段）。 */
+  path: string;
+  content: string;
+}
+
+/** `POST /api/github/pull-request` 请求体：建分支 → 写文件 → 建 PR。 */
+export interface GitHubPullRequestRequest {
+  owner: string;
+  repo: string;
+  /** 缺省用仓库默认分支。 */
+  base?: string;
+  /** 支持 `branch` 或 `owner:branch`（fork）。 */
+  head: string;
+  title: string;
+  body?: string;
+  files: GitHubPullRequestFile[];
+}
+
+/** `POST /api/github/pull-request` 成功响应。 */
+export interface GitHubPullRequestResult {
+  number: number;
+  html_url: string;
+  state: string;
+  title: string;
+}
