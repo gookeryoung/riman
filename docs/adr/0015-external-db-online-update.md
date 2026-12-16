@@ -1,6 +1,6 @@
 # ADR 0015: 外部数据库在线更新（Configured URL / Git 来源）
 
-Status: Accepted
+Status: Implemented（2026-12-17，P0–P1 已落地，提交 3df0a9b）
 Date: 2026-12-16
 Related: ADR 0004、ADR 0005、ADR 0006、ADR 0008、ADR 0012（D2 / P2）、ADR 0014；`crates/core/src/db/source.rs`、`crates/integrations/src/http/`、`crates/integrations/src/git/`、`crates/server/src/api.rs`、`crates/server/src/state.rs`、`docs/specs/0002-data-layout-and-settings.md`、`docs/specs/0007-http-api-integrations.md`
 
@@ -104,14 +104,15 @@ RimSort‑rs 现状（S1 最小修复后）：
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `crates/integrations/src/http/client.rs`、`crates/integrations/src/archive.rs`、`crates/server/src/api.rs` | `crates/integrations/src/archive.rs`、`crates/integrations/src/http/client.rs`、`crates/server/tests/api_e2e.rs` | — |
-| P1 | 进行中 | `crates/server/src/api.rs`、`crates/core/src/db/io.rs`、`apps/desktop/src/components/tools/DatabaseTab.svelte` | `crates/core/tests/db_roundtrip.rs`、`crates/server/tests/api_e2e.rs` | — |
+| P0 | 已落地 | `crates/integrations/src/http/client.rs`、`crates/integrations/src/archive.rs`、`crates/server/src/api.rs` | `crates/integrations/src/archive.rs`、`crates/integrations/src/http/client.rs`、`crates/server/tests/api_e2e.rs` | `3df0a9b` |
+| P1 | 已落地 | `crates/server/src/api.rs`、`crates/core/src/db/io.rs`、`apps/desktop/src/components/tools/DatabaseTab.svelte` | `crates/core/tests/db_roundtrip.rs`、`crates/server/tests/api_e2e.rs` | `3df0a9b` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted；P0 与 P1 代码、测试与文档已实现并暂存（`cargo test -p rimsort-server` 全通过：44 单测 + 121 E2E + 3 其它；`cargo test -p rimsort-core --test db_roundtrip` 10 通过；`cargo test -p rimsort-integrations --lib` 114 通过；前端 `npm test` 109 通过），因工作区存在其他会话在途改动按 AGENTS §6.2 未提交，待提交后补 commit sha 并改为「已落地」。
+- 当前阶段：`Implemented`；P0 与 P1 随 `3df0a9b` 落地，2026-12-17 复核通过后回填状态。
 - 已完成：P0 流式下载（`HttpClient::download_to_file`，条件头 / 304 / 128 MiB 上限 / 取消 / 重试）、共享归档（`extract_zip_lenient` / `extract_zip_strict` / `unwrap_single_top_directory`，安装器改调共享实现）、`api.rs` `CommunityRulesDownload` 任务（`.http_cache.json`、备份 + 盖 timestamp 写规范库、`.bak` 回滚与临时文件清理）及本地回环 stub E2E；P1 四个外部库统一 URL / Git / 本地文件更新（`no_version_warning` 版本子目录选最高版本、`use_this_instead` 上游 `rules` 数组兼容、`rimworld_versions` 映射）、`/api/dbs` 六库状态与前端更新按钮；本地 git 仓库 clone / fast-forward sync、辅助库 URL 与本地文件 E2E。
-- 下一步：等其他会话在途改动稳定后跑 `make check` / `make ui` 并提交 P0+P1，回填 commit sha 将两期标「已落地」。
+- 验证：`cargo test -p rimsort-integrations --lib`（132 passed）、`cargo test -p rimsort-core --test db_roundtrip`（11 passed）、`cargo test -p rimsort-server`（51 单测 + 139 E2E + 3 bootstrap 全通过）。
+- 下一步：无阻塞开发项；真实网络下载与 Python 版互读按测试清单手动验证。
 - 已知坑：`git/install.rs` 的 `extract_zip` 是私有函数，需要抽到共享模块且保持安装器行为不变；`.http_cache.json` 要与 Python 同名同键；GitHub archive URL 会 302 到 codeload，重定向跟随由 HTTP 客户端负责；`UseThisInstead` 上游文件是 `{"version","rules"}` 而非 S0004 旧映射形状（读取已兼容）；`NoVersionWarning` 仓库没有根 `ModIdsToFix.xml`，需按版本子目录定位；测试只用本地回环 stub 与本地 git 仓库（H14），不得联网；本机 cargo 缓存曾出现源文件 mtime 未触发重编，必要时 `cargo clean -p <包>` 强制重编。
