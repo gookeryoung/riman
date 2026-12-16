@@ -1,25 +1,117 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+
+  import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
   import { t } from "$lib/i18n/index.svelte";
+  import { app } from "$lib/stores/app.svelte";
   import { settings } from "$lib/stores/settings.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
-  import type { SettingsSummary } from "$lib/types";
+  import type { InstancePaths, InstancePathsPatch, SettingsSummary } from "$lib/types";
   import Modal from "$lib/ui/Modal.svelte";
 
   interface Props {
     onclose: () => void;
   }
 
+  type PathKey = keyof Omit<InstancePaths, "name">;
+  const PATH_KEYS: readonly PathKey[] = [
+    "game_folder",
+    "config_folder",
+    "local_folder",
+    "workshop_folder",
+  ];
+
   let { onclose }: Props = $props();
 
   let draft = $state<SettingsSummary>({ ...settings.data });
   let saving = $state(false);
 
+  let savedPaths = $state<InstancePaths | null>(null);
+  let pathDraft = $state<Record<PathKey, string>>({
+    game_folder: "",
+    config_folder: "",
+    local_folder: "",
+    workshop_folder: "",
+  });
+  let loadingPaths = $state(true);
+  let detecting = $state(false);
+
+  onMount(() => {
+    void loadPaths();
+  });
+
+  async function loadPaths(): Promise<void> {
+    loadingPaths = true;
+    try {
+      const current = await getApi().getInstance();
+      savedPaths = current;
+      pathDraft = {
+        game_folder: current.game_folder,
+        config_folder: current.config_folder,
+        local_folder: current.local_folder,
+        workshop_folder: current.workshop_folder,
+      };
+    } catch (error) {
+      toasts.push(errorMessage(error), "error");
+    } finally {
+      loadingPaths = false;
+    }
+  }
+
+  /** 只提交真的改过的路径字段；没改动返回 null。 */
+  function pathsPatch(): InstancePathsPatch | null {
+    if (!savedPaths) return null;
+    const patch: InstancePathsPatch = {};
+    let changed = false;
+    for (const key of PATH_KEYS) {
+      const next = pathDraft[key].trim();
+      if (next !== savedPaths[key]) {
+        patch[key] = next;
+        changed = true;
+      }
+    }
+    return changed ? patch : null;
+  }
+
+  async function autodetect(): Promise<void> {
+    detecting = true;
+    try {
+      const detected = await getApi().detectInstancePaths();
+      let filled = 0;
+      const next = { ...pathDraft };
+      for (const key of PATH_KEYS) {
+        const candidate = detected[key];
+        if (candidate && !next[key].trim()) {
+          next[key] = candidate;
+          filled += 1;
+        }
+      }
+      pathDraft = next;
+      toasts.push(
+        t(filled > 0 ? "settings.paths.autodetect_done" : "settings.paths.autodetect_none"),
+        filled > 0 ? "success" : "info",
+      );
+    } catch (error) {
+      toasts.push(errorMessage(error), "error");
+    } finally {
+      detecting = false;
+    }
+  }
+
   async function save(): Promise<void> {
     saving = true;
     try {
       await settings.save({ ...draft });
-      toasts.push(t("settings.saved"), "success");
+      const patch = pathsPatch();
+      if (patch) {
+        savedPaths = await getApi().patchInstancePaths(patch);
+        await app.refreshAll();
+        toasts.push(t("settings.paths.saved"), "success");
+      } else {
+        await app.refreshBootstrap();
+        toasts.push(t("settings.saved"), "success");
+      }
       onclose();
     } catch (error) {
       toasts.push(errorMessage(error), "error");
@@ -79,4 +171,64 @@
     <input type="checkbox" bind:checked={draft.show_startup_impact} />
     <span>{t("settings.startup_impact")}</span>
   </label>
+
+  <div class="section-title">{t("settings.paths")}</div>
+  <p class="field-hint">{t("settings.paths.hint")}</p>
+  {#if loadingPaths}
+    <p class="field-hint">{t("settings.paths.loading")}</p>
+  {:else}
+    <div class="field">
+      <label for="settings-game-folder">{t("settings.paths.game")}</label>
+      <input
+        id="settings-game-folder"
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        bind:value={pathDraft.game_folder}
+        disabled={saving || settings.readOnly}
+      />
+    </div>
+    <div class="field">
+      <label for="settings-config-folder">{t("settings.paths.config")}</label>
+      <input
+        id="settings-config-folder"
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        bind:value={pathDraft.config_folder}
+        disabled={saving || settings.readOnly}
+      />
+    </div>
+    <div class="field">
+      <label for="settings-local-folder">{t("settings.paths.local")}</label>
+      <input
+        id="settings-local-folder"
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        bind:value={pathDraft.local_folder}
+        disabled={saving || settings.readOnly}
+      />
+    </div>
+    <div class="field">
+      <label for="settings-workshop-folder">{t("settings.paths.workshop")}</label>
+      <input
+        id="settings-workshop-folder"
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        bind:value={pathDraft.workshop_folder}
+        disabled={saving || settings.readOnly}
+      />
+    </div>
+    <div class="paths-actions">
+      <button
+        class="btn"
+        onclick={() => void autodetect()}
+        disabled={saving || detecting || settings.readOnly}
+      >
+        {t("settings.paths.autodetect")}
+      </button>
+    </div>
+  {/if}
 </Modal>

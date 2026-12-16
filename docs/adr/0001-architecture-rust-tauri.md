@@ -106,7 +106,7 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 ## 交接（会话结束更新）
 
 - 当前阶段：P0–P2 完成（壳已按实例扫描并还原激活顺序）；P3 已接数据库面（五库状态、体检、规则库读 / 写回）、排序写回（`/api/sort/apply`）、启用列表（`/api/mods/active`）、日志分析（`/api/logs/player`）与数据库更新（`/api/dbs/update`：本地文件 + Steam 公开详情，无需 API key）；Steam 全量发现 / SteamCMD / Git 面未接
-- 落地核对（2026-12-15）：P0–P2 的代码落点、测试与提交都可对上；P3 见上表。方案里**尚未落地**的承诺：`rimsort build-db`、`rimsort serve --open`、server 静态资源托管、TODDS / rentry 适配、`/api/settings`、bootstrap / `ModSummary` 完整契约。
+- 落地核对（2026-12-15）：P0–P2 的代码落点、测试与提交都可对上；P3 见上表。方案里**尚未落地**的承诺：`rimsort build-db`、`rimsort serve --open`、server 静态资源托管、TODDS / rentry 适配、`/api/settings`、bootstrap / `ModSummary` 完整契约。（2026-12-16 更新：`/api/settings`、`/api/bootstrap` 与 `ModSummary` / `ModDetail` 契约、`/api/instance` 路径端点与本地 API 的 CORS 已在 ADR 0009 P1 落地，见 ADR 0009 落地状态与交接。）
 - 已完成：
 
 | 层 | 落地内容 |

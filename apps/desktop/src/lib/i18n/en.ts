@@ -144,6 +144,18 @@ export const en: Record<string, string> = {
   "settings.saved": "Settings saved",
   "settings.read_only": "Read-only mode: {reason}",
 
+  "settings.paths": "RimWorld paths",
+  "settings.paths.hint": "Auto-detected on first launch; only empty fields are filled. Saving rescans mods with the new paths.",
+  "settings.paths.loading": "Loading paths…",
+  "settings.paths.game": "Game folder",
+  "settings.paths.config": "Config folder",
+  "settings.paths.local": "Local mods folder",
+  "settings.paths.workshop": "Workshop folder",
+  "settings.paths.autodetect": "Auto-detect",
+  "settings.paths.autodetect_done": "Empty path fields filled",
+  "settings.paths.autodetect_none": "Nothing to fill: existing fields are kept, or no RimWorld folder was found",
+  "settings.paths.saved": "Paths saved; mod lists rescanned",
+
   "tools.title": "Tools",
   "tools.tab.rules": "Rule editor",
   "tools.tab.databases": "Databases",

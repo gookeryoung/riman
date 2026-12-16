@@ -25,7 +25,7 @@ pub mod xml;
 pub use aux_db::{AuxEntry, AuxStore};
 pub use db::{DbError, DbResult};
 pub use error::{CoreError, CoreResult};
-pub use instances::Instance;
+pub use instances::{Instance, has_rimworld_executable};
 pub use logs::{LogLevel, LogLine, LogStats, PlayerLogReport, analyze_player_log};
 pub use mods::{
     AboutOptions, AboutXml, InvalidReason, ListedMod, ModDependency, ModEntry, ModScanner,

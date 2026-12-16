@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use rimsort_core::Paths;
-use rimsort_server::instance::bootstrap;
+use rimsort_integrations::autodetect::DetectedPaths;
+use rimsort_server::instance::bootstrap_with;
 use serde_json::json;
 
 fn fixture_mods() -> PathBuf {
@@ -68,7 +69,8 @@ fn bootstrap_scans_local_folder_and_restores_active_order() {
     write_mods_config(&config_dir);
 
     let paths = Paths::from_root(root);
-    let boot = bootstrap(&paths);
+    // 不探测真实机器上的 Steam / RimWorld（H14）。
+    let boot = bootstrap_with(&paths, || None);
 
     assert_eq!(boot.mods.len(), 7, "fixture 有 7 个模组目录");
     assert!(
@@ -118,7 +120,7 @@ fn bootstrap_with_empty_instance_returns_empty_list() {
     .expect("写 settings.json");
 
     let paths = Paths::from_root(root);
-    let boot = bootstrap(&paths);
+    let boot = bootstrap_with(&paths, || None);
 
     // 首次运行：设置迁移会补出默认实例，但目录全空，所以没有模组也没有激活项。
     assert!(boot.mods.is_empty());
@@ -127,4 +129,75 @@ fn bootstrap_with_empty_instance_returns_empty_list() {
     assert_eq!(instance.name, "Default");
     assert!(instance.local_folder.is_none());
     assert!(instance.workshop_folder.is_none());
+}
+
+#[test]
+fn bootstrap_autodetects_empty_fields_persists_and_scans_them() {
+    let root = std::env::temp_dir().join(format!(
+        "rimsort-bootstrap-detect-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("系统时间应晚于 UNIX_EPOCH")
+            .as_nanos()
+    ));
+    let game_dir = root.join("detected-game");
+    let config_dir = root.join("detected-config");
+    let workshop_dir = root.join("detected-workshop");
+    std::fs::create_dir_all(&game_dir).expect("建游戏目录");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    std::fs::create_dir_all(&workshop_dir).expect("建创意工坊目录");
+    std::fs::write(
+        root.join("settings.json"),
+        br#"{"schema_version":1,"current_instance":"Default","instances":{}}"#,
+    )
+    .expect("写 settings.json");
+    write_mods_config(&config_dir);
+
+    let local = fixture_mods();
+    let detected = DetectedPaths {
+        steam_root: None,
+        game_folder: game_dir.clone(),
+        config_folder: config_dir.clone(),
+        local_folder: local.clone(),
+        workshop_folder: workshop_dir.clone(),
+    };
+    let paths = Paths::from_root(root.clone());
+    let boot = bootstrap_with(&paths, || Some(detected.clone()));
+
+    assert_eq!(boot.mods.len(), 7, "探测到的 local_folder 被扫描");
+    let active: Vec<String> = boot
+        .active
+        .iter()
+        .map(|path| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(active, vec!["Carol.Versioned", "Bob.Workbench"]);
+
+    // 探测结果写回 settings.json（只填空 + 打开 Steam 集成开关）。
+    let saved: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(root.join("settings.json")).expect("读回 settings.json"),
+    )
+    .expect("解析 settings.json");
+    let instance = &saved["instances"]["Default"];
+    assert_eq!(instance["game_folder"], game_dir.display().to_string());
+    assert_eq!(instance["config_folder"], config_dir.display().to_string());
+    assert_eq!(instance["local_folder"], local.display().to_string());
+    assert_eq!(
+        instance["workshop_folder"],
+        workshop_dir.display().to_string()
+    );
+    assert_eq!(instance["steam_client_integration"], true);
+    assert_eq!(instance["launch_via_steam_protocol"], true);
+    // 写回前有备份（ADR 0008 D4）。
+    assert!(root.join("backups").join("settings").is_dir());
+
+    // 字段已配齐：再次启动不应再探测。
+    let again = bootstrap_with(&paths, || panic!("路径已配齐时不该再探测"));
+    assert_eq!(again.mods.len(), 7);
+    std::fs::remove_dir_all(&root).ok();
 }

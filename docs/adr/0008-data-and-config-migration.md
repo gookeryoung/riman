@@ -130,6 +130,10 @@ Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子
 `theme` / `show_tags` 写 `ui-prefs.json`（D10）；`PATCH` 改 `settings.json` 前经
 `SettingsStore::save_with_backup` 备份，未知字段与键序不变（I4）；只读模式下 `PATCH` 回 `409 conflict`。
 
+实例路径（2026-12-16 落地）走独立接口 `GET|PATCH /api/instance`、`POST /api/instance/autodetect`
+（不混进 `PATCH /api/settings`）；启动时对空路径字段做平台自动探测并写回（只填空、写前备份、只读不写），
+探测规则见 S0002 §4，端点口径见 S0001 §4。
+
 ## 交接（会话结束更新）
 
 - 当前阶段：P0 / P1 / P2 全部落地（P0/P1 `e918eaf`，P2 `103fdc7`）
@@ -137,9 +141,10 @@ Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子
   4 空格 JSON、原子写、10 份备份与保留策略、`schema_version` 0→1、旧版扁平字段 → `Default`
   实例、`run_args` 四种历史形态归一化、当前实例失效修复、只读降级、`settings export|import`、
   `GET /api/settings/health`、`GET|PATCH /api/settings`（2026-12-16：`ui-prefs.json` 存 `theme` /
-  `show_tags`，改 `settings.json` 前备份；排序任务改读设置快照的 `sorting_algorithm`）
-- 下一步：收集 3 份真实 `settings.json`（单实例 / 多实例 / 自定义目录）做回归样本；实例路径编辑与
-  自动探测（ADR 0009 P1）走独立实例接口，不混进 `PATCH /api/settings`
+  `show_tags`，改 `settings.json` 前备份；排序任务改读设置快照的 `sorting_algorithm`）、
+  `GET|PATCH /api/instance` 与 `POST /api/instance/autodetect`（2026-12-16：实例路径独立接口，
+  含启动自动探测写回）
+- 下一步：收集 3 份真实 `settings.json`（单实例 / 多实例 / 自定义目录）做回归样本
 - 已知坑：旧版顶层 `steamcmd_install_path` 是**父目录**语义（下面还有 `SteamCMD/`、`steam/`），
   不能直接当成实例目录，迁移只保留原字段并给实例补默认目录；类型不符的字段运行时用默认值、
   磁盘原值不动；Python 的 Steam 集成自愈会静默清空 `workshop_folder`，违反 I3，未移植（归 ADR 0005）

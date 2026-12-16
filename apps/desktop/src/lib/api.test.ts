@@ -242,3 +242,31 @@ describe("subscribeEvents", () => {
     expect(new Headers(init.headers).get("Accept")).toBe("text/event-stream");
   });
 });
+
+describe("实例路径端点", () => {
+  it("GET / PATCH / POST 分别打到 /api/instance 与 /api/instance/autodetect", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ name: "Default", game_folder: "C:/Game" }),
+    ) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    await api.getInstance();
+    await api.patchInstancePaths({ game_folder: "C:/Game" });
+    await api.detectInstancePaths();
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    const [getUrl, getInit] = calls[0]!;
+    const [patchUrl, patchInit] = calls[1]!;
+    const [detectUrl, detectInit] = calls[2]!;
+    expect(getUrl).toBe("http://x/api/instance");
+    expect(getInit.method).toBeUndefined();
+    expect(patchUrl).toBe("http://x/api/instance");
+    expect(patchInit.method).toBe("PATCH");
+    expect(patchInit.body).toBe(JSON.stringify({ game_folder: "C:/Game" }));
+    expect(detectUrl).toBe("http://x/api/instance/autodetect");
+    expect(detectInit.method).toBe("POST");
+  });
+});

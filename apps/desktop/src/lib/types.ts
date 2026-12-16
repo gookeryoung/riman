@@ -138,6 +138,25 @@ export interface SettingsSummary {
 
 export type SettingsPatch = Partial<SettingsSummary>;
 
+/** 当前实例的路径字段（`GET|PATCH /api/instance`）；与 `settings.json` 的 `instances[名字]` 同名。 */
+export interface InstancePaths {
+  name: string;
+  game_folder: string;
+  config_folder: string;
+  local_folder: string;
+  workshop_folder: string;
+}
+
+export type InstancePathsPatch = Partial<Omit<InstancePaths, "name">>;
+
+/** `POST /api/instance/autodetect` 的候选：只含真实存在的目录，`null` 表示没探测到。 */
+export interface DetectedPaths {
+  game_folder: string | null;
+  config_folder: string | null;
+  local_folder: string | null;
+  workshop_folder: string | null;
+}
+
 export interface Bootstrap {
   version: string;
   instance: InstanceInfo;

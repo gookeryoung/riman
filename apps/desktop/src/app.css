@@ -1061,6 +1061,21 @@ select {
   padding: 0 8px;
 }
 
+.field input[type="text"]:disabled {
+  opacity: 0.6;
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.paths-actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
 .toggle-row {
   display: flex;
   align-items: center;

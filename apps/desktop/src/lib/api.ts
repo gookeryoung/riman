@@ -3,7 +3,10 @@ import type {
   ApiErrorCode,
   Bootstrap,
   DbKey,
+  DetectedPaths,
   Health,
+  InstancePaths,
+  InstancePathsPatch,
   ModDetail,
   ModListResponse,
   ModQuery,
@@ -102,6 +105,12 @@ export interface ApiClient {
   applySort(): Promise<TaskRef>;
   getSettings(): Promise<SettingsSummary>;
   patchSettings(patch: SettingsPatch): Promise<SettingsSummary>;
+  /** 当前实例的 4 个路径字段（与 `PATCH /api/settings` 分开）。 */
+  getInstance(): Promise<InstancePaths>;
+  /** 保存实例路径；server 校验后按新路径重新扫描模组。 */
+  patchInstancePaths(patch: InstancePathsPatch): Promise<InstancePaths>;
+  /** 按平台探测 RimWorld 候选路径（只读探测，不落盘）。 */
+  detectInstancePaths(): Promise<DetectedPaths>;
   listTasks(): Promise<{ items: Task[] }>;
   cancelTask(id: string): Promise<void>;
   subscribeEvents(onEvent: (event: ServerEvent) => void, signal?: AbortSignal): Promise<void>;
@@ -165,6 +174,11 @@ export function createApi(options: ApiOptions): ApiClient {
     getSettings: () => request<SettingsSummary>("/api/settings"),
     patchSettings: (patch) =>
       request<SettingsSummary>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+    getInstance: () => request<InstancePaths>("/api/instance"),
+    patchInstancePaths: (patch) =>
+      request<InstancePaths>("/api/instance", { method: "PATCH", body: JSON.stringify(patch) }),
+    detectInstancePaths: () =>
+      request<DetectedPaths>("/api/instance/autodetect", { method: "POST", body: "{}" }),
     listTasks: () => request<{ items: Task[] }>("/api/tasks"),
     cancelTask: (id) =>
       request<void>(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" }),

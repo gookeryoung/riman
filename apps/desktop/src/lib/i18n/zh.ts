@@ -144,6 +144,18 @@ export const zh: Record<string, string> = {
   "settings.saved": "设置已保存",
   "settings.read_only": "只读模式：{reason}",
 
+  "settings.paths": "RimWorld 路径",
+  "settings.paths.hint": "首次启动会自动探测；只填空字段，保存后按新路径重新扫描模组。",
+  "settings.paths.loading": "正在读取路径…",
+  "settings.paths.game": "游戏目录",
+  "settings.paths.config": "配置目录",
+  "settings.paths.local": "本地模组目录",
+  "settings.paths.workshop": "创意工坊目录",
+  "settings.paths.autodetect": "自动探测",
+  "settings.paths.autodetect_done": "已填入空路径字段",
+  "settings.paths.autodetect_none": "没有可填入的路径：已填字段不覆盖，或没探测到 RimWorld 目录",
+  "settings.paths.saved": "路径已保存，模组列表已重新扫描",
+
   "tools.title": "工具",
   "tools.tab.rules": "规则编辑器",
   "tools.tab.databases": "数据库",

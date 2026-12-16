@@ -189,6 +189,31 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 | `instance_folder_override` | string | `""` | 实例目录覆盖 |
 | `initial_setup` | bool | true | 首次设置标记 |
 
+**启动自动填充**（`crates/server/src/instance.rs::bootstrap`，探测实现在 `crates/integrations/src/autodetect.rs`）：
+当前实例的 4 个路径字段有空值且设置不是只读模式时，按平台探测 RimWorld 路径并写回 `settings.json`
+（有改才写，写前备份；只读模式不写），**只填「字段为空且探测目录真实存在」的项**，不覆盖已有值：
+
+- Windows：Steam 根取注册表 `HKLM\SOFTWARE\WOW6432Node\Valve\Steam`、`HKLM\SOFTWARE\Valve\Steam`
+  的 `InstallPath`（要求 `<路径>\steam.exe` 存在；用 `reg query` 子进程读，不引入第三方 crate），
+  回落 `C:\Program Files (x86)\Steam`、`C:\Program Files\Steam`，且候选根要含 `steamapps/` 或
+  `config/libraryfolders.vdf`。读 `<Steam>/config/libraryfolders.vdf`（其次 `steamapps/libraryfolders.vdf`）
+  找 `apps` 里有 `294100` 的库：游戏目录 `<库>/steamapps/common/RimWorld`（找不到回落
+  `<Steam>/steamapps/common/RimWorld`）；创意工坊目录由游戏目录所在的 `steamapps` 推出
+  （`<库>/steamapps/workshop/content/294100`，推不出回落 `<Steam>/steamapps/workshop/content/294100`）；
+  配置目录 `%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config`。
+- Linux：Steam 根候选 `~/.steam/debian-installation`、`~/.steam/steam`、`~/.local/share/Steam`、
+  Flatpak（`~/.var/app/com.valvesoftware.Steam/.local/share/Steam`）、Snap
+  （`~/snap/steam/common/.local/share/Steam`），回落 `~/.steam/steam`；配置目录优先 Proton 前缀
+  `<Steam>/steamapps/compatdata/294100/pfx/drive_c/users/steamuser/AppData/LocalLow/Ludeon Studios/RimWorld by Ludeon Studios/Config`
+  （存在时），否则 `~/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Config`。
+- macOS：Steam 根 `~/Library/Application Support/Steam`；游戏目录取 `<common>/RimWorld` 下的
+  `*.app` 包（没有则 `RimWorldMac.app`）；配置目录 `~/Library/Application Support/Rimworld/Config`。
+- `local_folder` 一律是 `<game_folder>/Mods`；填入 `workshop_folder` 时与 Python 版一致一并打开
+  `steam_client_integration` 与 `launch_via_steam_protocol`。
+
+设置页的路径编辑走独立接口 `GET|PATCH /api/instance` 与 `POST /api/instance/autodetect`（不混进
+`PATCH /api/settings`；校验口径与重新扫描行为见 S0001 §4）。
+
 ## 5. 模组来源与优先级
 
 `ModType`：`Local`、`SteamWorkshop`、`SteamCmd`、`Ludeon`、`Git`、`Unknown`。

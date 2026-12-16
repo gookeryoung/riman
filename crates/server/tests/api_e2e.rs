@@ -326,6 +326,230 @@ async fn settings_patch_is_rejected_in_read_only_mode() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+fn json_request(method: &str, uri: &str, body: &str) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("x-rimsort-token", TOKEN)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("构造请求")
+}
+
+/// 造一个能通过校验的假游戏目录，返回应填进 `game_folder` 的路径。
+fn fake_game_dir(base: &std::path::Path) -> PathBuf {
+    std::fs::create_dir_all(base).expect("建游戏目录");
+    #[cfg(windows)]
+    {
+        std::fs::write(base.join("RimWorldWin64.exe"), b"").expect("写假 exe");
+        base.to_path_buf()
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = base.join("RimWorldLinux");
+        std::fs::write(&exe, b"").expect("写假 exe");
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).expect("加可执行位");
+        base.to_path_buf()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let bundle = base.join("RimWorldMac.app");
+        std::fs::create_dir_all(&bundle).expect("建 .app");
+        bundle
+    }
+}
+
+#[tokio::test]
+async fn instance_get_returns_current_paths() {
+    let root = unique_root("instance-get");
+    std::fs::write(
+        root.join("settings.json"),
+        r#"{"schema_version":1,"current_instance":"Default","instances":{"Default":{"name":"Default","game_folder":"C:/Game","config_folder":"C:/Config","local_folder":"C:/Game/Mods","workshop_folder":"C:/Workshop"}}}"#,
+    )
+    .expect("预置设置");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+
+    let (status, body) = call(router(state), get_with_token("/api/instance")).await;
+    assert_eq!(status, StatusCode::OK, "响应：{body}");
+    assert_eq!(body["name"], "Default");
+    assert_eq!(body["game_folder"], "C:/Game");
+    assert_eq!(body["config_folder"], "C:/Config");
+    assert_eq!(body["local_folder"], "C:/Game/Mods");
+    assert_eq!(body["workshop_folder"], "C:/Workshop");
+    assert!(body.get("extra").is_none());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn instance_patch_validates_persists_and_rescans_mods() {
+    let root = unique_root("instance-patch");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    // 初始实例的目录全空：还没扫描到任何模组。
+    let (_, before) = call(router(state.clone()), get_with_token("/api/bootstrap")).await;
+    assert_eq!(before["counts"]["total"], 0);
+
+    let game_folder = fake_game_dir(&root.join("game"));
+    let local_folder = game_folder.join("Mods");
+    let about = local_folder.join("Bob.Workbench").join("About");
+    std::fs::create_dir_all(&about).expect("建本地模组");
+    std::fs::write(
+        about.join("About.xml"),
+        "<ModMetaData><packageId>Bob.Workbench</packageId><name>Workbench</name></ModMetaData>",
+    )
+    .expect("写 About.xml");
+    let config_folder = root.join("config");
+    std::fs::create_dir_all(&config_folder).expect("建配置目录");
+    std::fs::write(
+        config_folder.join("ModsConfig.xml"),
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><ModsConfigData><version>1.6.0</version><activeMods><li>Bob.Workbench</li></activeMods><knownExpansions /></ModsConfigData>",
+    )
+    .expect("写 ModsConfig.xml");
+    let workshop_folder = root.join("workshop");
+    std::fs::create_dir_all(&workshop_folder).expect("建创意工坊目录");
+
+    let body = serde_json::json!({
+        "game_folder": game_folder.display().to_string(),
+        "config_folder": config_folder.display().to_string(),
+        "local_folder": local_folder.display().to_string(),
+        "workshop_folder": workshop_folder.display().to_string(),
+    })
+    .to_string();
+    let (status, patched) = call(
+        router(state.clone()),
+        json_request("PATCH", "/api/instance", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "响应：{patched}");
+    assert_eq!(patched["name"], "Default");
+    assert_eq!(patched["game_folder"], game_folder.display().to_string());
+    assert_eq!(patched["local_folder"], local_folder.display().to_string());
+
+    // 落盘 + 写前备份（ADR 0008 D4）。
+    let saved: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("settings.json")).expect("读 settings.json"),
+    )
+    .expect("settings.json 是 JSON");
+    assert_eq!(
+        saved["instances"]["Default"]["game_folder"],
+        game_folder.display().to_string()
+    );
+    let backups = std::fs::read_dir(root.join("backups").join("settings"))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with("settings-"))
+                .count()
+        })
+        .unwrap_or(0);
+    assert!(backups >= 1, "改前应备份原文件");
+
+    // 不重启：bootstrap 与模组列表已经按新目录重扫。
+    let (_, boot) = call(router(state.clone()), get_with_token("/api/bootstrap")).await;
+    assert_eq!(boot["counts"]["total"], 1, "响应：{boot}");
+    assert_eq!(boot["counts"]["active"], 1);
+    assert_eq!(boot["instance"]["name"], "Default");
+    let (_, mods) = call(router(state), get_with_token("/api/mods?list=active")).await;
+    assert_eq!(mods["total"], 1);
+    assert_eq!(mods["items"][0]["package_id"], "Bob.Workbench");
+
+    // 重启（新 AppState）后 GET 仍读到落盘的值。
+    let restarted = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (_, reloaded) = call(router(restarted), get_with_token("/api/instance")).await;
+    assert_eq!(reloaded, patched);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn instance_patch_rejects_bad_paths_and_leaves_disk_unchanged() {
+    let root = unique_root("instance-patch-bad");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let before = std::fs::read_to_string(root.join("settings.json")).expect("设置已建");
+
+    let empty_game = root.join("not-a-game");
+    std::fs::create_dir_all(&empty_game).expect("建空目录");
+    let game = fake_game_dir(&root.join("game"));
+    let local = game.join("Mods");
+    std::fs::create_dir_all(&local).expect("建 Mods 目录");
+    let stray_local = root.join("stray-mods");
+    std::fs::create_dir_all(&stray_local).expect("建无关目录");
+
+    let cases = [
+        serde_json::json!({ "nope": "x" }).to_string(),
+        serde_json::json!({ "game_folder": 42 }).to_string(),
+        "[]".to_string(),
+        serde_json::json!({ "game_folder": "relative/game" }).to_string(),
+        serde_json::json!({ "game_folder": empty_game.display().to_string() }).to_string(),
+        serde_json::json!({ "config_folder": root.join("no-config").display().to_string() })
+            .to_string(),
+        serde_json::json!({
+            "game_folder": game.display().to_string(),
+            "local_folder": stray_local.display().to_string(),
+        })
+        .to_string(),
+    ];
+    for body in &cases {
+        let (status, response) = call(
+            router(state.clone()),
+            json_request("PATCH", "/api/instance", body),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "body={body} 响应：{response}"
+        );
+        assert_eq!(response["code"], "invalid_request");
+    }
+
+    assert_eq!(
+        std::fs::read_to_string(root.join("settings.json")).expect("设置仍在"),
+        before,
+        "非法请求不得改盘"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn instance_patch_is_rejected_in_read_only_mode() {
+    let root = unique_root("instance-patch-readonly");
+    std::fs::write(root.join("settings.json"), r#"{"schema_version": 99}"#).expect("未来版本设置");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+
+    let (status, body) = call(
+        router(state),
+        json_request("PATCH", "/api/instance", r#"{"game_folder":"C:/Game"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "conflict");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn autodetect_instance_paths_returns_four_candidate_fields() {
+    let (status, body) = call(
+        router(state()),
+        json_request("POST", "/api/instance/autodetect", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let object = body.as_object().expect("响应是对象");
+    for key in [
+        "game_folder",
+        "config_folder",
+        "local_folder",
+        "workshop_folder",
+    ] {
+        let value = object.get(key).unwrap_or_else(|| panic!("缺少 {key}"));
+        assert!(
+            value.is_null() || value.as_str().is_some_and(|text| !text.is_empty()),
+            "{key} 应是 null 或非空字符串，实际：{value}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn mods_list_returns_frontend_summary_shape() {
     let (status, body) = call(router(state()), get_with_token("/api/mods")).await;

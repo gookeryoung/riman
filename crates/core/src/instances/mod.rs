@@ -13,6 +13,10 @@ use serde_json::{Map, Value};
 
 use crate::settings::Warning;
 
+mod executable;
+
+pub use executable::has_rimworld_executable;
+
 pub const DEFAULT_INSTANCE_NAME: &str = "Default";
 
 /// 一个 RimWorld 游戏实例。

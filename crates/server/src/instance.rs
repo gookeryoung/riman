@@ -8,7 +8,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use rimsort_core::settings::SettingsStore;
-use rimsort_core::{ListedMod, ModType, ModsConfig, Paths, ScanOptions, scan_root};
+use rimsort_core::{Instance, ListedMod, ModType, ModsConfig, Paths, ScanOptions, scan_root};
+use rimsort_integrations::autodetect::{DetectedPaths, detect};
 
 use crate::state::InstanceRuntime;
 
@@ -21,17 +22,30 @@ pub struct InstanceBootstrap {
     pub warnings: Vec<String>,
 }
 
-/// 读设置、扫实例目录、按 `ModsConfig.xml` 还原激活顺序。
+/// 读设置、按需自动探测 RimWorld 路径、扫实例目录、按 `ModsConfig.xml` 还原激活顺序。
+///
+/// 首次启动（或路径字段为空）时按平台探测 RimWorld 目录并写回（只填空，只读模式不写）。
 pub fn bootstrap(paths: &Paths) -> InstanceBootstrap {
+    bootstrap_with(paths, detect)
+}
+
+/// 同 [`bootstrap`]，但探测函数由调用方给：测试注入 `|| None` 或临时目录候选，
+/// 避免读到真实机器上的 Steam / RimWorld 目录（H14）。
+pub fn bootstrap_with<F>(paths: &Paths, probe: F) -> InstanceBootstrap
+where
+    F: FnOnce() -> Option<DetectedPaths>,
+{
     let mut result = InstanceBootstrap::default();
 
     let store = SettingsStore::new(paths.clone());
+    let mut read_only = false;
     let mut settings = match store.load() {
         Ok(loaded) => {
-            if let Some(read_only) = &loaded.read_only {
+            if let Some(reason) = &loaded.read_only {
+                read_only = true;
                 result
                     .warnings
-                    .push(format!("设置处于只读模式：{}", read_only.reason));
+                    .push(format!("设置处于只读模式：{}", reason.reason));
             }
             loaded.settings
         }
@@ -45,6 +59,17 @@ pub fn bootstrap(paths: &Paths) -> InstanceBootstrap {
 
     // 老配置里实例的空字段要先用数据根补齐，否则找不到 `config_folder`（I3：只填空）。
     settings.ensure_instance_defaults(paths.root());
+    // 只在有空字段时才探测：路径已配齐的启动不碰注册表 / Steam 目录。
+    if !read_only
+        && has_empty_path_field(&settings)
+        && let Some(detected) = probe()
+        && fill_empty_fields(&mut settings, &detected)
+        && let Err(error) = store.save_with_backup(&settings)
+    {
+        result
+            .warnings
+            .push(format!("保存自动探测的路径失败：{error}"));
+    }
     let Some(instance) = settings.active_instance() else {
         result.warnings.push(format!(
             "没有名为 {} 的实例，模组列表为空",
@@ -92,6 +117,58 @@ fn optional_dir(value: &str) -> Option<PathBuf> {
     }
     let path = PathBuf::from(trimmed);
     path.is_dir().then_some(path)
+}
+
+/// 当前实例是否还有空的路径字段（空字段才值得去探测）。
+fn has_empty_path_field(settings: &rimsort_core::settings::Settings) -> bool {
+    settings
+        .instances
+        .get(&settings.current_instance)
+        .is_some_and(|instance| {
+            [
+                &instance.game_folder,
+                &instance.config_folder,
+                &instance.local_folder,
+                &instance.workshop_folder,
+            ]
+            .iter()
+            .any(|value| value.trim().is_empty())
+        })
+}
+
+/// 把探测结果填进当前实例的空字段，返回是否改动了设置。
+fn fill_empty_fields(
+    settings: &mut rimsort_core::settings::Settings,
+    detected: &DetectedPaths,
+) -> bool {
+    let name = settings.current_instance.clone();
+    let Some(instance) = settings.instances.get_mut(&name) else {
+        return false;
+    };
+    fill_from_detected(instance, detected)
+}
+
+/// 把探测结果填进实例的空字段；只填空，不覆盖已有值。
+/// 与 Python 版一致：填入创意工坊目录时顺手打开 Steam 客户端集成与 `steam://` 启动。
+fn fill_from_detected(instance: &mut Instance, detected: &DetectedPaths) -> bool {
+    let mut changed = false;
+    let fill = |slot: &mut String, candidate: &Path| {
+        if slot.trim().is_empty() && candidate.is_dir() {
+            *slot = candidate.display().to_string();
+            true
+        } else {
+            false
+        }
+    };
+    changed |= fill(&mut instance.game_folder, &detected.game_folder);
+    changed |= fill(&mut instance.config_folder, &detected.config_folder);
+    changed |= fill(&mut instance.local_folder, &detected.local_folder);
+    if fill(&mut instance.workshop_folder, &detected.workshop_folder) {
+        changed = true;
+        instance.steam_client_integration = true;
+        instance.launch_via_steam_protocol = true;
+    }
+    changed
 }
 
 /// 扫两个根目录并按 `path_hash` 去重；坏目录记警告后跳过。
@@ -191,5 +268,54 @@ mod tests {
         let order = active_order_from_config(&config, &mods);
         assert_eq!(order.len(), 1);
         assert_eq!(order[0], PathBuf::from("C:/mods/first"));
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default();
+        std::env::temp_dir().join(format!(
+            "rimsort-autodetect-{tag}-{}-{nanos}",
+            std::process::id()
+        ))
+    }
+
+    fn detected_under(root: &Path, game: &str) -> DetectedPaths {
+        let game_folder = root.join(game);
+        DetectedPaths {
+            steam_root: Some(root.join("steam")),
+            local_folder: game_folder.join("Mods"),
+            config_folder: root.join("config"),
+            workshop_folder: root.join("workshop"),
+            game_folder,
+        }
+    }
+
+    #[test]
+    fn fill_from_detected_only_touches_empty_fields_with_existing_dirs() {
+        let root = scratch("fill");
+        let detected = detected_under(&root, "game");
+        std::fs::create_dir_all(&detected.game_folder).unwrap();
+        std::fs::create_dir_all(&detected.workshop_folder).unwrap();
+        // config 目录不存在：即使字段为空也不填。
+
+        let mut instance = Instance::default();
+        instance.game_folder = "D:/Already/Set".to_owned();
+        let changed = fill_from_detected(&mut instance, &detected);
+        assert!(changed);
+        assert_eq!(instance.game_folder, "D:/Already/Set", "已有值不覆盖");
+        assert_eq!(instance.config_folder, "", "目录不存在不填");
+        assert!(instance.local_folder.is_empty(), "Mods 子目录不存在不填");
+        assert_eq!(
+            instance.workshop_folder,
+            detected.workshop_folder.display().to_string()
+        );
+        assert!(instance.steam_client_integration);
+        assert!(instance.launch_via_steam_protocol);
+
+        // 第二次调用没有空字段可填，返回 false。
+        assert!(!fill_from_detected(&mut instance, &detected));
+        std::fs::remove_dir_all(&root).ok();
     }
 }

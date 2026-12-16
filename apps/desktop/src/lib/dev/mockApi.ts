@@ -2,6 +2,8 @@ import type { ApiClient } from "../api";
 import type {
   Bootstrap,
   DbKey,
+  DetectedPaths,
+  InstancePaths,
   ModDetail,
   ModSummary,
   PlayerLogReport,
@@ -58,6 +60,19 @@ export function createMockApi(): ApiClient {
   const dbs = fixture.dbs.map((db) => ({ ...db }));
   const rules: Record<RulesSource, RulesDocument> = createRulesDocuments(mods);
   const playerLog = createPlayerLog();
+  let instancePaths: InstancePaths = {
+    name: "Demo",
+    game_folder: "/demo/RimWorld",
+    config_folder: "/demo/RimWorld/Config",
+    local_folder: "/demo/RimWorld/Mods",
+    workshop_folder: "/demo/workshop/content/294100",
+  };
+  const detectedPaths: DetectedPaths = {
+    game_folder: instancePaths.game_folder,
+    config_folder: instancePaths.config_folder,
+    local_folder: instancePaths.local_folder,
+    workshop_folder: instancePaths.workshop_folder,
+  };
 
   function activeMods(): ModSummary[] {
     return activeOrder.map((id) => byId.get(id)).filter((mod): mod is ModSummary => Boolean(mod));
@@ -164,6 +179,22 @@ export function createMockApi(): ApiClient {
       await wait(DELAY_MS / 3);
       settings = { ...settings, ...patch };
       return { ...settings };
+    },
+
+    async getInstance() {
+      await wait(DELAY_MS / 3);
+      return { ...instancePaths };
+    },
+
+    async patchInstancePaths(patch) {
+      await wait(DELAY_MS / 3);
+      instancePaths = { ...instancePaths, ...patch };
+      return { ...instancePaths };
+    },
+
+    async detectInstancePaths() {
+      await wait(DELAY_MS / 3);
+      return { ...detectedPaths };
     },
 
     async listTasks() {

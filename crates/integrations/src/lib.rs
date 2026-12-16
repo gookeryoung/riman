@@ -9,6 +9,7 @@
 //!   SteamCMD 下载、合集展开与 `steam://` 启动；P2（Steamworks）未开始；
 //! - ADR 0006：git2 本地操作、GitHub REST、token 迁移与应用更新。
 
+pub mod autodetect;
 pub mod cancel;
 pub mod error;
 pub mod git;

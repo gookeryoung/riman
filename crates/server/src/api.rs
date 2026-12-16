@@ -21,6 +21,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::error::ApiError;
 use crate::event::ServerEvent;
+use crate::instance_paths::{DetectedSuggestions, InstancePaths, InstancePathsPatch};
 use crate::mods_view::{
     self, KindFilter, ListQuery, ModDetail, ModListResponse, SearchField, SortKey, TagMatchMode,
 };
@@ -147,6 +148,62 @@ pub async fn patch_settings(
     Ok(Json(next))
 }
 
+/// `GET /api/instance`：当前实例的 4 个路径字段（前端 `InstancePaths`）。
+pub async fn get_instance(State(state): State<AppState>) -> Result<Json<InstancePaths>, ApiError> {
+    let paths = state.paths().clone();
+    let body = tokio::task::spawn_blocking(move || crate::instance_paths::read(&paths))
+        .await
+        .map_err(|error| ApiError::internal(format!("读取实例路径失败：{error}")))??;
+    Ok(Json(body))
+}
+
+/// `POST /api/instance/autodetect`：按平台探测候选路径，只返回真实存在的目录，不落盘。
+pub async fn autodetect_instance_paths() -> Json<DetectedSuggestions> {
+    let suggestions = tokio::task::spawn_blocking(crate::instance_paths::detect_suggestions)
+        .await
+        .unwrap_or_default();
+    Json(suggestions)
+}
+
+/// `PATCH /api/instance`：只改当前实例的 4 个路径字段（`game_folder` / `config_folder` /
+/// `local_folder` / `workshop_folder`）。
+///
+/// 校验失败 `400 invalid_request`、只读模式 `409 conflict`；成功后按新路径重新扫描模组与
+/// `ModsConfig.xml`，内存列表与 `instance` 一并替换，并广播 `mods_changed`。
+pub async fn patch_instance(
+    State(state): State<AppState>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<InstancePaths>, ApiError> {
+    let health = state.settings_health();
+    if health.read_only {
+        let reason = health.reason.clone().unwrap_or_default();
+        return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
+    }
+    let patch = InstancePathsPatch::parse(&body).map_err(ApiError::invalid_request)?;
+    let paths = state.paths().clone();
+    let (next, boot) = tokio::task::spawn_blocking(move || {
+        let next = crate::instance_paths::persist(&paths, &patch)?;
+        // 路径变了：按新的实例目录重新扫描，界面无需重启即可看到新列表。
+        let boot = crate::instance::bootstrap(&paths);
+        Ok::<_, ApiError>((next, boot))
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("保存实例路径失败：{error}")))??;
+
+    let active = boot.active.len();
+    state.set_mods(boot.mods);
+    if active > 0 {
+        state.set_active_order(boot.active);
+    }
+    if let Some(instance) = boot.instance {
+        state.set_instance(instance);
+    }
+    state.emit(ServerEvent::ModsChanged {
+        lists: vec!["active".to_string(), "inactive".to_string()],
+    });
+    Ok(Json(next))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct SetActiveBody {
     /// 完整的启用顺序，元素是 `path_hash`（界面拖拽 / 勾选后的结果）。
@@ -252,7 +309,7 @@ pub async fn list_mods(
         Some(value) => SearchField::parse(value)?,
         None => SearchField::Name,
     };
-    let sources = query.sources.as_deref().map(|raw| split_csv(raw));
+    let sources = query.sources.as_deref().map(split_csv);
     let kind = match query.mod_kind.as_deref() {
         Some(value) => KindFilter::parse(value)?,
         None => KindFilter::All,

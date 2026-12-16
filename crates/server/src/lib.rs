@@ -10,6 +10,7 @@ mod cors;
 mod error;
 mod event;
 pub mod instance;
+mod instance_paths;
 mod mods_view;
 pub mod player_log;
 mod settings;
@@ -46,6 +47,14 @@ pub fn router(state: AppState) -> Router {
             get(api::get_settings).patch(api::patch_settings),
         )
         .route("/api/settings/health", get(api::settings_health))
+        .route(
+            "/api/instance",
+            get(api::get_instance).patch(api::patch_instance),
+        )
+        .route(
+            "/api/instance/autodetect",
+            post(api::autodetect_instance_paths),
+        )
         .route("/api/mods", get(api::list_mods))
         .route("/api/mods/active", post(api::set_active_mods))
         .route("/api/mods/{path_hash}", get(api::get_mod))
