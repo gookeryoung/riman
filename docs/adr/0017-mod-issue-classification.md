@@ -1,6 +1,6 @@
 # ADR 0017: 模组问题分类与检查扩展
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-16
 Related: ADR 0003、ADR 0012、ADR 0013、ADR 0016；`crates/core/src/check.rs`、`crates/server/src/check_view.rs`、`crates/server/src/api.rs`、`crates/server/src/mods_view.rs`、`crates/server/src/instance.rs`、`crates/server/src/state.rs`、`apps/desktop/src/components/CheckDialog.svelte`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/i18n/{zh,en}.ts`、`docs/specs/0006-http-api.md`、`docs/specs/0007-http-api-integrations.md`
 
@@ -117,14 +117,14 @@ ADR 0013 落地了只读的 `GET /api/check` 与 `CheckDialog`，目前按检测
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `crates/core/src/check.rs`、`crates/core/tests/check.rs`、`crates/server/src/check_view.rs`、`crates/server/src/api.rs`、`crates/server/src/mods_view.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/components/CheckDialog.svelte`、`apps/desktop/src/app.css`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`、`apps/desktop/src/lib/api.test.ts`、`docs/specs/0006-http-api.md`、`docs/specs/0007-http-api-integrations.md` | `crates/core/tests/check.rs`（版本来源、版本问题抑制、配置诊断与计数）、`crates/server/tests/api_e2e.rs`（`check_reports_version_and_config_issues_classified_without_paths` 等）、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | — |
+| P0 | 已落地 | `crates/core/src/check.rs`、`crates/core/tests/check.rs`、`crates/server/src/check_view.rs`、`crates/server/src/api.rs`、`crates/server/src/mods_view.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/components/CheckDialog.svelte`、`apps/desktop/src/app.css`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`、`apps/desktop/src/lib/api.test.ts`、`docs/specs/0006-http-api.md`、`docs/specs/0007-http-api-integrations.md` | `crates/core/tests/check.rs`（版本来源、版本问题抑制、配置诊断与计数）、`crates/server/tests/api_e2e.rs`（`check_reports_version_and_config_issues_classified_without_paths` 等）、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | `3df0a9b` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted；P0 代码、测试与规格书已完成且门禁通过，因工作区存在他人在途改动按 AGENTS.md 停在提交前。
+- 当前阶段：Implemented；P0 已落地并提交（`3df0a9b`），门禁全绿。
 - 已完成：core 新增 `Severity` / `VersionIssue` / `ConfigIssue` / `CheckContext` 与 `check_with_context()`，下沉 `resolve_game_version_major_minor`、`is_version_mismatch`、`replacement_for`；`/api/check` 增量返回计数、`game_version`、`version_issues`、`config_issues`，只读当前实例 `Version.txt`、`ModsConfig.xml`、`ModIdsToFix` / 替换库 / `aux.db.ignore_warnings` 并按角色回报缺失目录；`mods_view` 列表提示复用同一版本来源与判定；`CheckDialog` 按 7 类卡片展示严重度、范围、关键事实与排查建议，i18n / mockApi / 前端类型与测试同步；S0006 / S0007 已补契约。
-- 下一步：人工确认工作区改动边界并提交本次路径（提交后把 P0 状态改为「已落地」、填 commit sha，Status 改为 Implemented）；如需视觉验收，用 `?mock=1` 查看 7 类卡片与严重度计数。
+- 下一步：无需后续分期；若需视觉验收，用 `?mock=1` 查看 7 类卡片与严重度计数。后续扩展问题码时按分类表新增稳定码与 `check.code.<code>.title` / `.hint` 文案，不改既有码语义。
 - 验证：`cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace`、`npm run check`、`npm test`、`npm run build`、`make check-fast` 与三个文档脚本均通过；`Makefile` 要求 Windows 走 Git Bash 的 `make` 入口。
-- 已知坑：工作区有 ADR 0015 / 0016 / 0018 的在途改动，多个本 ADR 目标文件（`api.rs`、`mods_view.rs`、`types.ts`、`i18n`、`CheckDialog.svelte`、S0006 / S0007 / `api_e2e.rs`、`app.css`）同时含他人未提交内容，提交时需按 hunk 核对避免混入；`ModsConfig` 诊断必须读已保存文件，不能从内存激活列表反推；`unknown_active_paths` 仍按数量计入 `total_issues`，界面以单行 `unknown_active_path` 呈现；`Version.txt` 含 `rev` 后缀只取前两段数字；`ModIdsToFix` 按小写 packageId 比较；脱敏测试断言响应不含 `C:/secret` 与 `Version.txt`。
+- 已知坑：提交 `3df0a9b` 所在工作区同时含 ADR 0015 / 0016 / 0018 的在途改动，后续修改共享文件（`api.rs`、`mods_view.rs`、`types.ts`、`i18n`、`CheckDialog.svelte`、S0006 / S0007 / `api_e2e.rs`、`app.css`）时注意区分提交边界；`ModsConfig` 诊断必须读已保存文件，不能从内存激活列表反推；`unknown_active_paths` 仍按数量计入 `total_issues`，界面以单行 `unknown_active_path` 呈现；`Version.txt` 含 `rev` 后缀只取前两段数字；`ModIdsToFix` 按小写 packageId 比较；脱敏测试断言响应不含 `C:/secret` 与 `Version.txt`。
