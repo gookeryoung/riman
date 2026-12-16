@@ -183,3 +183,20 @@
 - 点界面「排序」→ 任务 `succeeded`「已排序 2000 个模组（0 条警告）」；
 - 排序后 2000 项的末项变为 `Synth.M2000`（新规则生效），去掉该项后其余 1999 项相对顺序与排序前逐项一致。
 - 未做：先「更新数据库」再改规则的完整链路（合成数据根未配置外部库来源）；第 3、5 项未执行。
+
+## 11. 第 4 项完整链路（工具 → 数据库 → 规则编辑器 → 排序，UI 驱动）
+
+独立夹具 `F:\DevCache\rimsort-smoke\synth-rules4`：4 个合成模组（Alpha / Bravo / Charlie / Delta，
+packageId `Synth.*`，初始激活顺序即字母序），`external_steam_metadata_source = Configured Path` 指向
+`steamDB-source.json`（core `steamdb-sample.json` 副本）。用重建后的 release exe + 隔离 `RIMSORT_HOME`，
+经 WebView2 调试端口驱动真实界面点击：
+
+1. 首屏：`active = Synth.Alpha, Synth.Bravo, Synth.Charlie, Synth.Delta`；`/api/bootstrap` 里 steam 库 `entries = 0`。
+2. 工具 → 数据库 → Steam Workshop 行点「更新」：任务 `db` `succeeded`「Steam 库已更新：3 条（新增 3，更新 0）」；
+   `dbs/steamDB.json` 写出 1,508 B，刷新后 `entries = 3`。
+3. 工具 → 规则编辑器 → 用户规则 → 搜索 `Synth.Charlie` → 勾选「置底（loadBottom）」→「保存规则」：
+   `dbs/userRules.json` 写出 `{"synth.charlie":{"loadBottom":{"value":true}}}`（163 B，规则编辑器按小写 packageId 归一化）。
+4. 关闭对话框，点主界面「排序」：任务 `sort` `succeeded`「已排序 4 个模组（0 条警告）」；
+   激活顺序变为 `Synth.Alpha, Synth.Bravo, Synth.Delta, Synth.Charlie`（修改的规则生效，其余 3 个相对顺序不变）。
+
+第 4 项按本地 Configured Path 来源通过；Steam 公开详情在线更新端点本次未触发（合成模组无 Workshop pfid）。

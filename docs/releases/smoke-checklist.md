@@ -26,6 +26,7 @@
 | 2026-12-16 | 0.1.0（NSIS 安装 + 旧版回退人工复测） | Windows x64 | 1（NSIS 安装）、6（旧版实跑） | NSIS 安装到 `%ProgramFiles%\RimSort`（注册表项 0.1.0）并启动；旧版 v1.10.1 读到当前数据与实例「原版1.6」，保存后去掉 `schema_version`（ADR 0008 已知行为）；2–5 未执行 | [smoke-2026-12-16-windows.md](smoke-2026-12-16-windows.md) §8 |
 | 2026-12-16 | 0.1.0（合成 2000 模组） | Windows x64 | 2（合成数据链路，游戏内确认未做） | CLI 排序中位数 27.0 ms（≤ 300 ms）、含扫描墙钟 191–230 ms；安装版 GUI 首屏 0.779 s、活动 2000，点排序/保存写回 2000 项、依赖违例 0、改前备份生成；进游戏确认与第 3–5 项未做 | [smoke-2026-12-16-windows.md](smoke-2026-12-16-windows.md) §9 |
 | 2026-12-16 | 0.1.0（规则库接入排序修复后） | Windows x64 | 4（规则生效链路，更新数据库未做） | 修复前 `/api/sort` 未读外置规则库；修复后 PUT `/api/rules/user` 写 `loadBottom`，点排序 2000 项末项变为 `Synth.M2000`，其余 1999 项相对顺序不变；新增 3 个 e2e；更新数据库与第 3、5 项未做 | [smoke-2026-12-16-windows.md](smoke-2026-12-16-windows.md) §10 |
+| 2026-12-16 | 0.1.0（第 4 项完整 UI 链路） | Windows x64 | 4（通过，本地 Configured Path 来源） | 工具→数据库更新 Steam 库（entries 0→3，任务成功）；规则编辑器改 `Synth.Charlie` 置底并保存；点排序后顺序变为 Alpha/Bravo/Delta/Charlie，规则生效且其余顺序不变；在线 Steam 端点未触发 | [smoke-2026-12-16-windows.md](smoke-2026-12-16-windows.md) §11 |
 | 待填写 | 待填写 | 待填写 | 1–6 | 待填写 | 待填写 |
 
 ## 3. 判定

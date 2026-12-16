@@ -89,7 +89,7 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `VERSION`、`scripts/version.mjs`、`scripts/package.mjs`、`.github/workflows/ci.yml` | `make check-fast`、`make dist DRY=1` | 901f1ce |
-| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/SettingsDialog.svelte` | `make check`、`make ui`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过）、§7（便携包全新目录首启、冷启动 0.516 s）、§8（NSIS 安装 + 旧版回退实跑）、§9（合成 2000 模组排序 / 写回 / 备份）与 §10（规则库接入排序修复 + 规则生效复测）；第 2 项进游戏确认、第 3 项、第 5 项、第 4 项更新数据库段与 Linux / macOS 待首个 tag | 0ddde64、d331d67、00da332、8cd3914、c0ca35f、5dd2a99 |
+| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/SettingsDialog.svelte` | `make check`、`make ui`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过）、§7（便携包全新目录首启、冷启动 0.516 s）、§8（NSIS 安装 + 旧版回退实跑）、§9（合成 2000 模组排序 / 写回 / 备份）、§10（规则库接入排序修复 + 规则生效复测）与 §11（第 4 项完整 UI 链路通过）；第 2 项进游戏确认、第 3 项、第 5 项与 Linux / macOS 待首个 tag | 0ddde64、d331d67、00da332、8cd3914、c0ca35f、5dd2a99 |
 | P2 | 已落地 | `crates/core/benches/sort.rs`、`crates/core/benches/scan.rs`、`scripts/check-bench.mjs`、`docs/benchmarks/README.md`、`docs/releases/README.md` | `make bench`、`make bench-check`（基线 `docs/benchmarks/baseline.json`） | 88a0976 |
 
 > P1 预检（2026-12-16，Windows 真机，记录见 `docs/releases/smoke-2026-12-16-windows.md`）：**未通过，不进 beta**。
@@ -124,6 +124,10 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
 > （server 每次排序现读 `communityRules.json` / `userRules.json` 并按 About → Community → User 合并，坏文件使任务失败；
 > 新增 3 个 e2e）。合成 2000 模组 GUI 复测：写入 `Synth.M2000 → loadBottom` 后点排序，末项变为 `Synth.M2000`，
 > 其余 1999 项相对顺序不变。第 3、5 项与第 4 项的「更新数据库」段仍未做。
+>
+> P1 第 4 项完整链路（同日晚，记录见同一文档 §11）：独立 4 模组夹具 + 本地 Configured Path 的 steamDB 源；
+> 界面驱动 工具→数据库→更新（entries 0→3，任务成功）→ 规则编辑器改 `Synth.Charlie` 置底并保存 →
+> 关闭后点排序 → 顺序 `Alpha, Bravo, Delta, Charlie`（新规则生效、其余相对顺序不变）。第 4 项通过。
 
 ## 交接（会话结束更新）
 
@@ -152,9 +156,8 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
 - 下一步（首个 tag 之前）：
   1. ~~重打 `dist/` 的便携 zip 与 NSIS 安装包并实跑便携包；计冷启动到首屏；NSIS 双击安装人工复测~~（2026-12-16 晚完成：
      便携 zip 全新目录 + 空数据根首启通过，冷启动中位数 0.516 s；人工提权完成 NSIS 安装并启动，见 §8）；
-  2. 补第 2 项的「进游戏确认」（合成 2000 模组的扫描 / 排序 / 写回 / 备份链路见 §9）、第 3 项与第 5 项，
-     以及第 4 项的「更新数据库 → 改规则 → 重排」完整链路（规则生效链路已修并复测，见 §10）；
-     第 6 项旧版实跑已做（§8）；macOS / Linux 各补一份；
+  2. 补第 2 项的「进游戏确认」（合成 2000 模组的扫描 / 排序 / 写回 / 备份链路见 §9）与第 3、5 项；
+     第 4 项已通过（§10 修复排序读取外置规则库，§11 完整 UI 链路）；第 6 项旧版实跑已做（§8）；macOS / Linux 各补一份；
   3. 推 tag 触发 `release.yml`，确认 AppImage（本地因 GitHub 下载 linuxdeploy 不可达未能出包）与
      macOS（x64 / arm64 dmg）真实出包，并检查 AppImage ≤ 35 MB；
   4. 在 Linux CI 上录一份稳定基线，再把该平台的相对退化判定打开（当前只有 Windows 判 20% 退化）。
