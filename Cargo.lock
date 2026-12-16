@@ -1382,6 +1382,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "futures-util",
+ "git2",
  "http-body-util",
  "rimsort-core",
  "rimsort-integrations",

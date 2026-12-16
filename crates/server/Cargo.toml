@@ -22,6 +22,8 @@ tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "s
 tracing = "0.1.45"
 
 [dev-dependencies]
+# 与 integrations 复用同一 crate / 锁文件版本，仅用于生成离线本地仓库 fixture（H14）。
+git2 = "0.21"
 http-body-util = "0.1.5"
 serde_json = "1.0.157"
 tower = { version = "0.5.3", features = ["util"] }

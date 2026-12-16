@@ -138,6 +138,20 @@ impl GitHubConfig {
         self
     }
 
+    /// 从字符串解析 API 根地址（server 装配用，避免把 `url` 类型泄露到上层）。
+    pub fn with_base_url_str(mut self, base: &str) -> Result<Self, GitHubError> {
+        let url = Url::parse(base.trim()).map_err(|err| GitHubError::Validation {
+            message: format!("GitHub API 地址无效：{err}"),
+        })?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return Err(GitHubError::Validation {
+                message: "GitHub API 地址必须是 http(s)".to_string(),
+            });
+        }
+        self.base_url = url;
+        Ok(self)
+    }
+
     pub fn with_token(mut self, token: SecretToken) -> Self {
         self.token = Some(token);
         self

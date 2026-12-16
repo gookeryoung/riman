@@ -2526,3 +2526,316 @@ async fn steam_collection_import_expands_nested_and_appends_active_mods() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+// ---- Git / GitHub（ADR 0006 的 HTTP 接线）----
+
+fn write_github_settings(
+    root: &std::path::Path,
+    token: Option<&str>,
+    update_enabled: bool,
+    local_folder: Option<&std::path::Path>,
+) {
+    let mut document = serde_json::json!({
+        "schema_version": 1,
+        "github_update_check_enabled": update_enabled,
+    });
+    if let Some(token) = token {
+        document["github_token"] = Value::String(token.to_string());
+    }
+    if let Some(folder) = local_folder {
+        document["current_instance"] = Value::String("Default".to_string());
+        document["instances"] = serde_json::json!({
+            "Default": {
+                "name": "Default",
+                "local_folder": folder.display().to_string()
+            }
+        });
+    }
+    std::fs::write(root.join("settings.json"), document.to_string()).expect("写设置");
+}
+
+fn file_url(path: &std::path::Path) -> String {
+    let normalized = path.display().to_string().replace('\\', "/");
+    if normalized.starts_with('/') {
+        format!("file://{normalized}")
+    } else {
+        format!("file:///{normalized}")
+    }
+}
+
+fn create_git_repo(dir: &std::path::Path, package_id: &str, name: &str, with_about: bool) {
+    std::fs::create_dir_all(dir).expect("建仓库目录");
+    if with_about {
+        let about = dir.join("About");
+        std::fs::create_dir_all(&about).expect("建 About 目录");
+        std::fs::write(
+            about.join("About.xml"),
+            format!(
+                "<ModMetaData><packageId>{package_id}</packageId><name>{name}</name></ModMetaData>"
+            ),
+        )
+        .expect("写 About.xml");
+    }
+    std::fs::write(dir.join("README.md"), b"fixture").expect("写文件");
+    let repo = git2::Repository::init(dir).expect("初始化仓库");
+    let mut index = repo.index().expect("索引");
+    index
+        .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
+        .expect("stage");
+    index.write().expect("写索引");
+    let tree_id = index.write_tree().expect("写树");
+    let tree = repo.find_tree(tree_id).expect("读树");
+    let signature = git2::Signature::now("RimSort Test", "test@example.com").expect("签名");
+    repo.commit(Some("HEAD"), &signature, &signature, "init", &tree, &[])
+        .expect("提交");
+}
+
+async fn github_release_stub(status: u16, body: Value) -> String {
+    use axum::extract::State;
+    use axum::routing::get;
+
+    async fn handler(
+        State((status, body)): State<(u16, Value)>,
+    ) -> (StatusCode, axum::Json<Value>) {
+        (
+            StatusCode::from_u16(status).expect("stub 状态码"),
+            axum::Json(body),
+        )
+    }
+
+    let app = Router::new()
+        .route("/repos/RimSort/RimSort/releases/latest", get(handler))
+        .with_state((status, body));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定 stub 端口");
+    let addr = listener.local_addr().expect("stub 地址");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("stub 服务");
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn github_status_reports_token_source_without_leaking_secret() {
+    let root = unique_root("github-status");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    let app = router(state.clone());
+
+    let secret = "ghp_secret_1234567890abcdef";
+    write_github_settings(&root, Some(secret), false, None);
+    let (status, body) = call(app.clone(), get_with_token("/api/github/status")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["token_configured"], true);
+    assert_eq!(body["token_source"], "settings");
+    assert_eq!(body["token_masked"], "****cdef");
+    assert_eq!(body["update_check_enabled"], false);
+    assert!(!body.to_string().contains(secret), "不能回显 token：{body}");
+
+    write_github_settings(&root, None, true, None);
+    let env_secret = "env_secret_0000111122223333";
+    state.set_github_env_token(Some(env_secret.to_string()));
+    let (status, body) = call(app.clone(), get_with_token("/api/github/status")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["token_configured"], true);
+    assert_eq!(body["token_source"], "environment");
+    assert_eq!(body["token_masked"], "****3333");
+    assert_eq!(body["update_check_enabled"], true);
+    assert!(
+        !body.to_string().contains(env_secret),
+        "不能回显 token：{body}"
+    );
+
+    state.set_github_env_token(None);
+    let (status, body) = call(app.clone(), get_with_token("/api/github/status")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["token_configured"], false);
+    assert_eq!(body["token_source"], "none");
+    assert!(body["token_masked"].is_null());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn github_update_check_reports_newer_release_and_respects_toggle() {
+    let root = unique_root("github-update");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    state.set_github_base(
+        github_release_stub(
+            200,
+            serde_json::json!({
+                "tag_name": "v99.0.0",
+                "name": "RimSort v99",
+                "body": "line1\nline2",
+                "prerelease": false,
+                "draft": false,
+                "published_at": "2026-12-16T00:00:00Z",
+                "assets": []
+            }),
+        )
+        .await,
+    );
+    write_github_settings(&root, None, true, None);
+    let app = router(state);
+
+    let (status, body) = call(app.clone(), post_with_token("/api/github/update/check")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["available"], true);
+    assert_eq!(body["current_version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(body["latest_version"], "v99.0.0");
+    assert_eq!(body["name"], "RimSort v99");
+    assert_eq!(body["published_at"], "2026-12-16T00:00:00Z");
+    assert_eq!(body["notes"], "line1\nline2");
+
+    write_github_settings(&root, None, false, None);
+    let (status, body) = call(app.clone(), post_with_token("/api/github/update/check")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{body}");
+    assert_eq!(body["code"], "invalid_request");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("github_update_check_enabled"),
+        "实际：{body}"
+    );
+
+    let no_release = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    no_release.set_github_env_token(None);
+    no_release.set_github_base(
+        github_release_stub(404, serde_json::json!({"message": "Not Found"})).await,
+    );
+    write_github_settings(&root, None, true, None);
+    let app = router(no_release);
+    let (status, body) = call(app, post_with_token("/api/github/update/check")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["available"], false);
+    assert!(body["latest_version"].is_null());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn git_install_rejects_invalid_url_and_missing_local_folder() {
+    let root = unique_root("git-reject");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    write_github_settings(&root, None, true, None);
+    let app = router(state);
+
+    for (body, reason) in [
+        (r#"{"url":"not-a-url"}"#, "无效的 Git 仓库地址"),
+        (
+            r#"{"url":"https://github.com/owner"}"#,
+            "无效的 Git 仓库地址",
+        ),
+        (
+            r#"{"url":"https://user:pass@github.com/owner/repo.git"}"#,
+            "无效的 Git 仓库地址",
+        ),
+        (r#"{"url":"https://github.com/Owner/Repo"}"#, "local_folder"),
+    ] {
+        let (status, response) =
+            call(app.clone(), post_json_with_token("/api/git/install", body)).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "body={body} 实际：{response}"
+        );
+        assert_eq!(response["code"], "invalid_request");
+        let message = response["message"].as_str().unwrap_or_default();
+        assert!(message.contains(reason), "实际：{message}");
+        assert!(!message.contains("pass"), "错误里不能回显凭据：{message}");
+    }
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn git_install_clones_local_repo_and_refreshes_mod_list() {
+    let root = unique_root("git-install");
+    let local = root.join("game").join("Mods");
+    std::fs::create_dir_all(&local).expect("建本地模组目录");
+    write_github_settings(&root, None, true, Some(&local));
+    let source = root.join("source-mod");
+    create_git_repo(&source, "Test.GitMod", "Git Mod", true);
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    let mut events = state.subscribe();
+    let app = router(state);
+
+    let body = serde_json::json!({"url": file_url(&source)}).to_string();
+    let (status, response) =
+        call(app.clone(), post_json_with_token("/api/git/install", &body)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["kind"], "git-install", "实际：{task}");
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["progress"], 100, "实际：{task}");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("已安装模组"),
+        "实际：{task}"
+    );
+
+    let installed_about = local.join("source-mod").join("About").join("About.xml");
+    let about = std::fs::read_to_string(&installed_about).expect("应安装 About.xml");
+    assert!(about.contains("Test.GitMod"));
+
+    let (status, mods) = call(app.clone(), get_with_token("/api/mods")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{mods}");
+    assert!(
+        mods.to_string().contains("Test.GitMod"),
+        "安装后列表应刷新：{mods}"
+    );
+
+    let mut saw_mods_changed = false;
+    while let Ok(event) = events.try_recv() {
+        if let ServerEvent::ModsChanged { lists } = event
+            && lists.iter().any(|list| list == "inactive")
+        {
+            saw_mods_changed = true;
+        }
+    }
+    assert!(saw_mods_changed, "安装完成后应推送 mods_changed");
+
+    let (status, response) =
+        call(app.clone(), post_json_with_token("/api/git/install", &body)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{response}");
+    assert_eq!(response["code"], "conflict");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn git_install_failure_marks_task_failed_and_leaves_no_target() {
+    let root = unique_root("git-install-fail");
+    let local = root.join("game").join("Mods");
+    std::fs::create_dir_all(&local).expect("建本地模组目录");
+    write_github_settings(&root, None, true, Some(&local));
+    let source = root.join("no-about");
+    create_git_repo(&source, "No.About", "No About", false);
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    let app = router(state);
+    let body = serde_json::json!({"url": file_url(&source)}).to_string();
+    let (status, response) =
+        call(app.clone(), post_json_with_token("/api/git/install", &body)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "实际：{task}");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(message.contains("安装失败"), "实际：{message}");
+    assert!(message.contains("About/About.xml"), "实际：{message}");
+    assert!(
+        !local.join("no-about").exists(),
+        "失败时不应在目标处留下半成品"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}

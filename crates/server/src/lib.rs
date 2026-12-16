@@ -10,6 +10,8 @@ mod cors;
 pub mod db_build;
 mod error;
 mod event;
+mod git;
+mod github;
 pub mod instance;
 mod instance_paths;
 mod mods_view;
@@ -75,6 +77,9 @@ pub fn router(state: AppState) -> Router {
             "/api/steam/collections/import",
             post(steam::import_collection),
         )
+        .route("/api/github/status", get(github::status))
+        .route("/api/github/update/check", post(github::check_update))
+        .route("/api/git/install", post(git::install))
         .route("/api/sort", post(api::start_sort))
         .route("/api/sort/apply", post(api::apply_sort))
         .route("/api/tasks", get(api::list_tasks))

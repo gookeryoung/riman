@@ -841,6 +841,123 @@ fn map_operation_error(err: git2::Error, deadline: &Deadline) -> GitError {
     GitError::from(err)
 }
 
+/// 解析后的仓库地址：去掉 GitHub / GitLab 浏览路径后缀，并给出去重后的仓库名。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedRepoUrl {
+    pub clone_url: String,
+    /// 仅从 `/tree/<branch>` 或 `/blob/<branch>` 浏览链接里提取；显式参数可覆盖。
+    pub branch: Option<String>,
+    /// 用作本地模组目录名；保证不含路径分隔符、控制字符与 Windows 保留名。
+    pub repo_name: String,
+}
+
+/// 解析 Git 仓库地址（ADR 0006 D6）。
+///
+/// 支持 `http(s)://host/owner/repo[.git]`（含浏览路径后缀）、`git@host:owner/repo.git`、
+/// `ssh://` 与 `file://`。拒绝 URL 内嵌凭据（D4：token 绝不拼进 clone URL）。
+pub fn parse_repo_url(input: &str) -> Option<ParsedRepoUrl> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix("git@") {
+        let (host, path) = rest.split_once(':')?;
+        if host.is_empty() || path.is_empty() {
+            return None;
+        }
+        let last = path
+            .split(['/', '\\'])
+            .rev()
+            .find(|segment| !segment.is_empty())?;
+        let repo_name = normalize_repo_name(last)?;
+        return Some(ParsedRepoUrl {
+            clone_url: trimmed.to_string(),
+            branch: None,
+            repo_name,
+        });
+    }
+
+    let mut url = url::Url::parse(trimmed).ok()?;
+    if url.password().is_some() {
+        return None;
+    }
+    if url.scheme() != "ssh" && !url.username().is_empty() {
+        return None;
+    }
+    match url.scheme() {
+        "http" | "https" => parse_browse_url(url),
+        "ssh" | "file" => {
+            let last = url
+                .path_segments()?
+                .rev()
+                .find(|segment| !segment.is_empty())?;
+            let repo_name = normalize_repo_name(last)?;
+            url.set_query(None);
+            url.set_fragment(None);
+            Some(ParsedRepoUrl {
+                clone_url: url.to_string(),
+                branch: None,
+                repo_name,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn parse_browse_url(mut url: url::Url) -> Option<ParsedRepoUrl> {
+    if !url.username().is_empty() || url.host_str().is_none() {
+        return None;
+    }
+    let segments: Vec<String> = url
+        .path_segments()?
+        .filter(|segment| !segment.is_empty())
+        .map(str::to_string)
+        .collect();
+    if segments.len() < 2 {
+        return None;
+    }
+    let owner = &segments[0];
+    let repo_with_ext = &segments[1];
+    let repo_name = normalize_repo_name(repo_with_ext)?;
+    let branch = match segments.get(2).map(String::as_str) {
+        Some(kind) if matches!(kind, "tree" | "blob") && segments.len() >= 4 => {
+            Some(segments[3..].join("/"))
+        }
+        _ => None,
+    };
+    url.set_path(&format!("/{owner}/{repo_with_ext}"));
+    url.set_query(None);
+    url.set_fragment(None);
+    Some(ParsedRepoUrl {
+        clone_url: url.to_string(),
+        branch,
+        repo_name,
+    })
+}
+
+fn normalize_repo_name(segment: &str) -> Option<String> {
+    let name = segment.strip_suffix(".git").unwrap_or(segment);
+    is_safe_repo_name(name).then(|| name.to_string())
+}
+
+fn is_safe_repo_name(name: &str) -> bool {
+    if name.is_empty()
+        || matches!(name, "." | "..")
+        || name.trim() != name
+        || name.ends_with('.')
+        || name.contains(['/', '\\', ':', '\0'])
+        || name.chars().any(char::is_control)
+    {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    !reserved
+}
+
 #[derive(Clone)]
 struct Deadline {
     start: Instant,
@@ -876,6 +993,34 @@ impl Deadline {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_repo_urls_and_rejects_unsafe_names_or_embedded_credentials() {
+        let https = parse_repo_url("https://github.com/Owner/Repo.git").expect("https");
+        assert_eq!(https.clone_url, "https://github.com/Owner/Repo.git");
+        assert_eq!(https.repo_name, "Repo");
+        assert_eq!(https.branch, None);
+
+        let browse =
+            parse_repo_url("https://github.com/Owner/Repo/tree/dev-1.6/docs").expect("tree");
+        assert_eq!(browse.clone_url, "https://github.com/Owner/Repo");
+        assert_eq!(browse.repo_name, "Repo");
+        assert_eq!(browse.branch.as_deref(), Some("dev-1.6/docs"));
+
+        let scp = parse_repo_url("git@github.com:Owner/Repo.git").expect("scp");
+        assert_eq!(scp.clone_url, "git@github.com:Owner/Repo.git");
+        assert_eq!(scp.repo_name, "Repo");
+
+        let file = parse_repo_url("file:///tmp/mods/Cool.Mod.git").expect("file url");
+        assert_eq!(file.clone_url, "file:///tmp/mods/Cool.Mod.git");
+        assert_eq!(file.repo_name, "Cool.Mod");
+
+        assert!(parse_repo_url("not-a-url").is_none());
+        assert!(parse_repo_url("https://github.com/owner").is_none());
+        assert!(parse_repo_url("https://user:pass@github.com/Owner/Repo.git").is_none());
+        assert!(parse_repo_url("https://github.com/Owner/CON").is_none());
+        assert!(parse_repo_url("file:///tmp/..").is_none());
+    }
 
     #[test]
     fn rejects_relative_destination_that_is_a_file() {

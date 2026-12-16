@@ -345,3 +345,29 @@ export interface SteamCollectionImportResult {
   /** 已安装但扫描无效的 pfid，不追加。 */
   skipped_invalid: string[];
 }
+
+/** `GET /api/github/status`：GitHub 凭据与更新检查能力（token 只给掩码）。 */
+export interface GitHubStatus {
+  token_configured: boolean;
+  token_source: "keyring" | "settings" | "environment" | "none";
+  token_masked: string | null;
+  update_check_enabled: boolean;
+}
+
+/** `POST /api/github/update/check` 响应（无更新时 latest 字段为 `null`）。 */
+export interface UpdateCheckResult {
+  available: boolean;
+  current_version: string;
+  latest_version: string | null;
+  name: string | null;
+  published_at: string | null;
+  notes: string | null;
+}
+
+/** `POST /api/git/install` 请求体（202 返回 `{ task_id }`，kind = `git-install`）。 */
+export interface GitInstallRequest {
+  /** 仓库地址；支持 http(s)、ssh、git@ 与 file://，不允许内嵌凭据。 */
+  url: string;
+  /** 可选；覆盖 URL 的 `/tree/<branch>` 或仓库默认分支。 */
+  branch?: string;
+}
