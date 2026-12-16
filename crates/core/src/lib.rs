@@ -29,8 +29,8 @@ pub use instances::{Instance, has_rimworld_executable};
 pub use logs::{LogLevel, LogLine, LogStats, PlayerLogReport, analyze_player_log};
 pub use mods::{
     AboutOptions, AboutXml, InvalidReason, ListedMod, ModDependency, ModEntry, ModScanner,
-    ModSummary, ModType, ModsConfig, PackageId, Rules, ScanOptions, detect_mod_type, is_csharp_mod,
-    scan_mod_dir, scan_root,
+    ModSummary, ModType, ModsConfig, PackageId, Rules, ScanOptions, detect_mod_type, find_preview,
+    is_csharp_mod, scan_mod_dir, scan_root,
 };
 pub use paths::{InstanceLock, Paths};
 pub use settings::{LoadStatus, LoadedSettings, Settings, SettingsStore};

@@ -35,6 +35,13 @@ export function safeCssColor(value: string | null | undefined): string | null {
   return /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(value) ? value : null;
 }
 
+/** 版本标签文案：空版本返回 null；缺 v 前缀时补 v（如 1.2.3 → v1.2.3）。 */
+export function formatVersionTag(version: string | null | undefined): string | null {
+  const text = version?.trim();
+  if (!text) return null;
+  return /^v/i.test(text) ? text : `v${text}`;
+}
+
 export function truncate(text: string, max: number): string {
   if (max <= 0) return "";
   return text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1))}…`;

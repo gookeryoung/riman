@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { formatBytes, formatUnix, normalizeProgress, safeCssColor, truncate } from "./format";
+import {
+  formatBytes,
+  formatUnix,
+  formatVersionTag,
+  normalizeProgress,
+  safeCssColor,
+  truncate,
+} from "./format";
 
 describe("formatBytes", () => {
   it("按 1024 进制换算，0 不带小数", () => {
@@ -42,6 +49,17 @@ describe("truncate", () => {
     expect(truncate("abcdef", 4)).toBe("abc…");
     expect(truncate("abc", 4)).toBe("abc");
     expect(truncate("abc", 0)).toBe("");
+  });
+});
+
+describe("formatVersionTag", () => {
+  it("空版本返回 null，缺 v 前缀时补 v", () => {
+    expect(formatVersionTag("1.2.3")).toBe("v1.2.3");
+    expect(formatVersionTag("v2.0")).toBe("v2.0");
+    expect(formatVersionTag(" V1.0 ")).toBe("V1.0");
+    expect(formatVersionTag("")).toBeNull();
+    expect(formatVersionTag("   ")).toBeNull();
+    expect(formatVersionTag(null)).toBeNull();
   });
 });
 

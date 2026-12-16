@@ -572,9 +572,71 @@ pub fn detail(item: &ListedMod, all: &[ListedMod], active: bool, dbs_dir: &Path)
         notes: facts.notes.clone(),
         dependencies: dependencies(item, all),
         dependents: dependents(item, all),
-        preview_url: None,
+        preview_url: preview_data_url(&item.path),
         summary,
     }
+}
+
+/// 预览图内嵌上限：超过 4 MiB 的 `Preview.png` 不塞进详情 JSON，前端回落到占位图。
+pub const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
+
+/// `About/Preview.png` → `data:<mime>;base64,...`；不存在 / 不可读 / 过大时返回 `None`。
+///
+/// 内嵌为 data URL 而不是新增媒体端点：详情 JSON 本来就是单模组按需拉取，
+/// 且 `<img>` 没法带 `X-RimSort-Token`，这样不削弱现有 token 鉴权面（H11 / H12）。
+fn preview_data_url(dir: &Path) -> Option<String> {
+    let path = rimsort_core::find_preview(dir, true)?;
+    let metadata = std::fs::metadata(&path).ok()?;
+    if metadata.len() == 0 || metadata.len() > MAX_PREVIEW_BYTES as u64 {
+        return None;
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    if bytes.is_empty() || bytes.len() > MAX_PREVIEW_BYTES {
+        return None;
+    }
+    Some(format!(
+        "data:{};base64,{}",
+        image_mime(&bytes),
+        base64_encode(&bytes)
+    ))
+}
+
+fn image_mime(bytes: &[u8]) -> &'static str {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        "image/png"
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        "image/jpeg"
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        "image/gif"
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        "image/webp"
+    } else {
+        "image/png"
+    }
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = chunk.get(1).copied().map(u32::from);
+        let b2 = chunk.get(2).copied().map(u32::from);
+        let triple = (b0 << 16) | (b1.unwrap_or(0) << 8) | b2.unwrap_or(0);
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if b1.is_some() {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if b2.is_some() {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 fn find_installed<'a>(all: &'a [ListedMod], package_id: &PackageId) -> Option<&'a ListedMod> {
@@ -631,4 +693,44 @@ fn dependents(item: &ListedMod, all: &[ListedMod]) -> Vec<DependencyRef> {
             present: true,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_encode_matches_rfc4648_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foob"), "Zm9vYg==");
+        assert_eq!(base64_encode(b"fooba"), "Zm9vYmE=");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn preview_data_url_embeds_png_with_mime() {
+        let root = std::env::temp_dir().join(format!(
+            "rimsort-preview-url-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let about = root.join("About");
+        std::fs::create_dir_all(&about).expect("建 About 目录");
+        let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+        std::fs::write(about.join("Preview.png"), png).expect("写预览图");
+
+        assert_eq!(
+            preview_data_url(&root).as_deref(),
+            Some("data:image/png;base64,iVBORw0KGgoBAgM=")
+        );
+
+        std::fs::remove_dir_all(&root).ok();
+        assert!(preview_data_url(&root).is_none());
+    }
 }

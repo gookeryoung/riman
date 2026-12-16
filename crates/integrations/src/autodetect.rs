@@ -522,33 +522,40 @@ mod tests {
 
     #[test]
     fn workshop_follows_the_game_library() {
-        let game = Path::new(r"E:\SteamLibrary\steamapps\common\RimWorld");
-        let workshop =
-            workshop_folder_for(game, Some(Path::new(r"C:\Steam")), Path::new(r"C:\Steam"));
+        let library = Path::new("SteamLibrary");
+        let game = library.join("steamapps").join("common").join("RimWorld");
+        let steam_root = Path::new("Steam");
+        let workshop = workshop_folder_for(&game, Some(steam_root), steam_root);
         assert_eq!(
             workshop,
-            PathBuf::from(r"E:\SteamLibrary\steamapps\workshop\content\294100")
+            library
+                .join("steamapps")
+                .join("workshop")
+                .join("content")
+                .join("294100")
         );
     }
 
     #[test]
     fn workshop_falls_back_to_steam_root_when_game_path_is_unusual() {
-        let game = Path::new(r"D:\Custom\RimWorld");
-        let workshop =
-            workshop_folder_for(game, Some(Path::new(r"C:\Steam")), Path::new(r"C:\Steam"));
+        let game = Path::new("Custom").join("RimWorld");
+        let steam_root = Path::new("Steam");
+        let workshop = workshop_folder_for(&game, Some(steam_root), steam_root);
         assert_eq!(
             workshop,
-            PathBuf::from(r"C:\Steam\steamapps\workshop\content\294100")
+            steam_root
+                .join("steamapps")
+                .join("workshop")
+                .join("content")
+                .join("294100")
         );
     }
 
     #[test]
     fn steamapps_dir_is_found_case_insensitively() {
-        let game = Path::new(r"E:\SteamLibrary\steamapps\Common\RimWorld");
-        assert_eq!(
-            steamapps_dir_of(game),
-            Some(PathBuf::from(r"E:\SteamLibrary\steamapps"))
-        );
+        let steamapps = Path::new("SteamLibrary").join("steamapps");
+        let game = steamapps.join("Common").join("RimWorld");
+        assert_eq!(steamapps_dir_of(&game), Some(steamapps));
     }
 
     #[test]

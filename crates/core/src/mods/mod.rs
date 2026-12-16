@@ -15,4 +15,4 @@ pub use kind::is_csharp_mod;
 pub use model::{AboutXml, InvalidReason, ListedMod, ModDependency, ModSummary, ModType, Rules};
 pub use mods_config::{ModEntry, ModsConfig};
 pub use package_id::{MISSING_PACKAGE_ID, PackageId};
-pub use scan::{ModScanner, ScanOptions, detect_mod_type, scan_mod_dir, scan_root};
+pub use scan::{ModScanner, ScanOptions, detect_mod_type, find_preview, scan_mod_dir, scan_root};

@@ -99,7 +99,7 @@ export interface ModDetail extends ModSummary {
   notes: string;
   dependencies: DependencyRef[];
   dependents: DependencyRef[];
-  /** 由 server 提供的预览图地址；相对地址按 baseUrl 解析。 */
+  /** 由 server 提供的预览图地址（`About/Preview.png` 内嵌为 data URL）；相对地址按 baseUrl 解析。 */
   preview_url: string | null;
 }
 

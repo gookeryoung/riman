@@ -911,6 +911,31 @@ async fn mod_detail_matches_frontend_contract() {
 }
 
 #[tokio::test]
+async fn mod_detail_embeds_about_preview_png_as_data_url() {
+    let root = unique_root("preview");
+    let mod_dir = root.join("mods").join("Bob.Tools");
+    let about = mod_dir.join("about");
+    std::fs::create_dir_all(&about).expect("建 About 目录");
+    let png = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3];
+    std::fs::write(about.join("preview.png"), png).expect("写预览图");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let mut bob = listed("placeholder", "Bob.Tools", "Tools", true);
+    bob.path = mod_dir.clone();
+    bob.path_hash = rimsort_core::hash::path_hash(&mod_dir);
+    state.set_mods(vec![bob]);
+
+    let hash = rimsort_core::hash::path_hash(&mod_dir);
+    let (status, body) = call(router(state), get_with_token(&format!("/api/mods/{hash}"))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body["preview_url"], "data:image/png;base64,iVBORw0KGgoBAgM=",
+        "About/preview.png 大小写不敏感命中，内嵌为 data URL"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
 async fn mod_detail_resolves_dependencies_and_dependents() {
     let paths = Paths::from_root(std::env::temp_dir().join("rimsort-api-deps"));
     let state = AppState::with_token(paths, Token::new(TOKEN));

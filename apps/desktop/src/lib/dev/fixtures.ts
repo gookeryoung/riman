@@ -106,6 +106,58 @@ export interface Fixture {
   dbs: DbStatus[];
 }
 
+const PREVIEW_PALETTES: readonly (readonly [string, string])[] = [
+  ["#1f6feb", "#7bc0ff"],
+  ["#0f766e", "#6ee7b7"],
+  ["#7c3aed", "#c4b5fd"],
+  ["#b45309", "#fcd34d"],
+  ["#be123c", "#fda4af"],
+  ["#334155", "#94a3b8"],
+];
+
+function escapeXml(text: string): string {
+  return text.replace(/[<>&"']/g, (ch) => {
+    switch (ch) {
+      case "<":
+        return "&lt;";
+      case ">":
+        return "&gt;";
+      case "&":
+        return "&amp;";
+      case '"':
+        return "&quot;";
+      default:
+        return "&apos;";
+    }
+  });
+}
+
+/** 演示用 16:9 预览图（SVG data URL），模拟真实模组的 About/Preview.png。 */
+function previewDataUrl(name: string, index: number): string {
+  const palette = PREVIEW_PALETTES[index % PREVIEW_PALETTES.length] ?? ["#1f6feb", "#7bc0ff"];
+  const initials =
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part.charAt(0).toUpperCase())
+      .join("") || "RW";
+  const label = escapeXml(name.length > 26 ? `${name.slice(0, 25)}…` : name);
+  const svg = [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">',
+    `<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${palette[0]}"/><stop offset="1" stop-color="${palette[1]}"/></linearGradient></defs>`,
+    '<rect width="640" height="360" fill="url(#g)"/>',
+    '<circle cx="566" cy="36" r="132" fill="rgba(255,255,255,0.12)"/>',
+    '<circle cx="84" cy="336" r="164" fill="rgba(255,255,255,0.10)"/>',
+    '<rect x="36" y="32" width="72" height="72" rx="18" fill="rgba(255,255,255,0.22)"/>',
+    `<text x="72" y="80" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="28" font-weight="700" fill="#ffffff">${escapeXml(initials)}</text>`,
+    `<text x="36" y="282" font-family="Segoe UI, sans-serif" font-size="30" font-weight="650" fill="#ffffff">${label}</text>`,
+    '<text x="36" y="318" font-family="Segoe UI, sans-serif" font-size="15" fill="rgba(255,255,255,0.78)">RimWorld · Demo preview</text>',
+    "</svg>",
+  ].join("");
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
 export function createFixture(count = 2000, seed = 20261215): Fixture {
   const random = mulberry32(seed);
   const mods: ModSummary[] = [];
@@ -237,7 +289,7 @@ export function createFixture(count = 2000, seed = 20261215): Fixture {
       notes: Number(id.slice(4)) % 19 === 0 ? "个人备注：等 1.6 稳定后再启用。" : "",
       dependencies,
       dependents,
-      preview_url: null,
+      preview_url: Number(id.slice(4)) % 7 === 0 ? null : previewDataUrl(mod.name, Number(id.slice(4))),
     };
     details.set(id, built);
     return built;

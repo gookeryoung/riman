@@ -1,6 +1,6 @@
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
-  import { safeCssColor } from "$lib/format";
+  import { formatVersionTag, safeCssColor } from "$lib/format";
   import type { ModSource, ModSummary } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
 
@@ -24,6 +24,21 @@
   };
 
   const color = $derived(safeCssColor(mod.color));
+  const versionTag = $derived(formatVersionTag(mod.version));
+  const rowTitle = $derived(
+    [
+      mod.name,
+      `${t("detail.package_id")}: ${mod.package_id}`,
+      mod.authors.length > 0 ? `${t("detail.authors")}: ${mod.authors.join(", ")}` : null,
+      mod.version ? `${t("detail.version")}: ${mod.version}` : null,
+      mod.supported_versions.length > 0
+        ? `${t("detail.supported")}: ${mod.supported_versions.join(" / ")}`
+        : null,
+      mod.tags.length > 0 ? `${t("detail.tags")}: ${mod.tags.join(", ")}` : null,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  );
 </script>
 
 <div
@@ -32,6 +47,7 @@
   aria-selected={selected}
   data-id={mod.id}
   data-index={index}
+  title={rowTitle}
 >
   {#if color}
     <span class="mod-color" style:background={color}></span>
@@ -41,8 +57,11 @@
       {SOURCE_SHORT[mod.source]}
     </span>
   {/if}
-  <span class="mod-name" title={mod.name}>{mod.name}</span>
+  <span class="mod-name">{mod.name}</span>
   <div class="row-badges">
+    {#if versionTag}
+      <span class="badge version" title={t("detail.version")}>{versionTag}</span>
+    {/if}
     {#if showTags}
       {#each mod.tags.slice(0, 2) as tag (tag)}
         <span class="badge tag" title={tag}>{tag}</span>

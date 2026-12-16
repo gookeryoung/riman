@@ -238,6 +238,22 @@ pub fn scan_mod_dir(dir: &Path, mod_type: ModType, opts: &ScanOptions) -> Listed
     listed
 }
 
+/// 按需找 `<mod>/About/Preview.png`（ADR 0002 D8）。
+///
+/// 与 Python 版同口径：`About` 目录与 `Preview.png` 都按大小写不敏感匹配，
+/// 不递归 `Textures/` 等重目录。文件不存在时返回 `None`，由调用方决定占位。
+pub fn find_preview(dir: &Path, case_insensitive: bool) -> Option<PathBuf> {
+    let exact = dir.join("About").join("Preview.png");
+    if exact.is_file() {
+        return Some(exact);
+    }
+    if !case_insensitive {
+        return None;
+    }
+    let about_dir = find_child_ignore_case(dir, "about")?;
+    find_child_ignore_case(&about_dir, "preview.png").filter(|path| path.is_file())
+}
+
 /// 找 `<mod>/About/About.xml`。
 ///
 /// 以 `About/About.xml` 为准（ADR 0002 边界）：同目录另有 `About.xml` 时不采用。
@@ -276,4 +292,48 @@ fn find_child_ignore_case(dir: &Path, name_lower: &str) -> Option<PathBuf> {
         let name = name.to_str()?;
         name.eq_ignore_ascii_case(name_lower).then(|| entry.path())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_mod(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("系统时间应晚于 UNIX_EPOCH")
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "rimsort-preview-{tag}-{}-{nanos}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn find_preview_matches_exact_and_case_insensitive() {
+        let root = temp_mod("case");
+        let about = root.join("about");
+        std::fs::create_dir_all(&about).expect("建 About 目录");
+        let file = about.join("preview.PNG");
+        std::fs::write(&file, b"png").expect("写预览图");
+
+        // Windows 文件系统本身大小写不敏感，`case_insensitive=false` 也会命中；
+        // 这里只验证开启回退时能找到小写目录 / 大写文件名。
+        let found = find_preview(&root, true).expect("应找到预览图");
+        assert!(found.is_file());
+        assert!(
+            found
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().eq_ignore_ascii_case("preview.png"))
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn find_preview_returns_none_without_file() {
+        let root = temp_mod("missing");
+        std::fs::create_dir_all(root.join("About")).expect("建 About 目录");
+        assert!(find_preview(&root, true).is_none());
+        std::fs::remove_dir_all(&root).ok();
+    }
 }
