@@ -88,7 +88,7 @@ token 检查得 `401`）。SSE 的 `GET /api/events` 同样带 `Access-Control-A
 
 已落地的任务与事件（2026-12-15，ADR 0001 P1）：
 
-- `POST /api/sort` → `202 { task_id }`。任务 `kind = sort`，跑完把顺序写进「激活顺序」并推 `mods_changed`；有环时任务 `failed`，同时推 `error`（`code = sort_cycle`）。算法取设置快照的 `sorting_algorithm`（`PATCH /api/settings` 可改，越界值回落 `Topological`），请求体忽略。
+- `POST /api/sort` → `202 { task_id }`。任务 `kind = sort`，跑完把顺序写进「激活顺序」并推 `mods_changed`；有环时任务 `failed`，同时推 `error`（`code = sort_cycle`）。算法取设置快照的 `sorting_algorithm`（`PATCH /api/settings` 可改，越界值回落 `Topological`），请求体忽略。外置规则每次排序现读 `dbs/communityRules.json` 与 `dbs/userRules.json`，按 About → Community → User 合并（S0003 §2）；文件不存在视为空库，文件存在但读取或解析失败时任务 `failed` 且 `message` 以「读取社区规则库失败 / 读取用户规则库失败」开头。
 - `POST /api/sort/apply` → `202 { task_id }`（`kind = apply`）。把激活顺序按 packageId 写回实例的 `ModsConfig.xml`：先备份到 `backups/mods_config/`，再原子写；无 packageId 的项跳过并在消息里报数。没有实例上下文时 `400 invalid_request`，`ModsConfig.xml` 不存在或解析失败时任务 `failed`。
 - `GET /api/tasks` → `{ items: Task[] }`，最新在前。`Task = { id, kind, status, progress, message, started_at, finished_at }`，时间为 unix 秒，`progress` 0–100 或 `null`。
 - `POST /api/tasks/{id}/cancel` → `200 + Task`；未知 id 是 `404 not_found`，已结束的任务原样返回（幂等）。取消是协作式的：排序毫秒级，取消只在落状态前生效。

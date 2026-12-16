@@ -1,6 +1,6 @@
 //! HTTP 处理器：只做协议与装配，不写领域规则（H5）。
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
 
 use axum::Json;
@@ -8,14 +8,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::{self, Stream};
-use rimsort_core::ListedMod;
-use rimsort_core::ModsConfig;
 use rimsort_core::db::{
     DbKind, ExternalRules, MergeOptions, db_path, load_external_rules, load_steam_db,
     save_external_rules, update_steam_db,
 };
-use rimsort_core::sort::{SortAlgorithm, SortWarnings, Sorter};
-use rimsort_core::{Paths, SettingsStore};
+use rimsort_core::sort::{ExternalRule as SortExternalRule, SortAlgorithm, SortWarnings, Sorter};
+use rimsort_core::{ListedMod, ModsConfig, PackageId, Paths, SettingsStore};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -412,7 +410,21 @@ fn run_sort(state: AppState, task_id: String) {
         "Alphabetical" => SortAlgorithm::Alphabetical,
         _ => SortAlgorithm::Topological,
     };
-    match Sorter::new(&mods, &active).with_algorithm(algorithm).sort() {
+    // 外置规则每次排序现读：规则编辑器保存后下一次排序即生效（S0003 §2：About → Community → User）。
+    let dbs_dir = state.paths().dbs_dir();
+    let (community, user) = match load_sort_rules(&dbs_dir) {
+        Ok(rules) => rules,
+        Err(message) => {
+            state.update_task(&task_id, TaskStatus::Failed, None, message);
+            return;
+        }
+    };
+    match Sorter::new(&mods, &active)
+        .with_algorithm(algorithm)
+        .with_community_rules(&community)
+        .with_user_rules(&user)
+        .sort()
+    {
         Ok(result) => {
             // 取消是协作式的：落状态前再确认一次，取消之后迟到的结果直接丢弃。
             if !state.task_is_active(&task_id) {
@@ -448,6 +460,49 @@ fn warning_count(warnings: &SortWarnings) -> usize {
         + warnings.unknown_active_paths.len()
         + warnings.incompatibilities.len()
         + warnings.ignored_inferred_edges
+}
+
+/// 排序层按 packageId 查的外置规则表。
+type SortRuleMap = BTreeMap<PackageId, SortExternalRule>;
+
+/// 读 `dbs/communityRules.json` 与 `dbs/userRules.json`，转成排序层的规则表。
+///
+/// 文件不存在视为空库（未配置规则是常态）；文件存在但读不出 / JSON 坏了返回错误，
+/// 让排序任务失败并报出原因——静默忽略会让「规则编辑器改完没生效」无从排查。
+fn load_sort_rules(dbs_dir: &std::path::Path) -> Result<(SortRuleMap, SortRuleMap), String> {
+    fn load_one(path: &std::path::Path, label: &str) -> Result<SortRuleMap, String> {
+        if !path.is_file() {
+            return Ok(BTreeMap::new());
+        }
+        let document =
+            load_external_rules(path).map_err(|error| format!("读取{label}失败：{error}"))?;
+        let rules = document
+            .rules
+            .iter()
+            .map(|(package_id, rule)| {
+                let converted = SortExternalRule {
+                    load_after: rule
+                        .load_after
+                        .keys()
+                        .map(|id| PackageId::new(id.as_str()))
+                        .collect(),
+                    load_before: rule
+                        .load_before
+                        .keys()
+                        .map(|id| PackageId::new(id.as_str()))
+                        .collect(),
+                    load_top: rule.load_top.value,
+                    load_bottom: rule.load_bottom.value,
+                    dependencies: Vec::new(),
+                };
+                (PackageId::new(package_id.as_str()), converted)
+            })
+            .collect();
+        Ok(rules)
+    }
+    let community = load_one(&db_path(dbs_dir, DbKind::CommunityRules), "社区规则库")?;
+    let user = load_one(&db_path(dbs_dir, DbKind::UserRules), "用户规则库")?;
+    Ok((community, user))
 }
 
 /// `/api/sort/apply`：把当前激活顺序写回实例的 `ModsConfig.xml`（先备份、再原子写）。

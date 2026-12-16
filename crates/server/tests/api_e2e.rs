@@ -832,6 +832,104 @@ async fn sort_task_orders_the_active_list() {
     assert_eq!(items[1]["package_id"], "Bob.Tools");
 }
 
+fn plain_three_mods() -> Vec<ListedMod> {
+    vec![
+        listed("C:/mods/Alpha.Mod", "a.mod", "Alpha", true),
+        listed("C:/mods/Bravo.Mod", "b.mod", "Bravo", true),
+        listed("C:/mods/Charlie.Mod", "c.mod", "Charlie", true),
+    ]
+}
+
+fn active_package_ids(body: &Value) -> Vec<&str> {
+    body["items"]
+        .as_array()
+        .expect("items 是数组")
+        .iter()
+        .map(|item| item["package_id"].as_str().unwrap_or_default())
+        .collect()
+}
+
+#[tokio::test]
+async fn sort_task_uses_user_rules_saved_through_rules_api() {
+    let root = unique_root("sort-user-rules");
+    let state = AppState::with_token(Paths::from_root(root), Token::new(TOKEN));
+    state.set_mods(plain_three_mods());
+    let app = router(state);
+
+    // 默认字母序 Alpha → Bravo → Charlie；经规则编辑器同一接口把 a.mod 置底。
+    let body = r#"{"timestamp": 0, "rules": {"a.mod": {"loadBottom": {"value": true}}}}"#;
+    let (status, saved) = call(app.clone(), put_json_with_token("/api/rules/user", body)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    let (status, body) = call(app.clone(), post_with_token("/api/sort")).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let task_id = body["task_id"].as_str().expect("task_id 是字符串");
+    let task = wait_for_task(app.clone(), task_id).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+
+    let (status, body) = call(app, get_with_token("/api/mods?list=active")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        active_package_ids(&body),
+        vec!["b.mod", "c.mod", "a.mod"],
+        "规则编辑器保存的 loadBottom 应在下一次排序生效"
+    );
+}
+
+#[tokio::test]
+async fn sort_task_applies_community_rules() {
+    let root = unique_root("sort-community-rules");
+    let paths = Paths::from_root(root);
+    let dbs_dir = paths.dbs_dir();
+    std::fs::create_dir_all(&dbs_dir).expect("建 dbs 目录");
+    std::fs::write(
+        dbs_dir.join("communityRules.json"),
+        r#"{"timestamp": 1, "rules": {"b.mod": {"loadAfter": {"c.mod": {"name": "Charlie"}}}}}"#,
+    )
+    .expect("预置社区规则");
+    let state = AppState::with_token(paths, Token::new(TOKEN));
+    state.set_mods(plain_three_mods());
+    let app = router(state);
+
+    let (status, body) = call(app.clone(), post_with_token("/api/sort")).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let task_id = body["task_id"].as_str().expect("task_id 是字符串");
+    let task = wait_for_task(app.clone(), task_id).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+
+    let (_, body) = call(app, get_with_token("/api/mods?list=active")).await;
+    assert_eq!(
+        active_package_ids(&body),
+        vec!["a.mod", "c.mod", "b.mod"],
+        "社区规则里 b.mod loadAfter c.mod 应把 Charlie 排到 Bravo 前"
+    );
+}
+
+#[tokio::test]
+async fn sort_task_fails_when_rules_file_is_corrupt() {
+    let root = unique_root("sort-bad-rules");
+    let paths = Paths::from_root(root);
+    let dbs_dir = paths.dbs_dir();
+    std::fs::create_dir_all(&dbs_dir).expect("建 dbs 目录");
+    std::fs::write(dbs_dir.join("communityRules.json"), "{ not json").expect("写坏规则文件");
+    let state = AppState::with_token(paths, Token::new(TOKEN));
+    state.set_mods(plain_three_mods());
+    let app = router(state);
+
+    let (status, body) = call(app.clone(), post_with_token("/api/sort")).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let task_id = body["task_id"].as_str().expect("task_id 是字符串");
+    let task = wait_for_task(app, task_id).await;
+    assert_eq!(task["status"], "failed", "{task}");
+    assert!(
+        task["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("读取社区规则库失败")),
+        "失败消息应说明规则库读取失败：{}",
+        task["message"]
+    );
+}
+
 #[tokio::test]
 async fn sort_task_publishes_task_events() {
     let state = sortable_state();
