@@ -137,6 +137,7 @@ fn workshop_folder_for(
 
 /// `reg query ... /v InstallPath` 的输出行：
 /// `    InstallPath    REG_SZ    D:\Games\Steam`。只认 `REG_SZ`，值里可以有空格。
+#[cfg(any(windows, test))]
 fn parse_reg_install_path(line: &str) -> Option<&str> {
     let trimmed = line.trim_start();
     let rest = trimmed.strip_prefix("InstallPath")?;
