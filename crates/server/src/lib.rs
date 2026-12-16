@@ -157,7 +157,13 @@ pub async fn serve_with_shutdown<F>(
 where
     F: Future<Output = ()> + Send + 'static,
 {
+    let shutdown_state = state.clone();
+    let graceful = async move {
+        shutdown.await;
+        // 先让 SSE 等长连接收尾：只发 axum 的关闭信号会被无限流一直拖住。
+        shutdown_state.signal_shutdown();
+    };
     axum::serve(listener, router(state))
-        .with_graceful_shutdown(shutdown)
+        .with_graceful_shutdown(graceful)
         .await
 }

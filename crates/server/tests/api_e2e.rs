@@ -1345,6 +1345,53 @@ async fn events_require_token_and_stream_events() {
 }
 
 #[tokio::test]
+async fn graceful_shutdown_closes_open_sse_streams() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let state = state();
+    let listener = rimsort_server::bind_local(0).await.expect("绑定回环端口");
+    let addr = listener.local_addr().expect("读取监听地址");
+    let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        rimsort_server::serve_with_shutdown(listener, state, async {
+            let _ = shutdown_rx.await;
+        })
+        .await
+    });
+
+    // 模拟桌面端一直挂着的 `/api/events`：读完响应头后连接保持打开。
+    let mut sse = tokio::net::TcpStream::connect(addr)
+        .await
+        .expect("连接本地 server");
+    let request = format!(
+        "GET /api/events HTTP/1.1\r\nHost: {addr}\r\nx-rimsort-token: {TOKEN}\r\naccept: text/event-stream\r\n\r\n"
+    );
+    sse.write_all(request.as_bytes())
+        .await
+        .expect("发送 SSE 请求");
+    let mut headers = Vec::new();
+    let mut buf = [0u8; 512];
+    while !headers.windows(4).any(|window| window == b"\r\n\r\n") {
+        let read = sse.read(&mut buf).await.expect("读取 SSE 响应头");
+        assert!(read > 0, "SSE 连接在响应头之前关闭");
+        headers.extend_from_slice(&buf[..read]);
+    }
+    assert!(
+        String::from_utf8_lossy(&headers).starts_with("HTTP/1.1 200"),
+        "SSE 应返回 200：{}",
+        String::from_utf8_lossy(&headers)
+    );
+
+    shutdown_tx.send(()).expect("发送关停信号");
+    let result = tokio::time::timeout(Duration::from_secs(1), server)
+        .await
+        .expect("优雅关闭不应被 SSE 长连接卡住")
+        .expect("server 任务不应 panic");
+    assert!(result.is_ok(), "server 应正常退出：{result:?}");
+    drop(sse);
+}
+
+#[tokio::test]
 async fn unknown_list_filter_is_rejected() {
     let (status, body) = call(router(state()), get_with_token("/api/mods?list=all")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);

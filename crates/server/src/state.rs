@@ -18,7 +18,7 @@ use rimsort_integrations::github::DEFAULT_BASE_URL as GITHUB_BASE_URL;
 use rimsort_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
 use rimsort_integrations::steam::webapi::DEFAULT_BASE_URL;
 use serde::Serialize;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::event::ServerEvent;
 use crate::settings::SettingsSummary;
@@ -163,6 +163,8 @@ struct Inner {
     tasks: RwLock<BTreeMap<String, Task>>,
     next_task: AtomicU64,
     events: broadcast::Sender<ServerEvent>,
+    /// 优雅关闭信号：置 `true` 后 SSE 等长连接主动收尾，避免关闭被无限流卡住。
+    shutting_down: watch::Sender<bool>,
     started: Instant,
 }
 
@@ -193,6 +195,7 @@ impl AppState {
             ),
         };
         let (events, _receiver) = broadcast::channel(EVENT_BUFFER);
+        let (shutting_down, _shutdown_receiver) = watch::channel(false);
         Self {
             inner: Arc::new(Inner {
                 paths,
@@ -214,6 +217,7 @@ impl AppState {
                 tasks: RwLock::new(BTreeMap::new()),
                 next_task: AtomicU64::new(0),
                 events,
+                shutting_down,
                 started: Instant::now(),
             }),
         }
@@ -460,6 +464,16 @@ impl AppState {
     /// 没有订阅者时发送失败属正常（UI 还没连上），不算错误。
     pub fn emit(&self, event: ServerEvent) {
         let _ = self.inner.events.send(event);
+    }
+
+    /// 订阅优雅关闭信号；值变为 `true`（或发送端释放）时长连接应主动结束。
+    pub(crate) fn subscribe_shutdown(&self) -> watch::Receiver<bool> {
+        self.inner.shutting_down.subscribe()
+    }
+
+    /// 通知所有长连接收尾，由 `serve_with_shutdown` 在关闭开始时调用。
+    pub(crate) fn signal_shutdown(&self) {
+        let _ = self.inner.shutting_down.send(true);
     }
 
     // ---- 任务 ----

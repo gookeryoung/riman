@@ -15,7 +15,7 @@ use std::time::Duration;
 use rimsort_core::{InstanceLock, Paths};
 use rimsort_server::{AppState, bind_local, instance, serve_with_shutdown};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use tokio::sync::oneshot;
+use tokio::sync::{OnceCell, oneshot};
 
 /// 关窗时给 server 的收尾预算（S0001 §5：≤ 5 s）。
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
@@ -25,19 +25,27 @@ struct Shell {
     _lock: InstanceLock,
     shutdown: Mutex<Option<oneshot::Sender<()>>>,
     server_done: Mutex<Option<oneshot::Receiver<()>>>,
+    /// 收尾只做一次：连点两次关窗时后一次也等前一次完成，不能直接退出跳过等待。
+    stopped: OnceCell<()>,
 }
 
 impl Shell {
     /// 通知 server 关闭并等它退出；超时就交给进程退出兜底。
     async fn stop(&self) {
-        if let Some(sender) = take(&self.shutdown) {
-            let _ = sender.send(());
-        }
-        if let Some(done) = take(&self.server_done)
-            && tokio::time::timeout(SHUTDOWN_GRACE, done).await.is_err()
-        {
-            eprintln!("warning: rimsort server 未在 {SHUTDOWN_GRACE:?} 内退出，直接结束进程");
-        }
+        self.stopped
+            .get_or_init(|| async {
+                if let Some(sender) = take(&self.shutdown) {
+                    let _ = sender.send(());
+                }
+                if let Some(done) = take(&self.server_done)
+                    && tokio::time::timeout(SHUTDOWN_GRACE, done).await.is_err()
+                {
+                    eprintln!(
+                        "warning: rimsort server 未在 {SHUTDOWN_GRACE:?} 内退出，直接结束进程"
+                    );
+                }
+            })
+            .await;
     }
 }
 
@@ -124,6 +132,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         _lock: lock,
         shutdown: Mutex::new(Some(shutdown_tx)),
         server_done: Mutex::new(Some(done_rx)),
+        stopped: OnceCell::new(),
     });
     app.manage(shell);
 

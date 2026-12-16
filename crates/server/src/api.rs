@@ -429,6 +429,8 @@ pub async fn list_mods(
         Some(value) => Some(SortKey::parse(value)?),
         None => None,
     };
+    // 活动列表按激活顺序展示，忽略 sort / desc（S0006）。
+    let active_only = list == Some("active");
 
     let params = ListQuery {
         needle,
@@ -438,8 +440,8 @@ pub async fn list_mods(
         tags,
         tag_mode,
         include_no_tags: query.include_no_tags.unwrap_or(false),
-        sort,
-        desc: query.desc.unwrap_or(false),
+        sort: if active_only { None } else { sort },
+        desc: !active_only && query.desc.unwrap_or(false),
     };
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
     let result = tokio::task::spawn_blocking(move || {
@@ -884,24 +886,34 @@ pub async fn cancel_task(
 pub async fn events(
     State(state): State<AppState>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    let stream = stream::unfold(state.subscribe(), |mut receiver| async move {
-        loop {
-            match receiver.recv().await {
-                Ok(event) => match Event::default().event(event.name()).json_data(&event) {
-                    Ok(payload) => return Some((Ok(payload), receiver)),
-                    Err(error) => {
-                        tracing::warn!(%error, "SSE 事件序列化失败，跳过");
+    let receiver = state.subscribe();
+    let shutdown = state.subscribe_shutdown();
+    let stream = stream::unfold(
+        (receiver, shutdown),
+        |(mut receiver, mut shutdown)| async move {
+            loop {
+                let result = tokio::select! {
+                    // 关停时结束 SSE：hyper 的优雅关闭会等活跃响应体写完，无限流会让关窗一直卡住。
+                    _ = shutdown.wait_for(|stopping| *stopping) => return None,
+                    result = receiver.recv() => result,
+                };
+                match result {
+                    Ok(event) => match Event::default().event(event.name()).json_data(&event) {
+                        Ok(payload) => return Some((Ok(payload), (receiver, shutdown))),
+                        Err(error) => {
+                            tracing::warn!(%error, "SSE 事件序列化失败，跳过");
+                            continue;
+                        }
+                    },
+                    Err(RecvError::Lagged(skipped)) => {
+                        tracing::warn!(skipped, "SSE 订阅落后，跳过事件");
                         continue;
                     }
-                },
-                Err(RecvError::Lagged(skipped)) => {
-                    tracing::warn!(skipped, "SSE 订阅落后，跳过事件");
-                    continue;
+                    Err(RecvError::Closed) => return None,
                 }
-                Err(RecvError::Closed) => return None,
             }
-        }
-    });
+        },
+    );
     Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
