@@ -155,6 +155,13 @@
 > 字母 33.29 ms（三次中位数，均低于预算且相对基线退化 -3% 至 -39%）；`node scripts/package.mjs` 重打
 > Windows NSIS 5,560,829 B（5.3 MiB）/ 便携 zip 7,508,384 B（7.2 MiB）。首屏未重测，沿用第 6 行的 0.516 s。
 > 发布说明与验证记录见 `docs/releases/v0.1.0.md`。
+>
+> 2026-12-16 Linux 收官（WSL2 Ubuntu 24.04，ext4；tag `v0.1.0`）：Tauri 2.13.1 默认 AppImage 会打包
+> WebKitGTK / JavaScriptCore / ICU，产物 82.52 MiB 超出 H1；按「Linux 依赖系统 WebKitGTK」口径从 AppDir
+> 移除这些库后用同一 appimagetool 重打为 **32,082,424 B（30.6 MiB，≤ 35 MB）**；deb **8,492,048 B（8.10 MiB）**。
+> 合成 2000 CLI 排序中位数 **20.5 ms**（20.2–21.3 ms）；AppImage 与 deb 二进制在 Xvfb 下均创建
+> 1280x800 `RimSort` 窗口并扫描 2000 模组存活（详见 `docs/releases/smoke-2026-12-16-linux.md` §4）。
+> `scripts/package.mjs` 尚未内置 AppImage 裁剪步骤，后续 CI 出包前需补齐。
 
 ## 9. 交付物清单
 

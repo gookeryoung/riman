@@ -1,8 +1,8 @@
-# Linux 冒烟记录（2026-12-16，部分）
+# Linux 冒烟记录（2026-12-16）
 
-> 口径：同一份冒烟清单（[smoke-checklist.md](smoke-checklist.md)）在 Linux 的首份记录。本机为 WSL2
-> Ubuntu 26.04（ext4，WebKitGTK 2.52.6，Xvfb 虚拟显示），**不是独立 Linux 桌面**；本次只覆盖
-> 「deb 产物 + Linux clippy + CLI 排序 + 无头 GUI 启动」，六项桌面交互冒烟未完成。
+> 口径：同一份冒烟清单（[smoke-checklist.md](smoke-checklist.md)）在 Linux 的记录。前 1–3 节为 WSL2
+> Ubuntu 26.04 的预检记录（**不是独立 Linux 桌面**）；第 4 节为 `v0.1.0` tag 在 WSL2 Ubuntu 24.04 的
+> 收官复测：补出 AppImage 并完成两平台 Linux 产物上传。六项桌面交互冒烟仍未在独立 Linux 桌面完成。
 
 ## 1. 代码与产物
 
@@ -34,3 +34,28 @@ release `rimsort` 跑 `rimsort sort --mods game/Mods --config config/ModsConfig.
   日志 `info: 扫描到 2000 个模组，激活 2000 个`；Mesa / WebKitGTK 的渲染警告不影响启动，无崩溃。
 - 未做：真实桌面环境（非 Xvfb）首屏渲染与点击、冷启动计时、六项清单的 GUI 交互、安装 deb 后的
   桌面启动项。
+
+## 4. v0.1.0 tag 收官复测（WSL2 Ubuntu 24.04，2026-12-16）
+
+- 源码：`git archive v0.1.0`（`9ea065d`）解压到 WSL ext4 `/root/rimsort-rs`；工具链 Node 22.24.0、
+  Rust 1.100.0（rsproxy 镜像）、Ubuntu 24.04 系统依赖（WebKitGTK 2.52.6）。
+- deb：`npm run tauri build -- --bundles deb` 成功，`RimSort_0.1.0_amd64.deb` 8,492,048 B（8.10 MiB），
+  `dpkg-deb -I` 显示 `Package: rim-sort`、`Version: 0.1.0`、`Depends: libwebkit2gtk-4.1-0, libgtk-3-0`；
+  复制为 `dist/RimSort-0.1.0-linux-x64.deb`（SHA-256 `f535ffdec1fb94029a03a60d354351ff7f54d7c03eed788bef16012a10e1e495`）。
+- AppImage：Tauri CLI 2.13.1 / tauri-bundler 2.11.1 默认 `linuxdeploy --plugin gtk --output appimage`
+  会把 WebKitGTK、JavaScriptCore、ICU 一起打包，产物 `RimSort_0.1.0_amd64.AppImage` 82.52 MiB，**超出
+  H1 的 35 MB**；仓库口径 Linux 依赖系统 WebKitGTK，故从 Tauri 生成的 `RimSort.AppDir` 中移除
+  `libwebkit2gtk-4.1.so*`、`libjavascriptcoregtk-4.1.so*`、`libicu*.so*`、`usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/`
+  与 WebKit / JavaScriptCore typelib 后，用同一 `linuxdeploy-plugin-appimage`（appimagetool）重打：
+  `RimSort-0.1.0-linux-x64.AppImage` 32,082,424 B（30.6 MiB，≤ 35 MB 预算；SHA-256
+  `772946e451802adbfffd49ed78ab47e229e0635b7c7be0fadf5a9d571b1d3fb0`）。
+  注：Tauri 打包工具经 `gh-proxy.com` 预置到 `~/.cache/tauri`（本机直连 GitHub 不通）；`scripts/package.mjs`
+  尚未内置该裁剪步骤，Linux 自动出包前需补齐。
+- CLI 排序（合成 2000 模组，ext4）：`rimsort sort --mods ... --config ... --time` 三次
+  20.2 / 20.5 / 21.3 ms（中位数 **20.5 ms**，≤ 300 ms 预算），输出 2000 行。
+- GUI 启动（Xvfb 1280x800，无真实桌面交互）：AppImage（`--appimage-extract-and-run`）与 deb 解包后的
+  `/usr/bin/rimsort-desktop` 均进程存活，X11 窗口树出现 `0x200003 'RimSort' 1280x800+0+0`，日志
+  `info: 扫描到 2000 个模组，激活 2000 个`；AppImage 额外有 `GStreamer element appsink not found`
+  警告不影响启动；截图中文标签因最小化环境缺 CJK 字体显示为方框，非应用崩溃。
+- 上传：以上 deb / AppImage 已挂到 CNB Release `v0.1.0`（与 Windows 两个产物共 4 个附件）。
+- 未做：真实 Linux 桌面（非 Xvfb）六项清单、冷启动计时、真实桌面安装 deb 后的启动项与字体验证。
