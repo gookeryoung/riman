@@ -43,13 +43,13 @@ ADR 0012 把「日志 / 搜索 / 排查」列为 P3，并规定新增对外 HTTP
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `crates/core/src/search.rs`、`crates/integrations/src/shell.rs`、`crates/server/src/log_tools.rs`、`crates/server/src/state.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/pages/LogPage.svelte`、`apps/desktop/src/components/tools/AcfReaderTab.svelte`、`apps/desktop/src/components/tools/FileSearchTab.svelte` | `crates/core/src/search.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | `b2096b3` |
-| P1 | 进行中 | `apps/desktop/src/components/tools/LogTab.svelte`、`apps/desktop/src/lib/logs.ts`、`apps/desktop/src/lib/stores/logs.svelte.ts`、`apps/desktop/src/lib/ui/Icon.svelte` | `apps/desktop/src/lib/logs.test.ts` | — |
+| P1 | 已落地 | `apps/desktop/src/components/tools/LogTab.svelte`、`apps/desktop/src/lib/logs.ts`、`apps/desktop/src/lib/stores/logs.svelte.ts`、`apps/desktop/src/lib/ui/Icon.svelte` | `apps/desktop/src/lib/logs.test.ts` | `c4023d2` |
 | P2 | 未开始 | `crates/server/src/troubleshoot.rs`、`apps/desktop/src/components/tools/TroubleshootTab.svelte` | `crates/server/tests/api_e2e.rs` | — |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted；P0 已落地（`b2096b3`），P1 进行中，P2 未开始。
-- 下一步：P1 完成后回填 commit sha；P2 按 D7 实现排查审计与确认 + 备份。
+- 当前阶段：Accepted；P0 已落地（`b2096b3`），P1 已落地（`c4023d2`），P2 未开始。
+- 下一步：P2 按 D7 实现 `GET /api/troubleshoot/audit`、`POST /api/troubleshoot/apply` 与排查页，覆盖确认与备份。
 - 已知坑：ACF 来源路径取实例设置而不是 `AppState::steam_base()`（后者是 WebAPI 根地址）；Steam 客户端 ACF 位于 `workshop_folder` 上两级；文件搜索 token 映射需在扫描结果或实例变化时清空；正则匹配按行处理，预览截断前先脱敏。
