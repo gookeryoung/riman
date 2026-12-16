@@ -3137,6 +3137,7 @@ dependencies = [
  "git2",
  "keyring",
  "reqwest 0.12.28",
+ "rimsort-core",
  "serde",
  "serde_json",
  "sha2 0.10.9",
