@@ -104,9 +104,13 @@
     }
 
     const kind = task.kind.toLowerCase();
-    if (kind.includes("apply") || kind.includes("save")) status.set(t("status.saved"));
-    else if (kind.includes("sort")) status.set(t("status.sorted"));
-    else status.set(task.message || t("status.ready"));
+    if (kind.includes("apply") || kind.includes("save")) {
+      mods.dirty = false;
+      status.set(t("status.saved"));
+    } else if (kind.includes("sort")) {
+      mods.dirty = true;
+      status.set(t("status.sorted"));
+    } else status.set(task.message || t("status.ready"));
   }
 
   function focusSearch(): void {
@@ -139,6 +143,7 @@
       if (app.demo) {
         await mods.refreshAll();
         await app.refreshBootstrap();
+        mods.dirty = true;
         status.set(t("status.sorted"));
       }
     } catch (error) {
@@ -156,7 +161,10 @@
     try {
       status.set(t("status.saving"), "info", 0);
       await getApi().applySort();
-      if (app.demo) status.set(t("status.saved"));
+      if (app.demo) {
+        mods.dirty = false;
+        status.set(t("status.saved"));
+      }
     } catch (error) {
       const message = errorMessage(error);
       status.set(t("status.failed", { message }), "error");
@@ -182,11 +190,39 @@
     if (event.key === "F5") {
       event.preventDefault();
       void refresh();
+      return;
     }
+    if (!modifier && event.key === "/") {
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
+      event.preventDefault();
+      focusSearch();
+      return;
+    }
+    if (modifier && ["1", "2", "3", "4"].includes(event.key)) {
+      const pages: readonly PageId[] = ["mods", "rules", "databases", "log"];
+      const next = pages[Number(event.key) - 1];
+      if (next) {
+        event.preventDefault();
+        page = next;
+      }
+    }
+  }
+
+  function onBeforeUnload(event: BeforeUnloadEvent): void {
+    if (!mods.dirty) return;
+    event.preventDefault();
+    event.returnValue = "";
   }
 </script>
 
-<svelte:window onkeydown={onWindowKeydown} />
+<svelte:window onkeydown={onWindowKeydown} onbeforeunload={onBeforeUnload} />
 
 {#if app.connection === "error"}
   <div class="connection-error">
@@ -220,6 +256,7 @@
           onsort={() => void sort()}
           onsave={() => void save()}
           onrestore={() => void restore()}
+          onfocuslist={(list) => (searchScope = list)}
         />
       {:else if page === "rules"}
         <RulesPage />
@@ -232,7 +269,7 @@
       {/if}
     </main>
 
-    <StatusBar />
+    <StatusBar onopenerror={() => (page = "log")} />
   </div>
 
   <ToastStack />

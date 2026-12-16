@@ -10,11 +10,10 @@
   import Icon from "$lib/ui/Icon.svelte";
 
   interface Props {
-    open: boolean;
     onclose: () => void;
   }
 
-  let { open, onclose }: Props = $props();
+  let { onclose }: Props = $props();
 
   const detail = $derived(mods.selectedDetail);
   const locale = $derived(settings.data.locale === "zh" ? "zh-CN" : "en-US");
@@ -35,18 +34,14 @@
       toasts.push(t("status.failed", { message: text }), "error");
     }
   }
+
+  function moveTo(edge: "top" | "bottom"): void {
+    if (!detail) return;
+    void mods.moveToEdge(detail.id, detail.active, edge);
+  }
 </script>
 
-<aside class="detail" class:open aria-label={t("view.detail")}>
-  <div class="detail-head">
-    <div class="detail-title" title={detail?.name ?? t("view.detail")}>
-      {t("view.detail")}
-    </div>
-    <button class="icon-btn" aria-label={t("detail.close")} title={t("detail.close")} onclick={onclose}>
-      <Icon name="close" size={16} />
-    </button>
-  </div>
-
+<aside class="detail-drawer" aria-label={t("view.detail")}>
   {#if !detail && mods.detailLoading}
     <div class="detail-empty">{t("detail.loading")}</div>
   {:else if !detail && mods.detailError}
@@ -54,8 +49,8 @@
   {:else if !detail}
     <div class="detail-empty">{t("detail.empty")}</div>
   {:else}
-    <div class="detail-scroll">
-      <div class="preview">
+    <div class="detail-hero">
+      <div class="detail-thumb">
         {#if preview && !previewFailed}
           <img
             src={preview}
@@ -63,16 +58,15 @@
             onerror={() => (previewFailed = true)}
           />
         {:else}
-          <span>{t("detail.no_preview")}</span>
+          <Icon name="layers" size={22} />
         {/if}
       </div>
-
-      <div>
-        <div class="detail-name">{detail.name}</div>
+      <div class="detail-hero-main">
+        <div class="detail-name" title={detail.name}>{detail.name}</div>
         <div class="detail-package">
           <span title={detail.package_id}>{detail.package_id}</span>
           <button
-            class="icon-btn"
+            class="icon-btn tiny"
             title={t("action.copy")}
             aria-label={t("action.copy")}
             onclick={() => copyText(detail.package_id)}
@@ -81,7 +75,32 @@
           </button>
         </div>
       </div>
+      <button
+        class="icon-btn detail-close"
+        aria-label={t("detail.close")}
+        title={t("detail.close")}
+        onclick={onclose}
+      >
+        <Icon name="close" size={16} />
+      </button>
+    </div>
 
+    <div class="detail-actions" aria-label={t("detail.actions")}>
+      <button class="btn sm" onclick={() => void mods.toggleActive(detail.id)}>
+        <Icon name={detail.active ? "close" : "check"} size={13} />
+        {t(detail.active ? "detail.disable" : "detail.enable")}
+      </button>
+      <button class="btn sm" onclick={() => moveTo("top")}>
+        <Icon name="chevron-up" size={13} />
+        {t("detail.move_top")}
+      </button>
+      <button class="btn sm" onclick={() => moveTo("bottom")}>
+        <Icon name="chevron-down" size={13} />
+        {t("detail.move_bottom")}
+      </button>
+    </div>
+
+    <div class="detail-scroll">
       <div class="info-grid">
         <span class="info-label">{t("detail.authors")}</span>
         <span class="info-value">{detail.authors.join(", ") || t("detail.unknown")}</span>

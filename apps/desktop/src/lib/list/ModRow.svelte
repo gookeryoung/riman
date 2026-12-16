@@ -36,7 +36,11 @@
   {#if color}
     <span class="mod-color" style:background={color}></span>
   {/if}
-  <span class="badge kind" title={t(`list.source.${mod.source}`)}>{SOURCE_SHORT[mod.source]}</span>
+  {#if mod.source !== "workshop"}
+    <span class="badge kind source" title={t(`list.source.${mod.source}`)}>
+      {SOURCE_SHORT[mod.source]}
+    </span>
+  {/if}
   <span class="mod-name" title={mod.name}>{mod.name}</span>
   <div class="row-badges">
     {#if showTags}

@@ -1,12 +1,13 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+
   import ConfirmDialog from "../ConfirmDialog.svelte";
-  import DetailPanel from "../DetailPanel.svelte";
-  import Sidebar from "../Sidebar.svelte";
+  import DetailDrawer from "../DetailDrawer.svelte";
+  import FilterCard from "../FilterCard.svelte";
   import { t } from "$lib/i18n/index.svelte";
   import ModList from "$lib/list/ModList.svelte";
   import { app } from "$lib/stores/app.svelte";
   import { mods } from "$lib/stores/mods.svelte";
-  import { selection } from "$lib/stores/selection.svelte";
   import { settings } from "$lib/stores/settings.svelte";
   import { tasks } from "$lib/stores/tasks.svelte";
   import type { ListId } from "$lib/types";
@@ -16,25 +17,52 @@
     onsort: () => void;
     onsave: () => void;
     onrestore: () => void;
+    onfocuslist?: (list: ListId) => void;
   }
 
-  let { onsort, onsave, onrestore }: Props = $props();
+  let { onsort, onsave, onrestore, onfocuslist }: Props = $props();
 
-  let sidebarList = $state<ListId>("inactive");
-  let sidebarOpen = $state(false);
+  const LISTS: readonly ListId[] = ["active", "inactive"];
+
+  let filtersList = $state<ListId>("active");
+  let filtersExpanded = $state(false);
   let detailOpen = $state(false);
   let confirmClear = $state(false);
+  let narrowList = $state<ListId>("active");
+  let isNarrow = $state(false);
 
   const busy = $derived(tasks.running.length > 0);
   const counts = $derived(app.bootstrap?.counts ?? null);
 
+  onMount(() => {
+    const query = window.matchMedia("(max-width: 820px)");
+    const update = () => {
+      isNarrow = query.matches;
+    };
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  });
+
   $effect(() => {
-    if (mods.selectedId) detailOpen = true;
+    if (mods.selectedId && !isNarrow) detailOpen = true;
+  });
+
+  $effect(() => {
+    if (!mods.selectedId) detailOpen = false;
   });
 
   function openFilters(list: ListId): void {
-    sidebarList = list;
-    sidebarOpen = true;
+    if (filtersExpanded && filtersList === list) {
+      filtersExpanded = false;
+      return;
+    }
+    filtersList = list;
+    filtersExpanded = true;
+  }
+
+  function openDetail(): void {
+    if (mods.selectedId) detailOpen = true;
   }
 
   function closeDetail(): void {
@@ -55,16 +83,23 @@
   <div class="page-header">
     <div class="page-heading">
       <h1 class="page-title">{t("mods.title")}</h1>
-      {#if counts}
-        <p class="page-sub">
-          {t("mods.meta", {
-            active: counts.active,
-            inactive: counts.inactive,
-            warnings: counts.warnings,
-            errors: counts.errors,
-          })}
-        </p>
-      {/if}
+      <div class="page-sub-row">
+        {#if counts}
+          <p class="page-sub">
+            {t("mods.meta", {
+              active: counts.active,
+              inactive: counts.inactive,
+              warnings: counts.warnings,
+              errors: counts.errors,
+            })}
+          </p>
+        {/if}
+        {#if mods.dirty}
+          <span class="unsaved-badge" title={t("mods.unsaved_hint")}>
+            {t("mods.unsaved")}
+          </span>
+        {/if}
+      </div>
     </div>
 
     <div class="page-actions">
@@ -98,35 +133,76 @@
         <Icon name="sort" size={15} class={busy ? "spin" : ""} />
         <span class="label">{t("action.sort")}</span>
       </button>
-      <button
-        class="btn primary"
-        title={`${t("action.save")} · ${t("shortcut.save")}`}
-        aria-label={t("action.save")}
-        disabled={settings.readOnly || busy}
-        onclick={onsave}
-      >
-        <Icon name="check" size={15} />
-        <span class="label">{t("action.save")}</span>
-      </button>
+      {#if mods.dirty}
+        <button
+          class="btn primary dirty"
+          title={t("mods.unsaved_hint")}
+          aria-label={t("action.save_changes")}
+          disabled={settings.readOnly || busy}
+          onclick={onsave}
+        >
+          <Icon name="check" size={15} />
+          <span class="label">{t("action.save_changes")}</span>
+          <span class="dirty-dot" aria-hidden="true"></span>
+        </button>
+      {:else}
+        <button
+          class="btn primary"
+          title={`${t("action.save")} · ${t("shortcut.save")}`}
+          aria-label={t("action.save")}
+          disabled={settings.readOnly || busy}
+          onclick={onsave}
+        >
+          <Icon name="check" size={15} />
+          <span class="label">{t("action.save")}</span>
+        </button>
+      {/if}
     </div>
   </div>
 
-  <div class="workspace-card">
-    <div class="workspace">
-      <div class="lists">
-        <ModList list="active" onopenfilters={openFilters} />
-        <ModList list="inactive" onopenfilters={openFilters} />
+  <FilterCard
+    list={filtersList}
+    expanded={filtersExpanded}
+    ontoggle={() => (filtersExpanded = !filtersExpanded)}
+    onlistchange={(list) => (filtersList = list)}
+  />
+
+  <div class="mods-body">
+    <div class="page-card mods-card">
+      <div class="mobile-list-switch" role="tablist" aria-label={t("nav.mods")}>
+        {#each LISTS as id (id)}
+          <button
+            class="scope-tab"
+            class:active={narrowList === id}
+            role="tab"
+            aria-selected={narrowList === id}
+            onclick={() => (narrowList = id)}
+          >
+            {t(`list.${id}`, {
+              count: id === "active" ? (counts?.active ?? 0) : (counts?.inactive ?? 0),
+            })}
+          </button>
+        {/each}
       </div>
-
-      <DetailPanel open={detailOpen} onclose={closeDetail} />
-
-      <Sidebar
-        list={sidebarList}
-        open={sidebarOpen}
-        onlistchange={(list) => (sidebarList = list)}
-        onclose={() => (sidebarOpen = false)}
-      />
+      <div class="lists" data-mobile-list={narrowList}>
+        <ModList
+          list="active"
+          onopenfilters={openFilters}
+          onrequestdetail={openDetail}
+          onfocuslist={() => onfocuslist?.("active")}
+        />
+        <ModList
+          list="inactive"
+          onopenfilters={openFilters}
+          onrequestdetail={openDetail}
+          onfocuslist={() => onfocuslist?.("inactive")}
+        />
+      </div>
     </div>
+
+    {#if detailOpen}
+      <DetailDrawer onclose={closeDetail} />
+    {/if}
   </div>
 </div>
 

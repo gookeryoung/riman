@@ -68,6 +68,13 @@
       aria-label={t("header.search_placeholder")}
       value={query}
       oninput={(event) => onsearch(event.currentTarget.value)}
+      onkeydown={(event) => {
+        if (event.key === "Escape" && query) {
+          event.preventDefault();
+          event.stopPropagation();
+          onsearch("");
+        }
+      }}
     />
     {#if query}
       <button

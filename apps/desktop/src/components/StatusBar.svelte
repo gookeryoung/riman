@@ -5,6 +5,12 @@
   import { tasks } from "$lib/stores/tasks.svelte";
   import Icon from "$lib/ui/Icon.svelte";
 
+  interface Props {
+    onopenerror?: () => void;
+  }
+
+  let { onopenerror }: Props = $props();
+
   const task = $derived(tasks.primary);
   const progress = $derived(
     task?.progress === null || task?.progress === undefined ? null : Math.round(task.progress),
@@ -13,9 +19,21 @@
 </script>
 
 <div class="status-bar">
-  <span class="status-text" class:error={status.kind === "error"}>
-    {status.message || t("status.ready")}
-  </span>
+  {#if status.kind === "error" && onopenerror}
+    <button
+      class="status-text status-link"
+      title={t("status.open_log")}
+      aria-label={`${status.message} · ${t("status.open_log")}`}
+      onclick={onopenerror}
+    >
+      <Icon name="file-text" size={12} />
+      {status.message}
+    </button>
+  {:else}
+    <span class="status-text" class:error={status.kind === "error"}>
+      {status.message || t("status.ready")}
+    </span>
+  {/if}
 
   {#if task}
     <div class="task" title={task.message}>

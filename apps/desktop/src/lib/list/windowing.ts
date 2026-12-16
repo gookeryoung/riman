@@ -5,7 +5,8 @@
  * 行高固定是 ADR 0007 D3 的前提，不要在这里引入测量分支。
  */
 
-export const DEFAULT_ROW_HEIGHT = 34;
+/** 必须与 app.css 的 `--row-height` 保持同步（ADR 0010 I4）。 */
+export const DEFAULT_ROW_HEIGHT = 30;
 export const DEFAULT_OVERSCAN = 10;
 
 export interface WindowInput {

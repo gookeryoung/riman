@@ -3,18 +3,27 @@
   import { computeWindow, DEFAULT_ROW_HEIGHT, maxScrollTop } from "./windowing";
   import ModRow from "./ModRow.svelte";
   import Icon from "$lib/ui/Icon.svelte";
-  import { mods } from "$lib/stores/mods.svelte";
+  import { hasActiveFilters, mods } from "$lib/stores/mods.svelte";
   import { selection } from "$lib/stores/selection.svelte";
   import { drag } from "$lib/stores/drag.svelte";
   import { settings } from "$lib/stores/settings.svelte";
-  import { ALL_SOURCES, type ListId, type ModQuery, type SearchField } from "$lib/types";
+  import { toasts } from "$lib/stores/toast.svelte";
+  import {
+    ALL_SOURCES,
+    type ListId,
+    type ModQuery,
+    type SearchField,
+    type SortKey,
+  } from "$lib/types";
 
   interface Props {
     list: ListId;
     onopenfilters: (list: ListId) => void;
+    onrequestdetail?: () => void;
+    onfocuslist?: () => void;
   }
 
-  let { list, onopenfilters }: Props = $props();
+  let { list, onopenfilters, onrequestdetail, onfocuslist }: Props = $props();
 
   const SEARCH_FIELDS: readonly SearchField[] = [
     "name",
@@ -26,12 +35,31 @@
     "version",
   ];
 
+  const SORT_KEYS: readonly SortKey[] = [
+    "name",
+    "author",
+    "modified_time",
+    "folder_size",
+    "version",
+    "package_id",
+    "color",
+    "tags",
+    "updated",
+  ];
+
   const listState = $derived(list === "active" ? mods.active : mods.inactive);
   const showKind = $derived(settings.data.mod_type_filter);
 
   let viewport = $state<HTMLDivElement | null>(null);
   let viewportHeight = $state(0);
   let scrollTop = $state(0);
+  let menuEl = $state<HTMLDivElement | null>(null);
+  let menu = $state<{ x: number; y: number; id: string } | null>(null);
+  const menuMod = $derived.by(() => {
+    if (!menu) return null;
+    const id = menu.id;
+    return listState.items.find((item) => item.id === id) ?? null;
+  });
 
   const win = $derived(
     computeWindow({
@@ -108,6 +136,7 @@
     if (!mod) return;
 
     const additive = event.shiftKey || event.metaKey || event.ctrlKey;
+    onfocuslist?.();
     if (!(selection.list === list && selection.has(mod.id)) || additive) {
       selection.click(list, mod.id, listState.items, {
         shift: event.shiftKey,
@@ -138,6 +167,70 @@
     if (hit) void mods.toggleActive(hit.id);
   }
 
+  function handleContextMenu(event: MouseEvent): void {
+    event.preventDefault();
+    const hit = hitFromEvent(event);
+    if (!hit) return;
+    const mod = listState.items[hit.index];
+    if (!mod) return;
+    selection.selectOnly(list, mod.id);
+    void mods.select(mod.id);
+    onfocuslist?.();
+    const width = 188;
+    const height = 190;
+    menu = {
+      x: Math.max(4, Math.min(event.clientX, window.innerWidth - width)),
+      y: Math.max(4, Math.min(event.clientY, window.innerHeight - height)),
+      id: mod.id,
+    };
+  }
+
+  function closeMenu(): void {
+    menu = null;
+  }
+
+  function onWindowPointerDown(event: PointerEvent): void {
+    if (!menu) return;
+    if (menuEl && event.target instanceof Node && menuEl.contains(event.target)) return;
+    menu = null;
+  }
+
+  function onWindowKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape" && menu) {
+      event.preventDefault();
+      menu = null;
+    }
+  }
+
+  function menuToggleActive(id: string): void {
+    menu = null;
+    void mods.toggleActive(id);
+  }
+
+  function menuMoveTo(id: string, edge: "top" | "bottom"): void {
+    const mod = listState.items.find((item) => item.id === id);
+    menu = null;
+    if (mod) void mods.moveToEdge(id, mod.active, edge);
+  }
+
+  function menuOpenDetail(id: string): void {
+    menu = null;
+    void mods.select(id);
+    onrequestdetail?.();
+  }
+
+  async function menuCopyPackageId(id: string): Promise<void> {
+    const mod = listState.items.find((item) => item.id === id);
+    menu = null;
+    if (!mod) return;
+    try {
+      await navigator.clipboard.writeText(mod.package_id);
+      toasts.push(t("action.copied"), "success", 1600);
+    } catch {
+      toasts.push(t("status.failed", { message: mod.package_id }), "error");
+    }
+  }
+
   function scrollRowIntoView(index: number): void {
     const element = viewport;
     if (!element) return;
@@ -158,6 +251,31 @@
         ? items.findIndex((item) => item.id === selection.anchor)
         : -1;
 
+    const modifier = event.ctrlKey || event.metaKey;
+    if (modifier && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      selection.selectAll(list, items);
+      return;
+    }
+
+    if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      event.preventDefault();
+      if (selection.list !== list || selection.count === 0) return;
+      const selected = items.filter((item) => selection.has(item.id));
+      const firstId = selected[0]?.id;
+      const lastId = selected.at(-1)?.id;
+      if (!firstId || !lastId) return;
+      const first = items.findIndex((item) => item.id === firstId);
+      const last = items.findIndex((item) => item.id === lastId);
+      if (first < 0 || last < 0) return;
+      if (event.key === "ArrowUp" && first === 0) return;
+      if (event.key === "ArrowDown" && last === items.length - 1) return;
+      const targetIndex = event.key === "ArrowUp" ? first - 1 : last + 2;
+      const ids = selected.map((item) => item.id);
+      void mods.move({ ids, source: list, target: { list, index: targetIndex } });
+      return;
+    }
+
     if (event.key === " ") {
       event.preventDefault();
       const item = items[current];
@@ -167,7 +285,10 @@
     if (event.key === "Enter") {
       event.preventDefault();
       const item = items[current];
-      if (item) void mods.select(item.id);
+      if (item) {
+        void mods.select(item.id);
+        onrequestdetail?.();
+      }
       return;
     }
 
@@ -189,10 +310,13 @@
 
   function handleScroll(event: Event): void {
     scrollTop = (event.currentTarget as HTMLElement).scrollTop;
+    if (menu) menu = null;
   }
 </script>
 
-<section class="pane">
+<svelte:window onkeydown={onWindowKeydown} onpointerdown={onWindowPointerDown} />
+
+<section class="pane" data-list={list}>
   <div class="pane-head">
     <div class="pane-title-row">
       <span class="pane-title">
@@ -203,9 +327,39 @@
       {/if}
     </div>
 
-    <div class="search-row">
+    <div class="pane-tools">
+      {#if list === "inactive"}
+        <select
+          class="pane-sort"
+          aria-label={t("filter.sort")}
+          value={listState.query.sort}
+          onchange={(event) => listState.setQuery({ sort: event.currentTarget.value as SortKey })}
+        >
+          {#each SORT_KEYS as key (key)}
+            <option value={key}>{t(`filter.sort.${key}`)}</option>
+          {/each}
+        </select>
+        <button
+          class="icon-btn tiny"
+          title={listState.query.desc ? t("filter.desc") : t("filter.asc")}
+          aria-label={listState.query.desc ? t("filter.desc") : t("filter.asc")}
+          onclick={() => listState.setQuery({ desc: !listState.query.desc })}
+        >
+          <Icon name={listState.query.desc ? "chevron-down" : "chevron-up"} size={14} />
+        </button>
+      {/if}
+      {#if selection.list === list && selection.count > 0}
+        <button
+          class="icon-btn tiny pane-detail-btn"
+          title={t("action.toggle_detail")}
+          aria-label={t("action.toggle_detail")}
+          onclick={() => onrequestdetail?.()}
+        >
+          <Icon name="eye" size={15} />
+        </button>
+      {/if}
       <div class="search-box">
-        <Icon name="search" size={14} />
+        <Icon name="search" size={13} />
         <input
           class="search-input"
           data-search={list}
@@ -213,6 +367,13 @@
           aria-label={t("list.search_placeholder")}
           value={listState.query.query}
           oninput={(event) => listState.setQuery({ query: event.currentTarget.value })}
+          onkeydown={(event) => {
+            if (event.key === "Escape" && listState.query.query) {
+              event.preventDefault();
+              event.stopPropagation();
+              listState.setQuery({ query: "" });
+            }
+          }}
         />
       </div>
       <select
@@ -226,7 +387,7 @@
         {/each}
       </select>
       <button
-        class="icon-btn"
+        class="icon-btn tiny"
         class:active={filterCount > 0}
         title={t("filter.title")}
         aria-label={t("filter.title")}
@@ -254,6 +415,7 @@
     onscroll={handleScroll}
     onpointerdown={handlePointerDown}
     ondblclick={handleDoubleClick}
+    oncontextmenu={handleContextMenu}
     onkeydown={handleKeyDown}
   >
     {#if listState.items.length > 0}
@@ -283,7 +445,42 @@
     {:else if listState.error}
       <div class="list-state error">{t("list.error", { message: listState.error })}</div>
     {:else if listState.items.length === 0}
-      <div class="list-state">{t("list.empty")}</div>
+      <div class="list-state">
+        {hasActiveFilters(listState.query) ? t("list.empty") : t("list.empty_plain")}
+      </div>
     {/if}
   </div>
 </section>
+
+{#if menu && menuMod}
+  <div
+    class="context-menu"
+    bind:this={menuEl}
+    style:left={`${menu.x}px`}
+    style:top={`${menu.y}px`}
+    role="menu"
+    aria-label={t("detail.actions")}
+  >
+    <button class="context-item" role="menuitem" onclick={() => menuToggleActive(menuMod.id)}>
+      <Icon name={menuMod.active ? "close" : "check"} size={13} />
+      {t(menuMod.active ? "detail.disable" : "detail.enable")}
+    </button>
+    <button class="context-item" role="menuitem" onclick={() => menuMoveTo(menuMod.id, "top")}>
+      <Icon name="chevron-up" size={13} />
+      {t("detail.move_top")}
+    </button>
+    <button class="context-item" role="menuitem" onclick={() => menuMoveTo(menuMod.id, "bottom")}>
+      <Icon name="chevron-down" size={13} />
+      {t("detail.move_bottom")}
+    </button>
+    <div class="context-sep"></div>
+    <button class="context-item" role="menuitem" onclick={() => menuOpenDetail(menuMod.id)}>
+      <Icon name="eye" size={13} />
+      {t("action.toggle_detail")}
+    </button>
+    <button class="context-item" role="menuitem" onclick={() => void menuCopyPackageId(menuMod.id)}>
+      <Icon name="copy" size={13} />
+      {t("context.copy_package_id")}
+    </button>
+  </div>
+{/if}

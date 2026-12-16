@@ -120,6 +120,8 @@ class ModsStore {
   detailLoading = $state(false);
   detailError = $state<string | null>(null);
   knownTags = $state<string[]>([]);
+  /** 内存里的活动列表或顺序已偏离磁盘上的 ModsConfig.xml；保存成功后清零（ADR 0010 I3）。 */
+  dirty = $state(false);
   /** 移动后通知外层刷新 bootstrap 计数；由 App 注入，避免 store 之间循环依赖。 */
   onChanged: (() => void) | null = null;
 
@@ -177,10 +179,18 @@ class ModsStore {
     await this.move({ ids: [id], source, target: { list: target, index: targetLength } });
   }
 
+  /** 启用 / 禁用 / 置顶 / 置底等操作入口（右键菜单与详情抽屉共用）。 */
+  async moveToEdge(id: string, active: boolean, edge: "top" | "bottom"): Promise<void> {
+    const source: ListId = active ? "active" : "inactive";
+    const index = edge === "top" ? 0 : this.active.items.length;
+    await this.move({ ids: [id], source, target: { list: "active", index } });
+  }
+
   async clearActive(): Promise<void> {
     try {
       status.set(t("status.loading"), "info", 0);
       await getApi().setActive([]);
+      this.dirty = true;
       this.active.items = [];
       this.active.total = 0;
       await this.refreshAll();
@@ -232,6 +242,7 @@ class ModsStore {
     try {
       const nextOrder = await orderPromise;
       await getApi().setActive(nextOrder);
+      this.dirty = true;
       await this.refreshAll();
       this.onChanged?.();
       status.set(t("status.moved", { count: payload.ids.length }));

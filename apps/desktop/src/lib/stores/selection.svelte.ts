@@ -50,6 +50,14 @@ class SelectionStore {
     this.anchor = id;
   }
 
+  selectAll(list: ListId, items: readonly ModSummary[]): void {
+    const first = items[0];
+    if (!first) return;
+    this.list = list;
+    this.ids = items.map((item) => item.id);
+    this.anchor = first.id;
+  }
+
   clear(): void {
     this.ids = [];
     this.anchor = null;
