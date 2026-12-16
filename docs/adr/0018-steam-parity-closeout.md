@@ -1,6 +1,6 @@
 # ADR 0018: Steam 收尾：ACF 写回接线、订阅面与启动就绪（ADR 0012 P4 子 ADR）
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-16
 Related: ADR 0005、ADR 0012（D2 / D5 / P4）、ADR 0016；`crates/integrations/src/steam/{acf,acf_ops,steamworks,client,launch}.rs`、`crates/server/src/{api,launch,steam,task,settings,lib}.rs`、`apps/desktop/src/`、`docs/specs/0007-http-api-integrations.md`、`docs/specs/0002-data-layout-and-settings.md`
 
@@ -109,17 +109,16 @@ ADR 0012 把第 4 批（P4）定为「Workshop 更新检查与更新面板、Ste
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `crates/integrations/src/steam/acf_ops.rs`、`crates/server/src/steam.rs`、`crates/server/src/settings.rs`、`apps/desktop/src/components/IntegrationsPanel.svelte` | `crates/server/tests/api_e2e.rs`、`crates/integrations/src/steam/acf_ops.rs` | — |
-| P1 | 进行中 | `crates/integrations/src/steam/availability.rs`、`crates/integrations/src/steam/launch.rs`、`crates/server/src/steam.rs`、`crates/server/src/launch.rs`、`crates/server/src/settings.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte` | `crates/server/tests/api_e2e.rs`、`crates/integrations/src/steam/availability.rs` | — |
-| P2 | 进行中 | `crates/server/src/steam.rs`、`crates/integrations/src/steam/steamworks.rs`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/steamSubscriptions.ts`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/components/DetailDrawer.svelte`、`apps/desktop/src/components/ModListIoDialog.svelte` | `crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | — |
-| P3 | 进行中 | `crates/server/src/steam.rs`、`crates/server/src/settings.rs`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/components/IntegrationsPanel.svelte` | `crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | — |
+| P0 | 已落地 | `crates/integrations/src/steam/acf_ops.rs`、`crates/server/src/steam.rs`、`crates/server/src/settings.rs`、`apps/desktop/src/components/IntegrationsPanel.svelte` | `crates/server/tests/api_e2e.rs`、`crates/integrations/src/steam/acf_ops.rs` | ab430ab |
+| P1 | 已落地 | `crates/integrations/src/steam/availability.rs`、`crates/integrations/src/steam/launch.rs`、`crates/server/src/steam.rs`、`crates/server/src/launch.rs`、`crates/server/src/settings.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte` | `crates/server/tests/api_e2e.rs`、`crates/integrations/src/steam/availability.rs` | ab430ab |
+| P2 | 已落地 | `crates/server/src/steam.rs`、`crates/integrations/src/steam/steamworks.rs`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/steamSubscriptions.ts`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/components/DetailDrawer.svelte`、`apps/desktop/src/components/ModListIoDialog.svelte` | `crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | ab430ab |
+| P3 | 已落地 | `crates/server/src/steam.rs`、`crates/server/src/settings.rs`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/components/IntegrationsPanel.svelte` | `crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | ab430ab |
 
-> 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径，且「提交」列填真实 commit sha；本轮因工作区有并行会话的暂存改动按 AGENTS §6.2 只 `git add` 不提交，四期实现与测试均已完成并留在工作区，提交后把状态改为「已落地」并回填 sha、Status 改为 `Implemented`。
+> 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径，且「提交」列填真实 commit sha。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：`Accepted`（依据用户本轮「继续到结束」确认按本 ADR 施工）；P0–P3 的实现、前端入口、规格书（S0002 / S0007）与测试均已在工作区完成并通过内环检查，等待并行会话的在途改动提交后由本工作区落一次提交并回填落地表 sha。
-- 已落地（工作区，未提交）：P0 设置字段 `steamcmd_auto_clear_depot_cache` + `POST /api/steam/depotcache/clear` + `POST /api/steam/acf/import`（写前 `.backup` + 失败恢复）+ `IntegrationsPanel` 清理 / 导入入口；P1 `availability.rs`、`GET /api/steam/status` 扩展 `steamworks` / `steam_running`、`POST /api/steam/ensure`、`steam_client_integration`、协议启动前置 400、直启 `steam_appid.txt` 管理写入 `detail.steam_appid`、设置页开关与提示；P2 `subscribe` / `unsubscribe` / `resubscribe` 端点（门控 + 黑名单过滤 `ignored` + `kind="steamworks"`）、右键菜单 / 详情抽屉 / 缺失条目列表入口（置灰提示 + 二次确认 + toast）；P3 `POST /api/steam/workshop/check-updates`（`steam_apikey` 校验、500 分块、aux 外部时间戳回写、`kind="workshop_update"`）、`steam_mods_update_check` 自动触发（30 秒冷却、409 静默、失败仅 toast）与 IntegrationsPanel 手动入口。
-- 验证：`cargo check --workspace --all-targets`、`cargo test -p rimsort-server`（含新增 8 个 Steam 收尾 e2e）、`cargo test -p rimsort-integrations --lib`（含 `--features steamworks` 检查）、`npm run check` / `npm test`（119→新增 api 调用断言）通过；文档脚本 `check-docs` / `check-constraints` / `check-adr` / `check-deps` 见提交前记录。
-- 下一步：并行会话的暂存改动落盘后，`git add` 本次路径并提交（建议 `feat(steam): 完成 ADR 0018 Steam 收尾接线`），把落地表四期改为「已落地」+ commit sha、Status 改为 `Implemented`；手动验证真实 Windows + Steam 客户端的订阅 / 取消 / 重订阅与 `steam_appid.txt` 行为。
-- 已知坑：`steam_apikey` 不进 `SettingsSummary`，前端只通过 `GET /api/steam/status.metadata` 判断；`steam_mods_update_check` 自动触发放在 `mods.loadAll / refreshAll` 成功后（冷却 30 秒防任务完成刷新回环）；`steamworks` feature 未编译时 `ensure` 仍可拉起 Steam 但状态保持 `disabled`，订阅接口按 400 门控；工作区有并行暂存改动时禁止 `git commit`。
+- 当前阶段：`Implemented`；P0–P3 的实现、前端入口、规格书（S0002 / S0007）与测试已提交到 `main`（`ab430ab feat(steam): 完成 ADR 0018 Steam 收尾接线`）。
+- 验证：`cargo check --workspace --all-targets`、`cargo test -p rimsort-server`（139 e2e + 3 bootstrap）、`cargo test -p rimsort-integrations --lib`（132）、`cargo check -p rimsort-integrations --features steamworks --all-targets`、`cargo clippy -p rimsort-integrations -p rimsort-server --all-targets -- -D warnings`、`cargo fmt --all -- --check`、`npm run check`、`npm test`（119）、`npm run build`、`check-adr` / `check-docs` / `check-constraints` / `check-deps` 全部通过。
+- 下一步：真实 Windows + Steam 客户端下手动验证开启集成后的订阅 / 取消 / 重订阅、`steam_appid.txt` 写入与清理、ACF 导入与 depotcache 清理；后续如做 SteamCMD 安装或验证文件入口按 D8 另开 ADR。
+- 已知坑：`steam_apikey` 不进 `SettingsSummary`，前端只通过 `GET /api/steam/status.metadata` 判断；`steam_mods_update_check` 自动触发放在 `mods.loadAll / refreshAll` 成功后（冷却 30 秒防任务完成刷新回环）；`steamworks` feature 未编译时 `ensure` 仍可拉起 Steam 但状态保持 `disabled`，订阅接口按 400 门控；`steamcmd_auto_clear_depot_cache` 是当前实例字段（默认 `true`），`steam_mods_update_check` 是全局设置字段。
