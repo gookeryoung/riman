@@ -93,19 +93,32 @@ Python 版把 Git 与 GitHub 能力用于四件事：从仓库安装 / 更新模
 | P0 | 已落地 | `crates/integrations/src/git/mod.rs`、`crates/integrations/src/git/error.rs`、`crates/integrations/src/cancel.rs` | `crates/integrations/tests/git_local.rs` | `4107ee3` |
 | P1 | 已落地 | `crates/integrations/src/github/mod.rs`、`crates/integrations/src/github/auth.rs`、`crates/integrations/src/secret.rs`、`crates/integrations/src/update.rs` | `crates/integrations/tests/github_mock.rs` | `4107ee3` |
 | P2 | 已落地 | `crates/integrations/src/git/sync.rs`、`crates/integrations/src/git/install.rs`、`crates/integrations/src/github/mod.rs` | `crates/integrations/tests/git_sync.rs`、`crates/integrations/tests/git_local.rs` | `4107ee3` |
+| HTTP 接线 | 已落地 | `crates/server/src/git.rs`、`crates/server/src/github.rs`、`crates/integrations/src/git/mod.rs`（`parse_repo_url`）、`crates/server/src/state.rs`、`crates/server/src/lib.rs` | `crates/server/tests/api_e2e.rs`（Git / GitHub 5 例）、`crates/integrations/src/git/mod.rs`（URL 解析单测） | `84113f8` |
 
 ## 交接（会话结束更新）
 
 - 当前阶段：P0–P2 全部落地（集成层），代码主体在 `4107ee3`（并行批次提交，含
-  integrations 全部模块），克隆失败清理见 `4299ff4`
+  integrations 全部模块），克隆失败清理见 `4299ff4`；server HTTP 面已接 Git 模组安装、
+  GitHub 状态与更新检查（`84113f8`）
 - 已完成：git2 打开 / 克隆 / fetch / pull / push / 提交 / 状态 / 分歧比较；20 类错误码与脱敏；
   可取消与超时；GitHub REST 六类端点、限速与重试、release 资产下载；凭据解析（keyring →
   settings → 环境变量）与明文迁移；数据库仓库 fast-forward 同步；模组 git / zip 安装；
-  应用更新检查与 sha256 校验。测试：`cargo test -p rimsort-integrations` 全绿
+  应用更新检查与 sha256 校验。测试：`cargo test -p rimsort-integrations` 全绿。
+  HTTP 接线（`84113f8`）：`GET /api/github/status`（token 只回来源与掩码，`RIMSORT_GITHUB_TOKEN`
+  启动快照可被测试覆盖保证 H14）、`POST /api/github/update/check`（无 token 也能走公开接口，
+  受 `github_update_check_enabled` 控制，notes 截断 200 字符）、`POST /api/git/install`
+  （`kind = git-install` 任务：URL 解析与仓库名校验在 integrations `parse_repo_url`，本地临时目录
+  浅克隆 + About 校验后移入实例 `local_folder`，成功重扫并推 `mods_changed`，失败 / 取消不留目标；
+  GitHub HTTPS 凭据仅以内存 `BasicCredentials` 提交给 libgit2，不拼进 URL）
 - 下一步：设置模块在迁移成功后清空 `github_token` 并写 `token_migrated_at`；桌面壳消费
-  `PreparedUpdate` 做平台安装（Windows 退出后替换 / AppImage 自替换）；Linux 接 secret-service
+  `PreparedUpdate` 做平台安装（Windows 退出后替换 / AppImage 自替换）；Linux 接 secret-service；
+  GitHub PR / 写文件等写操作 HTTP 面尚未接
 - 已知坑：本地 `file` 传输不支持 shallow，已自动回退完整克隆；Windows 上 `git2` 默认用
-  schannel，企业代理环境可能需显式 CA 配置；`git2` + `reqwest` 的体积计入 H1 预算
+  schannel，企业代理环境可能需显式 CA 配置；`git2` + `reqwest` 的体积计入 H1 预算；
+  `/api/git/install` 只接受 URL（含 `file://`），拒绝 URL 内嵌凭据与 Windows 保留目录名，
+  目标目录按仓库名落在当前实例 `local_folder` 下，重名不会覆盖（409）；`git-install` 与同 kind
+  活动任务互斥，取消为协作式；`server` 的 `git2` 仅 dev-dependency 用于离线 fixture
 - 已知差距：没有单独的「HTTPS 可用性自检」接口；TLS / DNS 失败已由 `git.tls` / `git.dns`
   分类并带可操作提示（检查系统证书、代理、DNS），由 UI 在首次失败时展示
-- 未执行：需要真实 token 的「手动拉 release 列表 / 对测试仓库提 PR」两项没有在本轮跑
+- 未执行：需要真实 token 的「手动拉 release 列表 / 对测试仓库提 PR」两项没有在本轮跑；
+  本轮只验证了公开接口更新检查的本地 stub 与本地 `file://` 仓库安装，未对真实 GitHub 仓库跑安装
