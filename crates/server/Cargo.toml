@@ -10,6 +10,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# 可选 Steamworks 通道（ADR 0005 D4 / ADR 0018）：默认不编译，传入后需把 steam_api64.dll 放到可执行文件旁。
+steamworks = ["rimsort-integrations/steamworks"]
+
 [dependencies]
 axum = "0.8.9"
 # SSE：把 broadcast 的 Receiver 折成 Stream；futures-util 已在 axum 的依赖图里（0.3.34），不新增 crate。

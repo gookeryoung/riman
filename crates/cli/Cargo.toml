@@ -14,6 +14,10 @@ path = "src/main.rs"
 [lints]
 workspace = true
 
+[features]
+# 传到 rimsort-server / rimsort-integrations（ADR 0018）：`cargo run -p rimsort-cli --features steamworks -- serve`。
+steamworks = ["rimsort-server/steamworks"]
+
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
