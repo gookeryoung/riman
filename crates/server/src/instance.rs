@@ -10,8 +10,24 @@ use std::path::{Path, PathBuf};
 use rimsort_core::settings::SettingsStore;
 use rimsort_core::{Instance, ListedMod, ModType, ModsConfig, Paths, ScanOptions, scan_root};
 use rimsort_integrations::autodetect::{DetectedPaths, detect};
+use serde::Serialize;
 
+use crate::error::ApiError;
 use crate::state::InstanceRuntime;
+
+/// `GET /api/instances` 的一项（前端 `InstanceSummary`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InstanceSummary {
+    pub name: String,
+    pub current: bool,
+}
+
+/// `GET /api/instances` / `POST /api/instances/switch` 的响应（前端 `InstanceList`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InstanceList {
+    pub current: String,
+    pub items: Vec<InstanceSummary>,
+}
 
 /// 启动装配的结果。`warnings` 只用于日志：坏了哪一块就跳过哪一块，不阻断启动。
 #[derive(Debug, Default)]
@@ -107,6 +123,68 @@ pub fn bootstrap_named(paths: &Paths, name: &str) -> Result<InstanceBootstrap, S
             .push(format!("设置处于只读模式：{}", read_only.reason));
     }
     Ok(result)
+}
+
+/// 列出 `settings.json` 里的全部实例；名字保持文件里的顺序（前端下拉框按此展示）。
+pub fn list(paths: &Paths) -> Result<InstanceList, ApiError> {
+    let store = SettingsStore::new(paths.clone());
+    let loaded = store
+        .load()
+        .map_err(|error| ApiError::internal(format!("读取设置失败：{error}")))?;
+    Ok(list_from_settings(&loaded.settings))
+}
+
+fn list_from_settings(settings: &rimsort_core::settings::Settings) -> InstanceList {
+    let current = settings.current_instance.clone();
+    let items = settings
+        .instances
+        .keys()
+        .map(|name| InstanceSummary {
+            name: name.clone(),
+            current: name == &current,
+        })
+        .collect();
+    InstanceList { current, items }
+}
+
+/// 切换当前实例：写回 `current_instance` / `current_instance_path`（写前备份）后按目标实例
+/// 重新扫描模组并还原 `ModsConfig.xml` 激活顺序。只改设置与内存，不写任何模组文件。
+///
+/// 设置处于只读模式 `409 conflict`；实例不存在 `404 not_found`。
+pub fn switch(paths: &Paths, name: &str) -> Result<(InstanceList, InstanceBootstrap), ApiError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(ApiError::invalid_request("实例名不能为空"));
+    }
+    let store = SettingsStore::new(paths.clone());
+    let loaded = store
+        .load()
+        .map_err(|error| ApiError::internal(format!("读取设置失败：{error}")))?;
+    if let Some(read_only) = loaded.read_only {
+        return Err(ApiError::conflict(format!(
+            "设置处于只读模式：{}",
+            read_only.reason
+        )));
+    }
+    let mut settings = loaded.settings;
+    settings.ensure_instance_defaults(paths.root());
+    let Some(target) = settings.instances.get(name) else {
+        return Err(ApiError::not_found(format!("没有名为 {name} 的实例")));
+    };
+    if settings.current_instance != name {
+        let folder = target.resolved_folder(paths.root());
+        settings.current_instance = name.to_string();
+        settings.current_instance_path = folder.display().to_string();
+        store
+            .save_with_backup(&settings)
+            .map_err(|error| ApiError::internal(format!("保存设置失败：{error}")))?;
+    }
+    let instance = settings
+        .instances
+        .get(name)
+        .ok_or_else(|| ApiError::not_found(format!("没有名为 {name} 的实例")))?;
+    let boot = bootstrap_instance(paths, instance);
+    Ok((list_from_settings(&settings), boot))
 }
 
 /// 读一个实例的目录与 `ModsConfig.xml`；规则与 [`bootstrap_with`] 完全一致。

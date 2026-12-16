@@ -551,6 +551,230 @@ async fn autodetect_instance_paths_returns_four_candidate_fields() {
 }
 
 #[tokio::test]
+async fn instances_list_and_switch_keep_instance_lists_isolated() {
+    let root = unique_root("instances-switch");
+    let alpha_dir = root.join("alpha");
+    let beta_dir = root.join("beta");
+    let mut instances = serde_json::Map::new();
+    for (name, dir, package_ids, active) in [
+        (
+            "Alpha",
+            &alpha_dir,
+            ["Alpha.One", "Alpha.Two"],
+            ["Alpha.Two", "Alpha.One"],
+        ),
+        (
+            "Beta",
+            &beta_dir,
+            ["Beta.One", "Beta.Two"],
+            ["Beta.One", "Gone.Missing"],
+        ),
+    ] {
+        let local = dir.join("Mods");
+        for package_id in package_ids {
+            let about = local.join(package_id).join("About");
+            std::fs::create_dir_all(&about).expect("建本地模组");
+            std::fs::write(
+                about.join("About.xml"),
+                format!(
+                    "<ModMetaData><packageId>{package_id}</packageId><name>{package_id}</name></ModMetaData>"
+                ),
+            )
+            .expect("写 About.xml");
+        }
+        let config = dir.join("Config");
+        std::fs::create_dir_all(&config).expect("建配置目录");
+        let items: String = active.iter().map(|id| format!("<li>{id}</li>")).collect();
+        std::fs::write(
+            config.join("ModsConfig.xml"),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?><ModsConfigData><version>1.6.0</version><activeMods>{items}</activeMods><knownExpansions /></ModsConfigData>"
+            ),
+        )
+        .expect("写 ModsConfig.xml");
+        instances.insert(
+            name.to_string(),
+            serde_json::json!({
+                "name": name,
+                "config_folder": config.display().to_string(),
+                "local_folder": local.display().to_string(),
+            }),
+        );
+    }
+    std::fs::write(
+        root.join("settings.json"),
+        serde_json::json!({
+            "schema_version": 1,
+            "current_instance": "Alpha",
+            "instances": instances,
+        })
+        .to_string(),
+    )
+    .expect("写 settings.json");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+
+    let (status, listed) = call(app.clone(), get_with_token("/api/instances")).await;
+    assert_eq!(status, StatusCode::OK, "响应：{listed}");
+    assert_eq!(listed["current"], "Alpha");
+    let items = listed["items"].as_array().expect("items 是数组");
+    assert_eq!(items.len(), 2);
+    assert_eq!(
+        items[0],
+        serde_json::json!({"name": "Alpha", "current": true})
+    );
+    assert_eq!(
+        items[1],
+        serde_json::json!({"name": "Beta", "current": false})
+    );
+
+    // 先切到 Alpha（幂等，也会按当前实例装配一次内存列表）。
+    let (status, alpha) = call(
+        app.clone(),
+        post_json_with_token("/api/instances/switch", r#"{"name":"Alpha"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "响应：{alpha}");
+    assert_eq!(alpha["current"], "Alpha");
+    let (_, mods) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    let ids: Vec<&str> = mods["items"]
+        .as_array()
+        .expect("items 是数组")
+        .iter()
+        .filter_map(|item| item["package_id"].as_str())
+        .collect();
+    assert_eq!(ids, ["Alpha.Two", "Alpha.One"], "按 ModsConfig 恢复顺序");
+
+    // 切到 Beta：列表整体替换，设置落盘并留备份。
+    let (status, beta) = call(
+        app.clone(),
+        post_json_with_token("/api/instances/switch", r#"{"name":"Beta"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "响应：{beta}");
+    assert_eq!(beta["current"], "Beta");
+    let (_, boot) = call(app.clone(), get_with_token("/api/bootstrap")).await;
+    assert_eq!(boot["instance"]["name"], "Beta");
+    assert_eq!(boot["counts"]["total"], 2);
+    assert_eq!(boot["counts"]["active"], 1);
+    let (_, mods) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    assert_eq!(mods["items"][0]["package_id"], "Beta.One");
+    let beta_one_id = mods["items"][0]["id"].as_str().expect("id").to_string();
+    let (_, inactive) = call(app.clone(), get_with_token("/api/mods?list=inactive")).await;
+    assert_eq!(inactive["items"][0]["package_id"], "Beta.Two");
+    let beta_two_id = inactive["items"][0]["id"].as_str().expect("id").to_string();
+
+    let saved: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("settings.json")).expect("读 settings.json"),
+    )
+    .expect("settings.json 是 JSON");
+    assert_eq!(saved["current_instance"], "Beta");
+    assert_eq!(
+        saved["current_instance_path"],
+        root.join("instances").join("Beta").display().to_string()
+    );
+    assert!(
+        std::fs::read_dir(root.join("backups").join("settings"))
+            .map(|entries| entries.filter_map(Result::ok).count())
+            .unwrap_or(0)
+            >= 1,
+        "切换前应备份 settings.json"
+    );
+
+    // 在 Beta 里改序并保存：只写 Beta 的 ModsConfig.xml，Alpha 的文件不受影响。
+    let beta_active = serde_json::json!({ "active": [beta_two_id, beta_one_id] }).to_string();
+    let (status, reply) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/active", &beta_active),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "响应：{reply}");
+    let (status, task_ref) = call(app.clone(), post_with_token("/api/sort/apply")).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let task = wait_for_task(app.clone(), task_ref["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "任务：{task}");
+    let beta_xml =
+        std::fs::read_to_string(beta_dir.join("Config").join("ModsConfig.xml")).expect("读 Beta");
+    let alpha_xml =
+        std::fs::read_to_string(alpha_dir.join("Config").join("ModsConfig.xml")).expect("读 Alpha");
+    assert!(
+        beta_xml.find("Beta.Two") < beta_xml.find("Beta.One"),
+        "{beta_xml}"
+    );
+    assert!(
+        alpha_xml.find("Alpha.Two") < alpha_xml.find("Alpha.One"),
+        "Alpha 的 ModsConfig.xml 不得被 Beta 的保存改动：{alpha_xml}"
+    );
+
+    // 切回 Alpha：列表与激活顺序和切换前一致。
+    let (status, back) = call(
+        app.clone(),
+        post_json_with_token("/api/instances/switch", r#"{"name":"Alpha"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "响应：{back}");
+    assert_eq!(back["current"], "Alpha");
+    let (_, mods) = call(app, get_with_token("/api/mods?list=active")).await;
+    let ids: Vec<&str> = mods["items"]
+        .as_array()
+        .expect("items 是数组")
+        .iter()
+        .filter_map(|item| item["package_id"].as_str())
+        .collect();
+    assert_eq!(ids, ["Alpha.Two", "Alpha.One"]);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn instance_switch_rejects_bad_requests() {
+    let root = unique_root("instances-switch-bad");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+    for body in [
+        r#"{}"#,
+        r#"{"name":""}"#,
+        r#"{"name":"  "}"#,
+        r#"{"name":42}"#,
+        r#"{"name":"Default","extra":true}"#,
+        r#"[]"#,
+    ] {
+        let (status, reply) = call(
+            app.clone(),
+            post_json_with_token("/api/instances/switch", body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "body={body} 响应：{reply}");
+        assert_eq!(reply["code"], "invalid_request");
+    }
+    let (status, reply) = call(
+        app.clone(),
+        post_json_with_token("/api/instances/switch", r#"{"name":"Missing"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "响应：{reply}");
+    assert_eq!(reply["code"], "not_found");
+
+    let readonly_root = unique_root("instances-switch-readonly");
+    std::fs::write(
+        readonly_root.join("settings.json"),
+        r#"{"schema_version": 99}"#,
+    )
+    .expect("未来版本设置");
+    let readonly = AppState::with_token(Paths::from_root(readonly_root.clone()), Token::new(TOKEN));
+    let (status, reply) = call(
+        router(readonly),
+        post_json_with_token("/api/instances/switch", r#"{"name":"Default"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "响应：{reply}");
+    assert_eq!(reply["code"], "conflict");
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&readonly_root).ok();
+}
+
+#[tokio::test]
 async fn mods_list_returns_frontend_summary_shape() {
     let (status, body) = call(router(state()), get_with_token("/api/mods")).await;
     assert_eq!(status, StatusCode::OK);

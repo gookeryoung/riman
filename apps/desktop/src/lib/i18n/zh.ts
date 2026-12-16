@@ -19,6 +19,10 @@ export const zh: Record<string, string> = {
   "header.search_scope": "搜索范围",
   "header.search_placeholder": "搜索模组 / PackageId…",
 
+  "instance.switch_aria": "切换实例",
+  "instance.switched": "已切换到实例 {name}",
+  "instance.unsaved": "有未保存的更改，请先保存或还原再切换实例",
+
   "mods.title": "模组管理",
   "mods.unsaved": "未保存",
   "mods.unsaved_hint": "有未保存的更改，保存后写入 ModsConfig.xml",

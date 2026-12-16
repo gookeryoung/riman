@@ -2,6 +2,7 @@
   import { t } from "$lib/i18n/index.svelte";
   import { app } from "$lib/stores/app.svelte";
   import { mods } from "$lib/stores/mods.svelte";
+  import { toasts } from "$lib/stores/toast.svelte";
   import type { ListId } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
 
@@ -18,6 +19,18 @@
   const counts = $derived(app.bootstrap?.counts ?? null);
   const state = $derived(scope === "active" ? mods.active : mods.inactive);
   const query = $derived(state.query.query);
+
+  async function onInstanceChange(event: Event): Promise<void> {
+    const select = event.currentTarget as HTMLSelectElement;
+    const next = select.value;
+    if (mods.dirty) {
+      select.value = app.instances?.current ?? app.bootstrap?.instance.name ?? "";
+      toasts.push(t("instance.unsaved"), "error");
+      return;
+    }
+    const ok = await app.switchInstance(next);
+    if (!ok && app.instances) select.value = app.instances.current;
+  }
 </script>
 
 <header class="shell-header">
@@ -39,9 +52,24 @@
     <span class="brand-sub">{t("app.subtitle")}</span>
   </div>
 
-  <span class="instance">
-    {t("app.instance", { name: app.bootstrap?.instance.name ?? "—" })}
-  </span>
+  {#if app.instances && app.instances.items.length > 1}
+    <select
+      class="instance instance-select"
+      aria-label={t("instance.switch_aria")}
+      title={mods.dirty ? t("instance.unsaved") : t("instance.switch_aria")}
+      value={app.instances.current}
+      disabled={app.switching}
+      onchange={(event) => void onInstanceChange(event)}
+    >
+      {#each app.instances.items as item (item.name)}
+        <option value={item.name}>{t("app.instance", { name: item.name })}</option>
+      {/each}
+    </select>
+  {:else}
+    <span class="instance">
+      {t("app.instance", { name: app.bootstrap?.instance.name ?? "—" })}
+    </span>
+  {/if}
 
   {#if app.demo}
     <span class="badge-demo">{t("app.demo")}</span>
@@ -101,3 +129,19 @@
     </button>
   </div>
 </header>
+
+<style>
+  .instance-select {
+    height: 24px;
+    padding: 0 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .instance-select:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+</style>

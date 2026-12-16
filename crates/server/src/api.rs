@@ -205,6 +205,75 @@ pub async fn patch_instance(
     Ok(Json(next))
 }
 
+/// `GET /api/instances`：列出 `settings.json` 里的全部实例（前端 `InstanceList`）。
+pub async fn list_instances(
+    State(state): State<AppState>,
+) -> Result<Json<crate::instance::InstanceList>, ApiError> {
+    let paths = state.paths().clone();
+    let list = tokio::task::spawn_blocking(move || crate::instance::list(&paths))
+        .await
+        .map_err(|error| ApiError::internal(format!("读取实例列表失败：{error}")))??;
+    Ok(Json(list))
+}
+
+fn parse_switch_name(value: &serde_json::Value) -> Result<String, String> {
+    let Some(map) = value.as_object() else {
+        return Err("请求体必须是 JSON 对象".to_string());
+    };
+    if map.len() != 1 || !map.contains_key("name") {
+        return Err("只接受 name 字段".to_string());
+    }
+    let Some(raw) = map.get("name").and_then(serde_json::Value::as_str) else {
+        return Err("name 必须是字符串".to_string());
+    };
+    let name = raw.trim();
+    if name.is_empty() {
+        return Err("实例名不能为空".to_string());
+    }
+    Ok(name.to_string())
+}
+
+/// `POST /api/instances/switch`：切换当前实例并重新扫描模组（ADR 0009 P1 / ADR 0011）。
+///
+/// 写回 `settings.json`（写前备份），按目标实例的目录与 `ModsConfig.xml` 替换内存列表，
+/// 并广播 `mods_changed`。参数非法 / 实例不存在 `400 / 404`，只读模式或排序 / 写回任务
+/// 进行中 `409`。
+pub async fn switch_instance(
+    State(state): State<AppState>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<crate::instance::InstanceList>, ApiError> {
+    let name = parse_switch_name(&body).map_err(ApiError::invalid_request)?;
+    let health = state.settings_health();
+    if health.read_only {
+        let reason = health.reason.clone().unwrap_or_default();
+        return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
+    }
+    let busy = state
+        .tasks()
+        .iter()
+        .any(|task| matches!(task.kind.as_str(), "sort" | "apply") && !task.status.is_terminal());
+    if busy {
+        return Err(ApiError::conflict("排序或写回任务进行中，稍后再切换实例"));
+    }
+    let paths = state.paths().clone();
+    let (list, boot) = tokio::task::spawn_blocking(move || crate::instance::switch(&paths, &name))
+        .await
+        .map_err(|error| ApiError::internal(format!("切换实例失败：{error}")))??;
+
+    let active = boot.active.len();
+    state.set_mods(boot.mods);
+    if active > 0 {
+        state.set_active_order(boot.active);
+    }
+    if let Some(instance) = boot.instance {
+        state.set_instance(instance);
+    }
+    state.emit(ServerEvent::ModsChanged {
+        lists: vec!["active".to_string(), "inactive".to_string()],
+    });
+    Ok(Json(list))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct SetActiveBody {
     /// 完整的启用顺序，元素是 `path_hash`（界面拖拽 / 勾选后的结果）。

@@ -5,6 +5,7 @@ import type {
   DbKey,
   DetectedPaths,
   Health,
+  InstanceList,
   InstancePaths,
   InstancePathsPatch,
   ModDetail,
@@ -114,6 +115,10 @@ export interface ApiClient {
   patchInstancePaths(patch: InstancePathsPatch): Promise<InstancePaths>;
   /** 按平台探测 RimWorld 候选路径（只读探测，不落盘）。 */
   detectInstancePaths(): Promise<DetectedPaths>;
+  /** 列出 settings.json 里的全部实例与当前实例。 */
+  listInstances(): Promise<InstanceList>;
+  /** 切换当前实例：server 写回 settings.json 并按目标实例重扫模组。 */
+  switchInstance(name: string): Promise<InstanceList>;
   listTasks(): Promise<{ items: Task[] }>;
   cancelTask(id: string): Promise<void>;
   subscribeEvents(onEvent: (event: ServerEvent) => void, signal?: AbortSignal): Promise<void>;
@@ -186,6 +191,12 @@ export function createApi(options: ApiOptions): ApiClient {
       request<InstancePaths>("/api/instance", { method: "PATCH", body: JSON.stringify(patch) }),
     detectInstancePaths: () =>
       request<DetectedPaths>("/api/instance/autodetect", { method: "POST", body: "{}" }),
+    listInstances: () => request<InstanceList>("/api/instances"),
+    switchInstance: (name) =>
+      request<InstanceList>("/api/instances/switch", {
+        method: "POST",
+        body: JSON.stringify({ name }),
+      }),
     listTasks: () => request<{ items: Task[] }>("/api/tasks"),
     cancelTask: (id) =>
       request<void>(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST", body: "{}" }),

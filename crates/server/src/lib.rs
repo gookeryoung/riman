@@ -66,6 +66,8 @@ pub fn router(state: AppState) -> Router {
             "/api/instance/autodetect",
             post(api::autodetect_instance_paths),
         )
+        .route("/api/instances", get(api::list_instances))
+        .route("/api/instances/switch", post(api::switch_instance))
         .route("/api/mods", get(api::list_mods))
         .route("/api/mods/active", post(api::set_active_mods))
         .route("/api/mods/{path_hash}", get(api::get_mod))

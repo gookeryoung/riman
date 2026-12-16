@@ -210,6 +210,33 @@ it("Rentry 导入与上传端点使用 POST JSON 契约", async () => {
   });
 });
 
+describe("实例列表与切换端点", () => {
+  it("GET /api/instances 与 POST /api/instances/switch 使用 JSON 契约", async () => {
+    const list = {
+      current: "Default",
+      items: [
+        { name: "Default", current: true },
+        { name: "Second", current: false },
+      ],
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse(list)) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    await expect(api.listInstances()).resolves.toEqual(list);
+    await expect(api.switchInstance("Second")).resolves.toEqual(list);
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls[0]?.[0]).toBe("http://x/api/instances");
+    expect(calls[0]?.[1].method).toBeUndefined();
+    expect(calls[1]?.[0]).toBe("http://x/api/instances/switch");
+    expect(calls[1]?.[1].method).toBe("POST");
+    expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({ name: "Second" });
+  });
+});
+
 describe("resolveMediaUrl", () => {
   it("相对地址拼 baseUrl，绝对地址原样返回", () => {
     expect(resolveMediaUrl("http://127.0.0.1:1", "/api/mods/x/preview")).toBe(

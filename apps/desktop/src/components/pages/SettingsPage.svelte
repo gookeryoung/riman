@@ -1,6 +1,4 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
   import { t } from "$lib/i18n/index.svelte";
@@ -30,8 +28,13 @@
   });
   let loadingPaths = $state(true);
   let detecting = $state(false);
+  let loadedInstance = $state<string | null>(null);
 
-  onMount(() => {
+  // 页头切换实例后，路径表单跟着读新实例的 4 个字段。
+  $effect(() => {
+    const name = app.bootstrap?.instance.name ?? "";
+    if (!name || name === loadedInstance) return;
+    loadedInstance = name;
     void loadPaths();
   });
 

@@ -19,6 +19,10 @@ export const en: Record<string, string> = {
   "header.search_scope": "Search scope",
   "header.search_placeholder": "Search mods / PackageId…",
 
+  "instance.switch_aria": "Switch instance",
+  "instance.switched": "Switched to instance {name}",
+  "instance.unsaved": "You have unsaved changes; save or restore before switching instances",
+
   "mods.title": "Mod manager",
   "mods.unsaved": "Unsaved",
   "mods.unsaved_hint": "You have unsaved changes; save to write ModsConfig.xml",

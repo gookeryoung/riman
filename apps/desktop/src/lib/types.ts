@@ -152,6 +152,23 @@ export interface InstancePaths {
 
 export type InstancePathsPatch = Partial<Omit<InstancePaths, "name">>;
 
+/** `GET /api/instances` 的一项（名字保持 settings.json 里的顺序）。 */
+export interface InstanceSummary {
+  name: string;
+  current: boolean;
+}
+
+/** `GET /api/instances` 与 `POST /api/instances/switch` 的响应（ADR 0011）。 */
+export interface InstanceList {
+  current: string;
+  items: InstanceSummary[];
+}
+
+/** `POST /api/instances/switch` 请求体。 */
+export interface InstanceSwitchRequest {
+  name: string;
+}
+
 /** `POST /api/instance/autodetect` 的候选：只含真实存在的目录，`null` 表示没探测到。 */
 export interface DetectedPaths {
   game_folder: string | null;

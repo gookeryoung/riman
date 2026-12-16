@@ -60,8 +60,10 @@ export function createMockApi(): ApiClient {
   const dbs = fixture.dbs.map((db) => ({ ...db }));
   const rules: Record<RulesSource, RulesDocument> = createRulesDocuments(mods);
   const playerLog = createPlayerLog();
+  const instanceNames = ["Demo", "Alt"];
+  let currentInstance = "Demo";
   let instancePaths: InstancePaths = {
-    name: "Demo",
+    name: currentInstance,
     game_folder: "/demo/RimWorld",
     config_folder: "/demo/RimWorld/Config",
     local_folder: "/demo/RimWorld/Mods",
@@ -86,7 +88,10 @@ export function createMockApi(): ApiClient {
     const active = activeMods();
     return {
       version: "0.1.0-demo",
-      instance: { name: "Demo", path_hash: "demo-instance" },
+      instance: {
+        name: currentInstance,
+        path_hash: `demo-instance-${currentInstance.toLowerCase()}`,
+      },
       counts: {
         active: active.length,
         inactive: mods.length - active.length,
@@ -183,7 +188,28 @@ export function createMockApi(): ApiClient {
 
     async getInstance() {
       await wait(DELAY_MS / 3);
-      return { ...instancePaths };
+      return { ...instancePaths, name: currentInstance };
+    },
+
+    async listInstances() {
+      await wait(DELAY_MS / 4);
+      return {
+        current: currentInstance,
+        items: instanceNames.map((name) => ({ name, current: name === currentInstance })),
+      };
+    },
+
+    async switchInstance(name) {
+      await wait(DELAY_MS / 2);
+      if (!instanceNames.includes(name)) {
+        throw new ApiError("not_found", `没有名为 ${name} 的实例`, 404);
+      }
+      currentInstance = name;
+      instancePaths = { ...instancePaths, name };
+      return {
+        current: currentInstance,
+        items: instanceNames.map((item) => ({ name: item, current: item === currentInstance })),
+      };
     },
 
     async patchInstancePaths(patch) {
