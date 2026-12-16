@@ -26,6 +26,7 @@
     | "plus"
     | "trash"
     | "download"
+    | "upload"
     | "layers"
     | "sun"
     | "moon";
@@ -128,6 +129,10 @@
   {:else if name === "download"}
     <path d="M12 4v11" />
     <path d="m7 10 5 5 5-5" />
+    <path d="M4 19h16" />
+  {:else if name === "upload"}
+    <path d="M12 16V5" />
+    <path d="m7 10 5-5 5 5" />
     <path d="M4 19h16" />
   {:else if name === "layers"}
     <path d="M12 3 3 7.5 12 12l9-4.5z" />

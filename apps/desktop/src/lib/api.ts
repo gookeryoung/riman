@@ -11,6 +11,9 @@ import type {
   ModListResponse,
   ModQuery,
   PlayerLogReport,
+  RentryImportResult,
+  RentryUploadRequest,
+  RentryUploadResult,
   RulesDocument,
   RulesSource,
   ServerEvent,
@@ -122,6 +125,10 @@ export interface ApiClient {
   updateDb(key: DbKey): Promise<TaskRef>;
   /** 读取 Player.log 的尾部；server 已脱敏绝对路径。 */
   getPlayerLog(tail?: number): Promise<PlayerLogReport>;
+  /** 从 Rentry 页面导入 packageid 并按导入顺序替换内存活动列表。 */
+  importRentry(link: string): Promise<RentryImportResult>;
+  /** 生成当前活动列表报告并上传到 Rentry。 */
+  uploadRentry(options?: RentryUploadRequest): Promise<RentryUploadResult>;
 }
 
 export function createApi(options: ApiOptions): ApiClient {
@@ -195,6 +202,16 @@ export function createApi(options: ApiOptions): ApiClient {
       const limit = Math.min(Math.max(Math.trunc(tail), 100), 20_000);
       return request<PlayerLogReport>(`/api/logs/player?tail=${limit}`);
     },
+    importRentry: (link) =>
+      request<RentryImportResult>("/api/rentry/import", {
+        method: "POST",
+        body: JSON.stringify({ link }),
+      }),
+    uploadRentry: (options = {}) =>
+      request<RentryUploadResult>("/api/rentry/upload", {
+        method: "POST",
+        body: JSON.stringify({ truncate: options.truncate ?? false }),
+      }),
   };
 }
 

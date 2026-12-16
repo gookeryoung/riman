@@ -4,6 +4,7 @@
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import DetailDrawer from "../DetailDrawer.svelte";
   import FilterCard from "../FilterCard.svelte";
+  import RentryDialog from "../RentryDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
   import ModList from "$lib/list/ModList.svelte";
   import { app } from "$lib/stores/app.svelte";
@@ -28,6 +29,7 @@
   let filtersExpanded = $state(false);
   let detailOpen = $state(false);
   let confirmClear = $state(false);
+  let rentryOpen = $state(false);
   let narrowList = $state<ListId>("active");
   let isNarrow = $state(false);
 
@@ -103,6 +105,15 @@
     </div>
 
     <div class="page-actions">
+      <button
+        class="btn ghost"
+        title={t("rentry.action")}
+        aria-label={t("rentry.action")}
+        onclick={() => (rentryOpen = true)}
+      >
+        <Icon name="download" size={15} />
+        <span class="label">{t("rentry.action")}</span>
+      </button>
       <button
         class="btn ghost danger"
         title={t("action.clear")}
@@ -205,6 +216,10 @@
     {/if}
   </div>
 </div>
+
+{#if rentryOpen}
+  <RentryDialog onclose={() => (rentryOpen = false)} />
+{/if}
 
 {#if confirmClear}
   <ConfirmDialog

@@ -1,4 +1,4 @@
-import type { ApiClient } from "../api";
+import { ApiError, type ApiClient } from "../api";
 import type {
   Bootstrap,
   DbKey,
@@ -246,6 +246,35 @@ export function createMockApi(): ApiClient {
       const keep = Math.min(Math.max(tail, 100), playerLog.lines.length);
       const lines = playerLog.lines.slice(-keep);
       return { ...playerLog, lines, stats: computeLogStats(lines) };
+    },
+
+    async importRentry(link) {
+      await wait(DELAY_MS * 2);
+      if (!/^https:\/\/rentry\.co\/[A-Za-z0-9._-]+(?:\/(?:raw|edit))?\/?$/.test(link.trim())) {
+        throw new ApiError("invalid_request", "请输入合法的 https://rentry.co/... 链接", 400);
+      }
+      const active = activeMods();
+      return {
+        package_ids: active.map((mod) => mod.package_id),
+        published_file_ids: [],
+        active: active.map((mod) => mod.id),
+        inactive: inactiveMods().map((mod) => mod.id),
+        missing: [],
+        not_installed: [],
+        skipped_invalid: [],
+      };
+    },
+
+    async uploadRentry(options = {}) {
+      await wait(DELAY_MS * 2);
+      if (activeOrder.length === 0) {
+        throw new ApiError("invalid_request", "活动列表为空，无法上传", 400);
+      }
+      return {
+        url: "https://rentry.co/rimsort-demo",
+        mod_count: activeOrder.length,
+        truncated: options.truncate ?? false,
+      };
     },
 
     subscribeEvents(_onEvent, signal) {

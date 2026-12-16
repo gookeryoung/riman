@@ -176,6 +176,38 @@ describe("createApi", () => {
     expect(JSON.parse(String(calls[1]?.[1].body))).toEqual(doc);
     expect(JSON.parse(String(calls[2]?.[1].body))).toEqual({ key: "steam" });
   });
+it("Rentry 导入与上传端点使用 POST JSON 契约", async () => {
+    const responses = [
+      jsonResponse({
+        package_ids: ["A.Mod"],
+        published_file_ids: [],
+        active: ["hash-a"],
+        inactive: [],
+        missing: [],
+        not_installed: [],
+        skipped_invalid: [],
+      }),
+      jsonResponse({ url: "https://rentry.co/demo", mod_count: 1, truncated: true }),
+    ];
+    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await api.importRentry("https://rentry.co/list");
+    await api.uploadRentry({ truncate: true });
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/rentry/import",
+      "http://x/api/rentry/upload",
+    ]);
+    expect(calls[0]?.[1].method).toBe("POST");
+    expect(JSON.parse(String(calls[0]?.[1].body))).toEqual({ link: "https://rentry.co/list" });
+    expect(calls[1]?.[1].method).toBe("POST");
+    expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({ truncate: true });
+  });
 });
 
 describe("resolveMediaUrl", () => {
