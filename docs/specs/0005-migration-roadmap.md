@@ -144,6 +144,11 @@
 > 同日晚合成 2000 模组（独立 `RIMSORT_HOME`）补充验证：`rimsort sort --time` 三次 26.6 / 27.5 / 27.0 ms（中位数 27.0 ms），
 > 安装版 GUI 首屏 0.779 s（含扫描 2000 个合成模组，活动 2000）；点排序 / 保存写回 2000 项、依赖违例 0、改前备份生成
 > （详见 `docs/releases/smoke-2026-12-16-windows.md` §9）。
+>
+> 2026-12-16 Linux 复测（WSL Ubuntu 26.04，ext4；详见 `docs/releases/smoke-2026-12-16-linux.md`）：修复
+> `parse_reg_install_path` 的平台 cfg 后 `cargo clippy --workspace --all-targets -- -D warnings` 通过；
+> 重建 deb 7,258,060 B（6.92 MiB）；合成 2000 CLI 排序中位数 22.3 ms（21.4–22.6 ms）、进程墙钟 39–41 ms；
+> Xvfb 下桌面壳创建 1280x800 `RimSort` 窗口并扫描 2000 模组存活（无真实桌面交互，六项清单未在 Linux 完整执行）。
 
 ## 9. 交付物清单
 

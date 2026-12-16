@@ -200,3 +200,26 @@ packageId `Synth.*`，初始激活顺序即字母序），`external_steam_metada
    激活顺序变为 `Synth.Alpha, Synth.Bravo, Synth.Delta, Synth.Charlie`（修改的规则生效，其余 3 个相对顺序不变）。
 
 第 4 项按本地 Configured Path 来源通过；Steam 公开详情在线更新端点本次未触发（合成模组无 Workshop pfid）。
+## 12. 第 5 项（模拟断网：扫描 / 排序 / 写回可用，在线更新明确失败）
+
+口径说明：**不是物理断网**，而是启动 release exe 时临时把 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY`
+（大小写均设）指向 `http://127.0.0.1:9`（黑洞端口），`NO_PROXY` 保留 `127.0.0.1,localhost,::1`；
+全程隔离 `RIMSORT_HOME`，不改真实数据与 `ModsConfig.xml`。
+
+- **夹具**：`F:\DevCache\rimsort-smoke\offline-home`，只复制真实 `%LOCALAPPDATA%\RimSort\settings.json`
+  （7,231 B，Python 旧版保存后无 `schema_version` 的版本）。Rust 版首次启动按 ADR 0008 迁移补回
+  `schema_version: 1`（写回 7,070 B），并生成备份 `backups\settings\settings-1797396414.json`（7,231 B）。
+- **首屏与扫描**（真数据副本）：页面正常渲染，活动 31 / 未活动 294 / 总计 325（`warnings=0, errors=1`，
+  真数据里的 1 个无效模组），未崩溃。脚本末行 `app alive and ready: false` 是误报：状态栏文本在排序后
+  已被结果提示替换，`document.body.innerText.includes('就绪')` 不成立；进程存活由下述 health 与任务状态证明。
+- **在线功能降级**：工具 → 数据库 → Steam Workshop 行点「更新」→ 任务 `db` `failed`，消息
+  「拉取 Steam 详情失败：网络请求失败：error sending request」，界面未崩溃。
+- **离线核心路径**：失败后 `GET /api/health` 200；`POST /api/sort` 202 → 排序任务 `succeeded`
+  「已排序 31 个模组（41 条警告）」（仅内存排序，未点保存，不写真实 `ModsConfig.xml`）。
+- **写回**（4 模组合成夹具 `synth-rules4`，同一代理环境变量）：界面点「排序」→
+  `succeeded`「已排序 4 个模组（0 条警告）」；点「保存」→ `succeeded`「已写回 4 个模组（跳过 0 个无 packageId）」；
+  `config\ModsConfig.xml` 仍为 `Synth.Alpha, Synth.Bravo, Synth.Charlie, Synth.Delta`，
+  生成改前备份 `home\backups\mods_config\ModsConfig-1797396443.xml`（256 B）。
+- **未做**：物理断网（拔网卡 / 断路由）未验证；WebView2 自身的外部请求未触发；Steam 公开详情在线更新因
+  合成模组无 pfid 仅验证到拉取失败提示；在线社区规则更新未测。判定：**第 5 项按模拟断网通过（部分）**，
+  建议在真实离线环境复跑一次。
