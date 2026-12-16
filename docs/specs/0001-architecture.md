@@ -57,6 +57,13 @@ H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表
 
 所有端点前缀 `/api`，除 `/api/health` 外都要求 `X-RimSort-Token`。
 
+CORS（`crates/server/src/cors.rs`）：webview 文档页（`http://tauri.localhost` / `https://tauri.localhost` / `tauri://localhost`）
+与 `tauri dev` 的 `http://localhost:1420`、`http://127.0.0.1:1420` 是白名单 Origin。带 `Origin` 且带
+`Access-Control-Request-Method` 的 `OPTIONS` 预检在 token 中间件之前直接回 `204`（`Allow-Methods: GET, POST,
+PUT, PATCH, DELETE, OPTIONS`，`Allow-Headers` 只回 `content-type` / `accept` / `x-rimsort-token` 的交集，
+`Max-Age: 600`）；实际响应补 `Access-Control-Allow-Origin` 与 `Vary: Origin`。非白名单 Origin 不加任何 CORS 头（预检落到
+token 检查得 `401`）。SSE 的 `GET /api/events` 同样带 `Access-Control-Allow-Origin`。
+
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/api/health` | 存活与版本（无鉴权，仅回环） |

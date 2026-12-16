@@ -6,6 +6,7 @@
 //! 真值以 `GET /api/tasks` 为准（S0001 §4）。
 
 mod api;
+mod cors;
 mod error;
 mod event;
 pub mod instance;
@@ -63,6 +64,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(api::health))
         .merge(protected)
         .with_state(state)
+        // CORS 必须是最外层：预检（OPTIONS）不带 token，先于 `require_token` 处理。
+        .layer(middleware::from_fn(cors::apply))
 }
 
 async fn require_token(

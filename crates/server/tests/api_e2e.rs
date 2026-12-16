@@ -1084,3 +1084,111 @@ async fn db_update_steam_online_without_known_pfids_is_rejected() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+async fn call_raw(
+    app: Router,
+    request: Request<Body>,
+) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let response = app.oneshot(request).await.expect("路由应返回响应");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("读取响应体")
+        .to_bytes()
+        .to_vec();
+    (status, headers, bytes)
+}
+
+const TAURI_ORIGIN: &str = "http://tauri.localhost";
+
+#[tokio::test]
+async fn cors_preflight_is_answered_before_token_check() {
+    let request = Request::builder()
+        .method("OPTIONS")
+        .uri("/api/bootstrap")
+        .header("origin", TAURI_ORIGIN)
+        .header("access-control-request-method", "GET")
+        .header("access-control-request-headers", "x-rimsort-token")
+        .body(Body::empty())
+        .expect("构造预检请求");
+
+    let (status, headers, _) = call_raw(router(state()), request).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        headers
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some(TAURI_ORIGIN)
+    );
+    let methods = headers
+        .get("access-control-allow-methods")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    for method in ["GET", "POST", "PUT", "PATCH", "OPTIONS"] {
+        assert!(methods.contains(method), "缺方法 {method}：{methods}");
+    }
+    assert_eq!(
+        headers
+            .get("access-control-allow-headers")
+            .and_then(|v| v.to_str().ok()),
+        Some("x-rimsort-token")
+    );
+    assert_eq!(
+        headers
+            .get("access-control-max-age")
+            .and_then(|v| v.to_str().ok()),
+        Some("600")
+    );
+    let vary = headers
+        .get("vary")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    assert!(vary.contains("Origin"), "Vary 应含 Origin：{vary}");
+}
+
+#[tokio::test]
+async fn cors_headers_are_added_to_actual_responses() {
+    let request = Request::builder()
+        .uri("/api/mods")
+        .header("origin", TAURI_ORIGIN)
+        .header("x-rimsort-token", TOKEN)
+        .body(Body::empty())
+        .expect("构造请求");
+
+    let (status, headers, body) = call_raw(router(state()), request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get("access-control-allow-origin")
+            .and_then(|v| v.to_str().ok()),
+        Some(TAURI_ORIGIN)
+    );
+    let json: Value = serde_json::from_slice(&body).expect("JSON 响应");
+    assert_eq!(json["total"], 2);
+}
+
+#[tokio::test]
+async fn cors_rejects_unlisted_origins_without_cors_headers() {
+    let preflight = Request::builder()
+        .method("OPTIONS")
+        .uri("/api/bootstrap")
+        .header("origin", "http://evil.example")
+        .header("access-control-request-method", "GET")
+        .body(Body::empty())
+        .expect("构造预检请求");
+    let (status, headers, _) = call_raw(router(state()), preflight).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(headers.get("access-control-allow-origin").is_none());
+
+    let actual = Request::builder()
+        .uri("/api/health")
+        .header("origin", "http://evil.example")
+        .body(Body::empty())
+        .expect("构造请求");
+    let (status, headers, _) = call_raw(router(state()), actual).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(headers.get("access-control-allow-origin").is_none());
+}
