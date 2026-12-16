@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildLogModCandidates,
   classifyLine,
   computeLogStats,
   emptyLogStats,
   filterLog,
+  filterLogByMod,
   highlightParts,
+  logSignature,
   logToText,
+  parseBookmarks,
   scrubPaths,
+  serializeBookmarks,
 } from "./logs";
 import type { LogLine } from "./types";
 
@@ -78,5 +83,35 @@ describe("path scrubbing and highlight", () => {
     expect(logToText([{ number: 7, text: "at C:\\tmp\\x.log", level: "info" }])).toBe(
       "7\tat <path>",
     );
+  });
+});
+
+describe("bookmarks and mod filter (ADR 0019 D6)", () => {
+  it("文件大小或修改时间变化时书签失效", () => {
+    const signature = logSignature({ size: 120, modified_at: 1700 });
+    const raw = serializeBookmarks(signature, [5, 2, 2, 0, 3]);
+    expect(parseBookmarks(raw, signature)).toEqual([2, 3, 5]);
+    expect(parseBookmarks(raw, logSignature({ size: 121, modified_at: 1700 }))).toEqual([]);
+    expect(parseBookmarks(raw, logSignature({ size: 120, modified_at: 1701 }))).toEqual([]);
+    expect(parseBookmarks("not json", signature)).toEqual([]);
+  });
+
+  it("从模组名称与 packageId 生成候选并按日志文本过滤", () => {
+    const candidates = buildLogModCandidates([
+      { name: "Alpha Tools", package_id: "Bob.Tools" },
+      { name: "Alpha Tools", package_id: "Bob.Tools" },
+      { name: " Bad XML ", package_id: "" },
+    ]);
+    expect(candidates).toHaveLength(2);
+    const alpha = candidates.find((item) => item.key === "bob.tools");
+    expect(alpha?.label).toBe("Alpha Tools · Bob.Tools");
+    expect(alpha?.needles).toEqual(["Alpha Tools", "Bob.Tools"]);
+    const lines: LogLine[] = [
+      { number: 1, text: "Loaded Alpha Tools v1", level: "info" },
+      { number: 2, text: "Error in bob.tools", level: "error" },
+      { number: 3, text: "Unrelated line", level: "other" },
+    ];
+    expect(filterLogByMod(lines, alpha ?? null).map((line) => line.number)).toEqual([1, 2]);
+    expect(filterLogByMod(lines, null).map((line) => line.number)).toEqual([1, 2, 3]);
   });
 });

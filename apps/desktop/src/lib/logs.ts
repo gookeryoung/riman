@@ -1,4 +1,11 @@
-import type { LogFilter, LogLevel, LogLine, LogStats } from "./types";
+import type {
+  LogFilter,
+  LogLevel,
+  LogLine,
+  LogStats,
+  ModSummary,
+  PlayerLogReport,
+} from "./types";
 
 /** Player.log 的本地分析：分类、统计、过滤、路径脱敏。全部为纯函数。 */
 
@@ -86,4 +93,86 @@ export function highlightParts(text: string, query: string, limit = 200): Highli
 
 export function logToText(lines: readonly LogLine[]): string {
   return lines.map((line) => `${line.number}\t${scrubPaths(line.text)}`).join("\n");
+}
+
+/** 日志文件身份：大小或修改时间变化时，旧书签失效（ADR 0019 D6）。 */
+export function logSignature(report: Pick<PlayerLogReport, "size" | "modified_at">): string {
+  return `${report.size}:${report.modified_at ?? "none"}`;
+}
+
+export function serializeBookmarks(signature: string, lines: readonly number[]): string {
+  const normalized = [...new Set(lines)]
+    .filter((line) => Number.isInteger(line) && line > 0)
+    .sort((left, right) => left - right);
+  return JSON.stringify({ signature, lines: normalized });
+}
+
+export function parseBookmarks(raw: string | null | undefined, signature: string): number[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
+    const record = parsed as { signature?: unknown; lines?: unknown };
+    if (record.signature !== signature || !Array.isArray(record.lines)) return [];
+    return [
+      ...new Set(
+        record.lines.filter(
+          (line): line is number => Number.isInteger(line) && (line as number) > 0,
+        ),
+      ),
+    ].sort((left, right) => left - right);
+  } catch {
+    return [];
+  }
+}
+
+export interface LogModCandidate {
+  key: string;
+  label: string;
+  needles: string[];
+}
+
+/** 从已加载模组的 About 名称 / packageId 生成日志过滤候选。 */
+export function buildLogModCandidates(
+  mods: readonly Pick<ModSummary, "name" | "package_id">[],
+): LogModCandidate[] {
+  const byKey = new Map<string, { label: string; needles: Map<string, string> }>();
+  for (const mod of mods) {
+    const name = mod.name.trim();
+    const packageId = mod.package_id.trim();
+    if (!name && !packageId) continue;
+    const key = (packageId || name).toLowerCase();
+    const existing = byKey.get(key);
+    const needles = existing?.needles ?? new Map<string, string>();
+    for (const value of [name, packageId]) {
+      const lowered = value.toLowerCase();
+      if (lowered && !needles.has(lowered)) needles.set(lowered, value);
+    }
+    const labelParts = [name, packageId].filter(
+      (value, index, values) => value && values.indexOf(value) === index,
+    );
+    byKey.set(key, {
+      label: labelParts.join(" · ") || name || packageId,
+      needles,
+    });
+  }
+  return [...byKey.entries()]
+    .map(([key, entry]) => ({
+      key,
+      label: entry.label,
+      needles: [...entry.needles.values()],
+    }))
+    .sort((left, right) => left.label.localeCompare(right.label, "zh-Hans-CN"));
+}
+
+export function filterLogByMod(
+  lines: readonly LogLine[],
+  candidate: LogModCandidate | null,
+): LogLine[] {
+  if (!candidate || candidate.needles.length === 0) return [...lines];
+  const needles = candidate.needles.map((needle) => needle.toLowerCase());
+  return lines.filter((line) => {
+    const text = line.text.toLowerCase();
+    return needles.some((needle) => text.includes(needle));
+  });
 }

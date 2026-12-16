@@ -1,7 +1,36 @@
 import { getApi } from "../client";
 import { errorMessage } from "../errors";
-import { filterLog } from "../logs";
+import {
+  filterLog,
+  logSignature,
+  parseBookmarks,
+  serializeBookmarks,
+} from "../logs";
 import type { LogFilter, LogLine, PlayerLogReport } from "../types";
+
+const BOOKMARK_KEY = "rimsort.log.bookmarks.v1";
+const AUTO_REFRESH_KEY = "rimsort.log.auto_refresh";
+const POLL_INTERVAL_MS = 2000;
+
+function storageGet(key: string): string | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key: string, value: string): void {
+  try {
+    if (typeof localStorage !== "undefined") localStorage.setItem(key, value);
+  } catch {
+    // 隐私模式或存储被禁用时只保留内存状态。
+  }
+}
+
+function readAutoRefresh(): boolean {
+  return storageGet(AUTO_REFRESH_KEY) !== "0";
+}
 
 class LogsStore {
   report = $state<PlayerLogReport | null>(null);
@@ -9,7 +38,12 @@ class LogsStore {
   error = $state<string | null>(null);
   filter = $state<LogFilter>("all");
   query = $state("");
+  autoRefresh = $state(readAutoRefresh());
+  bookmarks = $state<number[]>([]);
   private loaded = false;
+  private bookmarkSignature = "";
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private visibilityHandler: (() => void) | null = null;
 
   get filtered(): LogLine[] {
     return this.report ? filterLog(this.report.lines, this.filter, this.query) : [];
@@ -27,21 +61,88 @@ class LogsStore {
     this.query = query;
   }
 
+  setAutoRefresh(enabled: boolean): void {
+    this.autoRefresh = enabled;
+    storageSet(AUTO_REFRESH_KEY, enabled ? "1" : "0");
+    if (enabled && !this.isHidden()) void this.load(true);
+  }
+
+  toggleBookmark(lineNumber: number): void {
+    if (!this.report || !Number.isInteger(lineNumber) || lineNumber <= 0) return;
+    const next = this.bookmarks.includes(lineNumber)
+      ? this.bookmarks.filter((line) => line !== lineNumber)
+      : [...this.bookmarks, lineNumber].sort((left, right) => left - right);
+    this.bookmarks = next;
+    storageSet(BOOKMARK_KEY, serializeBookmarks(this.bookmarkSignature, next));
+  }
+
+  isBookmarked(lineNumber: number): boolean {
+    return this.bookmarks.includes(lineNumber);
+  }
+
+  private syncBookmarks(report: PlayerLogReport): void {
+    this.bookmarkSignature = logSignature(report);
+    const raw = storageGet(BOOKMARK_KEY);
+    const available = new Set(report.lines.map((line) => line.number));
+    const parsed = parseBookmarks(raw, this.bookmarkSignature).filter((line) =>
+      available.has(line),
+    );
+    this.bookmarks = parsed;
+    if (raw && parsed.length === 0) {
+      storageSet(BOOKMARK_KEY, serializeBookmarks(this.bookmarkSignature, []));
+    }
+  }
+
+  private isHidden(): boolean {
+    return typeof document !== "undefined" && document.hidden;
+  }
+
   async ensureLoaded(): Promise<void> {
     if (this.loaded) return;
     await this.load();
   }
 
-  async load(): Promise<void> {
-    this.loading = true;
-    this.error = null;
+  async load(silent = false): Promise<void> {
+    if (!silent) {
+      this.loading = true;
+      this.error = null;
+    }
     try {
-      this.report = await getApi().getPlayerLog(5000);
+      const report = await getApi().getPlayerLog(5000);
+      this.report = report;
       this.loaded = true;
+      this.error = null;
+      this.syncBookmarks(report);
     } catch (error) {
-      this.error = errorMessage(error);
+      if (!silent) this.error = errorMessage(error);
     } finally {
-      this.loading = false;
+      if (!silent) this.loading = false;
+    }
+  }
+
+  /** 每 2 秒轮询一次；标签不可见或用户关闭自动刷新时跳过（ADR 0019 D6）。 */
+  startPolling(): void {
+    if (this.pollTimer !== null) return;
+    this.pollTimer = setInterval(() => {
+      if (!this.autoRefresh || this.loading || this.isHidden()) return;
+      void this.load(true);
+    }, POLL_INTERVAL_MS);
+    if (typeof document !== "undefined") {
+      this.visibilityHandler = () => {
+        if (!document.hidden && this.autoRefresh && !this.loading) void this.load(true);
+      };
+      document.addEventListener("visibilitychange", this.visibilityHandler);
+    }
+  }
+
+  stopPolling(): void {
+    if (this.pollTimer !== null) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+    if (this.visibilityHandler && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.visibilityHandler);
+      this.visibilityHandler = null;
     }
   }
 }
