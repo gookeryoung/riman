@@ -9,7 +9,6 @@ use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::{self, Stream};
 use rimsort_core::ListedMod;
-use rimsort_core::ModSummary;
 use rimsort_core::ModsConfig;
 use rimsort_core::db::{
     DbKind, ExternalRules, MergeOptions, db_path, load_external_rules, load_steam_db,
@@ -22,6 +21,9 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::error::ApiError;
 use crate::event::ServerEvent;
+use crate::mods_view::{
+    self, KindFilter, ListQuery, ModDetail, ModListResponse, SearchField, SortKey, TagMatchMode,
+};
 use crate::settings::{SettingsPatch, SettingsSummary};
 use crate::state::{AppState, SettingsHealth};
 use crate::task::{Task, TaskStatus};
@@ -193,44 +195,45 @@ pub struct ActiveList {
 
 #[derive(Debug, Deserialize)]
 pub struct ModListQuery {
-    /// 名称或 packageId 的大小写不敏感子串。
-    pub filter: Option<String>,
-    /// `active` / `inactive`：前者按加载顺序返回，后者保持扫描顺序（S0001 §4）。
+    /// `active` / `inactive`：前者按加载顺序返回（忽略 `sort`），后者默认扫描顺序、可被 `sort` 覆盖。
     pub list: Option<String>,
+    /// 搜索文本；`query` 是前端契约名，`filter` 是旧参数（都按 `field` 解释，`field` 缺省 `name`）。
+    pub query: Option<String>,
+    pub filter: Option<String>,
+    pub field: Option<String>,
+    /// 逗号分隔的来源列表；不传 = 不限来源，传空串 = 一个都不选。
+    pub sources: Option<String>,
+    #[serde(rename = "type")]
+    pub mod_kind: Option<String>,
+    /// 逗号分隔的标签；`tag_mode` 为 `any` / `all`，`include_no_tags` 把无标签项也算进来。
+    pub tags: Option<String>,
+    pub tag_mode: Option<String>,
+    pub include_no_tags: Option<bool>,
+    pub sort: Option<String>,
+    pub desc: Option<bool>,
     pub limit: Option<usize>,
     pub offset: Option<usize>,
 }
 
-#[derive(Debug, Serialize)]
-pub struct ModList {
-    pub total: usize,
-    pub items: Vec<ModSummary>,
-}
-
+/// `GET /api/mods`：前端 `ModListResponse`（`{ total, offset, limit, items }`）。
+///
+/// 过滤 / 排序 / 分页全是 sync 的 fs 与 SQLite 读，整段扔进 blocking 池（AGENTS §5.2）。
 pub async fn list_mods(
     State(state): State<AppState>,
     Query(query): Query<ModListQuery>,
-) -> Result<Json<ModList>, ApiError> {
+) -> Result<Json<ModListResponse>, ApiError> {
     let limit = query.limit.unwrap_or(200).clamp(1, 2000);
     let offset = query.offset.unwrap_or(0);
 
-    let selected: Vec<ModSummary> = match query
+    let list = query
         .list
         .as_deref()
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        None => state.mod_summaries(),
-        Some("active") => state
-            .mods_in_active_order()
-            .iter()
-            .map(ListedMod::summary)
-            .collect(),
-        Some("inactive") => state
-            .mods_not_active()
-            .iter()
-            .map(ListedMod::summary)
-            .collect(),
+        .filter(|value| !value.is_empty());
+    let (mods, active_paths) = match list {
+        None => (state.mods(), state.active_set()),
+        Some("active") => (state.mods_in_active_order(), state.active_set()),
+        Some("inactive") => (state.mods_not_active(), state.active_set()),
         Some(other) => {
             return Err(ApiError::invalid_request(format!(
                 "list 只接受 active / inactive，收到 {other}"
@@ -239,42 +242,75 @@ pub async fn list_mods(
     };
 
     let needle = query
-        .filter
+        .query
         .as_deref()
+        .or(query.filter.as_deref())
         .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let needle = needle.map(str::to_lowercase);
-
-    let filtered: Vec<ModSummary> = match needle {
-        None => selected,
-        Some(needle) => selected
-            .into_iter()
-            .filter(|item| matches_filter(item, &needle))
-            .collect(),
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let field = match query.field.as_deref() {
+        Some(value) => SearchField::parse(value)?,
+        None => SearchField::Name,
+    };
+    let sources = query.sources.as_deref().map(|raw| split_csv(raw));
+    let kind = match query.mod_kind.as_deref() {
+        Some(value) => KindFilter::parse(value)?,
+        None => KindFilter::All,
+    };
+    let tags = query.tags.as_deref().map(split_csv).unwrap_or_default();
+    let tag_mode = match query.tag_mode.as_deref() {
+        Some(value) => TagMatchMode::parse(value)?,
+        None => TagMatchMode::Any,
+    };
+    let sort = match query.sort.as_deref() {
+        Some(value) => Some(SortKey::parse(value)?),
+        None => None,
     };
 
-    let total = filtered.len();
-    let items = filtered.into_iter().skip(offset).take(limit).collect();
-    Ok(Json(ModList { total, items }))
+    let params = ListQuery {
+        needle,
+        field,
+        sources,
+        kind,
+        tags,
+        tag_mode,
+        include_no_tags: query.include_no_tags.unwrap_or(false),
+        sort,
+        desc: query.desc.unwrap_or(false),
+    };
+    let dbs_dir = state.paths().dbs_dir().to_path_buf();
+    let result = tokio::task::spawn_blocking(move || {
+        mods_view::list(mods, &active_paths, &dbs_dir, &params, offset, limit)
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("读取模组列表失败：{error}")))?;
+    Ok(Json(result))
 }
 
-/// `ListedMod::summary` 是列表项的唯一出口；这里只需要一个函数指针。
-fn matches_filter(item: &ModSummary, needle: &str) -> bool {
-    item.name.to_lowercase().contains(needle)
-        || item
-            .package_id
-            .as_ref()
-            .is_some_and(|id| id.key().contains(needle))
+fn split_csv(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
+/// `GET /api/mods/{path_hash}`：前端 `ModDetail`。
 pub async fn get_mod(
     State(state): State<AppState>,
     Path(path_hash): Path<String>,
-) -> Result<Json<rimsort_core::ListedMod>, ApiError> {
-    state
+) -> Result<Json<ModDetail>, ApiError> {
+    let item = state
         .find_mod(&path_hash)
-        .map(Json)
-        .ok_or_else(|| ApiError::not_found(format!("没有 path_hash = {path_hash} 的模组")))
+        .ok_or_else(|| ApiError::not_found(format!("没有 path_hash = {path_hash} 的模组")))?;
+    let all = state.mods();
+    let active = state.is_active(&item.path);
+    let dbs_dir = state.paths().dbs_dir().to_path_buf();
+    let detail =
+        tokio::task::spawn_blocking(move || mods_view::detail(&item, &all, active, &dbs_dir))
+            .await
+            .map_err(|error| ApiError::internal(format!("读取模组详情失败：{error}")))?;
+    Ok(Json(detail))
 }
 
 #[derive(Debug, Serialize)]
@@ -284,9 +320,8 @@ pub struct TaskRef {
 
 /// `/api/sort`：起一个排序任务，立刻返回 `202 + task_id`（S0001 §4）。
 ///
-/// 请求体忽略：排序算法目前固定 `Topological`，等设置接线后从 `settings.json`
-/// 读 `sorting_algorithm`（ADR 0001 交接）。排序是 CPU 活，扔进 blocking 池，
-/// 不占 async worker（AGENTS.md §5.2）。
+/// 请求体忽略：排序算法取设置快照的 `sorting_algorithm`（`PATCH /api/settings` 可改）。
+/// 排序是 CPU 活，扔进 blocking 池，不占 async worker（AGENTS.md §5.2）。
 pub async fn start_sort(State(state): State<AppState>) -> (StatusCode, Json<TaskRef>) {
     let task = state.create_task("sort");
     let worker = state.clone();

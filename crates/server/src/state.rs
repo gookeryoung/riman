@@ -317,12 +317,15 @@ impl AppState {
             .collect()
     }
 
-    /// 有效但未激活的模组，保持扫描顺序。
+    /// 未激活的模组，保持扫描顺序。
+    ///
+    /// 有效与无效都在内：无效模组不能参与排序（进不了 active），但要带着错误徽标
+    /// 在未激活列表里出现，才和 `counts.inactive = total - active` 对得上（S0001 §4）。
     pub fn mods_not_active(&self) -> Vec<ListedMod> {
         let mods = read_lock(&self.inner.mods);
         let active = read_lock(&self.inner.active);
         mods.iter()
-            .filter(|item| item.valid && !active.iter().any(|path| path == &item.path))
+            .filter(|item| !active.iter().any(|path| path == &item.path))
             .cloned()
             .collect()
     }

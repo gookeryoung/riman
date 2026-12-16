@@ -327,14 +327,35 @@ async fn settings_patch_is_rejected_in_read_only_mode() {
 }
 
 #[tokio::test]
-async fn mods_list_returns_summaries_without_absolute_paths() {
+async fn mods_list_returns_frontend_summary_shape() {
     let (status, body) = call(router(state()), get_with_token("/api/mods")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["total"], 2);
+    assert_eq!(body["offset"], 0);
+    assert_eq!(body["limit"], 200);
     let items = body["items"].as_array().expect("items 是数组");
     assert_eq!(items.len(), 2);
     assert!(items[0].get("path").is_none(), "列表不下发绝对路径");
+    assert_eq!(items[0]["id"], "C:-mods-Bob.Tools");
     assert_eq!(items[0]["package_id"], "Bob.Tools");
+    assert_eq!(items[0]["name"], "Tools");
+    assert_eq!(items[0]["authors"][0], "tester");
+    assert_eq!(items[0]["supported_versions"][0], "1.5");
+    assert_eq!(items[0]["source"], "local");
+    assert_eq!(
+        items[0]["kind"], "xml",
+        "不存在的目录没有 Assemblies，按 XML"
+    );
+    assert_eq!(items[0]["valid"], true);
+    assert_eq!(items[0]["active"], true);
+    assert!(items[0]["color"].is_null());
+    assert_eq!(items[0]["tags"], serde_json::json!([]));
+    assert_eq!(items[0]["warnings"], serde_json::json!([]));
+    assert_eq!(items[0]["errors"], serde_json::json!([]));
+    assert!(items[0]["updated_at"].is_null());
+    // 第二个是无效模组：不在激活列表里，留在「未激活」侧。
+    assert_eq!(items[1]["valid"], false);
+    assert_eq!(items[1]["active"], false);
 }
 
 #[tokio::test]
@@ -360,20 +381,124 @@ async fn mods_list_filters_and_paginates() {
 }
 
 #[tokio::test]
-async fn mod_detail_returns_full_record() {
+async fn mods_list_filters_by_query_field_sources_and_type() {
+    // 按 package_id 搜（`query` + `field` 是前端契约参数）。
+    let (status, body) = call(
+        router(state()),
+        get_with_token("/api/mods?list=inactive&query=carol&field=package_id"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["package_id"], "Carol.Broken");
+
+    // `sources=` 空串 = 一个来源都不选（不是「不限」）。
+    let (status, body) = call(router(state()), get_with_token("/api/mods?sources=")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 0);
+
+    let (status, body) = call(
+        router(state()),
+        get_with_token("/api/mods?sources=workshop"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 0, "fixture 全是 Local 模组");
+
+    let (status, body) = call(
+        router(state()),
+        get_with_token("/api/mods?sources=workshop,local&type=xml&sort=name&desc=true"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 2);
+    assert_eq!(body["items"][0]["name"], "Tools", "desc 按名称倒序");
+
+    // 标签没有命中项；`include_no_tags=true` 时无标签项也算进来。
+    let (status, body) = call(
+        router(state()),
+        get_with_token("/api/mods?tags=core&tag_mode=all&include_no_tags=true"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["total"], 2);
+}
+
+#[tokio::test]
+async fn mods_list_rejects_bad_enum_values() {
+    for uri in [
+        "/api/mods?field=nope",
+        "/api/mods?type=binary",
+        "/api/mods?tag_mode=some",
+        "/api/mods?sort=random",
+    ] {
+        let (status, body) = call(router(state()), get_with_token(uri)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{uri}");
+        assert_eq!(body["code"], "invalid_request");
+    }
+}
+
+#[tokio::test]
+async fn mod_detail_matches_frontend_contract() {
     let (status, body) = call(
         router(state()),
         get_with_token("/api/mods/C:-mods-Bob.Tools"),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["about"]["package_id"], "Bob.Tools");
-    assert_eq!(body["about"]["authors"][0], "tester");
+    assert_eq!(body["id"], "C:-mods-Bob.Tools");
+    assert_eq!(body["package_id"], "Bob.Tools");
+    assert_eq!(body["authors"][0], "tester");
+    assert_eq!(body["folder"], "Bob.Tools");
+    assert_eq!(body["description"], "");
+    assert_eq!(body["notes"], "");
+    assert_eq!(body["dependencies"], serde_json::json!([]));
+    assert_eq!(body["dependents"], serde_json::json!([]));
+    assert!(body["preview_url"].is_null());
+    assert!(body["steam_url"].is_null());
     assert!(
         body.get("path").is_none(),
         "详情也不下发绝对路径，只给 path_hash（S0001 §9）"
     );
-    assert_eq!(body["path_hash"], "C:-mods-Bob.Tools");
+}
+
+#[tokio::test]
+async fn mod_detail_resolves_dependencies_and_dependents() {
+    let paths = Paths::from_root(std::env::temp_dir().join("rimsort-api-deps"));
+    let state = AppState::with_token(paths, Token::new(TOKEN));
+    let mut bob = listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true);
+    let about = bob.about.as_mut().expect("构造的模组带 About");
+    about.rules.dependencies.push(rimsort_core::ModDependency {
+        package_id: PackageId::new("Carol.Core"),
+        display_name: Some("Core Library".to_string()),
+        workshop_url: None,
+        alternative_package_ids: Vec::new(),
+    });
+    let carol = listed("C:/mods/Carol.Core", "Carol.Core", "Core", true);
+    state.set_mods(vec![bob, carol]);
+
+    let (status, body) = call(
+        router(state.clone()),
+        get_with_token("/api/mods/C:-mods-Bob.Tools"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let dep = &body["dependencies"][0];
+    assert_eq!(dep["package_id"], "Carol.Core");
+    assert_eq!(dep["name"], "Core Library");
+    assert_eq!(dep["id"], "C:-mods-Carol.Core");
+    assert_eq!(dep["present"], true);
+
+    let (status, body) = call(
+        router(state),
+        get_with_token("/api/mods/C:-mods-Carol.Core"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let dependent = &body["dependents"][0];
+    assert_eq!(dependent["package_id"], "Bob.Tools");
+    assert_eq!(dependent["name"], "Tools");
+    assert_eq!(dependent["present"], true);
 }
 
 #[tokio::test]
@@ -606,15 +731,18 @@ async fn unknown_list_filter_is_rejected() {
 }
 
 #[tokio::test]
-async fn list_filters_split_active_from_invalid() {
-    // fixture 里 Bob 有效、Carol 无效（valid = false）：无效模组不进任何一侧。
+async fn list_filters_split_active_from_inactive_including_invalid() {
+    // fixture 里 Bob 有效（在激活列表）、Carol 无效（不在激活列表）：
+    // 无效模组不进 active，但留在 inactive 一侧，才能和 `counts.inactive = total - active` 对账。
     let (status, body) = call(router(state()), get_with_token("/api/mods?list=inactive")).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["total"], 0);
+    assert_eq!(body["total"], 1);
+    assert_eq!(body["items"][0]["valid"], false);
     let (status, body) = call(router(state()), get_with_token("/api/mods?list=active")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["total"], 1);
     assert_eq!(body["items"][0]["package_id"], "Bob.Tools");
+    assert_eq!(body["items"][0]["active"], true);
 }
 
 #[tokio::test]

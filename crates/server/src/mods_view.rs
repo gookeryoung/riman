@@ -1,0 +1,634 @@
+//! `/api/mods`（`ModSummary`）与 `/api/mods/{id}`（`ModDetail`）的前端契约视图
+//! （`apps/desktop/src/lib/types.ts`）。
+//!
+//! 与 core 的 `ListedMod` 分开：core 模型只带领域字段，这里补上 HTTP 面需要的派生字段
+//! ——激活状态、C# 形态、aux 库的颜色 / 标签 / 备注 / ACF 时间、目录大小与修改时间。
+//! 绝对路径不出这个模块（S0001 §9）：对外只有 `id`（`path_hash`）与目录名 `folder`。
+
+use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use rimsort_core::{AuxStore, ListedMod, ModType, PackageId};
+use serde::Serialize;
+
+use crate::error::ApiError;
+
+/// 前端 `ModSummary`。
+#[derive(Debug, Clone, Serialize)]
+pub struct ModSummary {
+    /// `ListedMod::path_hash`（前端只认它）。
+    pub id: String,
+    pub name: String,
+    pub package_id: String,
+    pub authors: Vec<String>,
+    pub version: String,
+    pub supported_versions: Vec<String>,
+    pub source: &'static str,
+    pub kind: &'static str,
+    pub valid: bool,
+    pub active: bool,
+    pub color: Option<String>,
+    pub tags: Vec<String>,
+    pub warnings: Vec<String>,
+    pub errors: Vec<String>,
+    /// 最近一次 Workshop 更新时间（unix 秒），来自 aux 库 ACF 时间；未知为 null。
+    pub updated_at: Option<i64>,
+}
+
+/// 依赖 / 被依赖条目。
+#[derive(Debug, Clone, Serialize)]
+pub struct DependencyRef {
+    /// 本地已安装时给 `id`（`path_hash`），可直接跳转；缺失时为 null。
+    pub id: Option<String>,
+    pub name: String,
+    pub package_id: String,
+    pub present: bool,
+}
+
+/// 前端 `ModDetail` = `ModSummary` + 详情字段。
+#[derive(Debug, Clone, Serialize)]
+pub struct ModDetail {
+    #[serde(flatten)]
+    pub summary: ModSummary,
+    pub description: String,
+    /// 模组目录名（不是绝对路径）。
+    pub folder: String,
+    pub steam_url: Option<String>,
+    pub published_file_id: Option<String>,
+    pub folder_size: Option<u64>,
+    pub last_touched: Option<i64>,
+    pub filesystem_modified: Option<i64>,
+    pub workshop_updated: Option<i64>,
+    pub notes: String,
+    pub dependencies: Vec<DependencyRef>,
+    pub dependents: Vec<DependencyRef>,
+    pub preview_url: Option<String>,
+}
+
+/// `/api/mods` 响应。
+#[derive(Debug, Clone, Serialize)]
+pub struct ModListResponse {
+    pub total: usize,
+    pub offset: usize,
+    pub limit: usize,
+    pub items: Vec<ModSummary>,
+}
+
+// ---- 查询参数（与前端 `ModQuery` 对应）----
+
+/// 搜索字段（`query.field`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchField {
+    Name,
+    Notes,
+    Tags,
+    PackageId,
+    Authors,
+    PublishedFileId,
+    Version,
+}
+
+impl SearchField {
+    pub fn parse(value: &str) -> Result<Self, ApiError> {
+        match value {
+            "name" => Ok(Self::Name),
+            "notes" => Ok(Self::Notes),
+            "tags" => Ok(Self::Tags),
+            "package_id" => Ok(Self::PackageId),
+            "authors" => Ok(Self::Authors),
+            "published_file_id" => Ok(Self::PublishedFileId),
+            "version" => Ok(Self::Version),
+            other => Err(ApiError::invalid_request(format!(
+                "field 只接受 name / notes / tags / package_id / authors / published_file_id / version，收到 {other}"
+            ))),
+        }
+    }
+}
+
+/// 形态筛选（`query.type`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KindFilter {
+    All,
+    Csharp,
+    Xml,
+}
+
+impl KindFilter {
+    pub fn parse(value: &str) -> Result<Self, ApiError> {
+        match value {
+            "all" => Ok(Self::All),
+            "csharp" => Ok(Self::Csharp),
+            "xml" => Ok(Self::Xml),
+            other => Err(ApiError::invalid_request(format!(
+                "type 只接受 all / csharp / xml，收到 {other}"
+            ))),
+        }
+    }
+
+    fn matches(self, kind: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Csharp => kind == "csharp",
+            Self::Xml => kind == "xml",
+        }
+    }
+}
+
+/// 标签匹配方式（`query.tag_mode`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TagMatchMode {
+    Any,
+    All,
+}
+
+impl TagMatchMode {
+    pub fn parse(value: &str) -> Result<Self, ApiError> {
+        match value {
+            "any" => Ok(Self::Any),
+            "all" => Ok(Self::All),
+            other => Err(ApiError::invalid_request(format!(
+                "tag_mode 只接受 any / all，收到 {other}"
+            ))),
+        }
+    }
+}
+
+/// 列表排序键（`query.sort`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortKey {
+    Name,
+    Author,
+    ModifiedTime,
+    FolderSize,
+    Version,
+    PackageId,
+    Color,
+    Tags,
+    Updated,
+}
+
+impl SortKey {
+    pub fn parse(value: &str) -> Result<Self, ApiError> {
+        match value {
+            "name" => Ok(Self::Name),
+            "author" => Ok(Self::Author),
+            "modified_time" => Ok(Self::ModifiedTime),
+            "folder_size" => Ok(Self::FolderSize),
+            "version" => Ok(Self::Version),
+            "package_id" => Ok(Self::PackageId),
+            "color" => Ok(Self::Color),
+            "tags" => Ok(Self::Tags),
+            "updated" => Ok(Self::Updated),
+            other => Err(ApiError::invalid_request(format!(
+                "sort 只接受 name / author / modified_time / folder_size / version / package_id / color / tags / updated，收到 {other}"
+            ))),
+        }
+    }
+}
+
+/// 通过校验的列表查询。
+#[derive(Debug, Clone)]
+pub struct ListQuery {
+    pub needle: Option<String>,
+    pub field: SearchField,
+    /// `None` = 不限来源；`Some(list)` 只留列出来的来源（空列表 = 一个都不选）。
+    pub sources: Option<Vec<String>>,
+    pub kind: KindFilter,
+    pub tags: Vec<String>,
+    pub tag_mode: TagMatchMode,
+    pub include_no_tags: bool,
+    /// `None` = 保持传入顺序（active 列表即加载顺序）。
+    pub sort: Option<SortKey>,
+    pub desc: bool,
+}
+
+impl Default for ListQuery {
+    fn default() -> Self {
+        Self {
+            needle: None,
+            field: SearchField::Name,
+            sources: None,
+            kind: KindFilter::All,
+            tags: Vec::new(),
+            tag_mode: TagMatchMode::Any,
+            include_no_tags: false,
+            sort: None,
+            desc: false,
+        }
+    }
+}
+
+// ---- aux 库（颜色 / 标签 / 备注 / ACF 时间）----
+
+/// aux 库里与列表 / 详情有关的一条事实。
+#[derive(Debug, Clone, Default)]
+struct AuxFacts {
+    color: Option<String>,
+    tags: Vec<String>,
+    notes: String,
+    last_touched: Option<i64>,
+    workshop_updated: Option<i64>,
+}
+
+/// 一次请求内共享的 `dbs/aux.db` 只读连接；文件不存在或打不开时整体为 `None`。
+struct AuxView {
+    store: AuxStore,
+}
+
+impl AuxView {
+    fn open(dbs_dir: &Path) -> Option<Self> {
+        let path = dbs_dir.join("aux.db");
+        if !path.is_file() {
+            return None;
+        }
+        AuxStore::open_read_only(&path)
+            .ok()
+            .map(|store| Self { store })
+    }
+
+    fn facts(&self, item: &ListedMod) -> AuxFacts {
+        let key = item.path.to_string_lossy().into_owned();
+        let entry = self.store.get(&key).ok().flatten();
+        let tags = self.store.tags(&key).unwrap_or_default();
+        match entry {
+            Some(entry) => AuxFacts {
+                color: entry.color_hex.filter(|value| !value.trim().is_empty()),
+                tags,
+                notes: entry.user_notes,
+                last_touched: positive_time(entry.acf_time_touched),
+                workshop_updated: positive_time(entry.acf_time_updated),
+            },
+            None => AuxFacts {
+                tags,
+                ..AuxFacts::default()
+            },
+        }
+    }
+}
+
+/// aux 库里未知时间用 `-1`（Python 默认值），0 与负数都当作未知。
+fn positive_time(value: i64) -> Option<i64> {
+    (value > 0).then_some(value)
+}
+
+// ---- 摘要 / 详情构造 ----
+
+fn source_of(mod_type: ModType) -> &'static str {
+    match mod_type {
+        ModType::SteamWorkshop => "workshop",
+        ModType::Local => "local",
+        ModType::Ludeon => "expansion",
+        ModType::SteamCmd => "steamcmd",
+        ModType::Git => "git",
+        ModType::Unknown => "unknown",
+    }
+}
+
+fn kind_of(item: &ListedMod) -> &'static str {
+    if rimsort_core::is_csharp_mod(&item.path) {
+        "csharp"
+    } else {
+        "xml"
+    }
+}
+
+fn package_id_string(item: &ListedMod) -> String {
+    item.about
+        .as_ref()
+        .map(|about| about.package_id.as_str().to_string())
+        .unwrap_or_default()
+}
+
+fn filesystem_modified(item: &ListedMod) -> Option<i64> {
+    let modified = std::fs::metadata(&item.path).ok()?.modified().ok()?;
+    modified
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
+}
+
+fn summarize(item: &ListedMod, active: bool, kind: &'static str, aux: &AuxFacts) -> ModSummary {
+    let about = item.about.as_ref();
+    ModSummary {
+        id: item.path_hash.clone(),
+        name: item.name().to_string(),
+        package_id: package_id_string(item),
+        authors: about.map(|a| a.authors.clone()).unwrap_or_default(),
+        version: about
+            .and_then(|a| a.mod_version.clone())
+            .unwrap_or_default(),
+        supported_versions: about
+            .map(|a| a.supported_versions.clone())
+            .unwrap_or_default(),
+        source: source_of(item.mod_type),
+        kind,
+        valid: item.valid,
+        active,
+        color: aux.color.clone(),
+        tags: aux.tags.clone(),
+        warnings: Vec::new(),
+        errors: item
+            .invalid_reason
+            .iter()
+            .map(|reason| reason.code().to_string())
+            .collect(),
+        updated_at: aux.workshop_updated,
+    }
+}
+
+/// 过滤、排序并分页。`mods` 的传入顺序就是 `sort = None` 时的输出顺序。
+pub fn list(
+    mods: Vec<ListedMod>,
+    active_paths: &BTreeSet<PathBuf>,
+    dbs_dir: &Path,
+    query: &ListQuery,
+    offset: usize,
+    limit: usize,
+) -> ModListResponse {
+    let aux = AuxView::open(dbs_dir);
+    let needle = query.needle.as_deref().map(str::to_lowercase);
+    let aux_of = |item: &ListedMod| -> AuxFacts {
+        aux.as_ref()
+            .map(|view| view.facts(item))
+            .unwrap_or_default()
+    };
+
+    let mut entries: Vec<(ModSummary, i64, Option<u64>)> = Vec::new();
+    for item in &mods {
+        let kind = kind_of(item);
+        if !query.kind.matches(kind) {
+            continue;
+        }
+        if let Some(sources) = &query.sources
+            && !sources
+                .iter()
+                .any(|source| source == source_of(item.mod_type))
+        {
+            continue;
+        }
+        let facts = aux_of(item);
+        if !matches_tags(
+            &facts.tags,
+            &query.tags,
+            query.tag_mode,
+            query.include_no_tags,
+        ) {
+            continue;
+        }
+        let summary = summarize(item, active_paths.contains(&item.path), kind, &facts);
+        if let Some(needle) = &needle
+            && !matches_needle(item, &summary, &facts, query.field, needle)
+        {
+            continue;
+        }
+        let modified = filesystem_modified(item).unwrap_or(0);
+        entries.push((summary, modified, None));
+    }
+
+    if let Some(key) = query.sort {
+        // `folder_size` 要递归统计目录，只有按它排序时才计算；其余键用已有字段。
+        if key == SortKey::FolderSize {
+            let sizes: HashMap<&str, u64> = mods
+                .iter()
+                .map(|item| (item.path_hash.as_str(), dir_size(&item.path).unwrap_or(0)))
+                .collect();
+            for (summary, _, size) in &mut entries {
+                *size = sizes.get(summary.id.as_str()).copied();
+            }
+        }
+        let key_of = |summary: &ModSummary, modified: i64, size: Option<u64>| -> SortValue {
+            match key {
+                SortKey::Name => SortValue::Text(summary.name.to_lowercase()),
+                SortKey::Author => SortValue::Text(
+                    summary
+                        .authors
+                        .first()
+                        .map(|author| author.to_lowercase())
+                        .unwrap_or_default(),
+                ),
+                SortKey::ModifiedTime => SortValue::Number(modified),
+                SortKey::FolderSize => {
+                    SortValue::Number(i64::try_from(size.unwrap_or(0)).unwrap_or(i64::MAX))
+                }
+                SortKey::Version => SortValue::Text(summary.version.to_lowercase()),
+                SortKey::PackageId => SortValue::Text(summary.package_id.to_lowercase()),
+                SortKey::Color => SortValue::Text(summary.color.clone().unwrap_or_default()),
+                SortKey::Tags => SortValue::Text(summary.tags.join(",")),
+                SortKey::Updated => SortValue::Number(summary.updated_at.unwrap_or(0)),
+            }
+        };
+        if query.desc {
+            entries.sort_by(|a, b| {
+                key_of(&b.0, b.1, b.2)
+                    .cmp(&key_of(&a.0, a.1, a.2))
+                    .then_with(|| a.0.name.cmp(&b.0.name))
+            });
+        } else {
+            entries.sort_by(|a, b| {
+                key_of(&a.0, a.1, a.2)
+                    .cmp(&key_of(&b.0, b.1, b.2))
+                    .then_with(|| a.0.name.cmp(&b.0.name))
+            });
+        }
+    }
+
+    let total = entries.len();
+    let items = entries
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|(summary, _, _)| summary)
+        .collect();
+    ModListResponse {
+        total,
+        offset,
+        limit,
+        items,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SortValue {
+    Text(String),
+    Number(i64),
+}
+
+impl PartialOrd for SortValue {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for SortValue {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (Self::Text(a), Self::Text(b)) => a.cmp(b),
+            (Self::Number(a), Self::Number(b)) => a.cmp(b),
+            (Self::Text(_), Self::Number(_)) => std::cmp::Ordering::Less,
+            (Self::Number(_), Self::Text(_)) => std::cmp::Ordering::Greater,
+        }
+    }
+}
+
+fn matches_needle(
+    item: &ListedMod,
+    summary: &ModSummary,
+    facts: &AuxFacts,
+    field: SearchField,
+    needle: &str,
+) -> bool {
+    let haystack = match field {
+        SearchField::Name => summary.name.to_lowercase(),
+        SearchField::Notes => facts.notes.to_lowercase(),
+        SearchField::Tags => summary.tags.join(" ").to_lowercase(),
+        SearchField::PackageId => summary.package_id.to_lowercase(),
+        SearchField::Authors => summary.authors.join(" ").to_lowercase(),
+        SearchField::PublishedFileId => item
+            .published_file_id
+            .as_deref()
+            .unwrap_or_default()
+            .to_lowercase(),
+        SearchField::Version => summary.version.to_lowercase(),
+    };
+    haystack.contains(needle)
+}
+
+fn matches_tags(
+    tags: &[String],
+    wanted: &[String],
+    mode: TagMatchMode,
+    include_no_tags: bool,
+) -> bool {
+    if wanted.is_empty() {
+        return !include_no_tags || tags.is_empty();
+    }
+    let hit = match mode {
+        TagMatchMode::Any => wanted.iter().any(|want| tags.iter().any(|tag| tag == want)),
+        TagMatchMode::All => wanted.iter().all(|want| tags.iter().any(|tag| tag == want)),
+    };
+    hit || (include_no_tags && tags.is_empty())
+}
+
+/// 目录占用字节（递归；不跟随符号链接）。目录不存在返回 `None`。
+fn dir_size(path: &Path) -> Option<u64> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.is_dir() {
+        return Some(metadata.len());
+    }
+    let mut total: u64 = 0;
+    let entries = std::fs::read_dir(path).ok()?;
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            total = total.saturating_add(dir_size(&entry.path()).unwrap_or(0));
+        } else if file_type.is_file() {
+            total = total.saturating_add(entry.metadata().map(|m| m.len()).unwrap_or(0));
+        }
+    }
+    Some(total)
+}
+
+/// 详情：`ModSummary` + 描述 / 目录 / 依赖 / 被依赖等。`all` 用来解析依赖关系。
+pub fn detail(item: &ListedMod, all: &[ListedMod], active: bool, dbs_dir: &Path) -> ModDetail {
+    let aux = AuxView::open(dbs_dir);
+    let facts = aux
+        .as_ref()
+        .map(|view| view.facts(item))
+        .unwrap_or_default();
+    let summary = summarize(item, active, kind_of(item), &facts);
+    let about = item.about.as_ref();
+
+    let published_file_id = item
+        .published_file_id
+        .clone()
+        .filter(|value| !value.trim().is_empty());
+    let steam_url = match &published_file_id {
+        Some(pfid) => Some(format!(
+            "https://steamcommunity.com/sharedfiles/filedetails/?id={pfid}"
+        )),
+        None => about
+            .and_then(|a| a.url.clone())
+            .filter(|url| !url.trim().is_empty()),
+    };
+
+    ModDetail {
+        description: about
+            .and_then(|a| a.description.clone())
+            .unwrap_or_default(),
+        folder: item
+            .path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        steam_url,
+        published_file_id,
+        folder_size: dir_size(&item.path),
+        last_touched: facts.last_touched,
+        filesystem_modified: filesystem_modified(item),
+        workshop_updated: facts.workshop_updated,
+        notes: facts.notes.clone(),
+        dependencies: dependencies(item, all),
+        dependents: dependents(item, all),
+        preview_url: None,
+        summary,
+    }
+}
+
+fn find_installed<'a>(all: &'a [ListedMod], package_id: &PackageId) -> Option<&'a ListedMod> {
+    all.iter()
+        .find(|candidate| candidate.package_id().is_some_and(|id| id == package_id))
+}
+
+fn dependencies(item: &ListedMod, all: &[ListedMod]) -> Vec<DependencyRef> {
+    let Some(about) = &item.about else {
+        return Vec::new();
+    };
+    about
+        .rules
+        .dependencies
+        .iter()
+        .map(|dependency| {
+            let installed = find_installed(all, &dependency.package_id);
+            let name = dependency
+                .display_name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| dependency.package_id.as_str().to_string());
+            DependencyRef {
+                id: installed.map(|candidate| candidate.path_hash.clone()),
+                name,
+                package_id: dependency.package_id.as_str().to_string(),
+                present: installed.is_some(),
+            }
+        })
+        .collect()
+}
+
+fn dependents(item: &ListedMod, all: &[ListedMod]) -> Vec<DependencyRef> {
+    let Some(target) = item.package_id() else {
+        return Vec::new();
+    };
+    all.iter()
+        .filter(|other| other.path_hash != item.path_hash)
+        .filter(|other| {
+            other.about.as_ref().is_some_and(|about| {
+                about.rules.dependencies.iter().any(|dependency| {
+                    &dependency.package_id == target
+                        || dependency
+                            .alternative_package_ids
+                            .iter()
+                            .any(|alternative| alternative == target)
+                })
+            })
+        })
+        .map(|other| DependencyRef {
+            id: Some(other.path_hash.clone()),
+            name: other.name().to_string(),
+            package_id: package_id_string(other),
+            present: true,
+        })
+        .collect()
+}

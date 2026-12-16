@@ -10,6 +10,7 @@ mod cors;
 mod error;
 mod event;
 pub mod instance;
+mod mods_view;
 pub mod player_log;
 mod settings;
 mod state;
