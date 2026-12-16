@@ -89,7 +89,7 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `VERSION`、`scripts/version.mjs`、`scripts/package.mjs`、`.github/workflows/ci.yml` | `make check-fast`、`make dist DRY=1` | 901f1ce |
-| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md` | Windows 实机预检见 `docs/releases/smoke-2026-12-16-windows.md`（第 1 项不过）；Linux / macOS 与冒烟其余项待首个 tag | 0ddde64 |
+| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/SettingsDialog.svelte` | `make check`、`make ui`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过；全新安装包复测、第 2–5 项与 Linux / macOS 待首个 tag） | 0ddde64、d331d67、00da332、8cd3914、c0ca35f |
 | P2 | 已落地 | `crates/core/benches/sort.rs`、`crates/core/benches/scan.rs`、`scripts/check-bench.mjs`、`docs/benchmarks/README.md`、`docs/releases/README.md` | `make bench`、`make bench-check`（基线 `docs/benchmarks/baseline.json`） | 88a0976 |
 
 > P1 预检（2026-12-16，Windows 真机，记录见 `docs/releases/smoke-2026-12-16-windows.md`）：**未通过，不进 beta**。
@@ -98,10 +98,19 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
 > 避开与数据目录撞名；③ 便携 zip 按 `cargo metadata` 的 bin 名取桌面壳 exe（早先的 1.4 MB zip 误装了 CLI），
 > 尺寸 4.1 MB / 1.4 MB → 4.7 MB / 6.3 MB。仍阻断第 1 项的问题：server 缺 CORS（webview 跨源调 `127.0.0.1` 被拒）、
 > `/api/bootstrap` 与 `/api/settings` 契约未对齐前端、无 RimWorld 目录自动探测与设置页路径编辑。
+>
+> P1 复测（同日，记录见同一文档 §6）：**首屏阻断已清除**——`c0ca35f` 的 release exe 在真机真数据上首屏显示
+> 「原版1.6」、活动 31 / 未活动 294 / 总计 325，列表项带来源（`WS` / `GIT`）与形态（`C#` / `XML`）徽标；
+> 设置页「RimWorld 路径」四字段来自 `GET /api/instance`、可改可校验（非法游戏目录被 400 拒绝并提示原因）；
+> 空数据根上自动探测经注册表找到 Steam 根 `D:\Games\Steam` → `libraryfolders.vdf` → `E:\SteamLibrary`，
+> 写回 4 个路径并扫描 325 个模组 / 激活 31 个（0 警告）。仍未做：全新安装包（NSIS / 便携 zip）双击复测、
+> 冷启动到首屏 ≤ 1.2 s 计时、冒烟第 2–5 项。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 / P2 已落地；P1 在 Windows 上出了真实产物并做了首轮冒烟预检——第 1 项不通过，P1 仍「进行中」
+- 当前阶段：P0 / P2 已落地；P1 的 Windows 首屏阻断（CORS、`/api/bootstrap` / `/api/settings` / `/api/mods`
+  契约、RimWorld 路径自动探测与设置页路径编辑）已修复并复测通过，P1 仍「进行中」（缺全新安装包复测、
+  冷启动计时与冒烟第 2–5 项）
 - 已完成：
   - P0：版本号单一来源（`VERSION` + 校验 / 升版脚本）、三平台打包脚本与 H1 体积判定、CI 版本一致与打包计划作业；
   - P1：`tauri.conf.json` 打开 bundle 并补齐五件套图标与元数据；`packaging/` 定义随包资产边界，
@@ -109,6 +118,11 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
     `cargo metadata` 解析（`CARGO_TARGET_DIR` 指向工作区外）；`release.yml` 按 tag 出三平台产物；
     冒烟清单六项 + 判定规则；2026-12-16 预检修正数据根（`LOCALAPPDATA`）、NSIS 安装模式（`perMachine`）、
     便携包 exe 选择（`cargo metadata` 的 bin 名），记录见 `docs/releases/smoke-2026-12-16-windows.md`；
+  - P1（续，2026-12-16）：本地 API 补 CORS 白名单与 `OPTIONS` 预检（`d331d67`）；`/api/bootstrap` 对齐前端
+    `Bootstrap`、`GET|PATCH /api/settings`（`theme` / `show_tags` 存 `ui-prefs.json`，`00da332`）；`/api/mods`
+    列表与详情对齐 `ModSummary` / `ModDetail`（`8cd3914`）；RimWorld 路径自动探测（注册表 `reg query` +
+    `libraryfolders.vdf` + 平台候选，启动只填空写回）与 `GET|PATCH /api/instance`、`POST /api/instance/autodetect`、
+    设置页「RimWorld 路径」编辑（`c0ca35f`）；真机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6；
   - P2：`crates/core/benches/`（sort / scan，自写 harness，三次取中位数）、`docs/benchmarks/`（口径 + 基线）、
     `scripts/check-bench.mjs`（超 H3 预算失败；同平台相对基线退化 > 20% 失败）、`make bench` /
     `make bench-check`、CI `bench` 作业、`docs/releases/README.md`（灰度三阶段 / 回退演练 / 发布说明模板）。
@@ -116,18 +130,12 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
   安装包 4.7 MB（`perMachine`）、便携 zip 6.3 MB；Linux x64（WSL Ubuntu 26.04，ext4）排序 14.9 / 23.3 ms、
   扫描 6.9 ms、deb 6.68 MB。扫描差约 20 倍来自文件系统（NTFS vs ext4）——这也是「跨平台只判预算、不比相对退化」的实证理由。
 - 下一步（首个 tag 之前）：
-  1. **P1 阻断**：内嵌 server 补 CORS——放行 webview 源（`http://tauri.localhost`、`tauri://localhost`、
-     开发用 `http://localhost:1420`）与 `X-RimSort-Token` 头，并把 `OPTIONS` 预检放到 token 中间件之前；
-  2. **P1 阻断**：`/api/bootstrap` 对齐前端 `Bootstrap`（`instance` / `counts` / `dbs` / `read_only` / `settings`），
-     实现 `GET|PATCH /api/settings` 与 `ModSummary` 全字段（ADR 0001 待实现契约；`theme` / `locale` 进 schema 前先在 ADR 0008 决策）；
-  3. **P1 阻断**：首次启动自动探测 RimWorld 目录（Windows：Steam 根与 `libraryfolders.vdf`、各盘
-     `steamapps\common\RimWorld`、`%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config`、
-     `steamapps\workshop\content\294100`）并给设置页路径编辑；
-  4. 重跑冒烟第 1 项，再补第 2–5 项（需 2000+ 模组列表）与第 6 项的旧版实跑；macOS / Linux 各补一份；
-  5. 推 tag 触发 `release.yml`，确认 AppImage（本地因 GitHub 下载 linuxdeploy 不可达未能出包）与
+  1. 重跑冒烟第 1 项的全新安装包路径：重打 `dist/` 的便携 zip 与 NSIS 安装包并实跑（本轮复测用
+     `cargo build` 的 release exe + 既有数据根；NSIS 需管理员提权），同时计冷启动到首屏 ≤ 1.2 s；
+  2. 补第 2–5 项（需 2000+ 模组列表）与第 6 项的旧版实跑；macOS / Linux 各补一份；
+  3. 推 tag 触发 `release.yml`，确认 AppImage（本地因 GitHub 下载 linuxdeploy 不可达未能出包）与
      macOS（x64 / arm64 dmg）真实出包，并检查 AppImage ≤ 35 MB；
-  6. 在 Linux CI 上录一份稳定基线，再把该平台的相对退化判定打开（当前只有 Windows 判 20% 退化）；
-  7. 冷启动到首屏 ≤ 1.2 s 仍是手工项（冒烟第 1 项），没有自动化基准。
+  4. 在 Linux CI 上录一份稳定基线，再把该平台的相对退化判定打开（当前只有 Windows 判 20% 退化）。
 - 已知坑：`CARGO_TARGET_DIR` 被指到工作区外，任何「按默认 `target/` 找产物」的脚本都会静默找不到包；
   该 target 目录还被多个项目共用，`release/nsis/x64/installer.nsi` 会被别的构建覆盖，核对 NSIS 配置要在刚构建完时看；
   Windows 文件系统大小写不敏感，CLI 的 `rimsort.exe` 会被 `RimSort.exe` 命中，找桌面壳只能靠 `cargo metadata` 的 bin 名；

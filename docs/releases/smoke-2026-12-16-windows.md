@@ -3,6 +3,9 @@
 按 [冒烟清单](smoke-checklist.md) 在 Windows 真机（x64）对 0.1.0 的便携 zip 与 NSIS 安装包做**预检**。
 结论：**未通过，不进 beta**——第 1 项首屏不可用（见 §2），第 2–5 项本次未执行。
 
+> 同日复测：§2 的首屏阻断（CORS / `/api/bootstrap` / `/api/settings` / `/api/mods` 契约）与 §5 的
+> RimWorld 路径自动探测、设置页路径编辑均已修复并在真机复测通过（见 §6）；第 2–5 项仍未执行。
+
 ## 1. 结果
 
 | # | 检查项 | 结果 | 证据 / 说明 |
@@ -64,3 +67,33 @@
 - **2000+ 模组列表未测**：真机只有 325 个模组。
 - **CORS、`/api/bootstrap` 完整契约、`/api/settings`、`ModSummary` 全字段**：ADR 0001 已列为待实现契约，本次未改。
 - **Python 原版实跑未做**：本机 `python` 缺 `platformdirs` 等依赖，没有启动旧版验证读回。
+
+## 6. 复测：预检阻断修复后的首屏与路径编辑（同日）
+
+预检后修复（同一工作树，提交依次为）：`d331d67` 本地 API 补 CORS 白名单与 `OPTIONS` 预检；
+`00da332` `/api/bootstrap` 对齐前端 `Bootstrap`、实现 `GET|PATCH /api/settings`（`ui-prefs.json` 存
+`theme` / `show_tags`）；`8cd3914` `/api/mods` 列表与详情对齐 `ModSummary` / `ModDetail`；
+`c0ca35f` RimWorld 路径自动探测（`crates/integrations/src/autodetect.rs`、`has_rimworld_executable`、
+启动写回）与 `GET|PATCH /api/instance`、`POST /api/instance/autodetect`、设置页路径编辑。
+
+1. **首屏**：`npm run tauri build -- --no-bundle` 重建 `F:\DevCache\cargo-target\release\rimsort-desktop.exe`
+   （20.8 s），真机真数据（`%LOCALAPPDATA%\RimSort`，实例「原版1.6」）启动。窗口正常显示首屏：
+   顶栏「实例：原版1.6」；活动 `[31]`、未活动 `[294]`、统计总计 325 / 活动 31 / 未活动 294 / 警告 0；
+   列表项带 `WS` / `GIT` 来源徽标与 `C#` / `XML` 形态徽标；状态栏「就绪」。预检里的「无法连接本地服务」不再出现。
+2. **设置页路径**：点「设置」→ 对话框显示「RIMWORLD 路径」四字段，值来自 `GET /api/instance`：
+   游戏目录 `E:\SteamLibrary\steamapps\common\RimWorld`、配置目录
+   `C:\Users\zhou\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config`、本地模组目录
+   `E:\SteamLibrary\steamapps\common\RimWorld\Mods`（创意工坊目录在滚动区内）。
+3. **校验**：把游戏目录改成 `C:\no-such-rimworld` 点「保存设置」→ 顶部提示
+   「出错了：游戏目录里没有找到 RimWorld 可执行文件（Windows：RimWorldWin64.exe / RimWorldWin.exe）」，
+   对话框保持打开、未落盘（`PATCH /api/instance` 400）；取消并关窗后进程与窗口正常退出。
+4. **全新数据根的自动探测写回**（数据层，不经 GUI）：临时用 `instance::bootstrap` 对空数据根跑一遍
+   （探针代码已删）：注册表找到 Steam 根 `D:\Games\Steam` → `libraryfolders.vdf` 找到
+   `E:\SteamLibrary`；写回 `game_folder = E:\SteamLibrary\steamapps\common\RimWorld`、
+   `config_folder = C:\Users\zhou\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config`、
+   `local_folder = E:\SteamLibrary\steamapps\common\RimWorld\Mods`、
+   `workshop_folder = E:\SteamLibrary\steamapps\workshop\content\294100`，并置
+   `steam_client_integration` / `launch_via_steam_protocol = true`；扫描 325 个模组（4 本地 + 321 创意工坊）、
+   按 `ModsConfig.xml` 激活 31 个、0 条警告；`backups/settings/` 生成 1 份改前备份。
+5. **仍未做**：全新安装包（NSIS / 便携 zip）路径下的双击复测（本轮用 `cargo build` 的 release exe + 既有
+   数据根；便携 zip 未重打）；冷启动到首屏 ≤ 1.2 s 仍未计时；第 2–5 项未执行。
