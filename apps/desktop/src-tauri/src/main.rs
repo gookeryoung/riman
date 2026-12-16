@@ -5,6 +5,10 @@
 //! - token 只经 initialization script 注入 webview，不写日志、不进命令行（H12）；
 //! - 壳不做领域计算：扫描 / 排序 / 落盘都在 `rimsort-core` 与 `rimsort-server`（H5）。
 
+// Release 构建用 GUI 子系统，Windows 上打开桌面壳不附带控制台窗口；
+// 调试构建保留控制台，方便看 `eprintln!` 诊断输出。
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
