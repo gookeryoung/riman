@@ -1,6 +1,6 @@
 # ADR 0013: 模组检查端点与排序警告仅覆盖活动模组
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-16
 Related: ADR 0003、ADR 0007、ADR 0012；`crates/core/src/check.rs`、`crates/core/src/sort/mod.rs`、`crates/server/src/api.rs`、`crates/server/src/check_view.rs`、`apps/desktop/src/components/CheckDialog.svelte`
 
@@ -79,13 +79,13 @@ Related: ADR 0003、ADR 0007、ADR 0012；`crates/core/src/check.rs`、`crates/c
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `crates/core/src/check.rs`、`crates/core/src/sort/mod.rs`、`crates/server/src/check_view.rs`、`crates/server/src/api.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/CheckDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/app.css`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `crates/core/tests/check.rs`、`crates/core/tests/sort_topo.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | — |
+| P0 | 已落地 | `crates/core/src/check.rs`、`crates/core/src/sort/mod.rs`、`crates/server/src/check_view.rs`、`crates/server/src/api.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/CheckDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/app.css`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `crates/core/tests/check.rs`、`crates/core/tests/sort_topo.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | d4d036f |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 实现与验证
-- 已完成：core check 模块、排序警告活动化、server `/api/check` 与 E2E、前端 CheckDialog / 入口 / i18n / mock、规格书更新
-- 下一步：跑 `make check` / `make ui` 与浏览器验证，提交后回填落地状态
+- 当前阶段：P0 已落地
+- 已完成：core check 模块、排序警告活动化、server `/api/check` 与 E2E、前端 CheckDialog / 入口 / i18n / mock、规格书更新；`make check-fast` / `make check` / `make ui` 与无头浏览器验证均通过
+- 下一步：无（后续若接入游戏版本来源，可在 `check` 模块新增版本不匹配分组）
 - 已知坑：无
