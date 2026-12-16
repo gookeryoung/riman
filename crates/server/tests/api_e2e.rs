@@ -3660,3 +3660,561 @@ async fn static_files_are_disabled_by_default() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
+
+// ---------------------------------------------------------------- rentry e2e
+
+mod rentry_stub {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    use axum::Router;
+    use axum::body::Bytes;
+    use axum::extract::State;
+    use axum::http::{HeaderMap, Method, StatusCode, Uri};
+    use axum::response::IntoResponse;
+    use serde_json::json;
+
+    #[derive(Debug, Clone)]
+    pub struct Recorded {
+        pub method: String,
+        pub path: String,
+        pub headers: HashMap<String, String>,
+        pub body: String,
+    }
+
+    pub type Log = Arc<Mutex<Vec<Recorded>>>;
+
+    fn record(log: &Log, method: &Method, uri: &Uri, headers: &HeaderMap, body: &[u8]) {
+        let mut captured = HashMap::new();
+        for (name, value) in headers {
+            captured
+                .entry(name.as_str().to_ascii_lowercase())
+                .or_insert_with(|| value.to_str().unwrap_or_default().to_string());
+        }
+        log.lock().expect("记录锁").push(Recorded {
+            method: method.to_string(),
+            path: uri.path().to_string(),
+            headers: captured,
+            body: String::from_utf8_lossy(body).into_owned(),
+        });
+    }
+
+    async fn spawn(app: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("绑定 stub 端口");
+        let addr = listener.local_addr().expect("stub 地址");
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("stub 服务");
+        });
+        format!("http://{addr}")
+    }
+
+    /// 所有 GET/任意路径都返回给定正文，用于导入测试。
+    pub async fn spawn_import(content: &str) -> (String, Log) {
+        #[derive(Clone)]
+        struct StubState {
+            log: Log,
+            content: Arc<String>,
+        }
+
+        async fn handler(
+            State(state): State<StubState>,
+            method: Method,
+            uri: Uri,
+            headers: HeaderMap,
+        ) -> impl IntoResponse {
+            record(&state.log, &method, &uri, &headers, &[]);
+            (StatusCode::OK, (*state.content).clone())
+        }
+
+        let log: Log = Arc::new(Mutex::new(Vec::new()));
+        let state = StubState {
+            log: Arc::clone(&log),
+            content: Arc::new(content.to_string()),
+        };
+        let app = Router::new().fallback(handler).with_state(state);
+        (spawn(app).await, log)
+    }
+
+    /// Rentry 上传与 Steam 公开详情共用的 stub。
+    pub async fn spawn_upload(upload_url: &str) -> (String, Log) {
+        #[derive(Clone)]
+        struct StubState {
+            log: Log,
+            upload_url: Arc<String>,
+        }
+
+        async fn handler(
+            State(state): State<StubState>,
+            method: Method,
+            uri: Uri,
+            headers: HeaderMap,
+            body: Bytes,
+        ) -> impl IntoResponse {
+            record(&state.log, &method, &uri, &headers, &body);
+            match (method.as_str(), uri.path()) {
+                ("GET", "/") => (
+                    StatusCode::OK,
+                    [("set-cookie", "csrftoken=csrf123; Path=/; SameSite=Lax")],
+                    String::new(),
+                )
+                    .into_response(),
+                ("POST", "/api/new") => {
+                    let body = json!({
+                        "status": "200",
+                        "url": (*state.upload_url).clone(),
+                        "edit_code": "edit-secret"
+                    })
+                    .to_string();
+                    (StatusCode::OK, [("content-type", "application/json")], body).into_response()
+                }
+                ("POST", "/ISteamRemoteStorage/GetPublishedFileDetails/v1/") => {
+                    let body = json!({
+                        "response": {
+                            "resultcount": 1,
+                            "publishedfiledetails": [{
+                                "publishedfileid": "111",
+                                "result": 1,
+                                "title": "Tools",
+                                "preview_url": "https://img.example/bob.jpg"
+                            }]
+                        }
+                    })
+                    .to_string();
+                    (StatusCode::OK, [("content-type", "application/json")], body).into_response()
+                }
+                _ => (StatusCode::NOT_FOUND, String::new()).into_response(),
+            }
+        }
+
+        let log: Log = Arc::new(Mutex::new(Vec::new()));
+        let state = StubState {
+            log: Arc::clone(&log),
+            upload_url: Arc::new(upload_url.to_string()),
+        };
+        let app = Router::new().fallback(handler).with_state(state);
+        (spawn(app).await, log)
+    }
+}
+
+fn write_rentry_settings(root: &std::path::Path, auth_code: Option<&str>) {
+    let mut document = serde_json::json!({ "schema_version": 1 });
+    if let Some(code) = auth_code {
+        document["rentry_auth_code"] = Value::String(code.to_string());
+    }
+    std::fs::write(root.join("settings.json"), document.to_string()).expect("写设置");
+}
+
+fn listed_full(
+    path: &str,
+    package_id: &str,
+    name: &str,
+    mod_type: ModType,
+    pfid: Option<&str>,
+    url: Option<&str>,
+    valid: bool,
+) -> ListedMod {
+    let mut item = listed(path, package_id, name, valid);
+    item.mod_type = mod_type;
+    item.published_file_id = pfid.map(str::to_string);
+    if let Some(about) = item.about.as_mut() {
+        about.url = url.map(str::to_string);
+    }
+    item
+}
+
+#[tokio::test]
+async fn rentry_import_rejects_invalid_links_before_network() {
+    let root = unique_root("rentry-invalid");
+    let secret = "rentry-secret-code";
+    write_rentry_settings(&root, Some(secret));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    // 不可达端口：若校验没在发请求前失败，会得到 502 而不是 400。
+    state.set_rentry_base("http://127.0.0.1:1");
+    let app = router(state);
+
+    for payload in [
+        r#"{"link":""}"#,
+        r#"{"link":"http://rentry.co/list"}"#,
+        r#"{"link":"https://example.com/list"}"#,
+        r#"{"link":"https://rentry.co/.."}"#,
+    ] {
+        let (status, body) = call(
+            app.clone(),
+            post_json_with_token("/api/rentry/import", payload),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{body}");
+        assert_eq!(body["code"], "invalid_request");
+        assert!(!body.to_string().contains(secret), "错误消息不能泄露授权码");
+    }
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn rentry_import_fetches_raw_replaces_active_and_reports_missing() {
+    let root = unique_root("rentry-import-auth");
+    let secret = "rentry-secret-code";
+    write_rentry_settings(&root, Some(secret));
+    let content = concat!(
+        "# RimWorld mod list\n",
+        "{packageid: Alice.Util}\n",
+        "packageid: Bob.Tools\n",
+        "!!! warning 3. [Dup](https://steamcommunity.com/sharedfiles/filedetails/?id=111) {packageid: Steam.Dup_steam}\n",
+        "!!! warning 4. Broken {packageid: Carol.Broken}\n",
+        "!!! warning 5. Missing {packageid: Missing.Mod}\n",
+        "https://steamcommunity.com/sharedfiles/filedetails/?id=111\n",
+        "https://steamcommunity.com/sharedfiles/filedetails/?id=999\n"
+    );
+    let (base, log) = rentry_stub::spawn_import(content).await;
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_rentry_base(base.clone());
+    state.set_mods(vec![
+        listed_full(
+            "C:/mods/Alice.Util",
+            "Alice.Util",
+            "Util",
+            ModType::Local,
+            None,
+            None,
+            true,
+        ),
+        listed_full(
+            "C:/mods/Bob.Tools",
+            "Bob.Tools",
+            "Tools",
+            ModType::Local,
+            None,
+            None,
+            true,
+        ),
+        listed_full(
+            "C:/mods/Carol.Broken",
+            "Carol.Broken",
+            "Broken",
+            ModType::Local,
+            None,
+            None,
+            false,
+        ),
+        listed_full(
+            "C:/mods/Local.Dup",
+            "Steam.Dup",
+            "Dup local",
+            ModType::Local,
+            None,
+            None,
+            true,
+        ),
+        listed_full(
+            "C:/mods/Other.Steam",
+            "Other.Steam",
+            "Other",
+            ModType::SteamWorkshop,
+            Some("333"),
+            None,
+            true,
+        ),
+        listed_full(
+            "C:/mods/Steam.Dup",
+            "Steam.Dup",
+            "Dup steam",
+            ModType::SteamWorkshop,
+            Some("111"),
+            None,
+            true,
+        ),
+    ]);
+    let app = router(state.clone());
+
+    let (status, body) = call(
+        app,
+        post_json_with_token(
+            "/api/rentry/import",
+            r#"{"link":"https://rentry.co/list_one"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(
+        body["package_ids"],
+        serde_json::json!([
+            "Alice.Util",
+            "Bob.Tools",
+            "Steam.Dup_steam",
+            "Carol.Broken",
+            "Missing.Mod"
+        ])
+    );
+    assert_eq!(
+        body["published_file_ids"],
+        serde_json::json!(["111", "111", "999"]),
+        "同一页面里的 ?id= 按出现顺序保留（与 Python re.findall 一致）"
+    );
+    assert_eq!(
+        body["active"],
+        serde_json::json!([
+            "C:-mods-Alice.Util",
+            "C:-mods-Bob.Tools",
+            "C:-mods-Steam.Dup"
+        ]),
+        "Steam 后缀应优先选 Workshop 副本"
+    );
+    assert_eq!(
+        body["inactive"],
+        serde_json::json!([
+            "C:-mods-Carol.Broken",
+            "C:-mods-Local.Dup",
+            "C:-mods-Other.Steam"
+        ])
+    );
+    assert_eq!(body["missing"], serde_json::json!(["Missing.Mod"]));
+    assert_eq!(body["not_installed"], serde_json::json!(["999"]));
+    assert_eq!(body["skipped_invalid"], serde_json::json!(["Carol.Broken"]));
+    assert!(!body.to_string().contains(secret), "响应不能回显授权码");
+    assert_eq!(
+        state.active_order(),
+        vec![
+            PathBuf::from("C:/mods/Alice.Util"),
+            PathBuf::from("C:/mods/Bob.Tools"),
+            PathBuf::from("C:/mods/Steam.Dup"),
+        ],
+        "导入应替换内存激活顺序"
+    );
+
+    let requests = log.lock().expect("记录锁").clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(requests[0].path, "/list_one/raw");
+    assert_eq!(
+        requests[0].headers.get("rentry-auth").map(String::as_str),
+        Some(secret)
+    );
+    assert_eq!(
+        requests[0].headers.get("referer").map(String::as_str),
+        Some(base.as_str())
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn rentry_import_without_auth_uses_edit_path_and_omits_auth_header() {
+    let root = unique_root("rentry-import-noauth");
+    write_rentry_settings(&root, None);
+    let (base, log) = rentry_stub::spawn_import("packageid: Alice.Util").await;
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_rentry_base(base);
+    state.set_mods(vec![
+        listed_full(
+            "C:/mods/Alice.Util",
+            "Alice.Util",
+            "Util",
+            ModType::Local,
+            None,
+            None,
+            true,
+        ),
+        listed_full(
+            "C:/mods/Bob.Tools",
+            "Bob.Tools",
+            "Tools",
+            ModType::Local,
+            None,
+            None,
+            true,
+        ),
+    ]);
+    let app = router(state.clone());
+
+    let (status, body) = call(
+        app,
+        post_json_with_token(
+            "/api/rentry/import",
+            r#"{"link":"https://rentry.co/plain"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["active"], serde_json::json!(["C:-mods-Alice.Util"]));
+    assert_eq!(body["inactive"], serde_json::json!(["C:-mods-Bob.Tools"]));
+    assert_eq!(body["not_installed"], serde_json::json!([]));
+    assert_eq!(
+        state.active_order(),
+        vec![PathBuf::from("C:/mods/Alice.Util")]
+    );
+
+    let requests = log.lock().expect("记录锁").clone();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].path, "/plain/edit");
+    assert!(!requests[0].headers.contains_key("rentry-auth"));
+    assert!(!requests[0].headers.contains_key("referer"));
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn rentry_upload_builds_report_fetches_preview_and_returns_url_without_secrets() {
+    let root = unique_root("rentry-upload");
+    let secret = "rentry-upload-secret";
+    write_rentry_settings(&root, Some(secret));
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    rimsort_core::ModsConfig::new("1.5.4408")
+        .write_to(&mods_config)
+        .expect("写 ModsConfig.xml");
+
+    let (base, log) = rentry_stub::spawn_upload("https://rentry.co/uploaded1").await;
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_rentry_base(base.clone());
+    state.set_steam_base(base.clone());
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config,
+        local_folder: None,
+        workshop_folder: None,
+    });
+    state.set_mods(vec![
+        listed_full(
+            "C:/mods/Bob.Tools",
+            "Bob.Tools",
+            "Tools",
+            ModType::SteamWorkshop,
+            Some("111"),
+            Some("https://example.com/bob"),
+            true,
+        ),
+        listed_full(
+            "C:/mods/Alice.Util",
+            "Alice.Util",
+            "Util",
+            ModType::Local,
+            None,
+            Some("https://example.com/alice"),
+            true,
+        ),
+        listed_full(
+            "C:/mods/Dry.Local",
+            "Dry.Local",
+            "Dry",
+            ModType::Local,
+            None,
+            None,
+            true,
+        ),
+    ]);
+    let app = router(state);
+
+    let (status, body) = call(app, post_json_with_token("/api/rentry/upload", "{}")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["url"], "https://rentry.co/uploaded1");
+    assert_eq!(body["mod_count"], 3);
+    assert_eq!(body["truncated"], false);
+    let raw_body = body.to_string();
+    assert!(!raw_body.contains(secret), "响应不能回显授权码");
+    assert!(!raw_body.contains("edit-secret"), "响应不能包含 edit_code");
+
+    let requests = log.lock().expect("记录锁").clone();
+    let post = requests
+        .iter()
+        .find(|item| item.method == "POST" && item.path == "/api/new")
+        .expect("应 POST /api/new");
+    assert_eq!(
+        post.headers.get("rentry-auth").map(String::as_str),
+        Some(secret)
+    );
+    assert_eq!(
+        post.headers.get("referer").map(String::as_str),
+        Some(base.as_str())
+    );
+    assert_eq!(
+        post.headers.get("cookie").map(String::as_str),
+        Some("csrftoken=csrf123")
+    );
+    assert!(post.body.contains("csrfmiddlewaretoken=csrf123"));
+    assert!(post.body.contains("text="));
+    assert!(post.body.contains("Bob.Tools"));
+    assert!(post.body.contains("Alice.Util"));
+    assert!(post.body.contains("Dry.Local"));
+    assert!(post.body.contains("1.5.4408"));
+    assert!(
+        requests
+            .iter()
+            .any(|item| item.path == "/ISteamRemoteStorage/GetPublishedFileDetails/v1/"),
+        "Steam 模组应查询预览图"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn rentry_upload_rejects_oversize_without_truncate_then_truncates() {
+    let root = unique_root("rentry-upload-truncate");
+    write_rentry_settings(&root, None);
+    let (base, log) = rentry_stub::spawn_upload("https://rentry.co/truncated1").await;
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_rentry_base(base);
+    state.set_mods(vec![
+        listed_full(
+            "C:/mods/Good.Mod",
+            "Good.Mod",
+            "Good Mod",
+            ModType::Local,
+            None,
+            None,
+            true,
+        ),
+        listed_full(
+            "C:/mods/Huge.Mod",
+            "Huge.Mod",
+            &"H".repeat(200_000),
+            ModType::Local,
+            None,
+            None,
+            true,
+        ),
+    ]);
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/rentry/upload", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{body}");
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("200,000"), "实际：{message}");
+    assert!(
+        log.lock().expect("记录锁").is_empty(),
+        "未同意截断时不应发上传请求"
+    );
+
+    let (status, body) = call(
+        app,
+        post_json_with_token("/api/rentry/upload", r#"{"truncate":true}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["url"], "https://rentry.co/truncated1");
+    assert_eq!(body["mod_count"], 1);
+    assert_eq!(body["truncated"], true);
+    let requests = log.lock().expect("记录锁").clone();
+    let post = requests
+        .iter()
+        .find(|item| item.method == "POST" && item.path == "/api/new")
+        .expect("应 POST /api/new");
+    assert!(post.body.contains("Good.Mod"));
+    assert!(post.body.contains("truncated"));
+    assert!(
+        post.body.len() < 5_000,
+        "截断后报告应只剩首条模组：{}",
+        post.body.len()
+    );
+    assert!(!post.body.contains("Huge.Mod"));
+
+    std::fs::remove_dir_all(&root).ok();
+}

@@ -148,6 +148,7 @@ mod tests {
             time_updated: 1_700_000_000,
             file_size: 1024,
             creator: "76561198000000000".to_string(),
+            preview_url: "https://img.example/preview.jpg".to_string(),
         }
     }
 

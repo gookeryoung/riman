@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use rimsort_core::settings::UiPrefsStore;
 use rimsort_core::{ListedMod, LoadStatus, ModSummary, Paths, SettingsStore};
 use rimsort_integrations::github::DEFAULT_BASE_URL as GITHUB_BASE_URL;
+use rimsort_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
 use rimsort_integrations::steam::webapi::DEFAULT_BASE_URL;
 use serde::Serialize;
 use tokio::sync::broadcast;
@@ -134,6 +135,8 @@ struct Inner {
     static_dir: RwLock<Option<PathBuf>>,
     /// GitHub API 根地址；测试指向本地 stub，生产用官方地址。
     github_base: RwLock<String>,
+    /// Rentry 根地址；测试指向本地 stub，生产用官方地址。
+    rentry_base: RwLock<String>,
     /// `RIMSORT_GITHUB_TOKEN` 的启动快照；测试可显式覆盖，避免受宿主环境影响（H14）。
     github_env_token: RwLock<Option<String>>,
     tasks: RwLock<BTreeMap<String, Task>>,
@@ -184,6 +187,7 @@ impl AppState {
                 todds: RwLock::new(None),
                 static_dir: RwLock::new(None),
                 github_base: RwLock::new(GITHUB_BASE_URL.to_string()),
+                rentry_base: RwLock::new(RENTRY_BASE_URL.to_string()),
                 github_env_token: RwLock::new(rimsort_integrations::github::env_token()),
                 tasks: RwLock::new(BTreeMap::new()),
                 next_task: AtomicU64::new(0),
@@ -258,6 +262,15 @@ impl AppState {
 
     pub fn github_base(&self) -> String {
         read_lock(&self.inner.github_base).clone()
+    }
+
+    /// 覆盖 Rentry 根地址（只给测试 / 代理用）。
+    pub fn set_rentry_base(&self, base: impl Into<String>) {
+        *write_lock(&self.inner.rentry_base) = base.into();
+    }
+
+    pub fn rentry_base(&self) -> String {
+        read_lock(&self.inner.rentry_base).clone()
     }
 
     /// 覆盖 `RIMSORT_GITHUB_TOKEN` 的启动快照；测试设为 `None` 保证确定性（H14）。

@@ -120,6 +120,9 @@ pub struct PublishedFileDetails {
     /// 作者 SteamID。
     #[serde(default)]
     pub creator: String,
+    /// Workshop 预览图地址；公开详情端点会返回，缺失时为空串。
+    #[serde(default)]
+    pub preview_url: String,
 }
 
 impl PublishedFileDetails {
@@ -494,6 +497,7 @@ mod tests {
             time_updated: 0,
             file_size: 0,
             creator: String::new(),
+            preview_url: String::new(),
         };
         assert!(detail.is_published());
         detail.result = 9;

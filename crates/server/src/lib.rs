@@ -16,6 +16,7 @@ pub mod instance;
 mod instance_paths;
 mod mods_view;
 pub mod player_log;
+pub mod rentry;
 mod settings;
 mod state;
 mod static_files;
@@ -76,6 +77,8 @@ pub fn router(state: AppState) -> Router {
             get(api::get_rules).put(api::put_rules),
         )
         .route("/api/logs/player", get(api::player_log))
+        .route("/api/rentry/import", post(rentry::import))
+        .route("/api/rentry/upload", post(rentry::upload))
         .route("/api/steam/status", get(steam::status))
         .route("/api/steam/download", post(steam::download))
         .route(

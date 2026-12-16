@@ -413,3 +413,39 @@ export interface GitHubPullRequestResult {
   state: string;
   title: string;
 }
+
+/** `POST /api/rentry/import` 请求体。 */
+export interface RentryImportRequest {
+  /** `https://rentry.co/<名称>`（可带 `/raw` 或 `/edit`）。 */
+  link: string;
+}
+
+/** `POST /api/rentry/import` 响应：按导入列表替换激活列表。 */
+export interface RentryImportResult {
+  package_ids: string[];
+  published_file_ids: string[];
+  /** 匹配并启用的模组（`path_hash`，按导入顺序去重）。 */
+  active: string[];
+  /** 其余已扫模组（`path_hash`）。 */
+  inactive: string[];
+  /** 未匹配到已安装模组的 packageId（去重保序）。 */
+  missing: string[];
+  /** 页面里存在但当前未安装的 pfid（去重保序，可交给下载端点）。 */
+  not_installed: string[];
+  /** 已安装但扫描无效的 packageId（跳过，不启用）。 */
+  skipped_invalid: string[];
+}
+
+/** `POST /api/rentry/upload` 请求体。 */
+export interface RentryUploadRequest {
+  /** 报告超过 200,000 字符时是否截断；默认 false。 */
+  truncate?: boolean;
+}
+
+/** `POST /api/rentry/upload` 成功响应。 */
+export interface RentryUploadResult {
+  url: string;
+  /** 实际写入报告的模组数（截断后可能小于激活列表长度）。 */
+  mod_count: number;
+  truncated: boolean;
+}
