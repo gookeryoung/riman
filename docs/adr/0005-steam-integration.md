@@ -96,12 +96,14 @@ Python 版走三条通道：
 | P1 | 已落地 | `crates/integrations/src/steam/cmd.rs`、`crates/integrations/src/steam/collection.rs`、`crates/integrations/src/steam/launch.rs`、`crates/integrations/src/steam/client.rs` | `crates/integrations/tests/steamcmd_parse.rs` | `e918eaf`、`6619624` |
 | P2 | 已落地 | `crates/integrations/src/steam/steamworks.rs`、`crates/integrations/src/steam/client.rs`、`crates/steamworks-ffi/src/lib.rs` | `crates/integrations/tests/steamworks.rs` | `670566e`、`a4fcb3d` |
 | 建库接线 | 已落地 | `crates/core/src/db/builder.rs`、`crates/server/src/db_build.rs`、`crates/cli/src/cmd/build_db.rs` | `crates/core/src/db/builder.rs`（单测）、`crates/cli/tests/build_db_e2e.rs`、`crates/server/tests/api_e2e.rs` | `061beb2` |
+| 下载 / 合集 HTTP 面 | 已落地 | `crates/server/src/steam.rs`、`crates/server/src/state.rs`、`crates/cli/src/main.rs`、`apps/desktop/src-tauri/src/main.rs` | `crates/server/tests/api_e2e.rs`（Steam 6 例）、`crates/server/src/steam.rs`（单测）、`crates/cli/tests/cli_e2e.rs` | `25df476` |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 / P1 / P2 已落地（P0/P1 `e918eaf`、`6619624`；P2 `670566e`、`a4fcb3d`）。P2 的订阅 / 取消订阅 / 重订阅、DLC 安装态查询、`GetAppDependencies` 软依赖查询都已接通；默认发行仍关闭 Steamworks（D4）。
-- 已完成：WebAPI（QueryFiles / GetDetails / GetCollectionDetails）、令牌桶与退避、按 pfid 的缓存、ACF/VDF、SteamCMD 下载与 staging 落盘、嵌套合集展开、`steam://` 启动、建库编排（`QueryFiles` 分页发现 → `GetDetails` 分批 → 缺失子项补拉 → 可选 Steamworks DLC 依赖，`061beb2`）与 CLI `build-db`、server `/api/dbs/update` 全量发现
+- 当前阶段：P0 / P1 / P2 已落地（P0/P1 `e918eaf`、`6619624`；P2 `670566e`、`a4fcb3d`）。P2 的订阅 / 取消订阅 / 重订阅、DLC 安装态查询、`GetAppDependencies` 软依赖查询都已接通；默认发行仍关闭 Steamworks（D4）。P1 的 SteamCMD 下载与合集导入已接通 server HTTP / CLI / 桌面环境变量注入（`25df476`）。
+- 已完成：WebAPI（QueryFiles / GetDetails / GetCollectionDetails）、令牌桶与退避、按 pfid 的缓存、ACF/VDF、SteamCMD 下载与 staging 落盘、嵌套合集展开、`steam://` 启动、建库编排（`QueryFiles` 分页发现 → `GetDetails` 分批 → 缺失子项补拉 → 可选 Steamworks DLC 依赖，`061beb2`）与 CLI `build-db`、server `/api/dbs/update` 全量发现；`GET /api/steam/status`、`POST /api/steam/download`（kind=download 任务、取消 / 同类任务互斥）、`POST /api/steam/collections/import`（展开嵌套合集、已装成员追加到内存激活列表并推 `mods_changed`）、`rimsort serve --steamcmd` 与 `RIMSORT_STEAMCMD`（桌面壳读同一变量）
+- 真实冒烟（2026-12-16）：本机 SteamCMD + 公开条目 HugsLib（`818773962`）下载 `succeeded`，落盘含 `About/About.xml`（packageId `UnlimitedHugs.HugsLib`）；首次旧版自更新耗时且输出只有 `Output`，更新后重新启动登录并下载正常。
 - P2 的 H6 例外：`GetAppDependencies` 没有 `steamworks 0.13` 安全绑定，新增 `crates/steamworks-ffi` 只封装这一个调用；该 crate 排除出 workspace、只在 `--features steamworks` 时编译，`unsafe_code = "allow"` 仅限此 crate。安全边界：`SteamAPI_SteamUGC_v021()` 判空后再用；回调结构体用 `read_unaligned` 按值复制；不保存任何原生指针；回调句柄在等待期间保持存活。
 - P2 打包限制：启用 `feature = "steamworks"` 的发行包仍需把 `steam_api64.dll`（Windows，约 310 KB）放到 exe 旁并遵守 Steamworks SDK 许可；`scripts/package.mjs` 尚未接入这一步。默认发行不启用该 feature，因此 H1 体积不受影响。
-- 下一步：把 SteamCMD 下载 / 合集导入 / `SteamClient` 缓存面接进 server HTTP 与桌面；若要发布启用 Steamworks 的变体，再把 DLL 纳入打包与许可声明。
-- 已知坑：`GetCollectionDetails` 子项只有 `filetype=2` 才是合集；SteamCMD 输出没有版本契约，解析认不出时降级为原始输出；下载 / 详情进度已有事件回调，SSE 端点尚未接入 server；默认构建未编译 steamworks 时 `build-db` 的 DLC 依赖跳过并记 warning，启用该特性后 `app_dependencies` 顺序阻塞查询，全量 3 万条很慢，后续再并行 / 只查新增
+- 下一步：合集导入使用真实 `steam_apikey` 做一次在线冒烟（本轮仅有本地 stub E2E）；若要发布启用 Steamworks 的变体，再把 DLL 纳入打包与许可声明。
+- 已知坑：`GetCollectionDetails` 子项只有 `filetype=2` 才是合集；SteamCMD 输出没有版本契约，解析认不出时降级为原始输出；首次自更新阶段输出全归 `Output`，任务停在 `progress=1`「准备下载 N 个条目」；Windows 旧版自更新曾报重命名 `crashhandler.dll` error 5 并还原，重建新 exe 后再跑成功；默认构建未编译 steamworks 时 `build-db` 的 DLC 依赖跳过并记 warning，启用该特性后 `app_dependencies` 顺序阻塞查询，全量 3 万条很慢，后续再并行 / 只查新增；合集导入只改内存激活列表，需再调 `/api/sort/apply` 才落盘；下载目录 `steamcmd_install_path` 必须是绝对路径（空值回落实例目录）；SteamCMD 可执行文件来自 `--steamcmd` / `RIMSORT_STEAMCMD`，不写 `settings.json`，status 不回显路径或 key
