@@ -1,7 +1,9 @@
 <script lang="ts">
   import { resolveMediaUrl } from "$lib/api";
+  import { errorMessage } from "$lib/errors";
   import { formatBytes, formatUnix, formatVersionTag } from "$lib/format";
   import { t } from "$lib/i18n/index.svelte";
+  import { formatTagsInput, isValidHexColor, parseTagsInput } from "$lib/modaux";
   import { unityRichTextToHtml } from "$lib/richtext";
   import { app } from "$lib/stores/app.svelte";
   import { mods } from "$lib/stores/mods.svelte";
@@ -23,12 +25,53 @@
     Boolean(detail && (detail.errors.length > 0 || detail.warnings.length > 0)),
   );
   let previewFailed = $state(false);
+  let savingAux = $state(false);
+  let colorEnabled = $state(false);
+  let colorDraft = $state("#4c9aff");
+  let tagsDraft = $state("");
+  let notesDraft = $state("");
+  let ignoreWarningsDraft = $state(false);
 
   $effect(() => {
     // 换一个模组时重置图片失败状态。
     void mods.selectedId;
     previewFailed = false;
   });
+
+  $effect(() => {
+    // 选中模组或保存成功返回新详情时，把编辑控件同步为服务端值。
+    const current = detail;
+    if (!current) return;
+    const color = current.color ?? "";
+    colorEnabled = color.length > 0;
+    colorDraft = color.length > 0 ? color : "#4c9aff";
+    tagsDraft = formatTagsInput(current.tags);
+    notesDraft = current.notes;
+    ignoreWarningsDraft = current.ignore_warnings;
+  });
+
+  async function saveAux(): Promise<void> {
+    if (!detail || settings.readOnly || savingAux) return;
+    const color = colorEnabled ? colorDraft.trim() : null;
+    if (color !== null && !isValidHexColor(color)) {
+      toasts.push(t("detail.aux.invalid_color"), "error");
+      return;
+    }
+    savingAux = true;
+    try {
+      await mods.patchAux(detail.id, {
+        color,
+        tags: parseTagsInput(tagsDraft),
+        notes: notesDraft,
+        ignore_warnings: ignoreWarningsDraft,
+      });
+      toasts.push(t("detail.aux.saved"), "success", 1800);
+    } catch (error) {
+      toasts.push(errorMessage(error), "error");
+    } finally {
+      savingAux = false;
+    }
+  }
 
   function reasonLabel(code: string): string {
     const key = `detail.reason.${code}`;
@@ -196,24 +239,78 @@
       </div>
 
       <div class="detail-section">
-        <div class="section-title">{t("detail.tags")}</div>
-        {#if detail.tags.length === 0}
-          <span class="empty-note">{t("detail.none")}</span>
-        {:else}
-          <div class="chips">
-            {#each detail.tags as tag (tag)}
-              <span class="tag-chip tag">{tag}</span>
-            {/each}
-          </div>
+        <div class="section-title">{t("detail.aux.title")}</div>
+        {#if settings.readOnly}
+          <span class="empty-note">{t("detail.aux.read_only")}</span>
         {/if}
-      </div>
-
-      {#if detail.notes}
-        <div class="detail-section">
-          <div class="section-title">{t("detail.notes")}</div>
-          <div class="notes">{detail.notes}</div>
+        <div class="aux-form">
+          <div class="aux-color-row">
+            <label class="check-row">
+              <input
+                type="checkbox"
+                bind:checked={colorEnabled}
+                disabled={settings.readOnly || savingAux}
+              />
+              <span>{t("detail.aux.color_enable")}</span>
+            </label>
+            <input
+              type="color"
+              aria-label={t("detail.aux.color")}
+              bind:value={colorDraft}
+              disabled={!colorEnabled || settings.readOnly || savingAux}
+            />
+            {#if colorEnabled}
+              <button
+                class="btn sm"
+                onclick={() => (colorEnabled = false)}
+                disabled={settings.readOnly || savingAux}
+              >
+                {t("detail.aux.clear_color")}
+              </button>
+            {/if}
+          </div>
+          <div class="field">
+            <label for="aux-tags">{t("detail.aux.tags")}</label>
+            <input
+              id="aux-tags"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder={t("detail.aux.tags_placeholder")}
+              bind:value={tagsDraft}
+              disabled={settings.readOnly || savingAux}
+            />
+          </div>
+          <div class="field">
+            <label for="aux-notes">{t("detail.aux.notes")}</label>
+            <textarea
+              id="aux-notes"
+              rows="3"
+              placeholder={t("detail.aux.notes_placeholder")}
+              bind:value={notesDraft}
+              disabled={settings.readOnly || savingAux}
+            ></textarea>
+          </div>
+          <label class="check-row">
+            <input
+              type="checkbox"
+              bind:checked={ignoreWarningsDraft}
+              disabled={settings.readOnly || savingAux}
+            />
+            <span>{t("detail.aux.ignore_warnings")}</span>
+          </label>
+          <div class="aux-actions">
+            <button
+              class="btn sm primary"
+              onclick={() => void saveAux()}
+              disabled={settings.readOnly || savingAux}
+            >
+              <Icon name="check" size={13} />
+              {t("detail.aux.save")}
+            </button>
+          </div>
         </div>
-      {/if}
+      </div>
 
       <div class="detail-section">
         <div class="section-title">

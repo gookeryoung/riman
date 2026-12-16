@@ -12,6 +12,7 @@
 //! | `mod_type_filter` | `settings.json` 的 `mod_type_filter` | 同名 |
 //! | `show_startup_impact` | `settings.json` 的 `mod_list_startup_impact` | 前端叫 `show_*` |
 //! | `sorting_algorithm` | `settings.json` 的 `sorting_algorithm` | `Topological` / `Alphabetical` |
+//! | 5 个排序 / 扫描开关 | `settings.json` 同名键 | P0（ADR 0012 D6）：`use_moddependencies_as_loadTheseBefore`、`use_alternative_package_ids_as_satisfying_dependencies`、`prefer_versioned_about_tags`、`case_insensitive_about_xml_lookup`、`check_dependencies_on_sort` |
 
 use rimsort_core::Paths;
 use rimsort_core::settings::{Settings, UiPrefs, UiPrefsStore, UiTheme};
@@ -30,6 +31,13 @@ pub struct SettingsSummary {
     pub show_tags: bool,
     pub show_startup_impact: bool,
     pub sorting_algorithm: String,
+    /// 以下 5 个开关与 `settings.json` 同名（ADR 0012 D6 / P0）。
+    #[allow(non_snake_case)]
+    pub use_moddependencies_as_loadTheseBefore: bool,
+    pub use_alternative_package_ids_as_satisfying_dependencies: bool,
+    pub prefer_versioned_about_tags: bool,
+    pub case_insensitive_about_xml_lookup: bool,
+    pub check_dependencies_on_sort: bool,
 }
 
 /// `language`（Python 口径 `en_US` / `zh_CN` / …）→ 前端 `locale`。
@@ -64,6 +72,12 @@ impl SettingsSummary {
             show_tags: prefs.show_tags,
             show_startup_impact: settings.mod_list_startup_impact,
             sorting_algorithm: settings.sorting_algorithm.clone(),
+            use_moddependencies_as_loadTheseBefore: settings.use_moddependencies_as_loadTheseBefore,
+            use_alternative_package_ids_as_satisfying_dependencies: settings
+                .use_alternative_package_ids_as_satisfying_dependencies,
+            prefer_versioned_about_tags: settings.prefer_versioned_about_tags,
+            case_insensitive_about_xml_lookup: settings.case_insensitive_about_xml_lookup,
+            check_dependencies_on_sort: settings.check_dependencies_on_sort,
         }
     }
 
@@ -82,6 +96,12 @@ pub struct SettingsPatch {
     pub show_tags: Option<bool>,
     pub show_startup_impact: Option<bool>,
     pub sorting_algorithm: Option<String>,
+    #[allow(non_snake_case)]
+    pub use_moddependencies_as_loadTheseBefore: Option<bool>,
+    pub use_alternative_package_ids_as_satisfying_dependencies: Option<bool>,
+    pub prefer_versioned_about_tags: Option<bool>,
+    pub case_insensitive_about_xml_lookup: Option<bool>,
+    pub check_dependencies_on_sort: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -120,6 +140,22 @@ impl SettingsPatch {
                     }
                     patch.sorting_algorithm = Some(raw.to_string());
                 }
+                "use_moddependencies_as_loadTheseBefore" => {
+                    patch.use_moddependencies_as_loadTheseBefore = Some(expect_bool(key, value)?);
+                }
+                "use_alternative_package_ids_as_satisfying_dependencies" => {
+                    patch.use_alternative_package_ids_as_satisfying_dependencies =
+                        Some(expect_bool(key, value)?);
+                }
+                "prefer_versioned_about_tags" => {
+                    patch.prefer_versioned_about_tags = Some(expect_bool(key, value)?);
+                }
+                "case_insensitive_about_xml_lookup" => {
+                    patch.case_insensitive_about_xml_lookup = Some(expect_bool(key, value)?);
+                }
+                "check_dependencies_on_sort" => {
+                    patch.check_dependencies_on_sort = Some(expect_bool(key, value)?);
+                }
                 other => return Err(format!("未知的设置字段：{other}")),
             }
         }
@@ -137,6 +173,13 @@ impl SettingsPatch {
             || self.mod_type_filter.is_some()
             || self.show_startup_impact.is_some()
             || self.sorting_algorithm.is_some()
+            || self.use_moddependencies_as_loadTheseBefore.is_some()
+            || self
+                .use_alternative_package_ids_as_satisfying_dependencies
+                .is_some()
+            || self.prefer_versioned_about_tags.is_some()
+            || self.case_insensitive_about_xml_lookup.is_some()
+            || self.check_dependencies_on_sort.is_some()
     }
 
     /// 在当前摘要上叠加补丁，得到响应与内存快照的新值。
@@ -153,6 +196,21 @@ impl SettingsPatch {
                 .sorting_algorithm
                 .clone()
                 .unwrap_or_else(|| current.sorting_algorithm.clone()),
+            use_moddependencies_as_loadTheseBefore: self
+                .use_moddependencies_as_loadTheseBefore
+                .unwrap_or(current.use_moddependencies_as_loadTheseBefore),
+            use_alternative_package_ids_as_satisfying_dependencies: self
+                .use_alternative_package_ids_as_satisfying_dependencies
+                .unwrap_or(current.use_alternative_package_ids_as_satisfying_dependencies),
+            prefer_versioned_about_tags: self
+                .prefer_versioned_about_tags
+                .unwrap_or(current.prefer_versioned_about_tags),
+            case_insensitive_about_xml_lookup: self
+                .case_insensitive_about_xml_lookup
+                .unwrap_or(current.case_insensitive_about_xml_lookup),
+            check_dependencies_on_sort: self
+                .check_dependencies_on_sort
+                .unwrap_or(current.check_dependencies_on_sort),
         }
     }
 }
@@ -210,6 +268,21 @@ pub fn persist(
         if let Some(value) = &patch.sorting_algorithm {
             settings.sorting_algorithm = value.clone();
         }
+        if let Some(value) = patch.use_moddependencies_as_loadTheseBefore {
+            settings.use_moddependencies_as_loadTheseBefore = value;
+        }
+        if let Some(value) = patch.use_alternative_package_ids_as_satisfying_dependencies {
+            settings.use_alternative_package_ids_as_satisfying_dependencies = value;
+        }
+        if let Some(value) = patch.prefer_versioned_about_tags {
+            settings.prefer_versioned_about_tags = value;
+        }
+        if let Some(value) = patch.case_insensitive_about_xml_lookup {
+            settings.case_insensitive_about_xml_lookup = value;
+        }
+        if let Some(value) = patch.check_dependencies_on_sort {
+            settings.check_dependencies_on_sort = value;
+        }
         store
             .save_with_backup(&settings)
             .map_err(|err| ApiError::internal(format!("保存设置失败：{err}")))?;
@@ -253,6 +326,11 @@ mod tests {
             show_tags: false,
             show_startup_impact: false,
             sorting_algorithm: "Topological".to_string(),
+            use_moddependencies_as_loadTheseBefore: false,
+            use_alternative_package_ids_as_satisfying_dependencies: true,
+            prefer_versioned_about_tags: true,
+            case_insensitive_about_xml_lookup: false,
+            check_dependencies_on_sort: true,
         };
         let patch =
             SettingsPatch::parse(&json!({ "theme": "light", "sorting_algorithm": "Alphabetical" }))

@@ -3,6 +3,7 @@
 
   import NavRail from "./components/NavRail.svelte";
   import ShellHeader from "./components/ShellHeader.svelte";
+  import SortWarningsDialog from "./components/SortWarningsDialog.svelte";
   import StatusBar from "./components/StatusBar.svelte";
   import ToastStack from "./components/ToastStack.svelte";
   import DragLayer from "./components/DragLayer.svelte";
@@ -26,6 +27,8 @@
 
   let page = $state<PageId>("mods");
   let searchScope = $state<ListId>("active");
+  let warningTask = $state<Task | null>(null);
+  const warningDetail = $derived(warningTask?.detail ?? null);
 
   let disposed = false;
   let pumping = false;
@@ -110,6 +113,7 @@
     } else if (kind.includes("sort")) {
       mods.dirty = true;
       status.set(t("status.sorted"));
+      if (task.detail && task.detail.total > 0) warningTask = task;
     } else status.set(task.message || t("status.ready"));
   }
 
@@ -273,5 +277,8 @@
   </div>
 
   <ToastStack />
+  {#if warningDetail}
+    <SortWarningsDialog detail={warningDetail} onclose={() => (warningTask = null)} />
+  {/if}
   <DragLayer />
 {/if}

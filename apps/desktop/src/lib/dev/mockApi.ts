@@ -14,6 +14,7 @@ import type {
 } from "../types";
 import { createFixture, createPlayerLog, createRulesDocuments, filterAndSort } from "./fixtures";
 import { computeLogStats } from "../logs";
+import { isValidHexColor, normalizeTagList } from "../modaux";
 
 const DELAY_MS = 60;
 
@@ -55,6 +56,11 @@ export function createMockApi(): ApiClient {
     show_tags: false,
     show_startup_impact: false,
     sorting_algorithm: "Topological",
+    use_moddependencies_as_loadTheseBefore: false,
+    use_alternative_package_ids_as_satisfying_dependencies: true,
+    prefer_versioned_about_tags: true,
+    case_insensitive_about_xml_lookup: false,
+    check_dependencies_on_sort: true,
   };
   const tasks: Task[] = [];
   const dbs = fixture.dbs.map((db) => ({ ...db }));
@@ -149,6 +155,28 @@ export function createMockApi(): ApiClient {
       const detail: ModDetail | null = fixture.detail(id);
       if (!detail) throw new Error(`unknown mod ${id}`);
       return { ...detail, active: activeOrder.includes(id) };
+    },
+
+    async patchModAux(id, patch) {
+      await wait(DELAY_MS / 2);
+      const detail = fixture.detail(id);
+      const summary = byId.get(id);
+      if (!detail || !summary) throw new ApiError("not_found", `unknown mod ${id}`, 404);
+      if (patch.color !== undefined) {
+        if (patch.color !== null && !isValidHexColor(patch.color)) {
+          throw new ApiError("invalid_request", "color 只接受 #rrggbb 或 null", 400);
+        }
+        detail.color = patch.color;
+        summary.color = patch.color;
+      }
+      if (patch.tags !== undefined) {
+        const tags = normalizeTagList(patch.tags);
+        detail.tags = tags;
+        summary.tags = tags;
+      }
+      if (patch.notes !== undefined) detail.notes = patch.notes;
+      if (patch.ignore_warnings !== undefined) detail.ignore_warnings = patch.ignore_warnings;
+      return clone({ ...detail, active: activeOrder.includes(id) });
     },
 
     async setActive(active) {

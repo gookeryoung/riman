@@ -222,7 +222,7 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
   `steam_client_integration` 与 `launch_via_steam_protocol`。
 
 设置页的路径编辑走独立接口 `GET|PATCH /api/instance` 与 `POST /api/instance/autodetect`（不混进
-`PATCH /api/settings`；校验口径与重新扫描行为见 S0001 §4）。
+`PATCH /api/settings`；校验口径与重新扫描行为见 S0006）。
 
 运行时切换当前实例走 `GET /api/instances` 与 `POST /api/instances/switch`（ADR 0011）：切换只改
 `current_instance` / `current_instance_path`（走 `SettingsStore::save_with_backup`，备份落 `backups/settings/`）

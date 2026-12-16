@@ -5,6 +5,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,7 +34,7 @@ impl TaskStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Task {
     pub id: String,
     /// 任务类型，如 `sort`（前端按 kind 决定文案）。
@@ -42,6 +43,9 @@ pub struct Task {
     /// 0–100；无法估计时为 `null`。
     pub progress: Option<u8>,
     pub message: String,
+    /// 结构化结果（如排序警告）；无结果时省略，保持旧客户端兼容（ADR 0012 D6）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Value>,
     /// unix 秒。
     pub started_at: u64,
     /// unix 秒；未结束时为 `null`。
@@ -56,6 +60,7 @@ impl Task {
             status: TaskStatus::Queued,
             progress: None,
             message: "排队中".to_string(),
+            detail: None,
             started_at: now_secs(),
             finished_at: None,
         }

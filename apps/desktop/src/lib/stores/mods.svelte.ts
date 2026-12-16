@@ -3,7 +3,14 @@ import { errorMessage } from "../errors";
 import { t } from "../i18n/index.svelte";
 import type { DropPayload } from "../dnd/session";
 import { insertAt, moveWithin, removeIds } from "../dnd/session";
-import { ALL_SOURCES, type ListId, type ModDetail, type ModQuery, type ModSummary } from "../types";
+import {
+  ALL_SOURCES,
+  type ListId,
+  type ModAuxPatch,
+  type ModDetail,
+  type ModQuery,
+  type ModSummary,
+} from "../types";
 import { toasts } from "./toast.svelte";
 import { status } from "./status.svelte";
 
@@ -170,6 +177,19 @@ class ModsStore {
     } finally {
       if (this.selectedId === id) this.detailLoading = false;
     }
+  }
+
+  /** 保存颜色 / 标签 / 备注 / 忽略警告；同步详情缓存与两个列表里的摘要字段。 */
+  async patchAux(id: string, patch: ModAuxPatch): Promise<void> {
+    const updated = await getApi().patchModAux(id, patch);
+    this.details = { ...this.details, [id]: updated };
+    const apply = (items: ModSummary[]): ModSummary[] =>
+      items.map((item) =>
+        item.id === id ? { ...item, color: updated.color, tags: updated.tags } : item,
+      );
+    this.active.items = apply(this.active.items);
+    this.inactive.items = apply(this.inactive.items);
+    this.rememberTags([updated]);
   }
 
   async toggleActive(id: string): Promise<void> {

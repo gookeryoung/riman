@@ -10,6 +10,11 @@ const DEFAULTS: SettingsSummary = {
   show_tags: false,
   show_startup_impact: false,
   sorting_algorithm: "Topological",
+  use_moddependencies_as_loadTheseBefore: false,
+  use_alternative_package_ids_as_satisfying_dependencies: true,
+  prefer_versioned_about_tags: true,
+  case_insensitive_about_xml_lookup: false,
+  check_dependencies_on_sort: true,
 };
 
 class SettingsStore {

@@ -12,6 +12,7 @@ import type {
   InstanceList,
   InstancePaths,
   InstancePathsPatch,
+  ModAuxPatch,
   ModDetail,
   ModListResponse,
   ModQuery,
@@ -112,6 +113,8 @@ export interface ApiClient {
   bootstrap(): Promise<Bootstrap>;
   listMods(query: ModQuery, signal?: AbortSignal): Promise<ModListResponse>;
   getMod(id: string): Promise<ModDetail>;
+  /** 编辑颜色 / 标签 / 备注 / 忽略警告，返回更新后的详情。 */
+  patchModAux(id: string, patch: ModAuxPatch): Promise<ModDetail>;
   /** 用完整的活动列表顺序替换服务端活动列表（拖拽 / 启用禁用后调用）。 */
   setActive(active: string[]): Promise<void>;
   startSort(): Promise<TaskRef>;
@@ -206,6 +209,11 @@ export function createApi(options: ApiOptions): ApiClient {
     listMods: (query, signal) =>
       request<ModListResponse>(`/api/mods?${encodeModQuery(query).toString()}`, { signal }),
     getMod: (id) => request<ModDetail>(`/api/mods/${encodeURIComponent(id)}`),
+    patchModAux: (id, patch) =>
+      request<ModDetail>(`/api/mods/${encodeURIComponent(id)}/aux`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
     setActive: (active) =>
       request<void>("/api/mods/active", { method: "POST", body: JSON.stringify({ active }) }),
     startSort: () => request<TaskRef>("/api/sort", { method: "POST", body: "{}" }),

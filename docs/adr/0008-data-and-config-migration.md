@@ -131,7 +131,7 @@ Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子
 
 实例路径（2026-12-16 落地）走独立接口 `GET|PATCH /api/instance`、`POST /api/instance/autodetect`
 （不混进 `PATCH /api/settings`）；启动时对空路径字段做平台自动探测并写回（只填空、写前备份、只读不写），
-探测规则见 S0002 §4，端点口径见 S0001 §4。
+探测规则见 S0002 §4，端点口径见 S0006。
 
 ## 交接（会话结束更新）
 

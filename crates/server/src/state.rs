@@ -332,6 +332,22 @@ impl AppState {
         *write_lock(&self.inner.active) = order;
     }
 
+    /// 替换扫描结果，但保留内存里现有的激活顺序（只丢弃已不存在的路径）。
+    ///
+    /// 扫描开关变更后的重扫只改变解析结果，不应把用户尚未保存的排序 / 启用改动重置掉。
+    pub fn replace_mods_keep_active(&self, mods: Vec<ListedMod>) {
+        let kept: BTreeSet<PathBuf> = mods
+            .iter()
+            .filter(|item| item.valid)
+            .map(|item| item.path.clone())
+            .collect();
+        // 锁顺序与 mods_in_active_order 一致：先 mods，再 active。
+        let mut mods_guard = write_lock(&self.inner.mods);
+        let mut active = write_lock(&self.inner.active);
+        active.retain(|path| kept.contains(path));
+        *mods_guard = mods;
+    }
+
     pub fn mods(&self) -> Vec<ListedMod> {
         read_lock(&self.inner.mods).clone()
     }
@@ -471,6 +487,18 @@ impl AppState {
         progress: Option<u8>,
         message: impl Into<String>,
     ) -> Option<Task> {
+        self.update_task_with_detail(id, status, progress, message, None)
+    }
+
+    /// 同 [`AppState::update_task`]，终态时可附带结构化 `detail`（如排序警告视图）。
+    pub fn update_task_with_detail(
+        &self,
+        id: &str,
+        status: TaskStatus,
+        progress: Option<u8>,
+        message: impl Into<String>,
+        detail: Option<serde_json::Value>,
+    ) -> Option<Task> {
         let snapshot = {
             let mut tasks = write_lock(&self.inner.tasks);
             let task = tasks.get_mut(id)?;
@@ -480,6 +508,9 @@ impl AppState {
             task.status = status;
             task.progress = progress;
             task.message = message.into();
+            if detail.is_some() {
+                task.detail = detail;
+            }
             if status.is_terminal() {
                 task.finished_at = Some(now_secs());
             }

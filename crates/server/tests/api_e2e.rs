@@ -183,6 +183,17 @@ async fn bootstrap_matches_frontend_contract() {
     assert_eq!(settings["show_tags"], false);
     assert_eq!(settings["show_startup_impact"], false);
     assert_eq!(settings["sorting_algorithm"], "Topological");
+    assert_eq!(settings["use_moddependencies_as_loadTheseBefore"], false);
+    assert_eq!(
+        settings["use_alternative_package_ids_as_satisfying_dependencies"],
+        true
+    );
+    assert_eq!(settings["prefer_versioned_about_tags"], true);
+    assert_eq!(
+        settings["case_insensitive_about_xml_lookup"],
+        cfg!(target_os = "linux")
+    );
+    assert_eq!(settings["check_dependencies_on_sort"], true);
     assert_eq!(body["instance"]["name"], "");
     assert!(body["instance"]["path_hash"].is_string());
 }
@@ -199,6 +210,17 @@ async fn settings_get_returns_frontend_summary() {
     assert_eq!(body["show_tags"], false);
     assert_eq!(body["show_startup_impact"], false);
     assert_eq!(body["sorting_algorithm"], "Topological");
+    assert_eq!(body["use_moddependencies_as_loadTheseBefore"], false);
+    assert_eq!(
+        body["use_alternative_package_ids_as_satisfying_dependencies"],
+        true
+    );
+    assert_eq!(body["prefer_versioned_about_tags"], true);
+    assert_eq!(
+        body["case_insensitive_about_xml_lookup"],
+        cfg!(target_os = "linux")
+    );
+    assert_eq!(body["check_dependencies_on_sort"], true);
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -236,7 +258,7 @@ async fn settings_patch_persists_to_disk_and_survives_restart() {
     let backups_before = count_backups();
 
     let request = patch_json_with_token(
-        r#"{"theme":"light","locale":"zh","show_tags":true,"show_startup_impact":true,"mod_type_filter":false,"sorting_algorithm":"Alphabetical"}"#,
+        r#"{"theme":"light","locale":"zh","show_tags":true,"show_startup_impact":true,"mod_type_filter":false,"sorting_algorithm":"Alphabetical","use_moddependencies_as_loadTheseBefore":true,"use_alternative_package_ids_as_satisfying_dependencies":false,"prefer_versioned_about_tags":false,"case_insensitive_about_xml_lookup":true,"check_dependencies_on_sort":false}"#,
     );
     let (status, body) = call(router(state.clone()), request).await;
     assert_eq!(status, StatusCode::OK, "响应：{body}");
@@ -246,6 +268,14 @@ async fn settings_patch_persists_to_disk_and_survives_restart() {
     assert_eq!(body["show_startup_impact"], true);
     assert_eq!(body["mod_type_filter"], false);
     assert_eq!(body["sorting_algorithm"], "Alphabetical");
+    assert_eq!(body["use_moddependencies_as_loadTheseBefore"], true);
+    assert_eq!(
+        body["use_alternative_package_ids_as_satisfying_dependencies"],
+        false
+    );
+    assert_eq!(body["prefer_versioned_about_tags"], false);
+    assert_eq!(body["case_insensitive_about_xml_lookup"], true);
+    assert_eq!(body["check_dependencies_on_sort"], false);
 
     // GET 与 PATCH 响应一致（内存快照已更新）。
     let (_, again) = call(router(state), get_with_token("/api/settings")).await;
@@ -265,6 +295,14 @@ async fn settings_patch_persists_to_disk_and_survives_restart() {
     assert_eq!(saved["mod_list_startup_impact"], true);
     assert_eq!(saved["mod_type_filter"], false);
     assert_eq!(saved["sorting_algorithm"], "Alphabetical");
+    assert_eq!(saved["use_moddependencies_as_loadTheseBefore"], true);
+    assert_eq!(
+        saved["use_alternative_package_ids_as_satisfying_dependencies"],
+        false
+    );
+    assert_eq!(saved["prefer_versioned_about_tags"], false);
+    assert_eq!(saved["case_insensitive_about_xml_lookup"], true);
+    assert_eq!(saved["check_dependencies_on_sort"], false);
     assert_eq!(saved["schema_version"], 1);
     assert_eq!(saved["my_future_field"], "keep-me");
     assert!(saved.get("theme").is_none(), "界面偏好不进 settings.json");
@@ -293,6 +331,8 @@ async fn settings_patch_rejects_unknown_fields_and_bad_values() {
         r#"{"locale":"fr"}"#,
         r#"{"show_tags":"yes"}"#,
         r#"{"sorting_algorithm":"Random"}"#,
+        r#"{"check_dependencies_on_sort":"yes"}"#,
+        r#"{"prefer_versioned_about_tags":1}"#,
         r#"[]"#,
     ] {
         let (status, response) = call(router(state.clone()), patch_json_with_token(body)).await;
@@ -4464,6 +4504,440 @@ async fn rentry_upload_rejects_oversize_without_truncate_then_truncates() {
         post.body.len()
     );
     assert!(!post.body.contains("Huge.Mod"));
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn sort_task_detail_maps_warnings_without_paths_and_respects_check_switch() {
+    let root = unique_root("sort-warnings");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let mut owner = listed("C:/mods/Owner.Mod", "Owner.Mod", "Owner", true);
+    let owner_about = owner.about.as_mut().expect("构造的模组带 About");
+    owner_about
+        .rules
+        .dependencies
+        .push(rimsort_core::ModDependency {
+            package_id: PackageId::new("Missing.Lib"),
+            display_name: None,
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+    owner_about
+        .rules
+        .incompatible_with
+        .push(PackageId::new("Other.Mod"));
+    let other = listed("C:/mods/Other.Mod", "Other.Mod", "Other", true);
+    let mut broken = listed("C:/mods/Carol.Broken", "Carol.Broken", "Broken", false);
+    broken.about = None;
+    broken.invalid_reason = Some(rimsort_core::InvalidReason::MissingAbout);
+
+    state.set_mods(vec![owner, other, broken]);
+    let active_with_edges = vec![
+        PathBuf::from("C:/mods/Owner.Mod"),
+        PathBuf::from("C:/mods/Other.Mod"),
+        PathBuf::from("C:/mods/Carol.Broken"),
+        PathBuf::from("C:/mods/Ghost.Mod"),
+    ];
+    state.set_active_order(active_with_edges.clone());
+    let app = router(state.clone());
+
+    let (status, body) = call(app.clone(), post_with_token("/api/sort")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id 是字符串");
+    let task = wait_for_task(app.clone(), task_id).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    let detail = &task["detail"];
+    assert!(detail.is_object(), "排序成功必须带 detail：{task}");
+
+    let missing = detail["missing_dependencies"]
+        .as_array()
+        .expect("missing_dependencies 是数组");
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0]["owner_package_id"], "Owner.Mod");
+    assert_eq!(missing[0]["owner_name"], "Owner");
+    assert_eq!(missing[0]["owner_id"], "C:-mods-Owner.Mod");
+    assert_eq!(missing[0]["declared_package_id"], "Missing.Lib");
+
+    let incompatibilities = detail["incompatibilities"]
+        .as_array()
+        .expect("incompatibilities 是数组");
+    assert_eq!(incompatibilities.len(), 1);
+    let pair = &incompatibilities[0];
+    let pair_ids = [
+        pair["left_package_id"].as_str().unwrap_or_default(),
+        pair["right_package_id"].as_str().unwrap_or_default(),
+    ];
+    assert!(
+        pair_ids.contains(&"Owner.Mod") && pair_ids.contains(&"Other.Mod"),
+        "{pair}"
+    );
+    let pair_names = [
+        pair["left_name"].as_str().unwrap_or_default(),
+        pair["right_name"].as_str().unwrap_or_default(),
+    ];
+    assert!(
+        pair_names.contains(&"Owner") && pair_names.contains(&"Other"),
+        "{pair}"
+    );
+
+    let invalid = detail["invalid_mods"]
+        .as_array()
+        .expect("invalid_mods 是数组");
+    assert_eq!(invalid.len(), 1);
+    assert_eq!(invalid[0]["id"], "C:-mods-Carol.Broken");
+    assert_eq!(invalid[0]["reason"], "missing.about");
+    assert_eq!(detail["unknown_active_paths"], 1);
+    assert_eq!(detail["ignored_inferred_edges"], 0);
+    assert_eq!(
+        detail["total"],
+        (missing.len()
+            + incompatibilities.len()
+            + invalid.len()
+            + detail["unknown_active_paths"].as_u64().unwrap_or(0) as usize
+            + detail["ignored_inferred_edges"].as_u64().unwrap_or(0) as usize) as u64
+    );
+    let serialized = detail.to_string();
+    assert!(
+        !serialized.contains("C:/mods") && !serialized.contains("Ghost"),
+        "detail 不得泄露真实路径：{serialized}"
+    );
+
+    // 关闭排序时依赖检查：缺失依赖不再出现在 detail，其余警告照常返回。
+    let (status, body) = call(
+        router(state.clone()),
+        patch_json_with_token(r#"{"check_dependencies_on_sort":false}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["check_dependencies_on_sort"], false);
+    state.set_active_order(active_with_edges);
+    let (status, body) = call(app.clone(), post_with_token("/api/sort")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id 是字符串");
+    let task = wait_for_task(app.clone(), task_id).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    let detail = &task["detail"];
+    assert_eq!(
+        detail["missing_dependencies"],
+        serde_json::json!([]),
+        "check_dependencies_on_sort=false 不弹缺失依赖"
+    );
+    assert_eq!(detail["invalid_mods"].as_array().map(Vec::len), Some(1));
+    assert_eq!(detail["unknown_active_paths"], 1);
+    assert_eq!(detail["total"], 3, "只剩不兼容 + 无效模组 + 未知路径");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn sort_task_reads_moddependencies_and_alternative_package_id_switches() {
+    let root = unique_root("sort-switches");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let mut alpha = listed("C:/mods/Alpha.Mod", "Alpha.Mod", "Alpha", true);
+    alpha
+        .about
+        .as_mut()
+        .expect("构造的模组带 About")
+        .rules
+        .dependencies
+        .push(rimsort_core::ModDependency {
+            package_id: PackageId::new("Zeta.Mod"),
+            display_name: None,
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+    let mut bravo = listed("C:/mods/Bravo.Mod", "Bravo.Mod", "Bravo", true);
+    bravo
+        .about
+        .as_mut()
+        .expect("构造的模组带 About")
+        .rules
+        .dependencies
+        .push(rimsort_core::ModDependency {
+            package_id: PackageId::new("Missing.Lib"),
+            display_name: Some("Missing".to_string()),
+            workshop_url: None,
+            alternative_package_ids: vec![PackageId::new("Alt.Lib")],
+        });
+    let alt = listed("C:/mods/Alt.Lib", "Alt.Lib", "Alt", true);
+    let zeta = listed("C:/mods/Zeta.Mod", "Zeta.Mod", "Zeta", true);
+    state.set_mods(vec![alpha, bravo, alt, zeta]);
+    let app = router(state.clone());
+
+    // 默认：不把 modDependencies 当加载顺序；替代 packageId 生效。
+    let (status, body) = call(app.clone(), post_with_token("/api/sort")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id 是字符串");
+    let task = wait_for_task(app.clone(), task_id).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(
+        task["detail"]["missing_dependencies"],
+        serde_json::json!([])
+    );
+    let (_, ordered) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    let ids = active_package_ids(&ordered);
+    let pos = |id: &str| {
+        ids.iter()
+            .position(|item| *item == id)
+            .expect("模组在激活列表里")
+    };
+    assert!(
+        pos("Alpha.Mod") < pos("Zeta.Mod"),
+        "默认不按依赖推断拉后 Alpha：{ids:?}"
+    );
+
+    let (status, body) = call(
+        router(state.clone()),
+        patch_json_with_token(
+            r#"{"use_moddependencies_as_loadTheseBefore":true,"use_alternative_package_ids_as_satisfying_dependencies":false}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["use_moddependencies_as_loadTheseBefore"], true);
+    assert_eq!(
+        body["use_alternative_package_ids_as_satisfying_dependencies"],
+        false
+    );
+
+    let (status, body) = call(app.clone(), post_with_token("/api/sort")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id 是字符串");
+    let task = wait_for_task(app.clone(), task_id).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    let (_, ordered) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    let ids = active_package_ids(&ordered);
+    let pos = |id: &str| {
+        ids.iter()
+            .position(|item| *item == id)
+            .expect("模组在激活列表里")
+    };
+    assert!(
+        pos("Zeta.Mod") < pos("Alpha.Mod"),
+        "开启依赖推断后 Zeta 应排在 Alpha 前：{ids:?}"
+    );
+    let missing = task["detail"]["missing_dependencies"]
+        .as_array()
+        .expect("missing_dependencies 是数组");
+    assert_eq!(missing.len(), 1, "{task}");
+    assert_eq!(missing[0]["owner_package_id"], "Bravo.Mod");
+    assert_eq!(missing[0]["declared_package_id"], "Missing.Lib");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn mod_aux_patch_updates_detail_list_and_validates() {
+    let root = unique_root("mod-aux");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![listed(
+        "C:/mods/Bob.Tools",
+        "Bob.Tools",
+        "Tools",
+        true,
+    )]);
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        json_request(
+            "PATCH",
+            "/api/mods/C:-mods-Bob.Tools/aux",
+            r##"{"color":"#4C9AFF","tags":[" QoL ","qol","","UI"],"notes":"note","ignore_warnings":true}"##,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["color"], "#4C9AFF");
+    assert_eq!(body["tags"], serde_json::json!(["qol", "ui"]));
+    assert_eq!(body["notes"], "note");
+    assert_eq!(body["ignore_warnings"], true);
+    assert!(body.get("path").is_none(), "aux 响应也不得下发真实路径");
+
+    let (status, detail) = call(app.clone(), get_with_token("/api/mods/C:-mods-Bob.Tools")).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["color"], "#4C9AFF");
+    assert_eq!(detail["tags"], serde_json::json!(["qol", "ui"]));
+    assert_eq!(detail["notes"], "note");
+    assert_eq!(detail["ignore_warnings"], true);
+
+    let (_, list) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    assert_eq!(list["items"][0]["color"], "#4C9AFF");
+    assert_eq!(list["items"][0]["tags"], serde_json::json!(["qol", "ui"]));
+
+    // 部分更新：只清颜色与备注，标签和忽略警告保持。
+    let (status, body) = call(
+        app.clone(),
+        json_request(
+            "PATCH",
+            "/api/mods/C:-mods-Bob.Tools/aux",
+            r#"{"color":null,"notes":""}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["color"].is_null());
+    assert_eq!(body["notes"], "");
+    assert_eq!(body["tags"], serde_json::json!(["qol", "ui"]));
+    assert_eq!(body["ignore_warnings"], true);
+
+    let (status, body) = call(
+        app.clone(),
+        json_request("PATCH", "/api/mods/C:-mods-Bob.Tools/aux", r#"{"tags":[]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["tags"], serde_json::json!([]));
+
+    for body in [
+        r#"{"color":"red"}"#,
+        r##"{"color":"#12345"}"##,
+        r#"{"color":123}"#,
+        r#"{"tags":"qol"}"#,
+        r#"{"tags":[1]}"#,
+        r#"{"notes":1}"#,
+        r#"{"ignore_warnings":"yes"}"#,
+        r#"{"nope":true}"#,
+        r#"[]"#,
+    ] {
+        let (status, response) = call(
+            app.clone(),
+            json_request("PATCH", "/api/mods/C:-mods-Bob.Tools/aux", body),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "body={body} 响应：{response}"
+        );
+        assert_eq!(response["code"], "invalid_request");
+    }
+
+    let (status, body) = call(
+        app.clone(),
+        json_request("PATCH", "/api/mods/nope/aux", r#"{"notes":"x"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["code"], "not_found");
+
+    let readonly_root = unique_root("mod-aux-readonly");
+    std::fs::write(
+        readonly_root.join("settings.json"),
+        r#"{"schema_version": 99}"#,
+    )
+    .expect("未来版本设置");
+    let readonly = AppState::with_token(Paths::from_root(readonly_root.clone()), Token::new(TOKEN));
+    readonly.set_mods(vec![listed(
+        "C:/mods/Bob.Tools",
+        "Bob.Tools",
+        "Tools",
+        true,
+    )]);
+    let (status, body) = call(
+        router(readonly),
+        json_request(
+            "PATCH",
+            "/api/mods/C:-mods-Bob.Tools/aux",
+            r#"{"notes":"x"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "conflict");
+
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&readonly_root).ok();
+}
+
+#[tokio::test]
+async fn settings_scan_switch_rescans_instance_and_preserves_active_mods() {
+    let root = unique_root("scan-switch");
+    let game = fake_game_dir(&root.join("game"));
+    let local = game.join("Mods");
+    let config = root.join("config");
+    let about = local.join("Versioned.Mod").join("About");
+    std::fs::create_dir_all(&about).expect("建模组目录");
+    std::fs::create_dir_all(&config).expect("建配置目录");
+    std::fs::write(
+        about.join("About.xml"),
+        r#"<ModMetaData>
+          <packageId>Versioned.Mod</packageId>
+          <name>Versioned</name>
+          <modDependencies>
+            <li><packageId>Base.Dep</packageId><displayName>Base Dep</displayName></li>
+          </modDependencies>
+          <modDependenciesByVersion>
+            <v1.5>
+              <li><packageId>Versioned.Dep</packageId><displayName>Versioned Dep</displayName></li>
+            </v1.5>
+          </modDependenciesByVersion>
+        </ModMetaData>"#,
+    )
+    .expect("写 About.xml");
+    std::fs::write(
+        config.join("ModsConfig.xml"),
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><ModsConfigData><version>1.6.0</version><activeMods><li>Versioned.Mod</li></activeMods><knownExpansions /></ModsConfigData>",
+    )
+    .expect("写 ModsConfig.xml");
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "current_instance": "Default",
+        "instances": {
+            "Default": {
+                "name": "Default",
+                "game_folder": game.display().to_string(),
+                "config_folder": config.display().to_string(),
+                "local_folder": local.display().to_string(),
+                "workshop_folder": ""
+            }
+        }
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+
+    // 先按同一路径重扫，载入初始列表与激活成员。
+    let body = serde_json::json!({ "local_folder": local.display().to_string() }).to_string();
+    let (status, patched) = call(app.clone(), json_request("PATCH", "/api/instance", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    let (_, list) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    assert_eq!(list["total"], 1, "{list}");
+    let hash = list["items"][0]["id"]
+        .as_str()
+        .expect("id 是 path_hash")
+        .to_string();
+
+    let (status, detail) = call(app.clone(), get_with_token(&format!("/api/mods/{hash}"))).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["dependencies"][0]["package_id"], "Versioned.Dep");
+
+    // 关闭 prefer_versioned_about_tags：立即重扫，详情改读基础依赖，激活成员保留。
+    let (status, body) = call(
+        app.clone(),
+        patch_json_with_token(r#"{"prefer_versioned_about_tags":false}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["prefer_versioned_about_tags"], false);
+    let (status, detail) = call(app.clone(), get_with_token(&format!("/api/mods/{hash}"))).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["dependencies"][0]["package_id"], "Base.Dep");
+    let (_, list) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    assert_eq!(list["total"], 1, "重扫不得丢失当前激活成员：{list}");
+    let (_, boot) = call(app.clone(), get_with_token("/api/bootstrap")).await;
+    assert_eq!(boot["counts"]["active"], 1, "{boot}");
+
+    // 再打开：重扫后恢复版本化依赖。
+    let (status, body) = call(
+        app.clone(),
+        patch_json_with_token(r#"{"prefer_versioned_about_tags":true}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, detail) = call(app, get_with_token(&format!("/api/mods/{hash}"))).await;
+    assert_eq!(detail["dependencies"][0]["package_id"], "Versioned.Dep");
 
     std::fs::remove_dir_all(&root).ok();
 }

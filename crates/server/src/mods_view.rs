@@ -61,6 +61,8 @@ pub struct ModDetail {
     pub filesystem_modified: Option<i64>,
     pub workshop_updated: Option<i64>,
     pub notes: String,
+    /// 是否忽略该模组的警告（`aux.db` 的 `ignore_warnings`）。
+    pub ignore_warnings: bool,
     pub dependencies: Vec<DependencyRef>,
     pub dependents: Vec<DependencyRef>,
     pub preview_url: Option<String>,
@@ -227,6 +229,7 @@ struct AuxFacts {
     color: Option<String>,
     tags: Vec<String>,
     notes: String,
+    ignore_warnings: bool,
     last_touched: Option<i64>,
     workshop_updated: Option<i64>,
 }
@@ -256,6 +259,7 @@ impl AuxView {
                 color: entry.color_hex.filter(|value| !value.trim().is_empty()),
                 tags,
                 notes: entry.user_notes,
+                ignore_warnings: entry.ignore_warnings,
                 last_touched: positive_time(entry.acf_time_touched),
                 workshop_updated: positive_time(entry.acf_time_updated),
             },
@@ -570,6 +574,7 @@ pub fn detail(item: &ListedMod, all: &[ListedMod], active: bool, dbs_dir: &Path)
         filesystem_modified: filesystem_modified(item),
         workshop_updated: facts.workshop_updated,
         notes: facts.notes.clone(),
+        ignore_warnings: facts.ignore_warnings,
         dependencies: dependencies(item, all),
         dependents: dependents(item, all),
         preview_url: preview_data_url(&item.path),

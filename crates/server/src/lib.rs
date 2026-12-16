@@ -18,6 +18,7 @@ mod mods_view;
 pub mod player_log;
 pub mod rentry;
 mod settings;
+mod sort_detail;
 mod state;
 mod static_files;
 pub mod steam;
@@ -32,7 +33,7 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use tokio::net::TcpListener;
 
 pub use error::ApiError;
@@ -71,6 +72,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/mods", get(api::list_mods))
         .route("/api/mods/active", post(api::set_active_mods))
         .route("/api/mods/{path_hash}", get(api::get_mod))
+        .route("/api/mods/{path_hash}/aux", patch(api::patch_mod_aux))
         .route("/api/dbs", get(api::list_dbs))
         .route("/api/dbs/update", post(api::update_db))
         .route("/api/dbs/{key}/verify", get(api::verify_db))

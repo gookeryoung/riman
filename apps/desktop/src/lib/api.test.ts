@@ -407,3 +407,40 @@ describe("实例路径端点", () => {
     expect(detectInit.method).toBe("POST");
   });
 });
+
+describe("模组 aux 端点", () => {
+  it("PATCH /api/mods/{id}/aux 编码 path_hash 并提交 JSON 体", async () => {
+    const detail = {
+      id: "mod 1",
+      ignore_warnings: true,
+      color: "#aabbcc",
+      tags: ["qol"],
+      notes: "备注",
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse(detail)) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    const patch = { color: "#aabbcc", tags: ["QoL", "qol"], notes: "备注", ignore_warnings: true };
+    await expect(api.patchModAux("mod/1", patch)).resolves.toEqual(detail);
+
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("http://x/api/mods/mod%2F1/aux");
+    expect(init.method).toBe("PATCH");
+    expect(init.body).toBe(JSON.stringify(patch));
+  });
+
+  it("只读 409 保留 server 错误码", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ code: "conflict", message: "设置处于只读模式" }, 409),
+    ) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "", fetchImpl });
+
+    await expect(api.patchModAux("abc", { notes: "x" })).rejects.toMatchObject({
+      code: "conflict",
+      status: 409,
+    });
+  });
+});

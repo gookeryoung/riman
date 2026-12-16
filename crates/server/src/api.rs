@@ -12,8 +12,8 @@ use rimsort_core::db::{
     DbKind, ExternalRules, MergeOptions, SteamDb, WorkshopDetail, apply_workshop_details, db_path,
     load_external_rules, load_steam_db, save_external_rules, update_steam_db,
 };
-use rimsort_core::sort::{ExternalRule as SortExternalRule, SortAlgorithm, SortWarnings, Sorter};
-use rimsort_core::{ListedMod, ModsConfig, PackageId, Paths, SettingsStore};
+use rimsort_core::sort::{ExternalRule as SortExternalRule, SortAlgorithm, SortOptions, Sorter};
+use rimsort_core::{AuxStore, ListedMod, ModsConfig, PackageId, Paths, SettingsStore};
 use rimsort_integrations::CancelToken;
 use rimsort_integrations::steam::ApiKey;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,7 @@ use crate::mods_view::{
     self, KindFilter, ListQuery, ModDetail, ModListResponse, SearchField, SortKey, TagMatchMode,
 };
 use crate::settings::{SettingsPatch, SettingsSummary};
+use crate::sort_detail::SortWarningsDetail;
 use crate::state::{AppState, SettingsHealth};
 use crate::task::{Task, TaskStatus};
 
@@ -140,12 +141,40 @@ pub async fn patch_settings(
     }
     let patch = SettingsPatch::parse(&body).map_err(ApiError::invalid_request)?;
     let current = state.settings_summary();
+    let next_preview = patch.apply_to(&current);
+    let scan_changed = next_preview.prefer_versioned_about_tags
+        != current.prefer_versioned_about_tags
+        || next_preview.case_insensitive_about_xml_lookup
+            != current.case_insensitive_about_xml_lookup;
     let paths = state.paths().clone();
-    let next =
-        tokio::task::spawn_blocking(move || crate::settings::persist(&paths, &current, &patch))
-            .await
-            .map_err(|error| ApiError::internal(format!("保存设置失败：{error}")))??;
+    let rescan_paths = paths.clone();
+    let (next, rescanned) = tokio::task::spawn_blocking(move || {
+        let next = crate::settings::persist(&paths, &current, &patch)?;
+        let rescanned = if scan_changed {
+            match crate::instance::rescan_current(&rescan_paths) {
+                Ok(boot) => boot,
+                Err(error) => {
+                    tracing::warn!(%error, "扫描开关变更后重扫失败，保留现有列表");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Ok::<_, ApiError>((next, rescanned))
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("保存设置失败：{error}")))??;
     state.set_settings_summary(next.clone());
+    if let Some(boot) = rescanned {
+        if let Some(instance) = boot.instance {
+            state.set_instance(instance);
+        }
+        state.replace_mods_keep_active(boot.mods);
+        state.emit(ServerEvent::ModsChanged {
+            lists: vec!["active".to_string(), "inactive".to_string()],
+        });
+    }
     Ok(Json(next))
 }
 
@@ -440,6 +469,127 @@ pub async fn get_mod(
     Ok(Json(detail))
 }
 
+/// `PATCH /api/mods/{id}/aux` 请求体（白名单字段，均可选，ADR 0012 D6 / P0）。
+#[derive(Debug, Default)]
+struct AuxPatch {
+    /// `None` = 未提供；`Some(None)` = 显式清空为 `null`；`Some(Some(hex))`。
+    color: Option<Option<String>>,
+    tags: Option<Vec<String>>,
+    notes: Option<String>,
+    ignore_warnings: Option<bool>,
+}
+
+impl AuxPatch {
+    fn parse(value: &serde_json::Value) -> Result<Self, String> {
+        let Some(map) = value.as_object() else {
+            return Err("请求体必须是 JSON 对象".to_string());
+        };
+        let mut patch = Self::default();
+        for (key, value) in map {
+            match key.as_str() {
+                "color" => {
+                    if value.is_null() {
+                        patch.color = Some(None);
+                    } else {
+                        let raw = value
+                            .as_str()
+                            .ok_or_else(|| "color 必须是 #rrggbb 字符串或 null".to_string())?;
+                        if !valid_hex_color(raw) {
+                            return Err(format!("color 只接受 #rrggbb 或 null，收到 {raw}"));
+                        }
+                        patch.color = Some(Some(raw.to_string()));
+                    }
+                }
+                "tags" => {
+                    let raw = value
+                        .as_array()
+                        .ok_or_else(|| "tags 必须是字符串数组".to_string())?;
+                    let mut tags = Vec::with_capacity(raw.len());
+                    for item in raw {
+                        let text = item
+                            .as_str()
+                            .ok_or_else(|| "tags 必须是字符串数组".to_string())?;
+                        let trimmed = text.trim();
+                        if !trimmed.is_empty() && !tags.iter().any(|tag| tag == trimmed) {
+                            tags.push(trimmed.to_string());
+                        }
+                    }
+                    patch.tags = Some(tags);
+                }
+                "notes" => {
+                    let raw = value
+                        .as_str()
+                        .ok_or_else(|| "notes 必须是字符串".to_string())?;
+                    patch.notes = Some(raw.to_string());
+                }
+                "ignore_warnings" => {
+                    let raw = value
+                        .as_bool()
+                        .ok_or_else(|| "ignore_warnings 必须是布尔值".to_string())?;
+                    patch.ignore_warnings = Some(raw);
+                }
+                other => return Err(format!("未知的 aux 字段：{other}")),
+            }
+        }
+        Ok(patch)
+    }
+}
+
+fn valid_hex_color(raw: &str) -> bool {
+    raw.len() == 7 && raw.starts_with('#') && raw[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// `PATCH /api/mods/{id}/aux`：编辑颜色 / 标签 / 备注 / 忽略警告（写入 `dbs/aux.db`）。
+///
+/// 未知 id `404`、非法值 / 未知字段 `400`、设置只读 `409`；成功返回更新后的 `ModDetail`。
+pub async fn patch_mod_aux(
+    State(state): State<AppState>,
+    Path(path_hash): Path<String>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<ModDetail>, ApiError> {
+    let health = state.settings_health();
+    if health.read_only {
+        let reason = health.reason.clone().unwrap_or_default();
+        return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
+    }
+    let patch = AuxPatch::parse(&body).map_err(ApiError::invalid_request)?;
+    let item = state
+        .find_mod(&path_hash)
+        .ok_or_else(|| ApiError::not_found(format!("没有 path_hash = {path_hash} 的模组")))?;
+    let all = state.mods();
+    let active = state.is_active(&item.path);
+    let dbs_dir = state.paths().dbs_dir().to_path_buf();
+    let detail = tokio::task::spawn_blocking(move || {
+        let write_error = |error: rimsort_core::DbError| {
+            tracing::warn!(%error, "写入 aux 元数据失败");
+            ApiError::internal("写入 aux 元数据失败")
+        };
+        let store = AuxStore::open(dbs_dir.join("aux.db")).map_err(write_error)?;
+        let mod_path = item.path.to_string_lossy().into_owned();
+        if let Some(color) = &patch.color {
+            store
+                .set_color(&mod_path, color.as_deref())
+                .map_err(write_error)?;
+        }
+        if let Some(tags) = &patch.tags {
+            store.replace_tags(&mod_path, tags).map_err(write_error)?;
+        }
+        if let Some(notes) = &patch.notes {
+            store.set_notes(&mod_path, notes).map_err(write_error)?;
+        }
+        if let Some(ignore) = patch.ignore_warnings {
+            store
+                .set_ignore_warnings(&mod_path, ignore)
+                .map_err(write_error)?;
+        }
+        drop(store);
+        Ok::<_, ApiError>(mods_view::detail(&item, &all, active, &dbs_dir))
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("保存 aux 元数据失败：{error}")))??;
+    Ok(Json(detail))
+}
+
 #[derive(Debug, Serialize)]
 pub struct TaskRef {
     pub task_id: String,
@@ -477,11 +627,17 @@ fn run_sort(state: AppState, task_id: String) {
             .collect();
     }
 
-    // 算法读设置快照（`PATCH /api/settings` 的 `sorting_algorithm`）；越界值回落 Topological。
-    let algorithm = match state.sorting_algorithm() {
+    // 排序相关设置读快照（`PATCH /api/settings` 可改）：算法越界值回落 Topological。
+    let summary = state.settings_summary();
+    let algorithm = match summary.sorting_algorithm.as_str() {
         "Alphabetical" => SortAlgorithm::Alphabetical,
         _ => SortAlgorithm::Topological,
     };
+    let sort_options = SortOptions {
+        use_moddependencies_as_load_these_before: summary.use_moddependencies_as_loadTheseBefore,
+        use_alternative_package_ids: summary.use_alternative_package_ids_as_satisfying_dependencies,
+    };
+    let check_dependencies = summary.check_dependencies_on_sort;
     // 外置规则每次排序现读：规则编辑器保存后下一次排序即生效（S0003 §2：About → Community → User）。
     let dbs_dir = state.paths().dbs_dir();
     let (community, user) = match load_sort_rules(&dbs_dir) {
@@ -493,6 +649,7 @@ fn run_sort(state: AppState, task_id: String) {
     };
     match Sorter::new(&mods, &active)
         .with_algorithm(algorithm)
+        .with_options(sort_options)
         .with_community_rules(&community)
         .with_user_rules(&user)
         .sort()
@@ -503,13 +660,23 @@ fn run_sort(state: AppState, task_id: String) {
                 return;
             }
             let count = result.order.len();
-            let warnings = warning_count(&result.warnings);
+            let detail =
+                SortWarningsDetail::from_warnings(&result.warnings, &mods, check_dependencies);
+            let warnings = detail.total;
+            let detail_json = match serde_json::to_value(&detail) {
+                Ok(value) => Some(value),
+                Err(error) => {
+                    tracing::warn!(%error, "排序警告视图序列化失败");
+                    None
+                }
+            };
             state.set_active_order(result.order);
-            state.update_task(
+            state.update_task_with_detail(
                 &task_id,
                 TaskStatus::Succeeded,
                 Some(100),
                 format!("已排序 {count} 个模组（{warnings} 条警告）"),
+                detail_json,
             );
             state.emit(ServerEvent::ModsChanged {
                 lists: vec!["active".to_string()],
@@ -524,14 +691,6 @@ fn run_sort(state: AppState, task_id: String) {
             state.update_task(&task_id, TaskStatus::Failed, None, message);
         }
     }
-}
-
-fn warning_count(warnings: &SortWarnings) -> usize {
-    warnings.missing_dependencies.len()
-        + warnings.invalid_mods.len()
-        + warnings.unknown_active_paths.len()
-        + warnings.incompatibilities.len()
-        + warnings.ignored_inferred_edges
 }
 
 /// 排序层按 packageId 查的外置规则表。

@@ -174,6 +174,37 @@
           <option value="Alphabetical">Alphabetical</option>
         </select>
       </div>
+      <label class="check-row toggle-row" title={t("settings.sort_hint.use_moddependencies")}>
+        <input type="checkbox" bind:checked={draft.use_moddependencies_as_loadTheseBefore} />
+        <span>{t("settings.use_moddependencies")}</span>
+      </label>
+      <p class="field-hint">{t("settings.sort_hint.use_moddependencies")}</p>
+      <label
+        class="check-row toggle-row"
+        title={t("settings.sort_hint.use_alternative_package_ids")}
+      >
+        <input
+          type="checkbox"
+          bind:checked={draft.use_alternative_package_ids_as_satisfying_dependencies}
+        />
+        <span>{t("settings.use_alternative_package_ids")}</span>
+      </label>
+      <p class="field-hint">{t("settings.sort_hint.use_alternative_package_ids")}</p>
+      <label class="check-row toggle-row">
+        <input type="checkbox" bind:checked={draft.check_dependencies_on_sort} />
+        <span>{t("settings.check_dependencies_on_sort")}</span>
+      </label>
+      <p class="field-hint">{t("settings.sort_hint.check_dependencies_on_sort")}</p>
+      <label class="check-row toggle-row">
+        <input type="checkbox" bind:checked={draft.prefer_versioned_about_tags} />
+        <span>{t("settings.prefer_versioned_about_tags")}</span>
+      </label>
+      <p class="field-hint">{t("settings.sort_hint.prefer_versioned_about_tags")}</p>
+      <label class="check-row toggle-row">
+        <input type="checkbox" bind:checked={draft.case_insensitive_about_xml_lookup} />
+        <span>{t("settings.case_insensitive_about_xml_lookup")}</span>
+      </label>
+      <p class="field-hint">{t("settings.sort_hint.case_insensitive_about_xml_lookup")}</p>
     </section>
 
     <section class="page-card settings-card wide">

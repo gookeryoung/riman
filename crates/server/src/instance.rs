@@ -8,7 +8,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use rimsort_core::settings::SettingsStore;
-use rimsort_core::{Instance, ListedMod, ModType, ModsConfig, Paths, ScanOptions, scan_root};
+use rimsort_core::{
+    AboutOptions, Instance, ListedMod, ModType, ModsConfig, Paths, ScanOptions, Settings, scan_root,
+};
 use rimsort_integrations::autodetect::{DetectedPaths, detect};
 use serde::Serialize;
 
@@ -94,9 +96,43 @@ where
         return result;
     };
 
-    let mut boot = bootstrap_instance(paths, &instance);
+    let scan_options = scan_options_for(&settings);
+    let mut boot = bootstrap_instance(paths, &instance, &scan_options);
     boot.warnings.splice(0..0, result.warnings);
     boot
+}
+
+/// `settings.json` 的扫描开关 → core `ScanOptions`（ADR 0012 D6 / P0）。
+///
+/// `prefer_versioned_about_tags` 控制 `modDependenciesByVersion` / `loadAfterByVersion`
+/// 等按游戏版本覆盖；`case_insensitive_about_xml_lookup` 控制 About.xml 大小写回退。
+/// 其余参数（含 `target_version`）沿用 core 默认值，保证未改设置时行为不变（I2）。
+pub fn scan_options_for(settings: &Settings) -> ScanOptions {
+    ScanOptions {
+        about: AboutOptions {
+            prefer_versioned: settings.prefer_versioned_about_tags,
+            ..AboutOptions::default()
+        },
+        case_insensitive_about: settings.case_insensitive_about_xml_lookup,
+    }
+}
+
+/// 只按当前设置的扫描选项重扫当前实例（不探测路径、不写设置）。
+///
+/// 返回 `Ok(None)` 表示没有可用的当前实例；`PATCH /api/settings` 改动扫描开关后
+/// 用它刷新内存列表。调用方负责保留既有激活顺序（重扫不改变启用成员）。
+pub fn rescan_current(paths: &Paths) -> Result<Option<InstanceBootstrap>, String> {
+    let store = SettingsStore::new(paths.clone());
+    let loaded = store
+        .load()
+        .map_err(|error| format!("读取设置失败：{error}"))?;
+    let mut settings = loaded.settings;
+    settings.ensure_instance_defaults(paths.root());
+    let Some(instance) = settings.active_instance().cloned() else {
+        return Ok(None);
+    };
+    let scan_options = scan_options_for(&settings);
+    Ok(Some(bootstrap_instance(paths, &instance, &scan_options)))
 }
 
 /// 按指定实例名装配，不自动探测路径、不写 `settings.json`（CLI `serve --instance`）。
@@ -116,7 +152,8 @@ pub fn bootstrap_named(paths: &Paths, name: &str) -> Result<InstanceBootstrap, S
     let Some(instance) = settings.instances.get(name).cloned() else {
         return Err(format!("没有名为 {name} 的实例"));
     };
-    let mut result = bootstrap_instance(paths, &instance);
+    let scan_options = scan_options_for(&settings);
+    let mut result = bootstrap_instance(paths, &instance, &scan_options);
     if let Some(read_only) = loaded.read_only {
         result
             .warnings
@@ -179,20 +216,30 @@ pub fn switch(paths: &Paths, name: &str) -> Result<(InstanceList, InstanceBootst
             .save_with_backup(&settings)
             .map_err(|error| ApiError::internal(format!("保存设置失败：{error}")))?;
     }
+    let scan_options = scan_options_for(&settings);
     let instance = settings
         .instances
         .get(name)
         .ok_or_else(|| ApiError::not_found(format!("没有名为 {name} 的实例")))?;
-    let boot = bootstrap_instance(paths, instance);
+    let boot = bootstrap_instance(paths, instance, &scan_options);
     Ok((list_from_settings(&settings), boot))
 }
 
 /// 读一个实例的目录与 `ModsConfig.xml`；规则与 [`bootstrap_with`] 完全一致。
-fn bootstrap_instance(paths: &Paths, instance: &Instance) -> InstanceBootstrap {
+fn bootstrap_instance(
+    paths: &Paths,
+    instance: &Instance,
+    scan_options: &ScanOptions,
+) -> InstanceBootstrap {
     let mut result = InstanceBootstrap::default();
     let local = optional_dir(&instance.local_folder);
     let workshop = optional_dir(&instance.workshop_folder);
-    result.mods = scan_instance_dirs(local.as_deref(), workshop.as_deref(), &mut result.warnings);
+    result.mods = scan_instance_dirs(
+        local.as_deref(),
+        workshop.as_deref(),
+        scan_options,
+        &mut result.warnings,
+    );
 
     let config_folder = if instance.config_folder.trim().is_empty() {
         instance.resolved_folder(paths.root())
@@ -287,12 +334,13 @@ fn fill_from_detected(instance: &mut Instance, detected: &DetectedPaths) -> bool
 fn scan_instance_dirs(
     local: Option<&Path>,
     workshop: Option<&Path>,
+    scan_options: &ScanOptions,
     warnings: &mut Vec<String>,
 ) -> Vec<ListedMod> {
     let mut mods = Vec::new();
     for (dir, kind) in [(local, ModType::Local), (workshop, ModType::SteamWorkshop)] {
         let Some(dir) = dir else { continue };
-        match scan_root(dir, kind, &ScanOptions::default()) {
+        match scan_root(dir, kind, scan_options) {
             Ok(mut scanned) => mods.append(&mut scanned),
             Err(error) => warnings.push(format!("扫描 {} 失败：{error}", dir.display())),
         }
@@ -482,5 +530,26 @@ mod tests {
         // 第二次调用没有空字段可填，返回 false。
         assert!(!fill_from_detected(&mut instance, &detected));
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn scan_options_for_maps_settings_switches() {
+        let mut settings = Settings::default();
+        settings.prefer_versioned_about_tags = false;
+        settings.case_insensitive_about_xml_lookup = true;
+        let options = scan_options_for(&settings);
+        assert!(!options.about.prefer_versioned);
+        assert!(options.case_insensitive_about);
+        assert_eq!(
+            options.about.target_version,
+            AboutOptions::default().target_version,
+            "未暴露的设置沿用 core 默认值（I2）"
+        );
+
+        settings.prefer_versioned_about_tags = true;
+        settings.case_insensitive_about_xml_lookup = false;
+        let options = scan_options_for(&settings);
+        assert!(options.about.prefer_versioned);
+        assert!(!options.case_insensitive_about);
     }
 }

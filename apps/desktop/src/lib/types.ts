@@ -97,6 +97,7 @@ export interface ModDetail extends ModSummary {
   filesystem_modified: number | null;
   workshop_updated: number | null;
   notes: string;
+  ignore_warnings: boolean;
   dependencies: DependencyRef[];
   dependents: DependencyRef[];
   /** 由 server 提供的预览图地址（`About/Preview.png` 内嵌为 data URL）；相对地址按 baseUrl 解析。 */
@@ -137,6 +138,12 @@ export interface SettingsSummary {
   show_tags: boolean;
   show_startup_impact: boolean;
   sorting_algorithm: "Topological" | "Alphabetical";
+  /** P0（ADR 0012 D6）：与 settings.json 同名的排序 / 扫描开关。 */
+  use_moddependencies_as_loadTheseBefore: boolean;
+  use_alternative_package_ids_as_satisfying_dependencies: boolean;
+  prefer_versioned_about_tags: boolean;
+  case_insensitive_about_xml_lookup: boolean;
+  check_dependencies_on_sort: boolean;
 }
 
 export type SettingsPatch = Partial<SettingsSummary>;
@@ -203,8 +210,51 @@ export interface Task {
   /** 0–100；未知进度为 null。 */
   progress: number | null;
   message: string;
+  /** 结构化结果；排序任务成功时为脱敏后的 SortWarnings 视图。 */
+  detail?: SortWarningsDetail | null;
   started_at: number;
   finished_at: number | null;
+}
+
+/** 排序任务成功时 `Task.detail` 的形状（没有真实路径，只有 packageId / name / path_hash / 数量）。 */
+export interface SortWarningsDetail {
+  missing_dependencies: MissingDependencyWarning[];
+  incompatibilities: IncompatibilityWarning[];
+  invalid_mods: InvalidModWarning[];
+  unknown_active_paths: number;
+  ignored_inferred_edges: number;
+  /** 已剔除被设置抑制的缺失依赖后的警告总数；> 0 时前端弹警告面板。 */
+  total: number;
+}
+
+export interface MissingDependencyWarning {
+  owner_package_id: string;
+  owner_name: string;
+  owner_id: string | null;
+  declared_package_id: string;
+}
+
+export interface IncompatibilityWarning {
+  left_package_id: string;
+  left_name: string;
+  right_package_id: string;
+  right_name: string;
+}
+
+export interface InvalidModWarning {
+  /** 无效模组的 path_hash。 */
+  id: string;
+  /** `missing.about` 或 `duplicate.packageid`。 */
+  reason: string;
+}
+
+/** `PATCH /api/mods/{id}/aux` 请求体（字段均可选）。 */
+export interface ModAuxPatch {
+  /** `#rrggbb`；传 null 清除颜色。 */
+  color?: string | null;
+  tags?: string[];
+  notes?: string;
+  ignore_warnings?: boolean;
 }
 
 export interface TaskRef {

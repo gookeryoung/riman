@@ -287,6 +287,7 @@ export function createFixture(count = 2000, seed = 20261215): Fixture {
       filesystem_modified: 1_763_000_000 + Math.floor(randomDetail() * 1_000_000),
       workshop_updated: mod.updated_at,
       notes: Number(id.slice(4)) % 19 === 0 ? "个人备注：等 1.6 稳定后再启用。" : "",
+      ignore_warnings: false,
       dependencies,
       dependents,
       preview_url: Number(id.slice(4)) % 7 === 0 ? null : previewDataUrl(mod.name, Number(id.slice(4))),
