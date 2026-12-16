@@ -51,6 +51,7 @@ Tauri 默认的 `currentUser` 会把程序装进 `$LOCALAPPDATA\<产品名>`，�
 | `RIMSORT_DEV` | `1` 时使用 `./data` 作为数据根，隔离开发数据 | 高于默认目录 |
 | `RIMSORT_PORT` | 仅 `rimsort serve` 生效，指定端口（默认 0） | 高于配置 |
 | `RIMSORT_STEAM_API_KEY` | 仅 `rimsort build-db` 生效：Steam WebAPI key，`--api-key` 的下一级回退（S0004 §1.2） | 低于 `--api-key`、高于 `settings.json` 的 `steam_apikey` |
+| `RIMSORT_STEAMCMD` | SteamCMD 可执行文件或含 `steamcmd.exe`（Windows）/ `steamcmd.sh`（Linux）的安装目录；`rimsort serve` 与桌面壳读取，`--steamcmd` 优先。为空 / 文件不存在时下载能力关闭，其余功能不受影响 | 低于 `--steamcmd`、高于默认（无） |
 | `RIMSORT_GITHUB_TOKEN` | GitHub token（CI / 高级用户） | 兜底：低于 keyring 与 `settings.json`（ADR 0006 D3） |
 | `RUST_LOG` | 日志过滤（`tracing` 语法） | 运行时 |
 
@@ -181,13 +182,19 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 | `local_folder` | string | `""` | 本地模组目录 |
 | `workshop_folder` | string | `""` | Workshop 内容目录 |
 | `run_args` | string | `""` | 启动参数 |
-| `steamcmd_install_path` | string | `<home>/instances/Default` | SteamCMD 内容目录 |
-| `steamcmd_auto_clear_depot_cache` | bool | true | 自动清理 depot 缓存 |
-| `steamcmd_ignore` | bool | false | 忽略 SteamCMD |
+| `steamcmd_install_path` | string | `<home>/instances/Default` | SteamCMD 内容根目录（下载落盘到 `<它>/steamapps/workshop/content/294100/<pfid>`；必须为绝对路径，空值回落默认实例目录） |
+| `steamcmd_auto_clear_depot_cache` | bool | true | 自动清理 depot 缓存（暂未接线） |
+| `steamcmd_ignore` | bool | false | 忽略 SteamCMD（暂未接线） |
 | `steam_client_integration` | bool | false | Steam 客户端集成 |
 | `launch_via_steam_protocol` | bool | false | 用 `steam://` 启动 |
 | `instance_folder_override` | string | `""` | 实例目录覆盖 |
 | `initial_setup` | bool | true | 首次设置标记 |
+
+**SteamCMD 可执行文件**不进 `settings.json`：由 `rimsort serve --steamcmd <路径>` 或环境变量
+`RIMSORT_STEAMCMD`（桌面壳读同一变量）注入 `AppState`；路径可以是可执行文件，也可以是含
+`steamcmd.exe` / `steamcmd.sh` 的安装目录。未配置或文件不存在时 `GET /api/steam/status` 的
+`download = false`，下载入口隐藏（ADR 0005 I1 / H19）；下载参数只用
+`steamcmd_validate_downloads` / `steamcmd_delete_before_update`。
 
 **启动自动填充**（`crates/server/src/instance.rs::bootstrap`，探测实现在 `crates/integrations/src/autodetect.rs`）：
 当前实例的 4 个路径字段有空值且设置不是只读模式时，按平台探测 RimWorld 路径并写回 `settings.json`

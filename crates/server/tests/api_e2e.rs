@@ -2063,3 +2063,466 @@ async fn cors_rejects_unlisted_origins_without_cors_headers() {
     assert_eq!(status, StatusCode::OK);
     assert!(headers.get("access-control-allow-origin").is_none());
 }
+
+// ---------------------------------------------------------------------------
+// SteamCMD 下载 / 合集导入（ADR 0001 P3 / ADR 0005）
+// ---------------------------------------------------------------------------
+
+const STEAM_TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
+
+/// 写一份带 `steam_apikey` 与活动实例下载目录的设置。
+fn write_steam_settings(
+    root: &std::path::Path,
+    install_dir: Option<&std::path::Path>,
+    api_key: Option<&str>,
+) {
+    let mut document = serde_json::json!({
+        "schema_version": 1,
+        "steamcmd_validate_downloads": true,
+        "steamcmd_delete_before_update": false,
+    });
+    if let Some(key) = api_key {
+        document["steam_apikey"] = Value::String(key.to_string());
+    }
+    if let Some(dir) = install_dir {
+        document["current_instance"] = Value::String("Default".to_string());
+        document["instances"] = serde_json::json!({
+            "Default": {
+                "name": "Default",
+                "steamcmd_install_path": dir.display().to_string()
+            }
+        });
+    }
+    std::fs::write(root.join("settings.json"), document.to_string()).expect("写设置");
+}
+
+/// 跨平台假 SteamCMD：解析 `+force_install_dir` 与 `+workshop_download_item`，
+/// 在目标目录落 `marker.txt`；`fail = true` 时模拟下载失败退出 1。
+fn write_fake_steamcmd(root: &std::path::Path, fail: bool) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let path = root.join("fake-steamcmd.cmd");
+        let fail_jump = if fail { "goto fail" } else { "rem" };
+        let script = format!(
+            "@echo off\r\n\
+             setlocal EnableExtensions\r\n\
+             set \"STAGING=\"\r\n\
+             :loop\r\n\
+             if \"%~1\"==\"\" goto done\r\n\
+             if \"%~1\"==\"+force_install_dir\" goto force_dir\r\n\
+             if \"%~1\"==\"+workshop_download_item\" goto workshop\r\n\
+             shift\r\n\
+             goto loop\r\n\
+             :force_dir\r\n\
+             set \"STAGING=%~2\"\r\n\
+             shift\r\n\
+             shift\r\n\
+             goto loop\r\n\
+             :workshop\r\n\
+             set \"PFID=%~3\"\r\n\
+             {fail_jump}\r\n\
+             echo Downloading item %PFID% ...\r\n\
+             mkdir \"%STAGING%\\steamapps\\workshop\\content\\294100\\%PFID%\" >nul 2>nul\r\n\
+             echo ok-%PFID%>\"%STAGING%\\steamapps\\workshop\\content\\294100\\%PFID%\\marker.txt\"\r\n\
+             echo Success. Downloaded item %PFID% to %STAGING%\r\n\
+             shift\r\n\
+             shift\r\n\
+             shift\r\n\
+             goto loop\r\n\
+             :fail\r\n\
+             echo ERROR! Download item %PFID% failed, no subscription.\r\n\
+             exit /b 1\r\n\
+             :done\r\n\
+             exit /b 0\r\n"
+        );
+        std::fs::write(&path, script).expect("写假 SteamCMD 脚本");
+        path
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let path = root.join("fake-steamcmd.sh");
+        let fail_block = if fail {
+            "    echo \"ERROR! Download item $pfid failed, no subscription.\"\n    exit 1\n"
+        } else {
+            ""
+        };
+        let script = format!(
+            "#!/bin/sh\n\
+             staging=\"\"\n\
+             while [ $# -gt 0 ]; do\n\
+               case \"$1\" in\n\
+                 +force_install_dir)\n\
+                   staging=\"$2\"\n\
+                   shift 2\n\
+                   ;;\n\
+                 +workshop_download_item)\n\
+                   pfid=\"$3\"\n\
+             {fail_block}\
+                   echo \"Downloading item $pfid ...\"\n\
+                   mkdir -p \"$staging/steamapps/workshop/content/294100/$pfid\"\n\
+                   echo \"ok-$pfid\" > \"$staging/steamapps/workshop/content/294100/$pfid/marker.txt\"\n\
+                   echo \"Success. Downloaded item $pfid to $staging\"\n\
+                   shift 3\n\
+                   ;;\n\
+                 *)\n\
+                   shift\n\
+                   ;;\n\
+               esac\n\
+             done\n\
+             exit 0\n"
+        );
+        std::fs::write(&path, script).expect("写假 SteamCMD 脚本");
+        let mut permissions = std::fs::metadata(&path).expect("脚本元数据").permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&path, permissions).expect("脚本可执行位");
+        path
+    }
+}
+
+fn listed_with_pfid(
+    path: &str,
+    package_id: &str,
+    name: &str,
+    valid: bool,
+    pfid: &str,
+) -> ListedMod {
+    let mut item = listed(path, package_id, name, valid);
+    item.published_file_id = Some(pfid.to_string());
+    item
+}
+
+#[tokio::test]
+async fn steam_status_reports_capabilities_without_leaking_secrets() {
+    let root = unique_root("steam-status");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state.clone());
+
+    let (status, body) = call(app.clone(), get_with_token("/api/steam/status")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        serde_json::json!({"metadata": false, "download": false})
+    );
+
+    let fake = write_fake_steamcmd(&root, false);
+    state.set_steamcmd(Some(fake));
+    let (_, body) = call(app.clone(), get_with_token("/api/steam/status")).await;
+    assert_eq!(body["download"], true, "实际：{body}");
+    assert_eq!(body["metadata"], false, "没有 key：{body}");
+
+    write_steam_settings(&root, None, Some(STEAM_TEST_KEY));
+    let (_, body) = call(app.clone(), get_with_token("/api/steam/status")).await;
+    assert_eq!(body["metadata"], true, "合法 key：{body}");
+    let text = body.to_string();
+    assert!(!text.contains(STEAM_TEST_KEY), "状态不能回显 key：{text}");
+
+    write_steam_settings(&root, None, Some("short-key"));
+    let (_, body) = call(app.clone(), get_with_token("/api/steam/status")).await;
+    assert_eq!(body["metadata"], false, "非法 key 视为不可用：{body}");
+    assert!(!body.to_string().contains("short-key"));
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steam_download_rejects_missing_steamcmd_and_invalid_pfids() {
+    let root = unique_root("steam-download-reject");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state.clone());
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/download", r#"{"pfids":["294100"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("SteamCMD 不可用"), "实际：{message}");
+
+    let (_, tasks) = call(app.clone(), get_with_token("/api/tasks")).await;
+    assert!(
+        tasks["items"]
+            .as_array()
+            .is_some_and(|items| items.is_empty()),
+        "缺少 SteamCMD 不应起任务：{tasks}"
+    );
+
+    let fake = write_fake_steamcmd(&root, false);
+    state.set_steamcmd(Some(fake));
+    write_steam_settings(&root, None, None);
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/download", r#"{"pfids":[]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("不能为空"),
+        "实际：{body}"
+    );
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/download", r#"{"pfids":["../escape"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("无效"),
+        "实际：{body}"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steam_download_task_uses_steamcmd_and_reports_progress() {
+    let root = unique_root("steam-download-task");
+    let install = root.join("steam-content");
+    write_steam_settings(&root, Some(&install), None);
+    let fake = write_fake_steamcmd(&root, false);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steamcmd(Some(fake));
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/download", r#"{"pfids":["111","222","111"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{body}");
+    let task_id = body["task_id"].as_str().expect("task_id");
+    let task = wait_for_task(app.clone(), task_id).await;
+    assert_eq!(task["kind"], "download", "实际：{task}");
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["progress"], 100, "实际：{task}");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(message.contains("下载完成"), "实际：{message}");
+    assert!(message.contains("2 个条目"), "去重后应为 2 个：{message}");
+
+    for pfid in ["111", "222"] {
+        let marker = install
+            .join("steamapps")
+            .join("workshop")
+            .join("content")
+            .join("294100")
+            .join(pfid)
+            .join("marker.txt");
+        assert_eq!(
+            std::fs::read_to_string(&marker)
+                .expect("下载应落盘 marker")
+                .trim(),
+            format!("ok-{pfid}")
+        );
+    }
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steam_download_failure_marks_task_failed() {
+    let root = unique_root("steam-download-fail");
+    let install = root.join("steam-content");
+    write_steam_settings(&root, Some(&install), None);
+    let fake = write_fake_steamcmd(&root, true);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steamcmd(Some(fake));
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/download", r#"{"pfids":["111"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "实际：{task}");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(message.contains("下载失败"), "实际：{message}");
+    assert!(message.contains("Steam 客户端"), "应给回退提示：{message}");
+
+    let marker = install
+        .join("steamapps")
+        .join("workshop")
+        .join("content")
+        .join("294100")
+        .join("111")
+        .join("marker.txt");
+    assert!(!marker.exists(), "失败时不应留下下载内容");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// 合集 stub：`GetCollectionDetails`，100 是根合集，200 是嵌套合集。
+async fn collection_stub() -> String {
+    use axum::extract::Form;
+    use axum::routing::post;
+    use std::collections::HashMap;
+
+    async fn details(Form(params): Form<HashMap<String, String>>) -> axum::Json<Value> {
+        let mut items = Vec::new();
+        for pfid in params
+            .iter()
+            .filter(|(key, _)| key.starts_with("publishedfileids["))
+            .map(|(_, value)| value.as_str())
+        {
+            let item = match pfid {
+                "100" => serde_json::json!({
+                    "publishedfileid": "100",
+                    "result": 1,
+                    "children": [
+                        {"publishedfileid": "111", "sortorder": 0, "filetype": 0},
+                        {"publishedfileid": "200", "sortorder": 1, "filetype": 2},
+                        {"publishedfileid": "222", "sortorder": 2, "filetype": 0},
+                        {"publishedfileid": "999", "sortorder": 3, "filetype": 0}
+                    ]
+                }),
+                "200" => serde_json::json!({
+                    "publishedfileid": "200",
+                    "result": 1,
+                    "children": [
+                        {"publishedfileid": "333", "sortorder": 0, "filetype": 0},
+                        {"publishedfileid": "444", "sortorder": 1, "filetype": 0},
+                        {"publishedfileid": "555", "sortorder": 2, "filetype": 0}
+                    ]
+                }),
+                _ => serde_json::json!({
+                    "publishedfileid": pfid,
+                    "result": 9,
+                    "children": []
+                }),
+            };
+            items.push(item);
+        }
+        axum::Json(serde_json::json!({
+            "response": {
+                "resultcount": items.len(),
+                "collectiondetails": items
+            }
+        }))
+    }
+
+    let app = Router::new().route(
+        "/ISteamRemoteStorage/GetCollectionDetails/v1/",
+        post(details),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定 stub 端口");
+    let addr = listener.local_addr().expect("stub 地址");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("stub 服务");
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn steam_collection_import_requires_key_and_valid_input() {
+    let root = unique_root("steam-collection-reject");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/steam/collections/import",
+            r#"{"input":"https://steamcommunity.com/sharedfiles/filedetails/?id=100"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("Steam API key"), "实际：{message}");
+
+    write_steam_settings(&root, None, Some(STEAM_TEST_KEY));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/steam/collections/import",
+            r#"{"input":"not a collection"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let message = body["message"].as_str().unwrap_or_default();
+    assert!(message.contains("无效"), "实际：{message}");
+    assert!(!message.contains(STEAM_TEST_KEY), "不能回显 key：{message}");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steam_collection_import_expands_nested_and_appends_active_mods() {
+    let root = unique_root("steam-collection-import");
+    write_steam_settings(&root, None, Some(STEAM_TEST_KEY));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_base(collection_stub().await);
+    state.set_mods(vec![
+        listed_with_pfid("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true, "111"),
+        listed_with_pfid("C:/mods/Carol.Core", "Carol.Core", "Core", true, "222"),
+        listed_with_pfid("C:/mods/Dave.Lib", "Dave.Lib", "Lib", true, "333"),
+        listed_with_pfid("C:/mods/Eve.UI", "Eve.UI", "UI", true, "444"),
+        listed_with_pfid("C:/mods/Bad.Mod", "Bad.Mod", "Bad", false, "555"),
+    ]);
+    // 初始只激活 Bob 与 Eve：Carol / Dave 待追加，Bad 无效跳过，999 未安装。
+    state.set_active_order(vec![
+        PathBuf::from("C:/mods/Bob.Tools"),
+        PathBuf::from("C:/mods/Eve.UI"),
+    ]);
+    let app = router(state.clone());
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/steam/collections/import",
+            r#"{"input":"https://steamcommunity.com/sharedfiles/filedetails/?id=100"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["collections"], serde_json::json!(["100", "200"]));
+    assert_eq!(
+        body["members"],
+        serde_json::json!(["111", "333", "444", "555", "222", "999"])
+    );
+    assert_eq!(body["missing"], serde_json::json!([]));
+    assert_eq!(
+        body["already_active"],
+        serde_json::json!(["C:-mods-Bob.Tools", "C:-mods-Eve.UI"])
+    );
+    assert_eq!(
+        body["appended"],
+        serde_json::json!(["C:-mods-Dave.Lib", "C:-mods-Carol.Core"])
+    );
+    assert_eq!(body["skipped_invalid"], serde_json::json!(["555"]));
+    assert_eq!(body["not_installed"], serde_json::json!(["999"]));
+    assert!(
+        !body.to_string().contains(STEAM_TEST_KEY),
+        "响应不能回显 key：{body}"
+    );
+
+    let order = state.active_order();
+    let names: Vec<String> = order
+        .iter()
+        .map(|path| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(
+        names,
+        vec!["Bob.Tools", "Eve.UI", "Dave.Lib", "Carol.Core"],
+        "新成员按合集顺序追加到激活列表末尾"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}

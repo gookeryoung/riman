@@ -125,6 +125,8 @@ struct Inner {
     player_log: RwLock<Option<PathBuf>>,
     /// Steam WebAPI / 公开详情端点的根地址；测试指向本地 stub，生产用官方地址。
     steam_base: RwLock<String>,
+    /// SteamCMD 可执行文件；`None` 表示未配置（下载入口关闭，H19）。
+    steamcmd: RwLock<Option<PathBuf>>,
     tasks: RwLock<BTreeMap<String, Task>>,
     next_task: AtomicU64,
     events: broadcast::Sender<ServerEvent>,
@@ -169,6 +171,7 @@ impl AppState {
                 instance: RwLock::new(None),
                 player_log: RwLock::new(None),
                 steam_base: RwLock::new(DEFAULT_BASE_URL.to_string()),
+                steamcmd: RwLock::new(None),
                 tasks: RwLock::new(BTreeMap::new()),
                 next_task: AtomicU64::new(0),
                 events,
@@ -206,6 +209,15 @@ impl AppState {
 
     pub fn steam_base(&self) -> String {
         read_lock(&self.inner.steam_base).clone()
+    }
+
+    /// 注入 SteamCMD 可执行文件（CLI `--steamcmd` / 环境变量 / 测试）；`None` 关闭下载能力。
+    pub fn set_steamcmd(&self, executable: Option<PathBuf>) {
+        *write_lock(&self.inner.steamcmd) = executable;
+    }
+
+    pub fn steamcmd(&self) -> Option<PathBuf> {
+        read_lock(&self.inner.steamcmd).clone()
     }
 
     /// 启动时读到的设置状态（`/api/settings/health`）。
@@ -352,6 +364,25 @@ impl AppState {
         task
     }
 
+    /// 同类任务没有进行中的时候才新建：下载等独占外部资源的任务用它避免并发争用。
+    pub fn try_create_task(&self, kind: &str) -> Option<Task> {
+        let task = {
+            let mut tasks = write_lock(&self.inner.tasks);
+            if tasks
+                .values()
+                .any(|task| task.kind == kind && !task.status.is_terminal())
+            {
+                return None;
+            }
+            let seq = self.inner.next_task.fetch_add(1, Ordering::Relaxed) + 1;
+            let task = Task::new(format!("task-{seq:06}"), kind);
+            tasks.insert(task.id.clone(), task.clone());
+            task
+        };
+        self.emit(ServerEvent::Task { task: task.clone() });
+        Some(task)
+    }
+
     pub fn task(&self, id: &str) -> Option<Task> {
         read_lock(&self.inner.tasks).get(id).cloned()
     }
@@ -494,5 +525,21 @@ mod tests {
         state.update_task(&task.id, TaskStatus::Succeeded, Some(100), "完成");
         let again = state.cancel_task(&task.id).expect("任务应存在");
         assert_eq!(again.status, TaskStatus::Succeeded);
+    }
+
+    #[test]
+    fn try_create_task_blocks_same_kind_until_terminal() {
+        let state = state();
+        let first = state.try_create_task("download").expect("首个下载任务");
+        assert!(
+            state.try_create_task("download").is_none(),
+            "同类活动任务应拒绝"
+        );
+        let other = state.try_create_task("sort").expect("不同 kind 不冲突");
+        assert_eq!(other.kind, "sort");
+
+        state.cancel_task(&first.id);
+        let second = state.try_create_task("download").expect("取消后可再建");
+        assert_ne!(second.id, first.id);
     }
 }

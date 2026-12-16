@@ -82,6 +82,7 @@ rimsort-rs/
 | `RIMSORT_HOME` | 数据根目录 | 平台标准目录（见 S0002） |
 | `RIMSORT_DEV` | `1` 时数据根为 `./data` | 空 |
 | `RIMSORT_PORT` | `rimsort serve` 端口 | `0`（系统分配） |
+| `RIMSORT_STEAMCMD` | SteamCMD 可执行文件或安装目录（`rimsort serve` / 桌面壳；`--steamcmd` 优先） | 空（下载入口关闭） |
 | `RIMSORT_GITHUB_TOKEN` | GitHub token | 空 |
 | `RUST_LOG` | 日志过滤 | `info` |
 

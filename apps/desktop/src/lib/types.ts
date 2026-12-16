@@ -311,3 +311,37 @@ export const ALL_SOURCES: readonly ModSource[] = [
   "steamcmd",
   "git",
 ] as const;
+
+/** `GET /api/steam/status`：Steam 能力探测（ADR 0005 I1，按此隐藏不可用入口）。 */
+export interface SteamStatus {
+  /** 配置了合法的 `steam_apikey`：可导入合集、可全量建库。 */
+  metadata: boolean;
+  /** 注入的 SteamCMD 可执行文件存在：可发起下载任务。 */
+  download: boolean;
+}
+
+/** `POST /api/steam/download` 请求体（202 返回 `{ task_id }`，kind = `download`）。 */
+export interface SteamDownloadRequest {
+  pfids: string[];
+}
+
+/** `POST /api/steam/collections/import` 请求体。 */
+export interface SteamCollectionImportRequest {
+  /** 合集链接或裸数字 id。 */
+  input: string;
+}
+
+/** `POST /api/steam/collections/import` 响应。 */
+export interface SteamCollectionImportResult {
+  collections: string[];
+  members: string[];
+  missing: string[];
+  /** 本次追加到激活列表末尾的模组（`path_hash`，按合集顺序）。 */
+  appended: string[];
+  /** 已在激活列表里的模组（`path_hash`）。 */
+  already_active: string[];
+  /** 合集里存在但当前未安装的 pfid（可交给 `/api/steam/download`）。 */
+  not_installed: string[];
+  /** 已安装但扫描无效的 pfid，不追加。 */
+  skipped_invalid: string[];
+}

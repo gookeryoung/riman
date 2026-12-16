@@ -32,6 +32,9 @@ enum Command {
         /// 启动时扫描的模组目录，可重复
         #[arg(long = "mods", value_name = "DIR")]
         mods: Vec<PathBuf>,
+        /// SteamCMD 可执行文件或安装目录；缺省读 RIMSORT_STEAMCMD
+        #[arg(long = "steamcmd", value_name = "PATH")]
+        steamcmd: Option<PathBuf>,
     },
     /// 打印版本与数据目录
     Version,
@@ -67,7 +70,11 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             println!("data {}", Paths::resolve()?.root().display());
             Ok(ExitCode::SUCCESS)
         }
-        Command::Serve { port, mods } => serve(port, &mods).await,
+        Command::Serve {
+            port,
+            mods,
+            steamcmd,
+        } => serve(port, &mods, steamcmd).await,
         Command::Db(args) => cmd::db::run(args),
         Command::BuildDb(args) => cmd::build_db::run(args).await,
         Command::Settings(args) => cmd::settings::run(args),
@@ -75,7 +82,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     }
 }
 
-async fn serve(port: u16, mods: &[PathBuf]) -> anyhow::Result<ExitCode> {
+async fn serve(port: u16, mods: &[PathBuf], steamcmd: Option<PathBuf>) -> anyhow::Result<ExitCode> {
     let paths = Paths::resolve()?;
     paths.ensure_layout()?;
 
@@ -84,6 +91,11 @@ async fn serve(port: u16, mods: &[PathBuf]) -> anyhow::Result<ExitCode> {
 
     let state = AppState::new(paths.clone());
     state.set_player_log(rimsort_server::default_player_log_path());
+    let steamcmd = match steamcmd {
+        Some(path) => Some(rimsort_server::resolve_steamcmd(path)),
+        None => rimsort_server::steamcmd_from_env(),
+    };
+    state.set_steamcmd(steamcmd.clone());
     let mut listed = Vec::new();
     for dir in mods {
         let scanned = scan_root(dir, ModType::Local, &ScanOptions::default())?;
@@ -100,6 +112,10 @@ async fn serve(port: u16, mods: &[PathBuf]) -> anyhow::Result<ExitCode> {
     println!("api http://{addr}");
     println!("token {}", state.token().as_str());
     println!("mods {count}");
+    match &steamcmd {
+        Some(path) => println!("steamcmd {}", path.display()),
+        None => println!("steamcmd none"),
+    }
 
     serve_with_shutdown(listener, state.clone(), async {
         if let Err(err) = tokio::signal::ctrl_c().await {

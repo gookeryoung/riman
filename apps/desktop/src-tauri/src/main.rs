@@ -66,6 +66,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     paths.ensure_layout()?;
     let lock = paths.acquire_instance_lock()?;
     let state = AppState::new(paths.clone());
+    // 桌面壳与 CLI 共用同一环境变量：未配置时下载能力关闭，其余功能不受影响（H19）。
+    state.set_steamcmd(rimsort_server::steamcmd_from_env());
 
     // 首屏数据：读 settings.json 的 active instance，扫本地 / 创意工坊目录，
     // 再按 ModsConfig.xml 还原启用顺序（ADR 0001 P2）。坏一块只记警告，不拦启动。
