@@ -224,6 +224,10 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 设置页的路径编辑走独立接口 `GET|PATCH /api/instance` 与 `POST /api/instance/autodetect`（不混进
 `PATCH /api/settings`；校验口径与重新扫描行为见 S0001 §4）。
 
+运行时切换当前实例走 `GET /api/instances` 与 `POST /api/instances/switch`（ADR 0011）：切换只改
+`current_instance` / `current_instance_path`（走 `SettingsStore::save_with_backup`，备份落 `backups/settings/`）
+并按目标实例重扫模组与 `ModsConfig.xml`；不复制 / 删除实例目录，也不写 `ModsConfig.xml`。
+
 ## 5. 模组来源与优先级
 
 `ModType`：`Local`、`SteamWorkshop`、`SteamCmd`、`Ludeon`、`Git`、`Unknown`。

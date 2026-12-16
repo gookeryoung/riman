@@ -1,6 +1,6 @@
 # ADR 0007: 前端形态——Tauri 2 + Svelte 5，虚拟列表与自研拖拽
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-15
 Related: `docs/specs/0001-architecture.md`、ADR 0001、ADR 0009；Python 原版 `app/views/mods_panel.py`、`app/views/main_content_panel.py`、`app/views/settings_dialog.py`、`app/windows/rule_editor_panel.py`
 
@@ -102,9 +102,9 @@ Qt 版的模组列表是 `QListWidget` + `setItemWidget`：**每一行都是一�
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P2 已落地（对 `?mock=1` 演示数据）；P0（应用骨架、API 客户端、列表 / 详情只读）、P1（拖拽、筛选、排序、写回、设置）与 P2（规则编辑器、数据库面板、日志分析、主题 / i18n）均已完成；Tauri 2 壳已建（内嵌 server + token 注入）
-- 已完成：三栏工作区、虚拟列表（固定行高 + overscan 10）、跨列表 Pointer Events 拖拽、详情与 Unity 富文本白名单、主题 / 中英切换、设置弹窗、快捷键（Ctrl+F / Ctrl+S / F5）；「工具」弹窗内的规则编辑器（community / user 两库，loadAfter / loadBefore / loadTop / loadBottom）、数据库状态与更新任务、Player.log 分析（统计 / 搜索 / 级别着色 / 路径脱敏 / 导出）；server 已提供只读 `/api/dbs`
-- 未做：`crates/server` 的 `/api/rules/{source}`、`/api/logs/player` 与 `/api/dbs/update` 仍未接线，P2 只在 `?mock=1` 下可交互；数据库面板目前只做状态展示与更新任务，不包含从本地模组完整重建 steamDB；规则编辑器不编辑 `incompatibilities`
-- 下一步：按 S0001 §4 的 P2 契约补 server 端点并把演示数据换成真实数据；随后接 P3 的后端扩展面（Steam / Git / 日志）与打包
-- 已知坑：`npm run check` 对 `svelte-check --fail-on-warnings` 是硬门禁；本地变量不要叫 `state`，否则 `$state` 会被当成 store 自动订阅；Vite 的 `$lib` 别名必须与 `tsconfig.json` 的 `paths` 同时维护；工具面板的新类名要避开详情面板已有的 `.db-row` / `.db-name`
-- 验证：`npm test`（74 tests / 7 files）、`npm run check`（0 errors / 0 warnings）、`make ui` 全绿；1440 / 1024 / 760 三档工具弹窗无横向溢出；演示下规则新增目标并保存成功，数据库版本 3 → 4，日志 400 行且 error 过滤 26 行、mod issue 37 行
+- 当前阶段：P0–P2 全部已落地，ADR 0007 完成（2026-12-16 由 Accepted 改 Implemented）；界面默认走真 server，`?mock=1` 只用于 Vite 开发服务器的纯前端调试
+- 已完成：P0–P2 的全部前端结构与交互（见 `apps/desktop/src/components/`、`apps/desktop/src/lib/`）；server 的 `/api/rules/{source}`、`/api/logs/player`、`/api/dbs/update` 已接线（`683846a` / `a827813` / `b74b66c`），外部集成（Steam / Git / GitHub / TODDS）HTTP 面与设置页入口已补（`11b6b05`），实例列表与页头切换已补（`2d0851f`，ADR 0011）；列表 / 详情 / 排序 / 写回 / 规则编辑器 / 数据库面板 / 日志分析 / 主题与中英切换均有对应测试
+- 未做：规则编辑器不编辑 `incompatibilities`；GitHub PR 界面入口当前只提交 1 个 UTF-8 文本文件；数据库面板不包含从本地模组完整重建 steamDB（走 `rimsort build-db`）；真实外部账号（Rentry / Steam WebAPI / GitHub token）在线验证留给发布前
+- 下一步：无阻塞开发项；发布前按 ADR 0001 P3 / ADR 0009 P1 的清单做真实在线冒烟与打包体积复测
+- 已知坑：`npm run check` 对 `svelte-check --fail-on-warnings` 是硬门禁；本地变量不要叫 `state`，否则 `$state` 会被当成 store 自动订阅；Vite 的 `$lib` 别名必须与 `tsconfig.json` 的 `paths` 同时维护；工具面板的新类名要避开详情面板已有的 `.db-row` / `.db-name`；`?mock=1` 只在 `import.meta.env.DEV` 生效，`vite preview` / 生产构建下带 `?mock=1` 不走演示数据
+- 验证：`npm test`（80 tests / 8 files）、`npm run check`（0 errors / 0 warnings）、`make ui`、`make check` 全绿；无头 Edge + Vite 开发模式 `?mock=1`：760 / 1024 / 1440 三档文档与滚动容器无横向溢出，设置页外部集成卡片交互与页头实例切换通过；此前 74 tests / 7 files 为 2026-12-16 早期快照

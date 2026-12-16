@@ -91,7 +91,7 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `VERSION`、`scripts/version.mjs`、`scripts/package.mjs`、`.github/workflows/ci.yml` | `make check-fast`、`make dist DRY=1` | 901f1ce |
-| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/SettingsDialog.svelte` | `make check`、`make ui`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过）、§7（便携包全新目录首启、冷启动 0.516 s）、§8（NSIS 安装 + 旧版回退实跑）、§9（合成 2000 模组排序 / 写回 / 备份）、§10（规则库接入排序修复 + 规则生效复测）、§11（第 4 项完整 UI 链路通过）与 §12（第 5 项模拟断网）；Linux 部分记录见 `docs/releases/smoke-2026-12-16-linux.md`（deb 重建、CLI 排序、Xvfb 下 GUI 启动）；第 2 项进游戏确认、第 3 项与 Linux 完整桌面待首个 tag | 0ddde64、d331d67、00da332、8cd3914、c0ca35f、5dd2a99 |
+| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths,instance}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/components/ShellHeader.svelte`、`apps/desktop/src/lib/stores/app.svelte.ts` | `make check`、`make ui`、`cargo test -p rimsort-server --test api_e2e instance`（8 passed）、`apps/desktop/src/lib/api.test.ts`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过）、§7（便携包全新目录首启、冷启动 0.516 s）、§8（NSIS 安装 + 旧版回退实跑）、§9（合成 2000 模组排序 / 写回 / 备份）、§10（规则库接入排序修复 + 规则生效复测）、§11（第 4 项完整 UI 链路通过）与 §12（第 5 项模拟断网）；Linux 部分记录见 `docs/releases/smoke-2026-12-16-linux.md`（deb 重建、CLI 排序、Xvfb 下 GUI 启动）；第 3 项已由 ADR 0011 实现并做过真实 serve / mock UI 冒烟（`2d0851f`），第 2 项进游戏确认、第 3 项真机记录与 Linux 完整桌面待首个 tag | 0ddde64、d331d67、00da332、8cd3914、c0ca35f、5dd2a99、2d0851f |
 | P2 | 已落地 | `crates/core/benches/sort.rs`、`crates/core/benches/scan.rs`、`scripts/check-bench.mjs`、`docs/benchmarks/README.md`、`docs/releases/README.md` | `make bench`、`make bench-check`（基线 `docs/benchmarks/baseline.json`） | 88a0976 |
 
 > P1 预检（2026-12-16，Windows 真机，记录见 `docs/releases/smoke-2026-12-16-windows.md`）：**未通过，不进 beta**。
@@ -141,9 +141,10 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
 ## 交接（会话结束更新）
 
 - 当前阶段：P0 / P2 已落地；P1 进行中——Windows 第 1、4、6 项通过，第 2 项合成 2000 链路通过（仅缺
-  真实进游戏确认），第 5 项模拟断网通过（部分）；第 3 项（切换实例保存/恢复模组列表）产品功能未实现
-  （server 无实例列表/切换/模组列表恢复路由，前端无切换 UI），需按新功能另行定级；Linux 有部分记录
-  （`docs/releases/smoke-2026-12-16-linux.md`）
+  真实进游戏确认），第 5 项模拟断网通过（部分）；第 3 项（切换实例保存/恢复模组列表）产品功能已实现
+  （ADR 0011，`2d0851f`：`GET /api/instances`、`POST /api/instances/switch`、页头实例切换与未保存拦截；
+  真实 `rimsort serve` 冒烟与 `?mock=1` 无头 UI 通过，待把真机两实例记录补进 `docs/releases/smoke-*`）；
+  Linux 有部分记录（`docs/releases/smoke-2026-12-16-linux.md`）
 - 已完成：
   - P0：版本号单一来源（`VERSION` + 校验 / 升版脚本）、Windows / Linux 打包脚本与 H1 体积判定、CI 版本一致与打包计划作业；
   - P1：`tauri.conf.json` 打开 bundle 并补齐五件套图标与元数据；`packaging/` 定义随包资产边界，
@@ -156,6 +157,10 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
     列表与详情对齐 `ModSummary` / `ModDetail`（`8cd3914`）；RimWorld 路径自动探测（注册表 `reg query` +
     `libraryfolders.vdf` + 平台候选，启动只填空写回）与 `GET|PATCH /api/instance`、`POST /api/instance/autodetect`、
     设置页「RimWorld 路径」编辑（`c0ca35f`）；真机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6；
+  - P1（续，2026-12-16 第 3 项）：实例列表与运行时切换（`2d0851f`，ADR 0011）——`GET /api/instances`、
+    `POST /api/instances/switch`（写前备份、按目标实例重扫并恢复激活顺序、`mods_changed`、只读 / 排序写回中
+    409、未知实例 404）、页头多实例下拉与未保存拦截、设置页路径表单随实例重读；E2E 2 例、前端契约测试、
+    真实 serve 冒烟与无头 UI 三档核验通过；
   - P2：`crates/core/benches/`（sort / scan，自写 harness，三次取中位数）、`docs/benchmarks/`（口径 + 基线）、
     `scripts/check-bench.mjs`（超 H3 预算失败；同平台相对基线退化 > 20% 失败）、`make bench` /
     `make bench-check`、CI `bench` 作业、`docs/releases/README.md`（灰度三阶段 / 回退演练 / 发布说明模板）。
@@ -168,7 +173,7 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
   1. ~~重打 `dist/` 的便携 zip 与 NSIS 安装包并实跑便携包；计冷启动到首屏；NSIS 双击安装人工复测~~（2026-12-16 晚完成：
      便携 zip 全新目录 + 空数据根首启通过，冷启动中位数 0.516 s；人工提权完成 NSIS 安装并启动，见 §8）；
   2. 补第 2 项的「进游戏确认」（合成 2000 模组的扫描 / 排序 / 写回 / 备份链路见 §9）；第 3 项（切换实例 →
-     保存/恢复模组列表）产品功能未实现，需新功能开发；第 5 项已以代理黑洞模拟断网通过（§12），可在物理
+     保存/恢复模组列表）功能已落地（ADR 0011，`2d0851f`），需在真机两实例上补一条冒烟记录；第 5 项已以代理黑洞模拟断网通过（§12），可在物理
      断网下复跑；第 4 项已通过（§10 修复排序读取外置规则库，§11 完整 UI 链路）；第 6 项旧版实跑已做（§8）；
      Linux 部分记录见 `docs/releases/smoke-2026-12-16-linux.md`（deb / CLI 排序 / Xvfb GUI 启动）；
   3. 推 tag 触发 `release.yml`，确认 AppImage（本地因 GitHub 下载 linuxdeploy 不可达未能出包）真实出包，
@@ -181,3 +186,4 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
   Linux 的 AppImage 打包要现下 `linuxdeploy`，本机到 GitHub 不通，只能在 CI 出包（deb 不受影响）；
   Tauri 在 Linux 依赖系统 WebKitGTK（`release.yml` 已装依赖，但发行版差异仍需实机验证）；
   `release.yml` 只上传 artifact，不建 Release。
+  实例切换的边界与冒烟结果见 ADR 0011 交接（当前实例只换设置与内存，不写 `ModsConfig.xml`；有活动 `sort` / `apply` 任务时 409）。
