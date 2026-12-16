@@ -166,3 +166,20 @@
   1999 条 `loadAfter` 违例 0；`home\backups\mods_config\ModsConfig-1797395347.xml`（50,154 B）为改前倒序
   （首 `Synth.M2000`、末 `Synth.M0001`）。
 - **未做**：冒烟第 2 项的「进游戏确认」（需要真实 2000+ 模组列表并由 RimWorld 加载）；第 3–5 项未执行。
+
+## 10. 第 4 项（规则编辑器改一条 → 重新排序；更新数据库未做）
+
+复测第 4 项时发现：`POST /api/sort` 只按 `About.xml` 与设置里的算法排序，没有把
+`dbs/communityRules.json` / `dbs/userRules.json` 传给 `Sorter`（`with_community_rules` /
+`with_user_rules` 无调用点），规则编辑器保存后重新排序不会生效。修复（`5dd2a99`）：
+`run_sort` 每次排序现读两份规则库并按 About → Community → User 合并；文件不存在视为空库，
+存在但解析失败时任务 `failed` 并报「读取社区规则库失败 / 读取用户规则库失败」。
+新增 3 个 e2e：`PUT /api/rules/user` 写入 loadBottom 后排序生效、社区规则 loadAfter 生效、
+坏规则文件使排序任务失败。
+
+合成 2000 模组端到端复测（重建后的 release exe，`RIMSORT_HOME=synth-2000\home`）：
+- 初始激活顺序 2000 项：首 `Synth.M0001`、末 `Synth.M1991`；
+- 经规则编辑器同一接口 `PUT /api/rules/user` 写入 `Synth.M2000 → loadBottom`（200，entries = 1）；
+- 点界面「排序」→ 任务 `succeeded`「已排序 2000 个模组（0 条警告）」；
+- 排序后 2000 项的末项变为 `Synth.M2000`（新规则生效），去掉该项后其余 1999 项相对顺序与排序前逐项一致。
+- 未做：先「更新数据库」再改规则的完整链路（合成数据根未配置外部库来源）；第 3、5 项未执行。
