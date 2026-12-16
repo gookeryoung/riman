@@ -2839,3 +2839,362 @@ async fn git_install_failure_marks_task_failed_and_leaves_no_target() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+// ---------------------------------------------------------------------------
+// TODDS 纹理优化 / 清理（ADR 0001 P3）
+// ---------------------------------------------------------------------------
+
+fn write_todds_settings(root: &std::path::Path, patch: Value) {
+    let mut document = serde_json::json!({
+        "schema_version": 1,
+        "current_instance": "Default",
+        "todds_preset": "optimized",
+        "todds_custom_command": "",
+        "todds_active_mods_target": true,
+        "todds_dry_run": false,
+        "todds_overwrite": true,
+        "instances": {
+            "Default": { "name": "Default" }
+        }
+    });
+    if let Some(overrides) = patch.as_object() {
+        for (key, value) in overrides {
+            document[key] = value.clone();
+        }
+    }
+    std::fs::write(root.join("settings.json"), document.to_string()).expect("写 TODDS 设置");
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FakeTodds {
+    Ok,
+    Fail,
+    Slow,
+}
+
+/// 跨平台假 TODDS：把收到的参数与路径列表内容写到脚本所在目录，便于断言参数口径。
+fn write_fake_todds(root: &std::path::Path, behavior: FakeTodds) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let name = match behavior {
+            FakeTodds::Ok => "fake-todds-ok.cmd",
+            FakeTodds::Fail => "fake-todds-fail.cmd",
+            FakeTodds::Slow => "fake-todds-slow.cmd",
+        };
+        let path = root.join(name);
+        let tail = match behavior {
+            FakeTodds::Ok => "echo Processed %LAST%\r\nexit /b 0\r\n",
+            FakeTodds::Fail => "echo todds failed 1>&2\r\nexit /b 7\r\n",
+            FakeTodds::Slow => "ping -n 3 127.0.0.1 >nul\r\nexit /b 0\r\n",
+        };
+        let script = format!(
+            "@echo off\r\n\
+             setlocal EnableExtensions\r\n\
+             set \"ARGS=%~dp0todds-args.txt\"\r\n\
+             set \"SEEN=%~dp0todds-paths-seen.txt\"\r\n\
+             type nul > \"%ARGS%\"\r\n\
+             set \"LAST=\"\r\n\
+             :loop\r\n\
+             if \"%~1\"==\"\" goto done\r\n\
+             echo(%~1>>\"%ARGS%\"\r\n\
+             set \"LAST=%~1\"\r\n\
+             shift\r\n\
+             goto loop\r\n\
+             :done\r\n\
+             if defined LAST if exist \"%LAST%\" type \"%LAST%\" > \"%SEEN%\"\r\n\
+             {tail}"
+        );
+        std::fs::write(&path, script).expect("写假 TODDS 脚本");
+        path
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let name = match behavior {
+            FakeTodds::Ok => "fake-todds-ok.sh",
+            FakeTodds::Fail => "fake-todds-fail.sh",
+            FakeTodds::Slow => "fake-todds-slow.sh",
+        };
+        let path = root.join(name);
+        let tail = match behavior {
+            FakeTodds::Ok => "echo \"Processed $last\"\nexit 0\n",
+            FakeTodds::Fail => "echo \"todds failed\" >&2\nexit 7\n",
+            FakeTodds::Slow => "exec sleep 5\n",
+        };
+        let script = format!(
+            "#!/bin/sh\n\
+             dir=$(dirname \"$0\")\n\
+             : > \"$dir/todds-args.txt\"\n\
+             last=\"\"\n\
+             for arg in \"$@\"; do\n\
+               printf '%s\\n' \"$arg\" >> \"$dir/todds-args.txt\"\n\
+               last=\"$arg\"\n\
+             done\n\
+             if [ -n \"$last\" ] && [ -f \"$last\" ]; then\n\
+               cp \"$last\" \"$dir/todds-paths-seen.txt\"\n\
+             fi\n\
+             {tail}"
+        );
+        std::fs::write(&path, script).expect("写假 TODDS 脚本");
+        let mut permissions = std::fs::metadata(&path).expect("脚本元数据").permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&path, permissions).expect("脚本可执行位");
+        path
+    }
+}
+
+fn listed_at(path: &std::path::Path, package_id: &str) -> ListedMod {
+    listed(&path.display().to_string(), package_id, package_id, true)
+}
+
+#[tokio::test]
+async fn todds_runs_with_active_mod_paths_and_folder_clean_mode() {
+    let root = unique_root("todds-run");
+    let mod_a = root.join("mods").join("ModA");
+    let mod_b = root.join("mods").join("ModB");
+    let missing = root.join("mods").join("Missing");
+    std::fs::create_dir_all(&mod_a).expect("建模组目录");
+    std::fs::create_dir_all(&mod_b).expect("建模组目录");
+
+    write_todds_settings(&root, serde_json::json!({}));
+    let fake = write_fake_todds(&root, FakeTodds::Ok);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed_at(&mod_a, "Test.ModA"),
+        listed_at(&mod_b, "Test.ModB"),
+        listed_at(&missing, "Test.Missing"),
+    ]);
+    let app = router(state.clone());
+
+    let (status, body) = call(app.clone(), get_with_token("/api/todds/status")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, serde_json::json!({"available": false}));
+
+    state.set_todds(Some(fake));
+    let (status, body) = call(app.clone(), get_with_token("/api/todds/status")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, serde_json::json!({"available": true}));
+
+    let (status, response) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["kind"], "todds", "实际：{task}");
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["progress"], 100, "实际：{task}");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(message.contains("TODDS 优化完成"), "实际：{message}");
+    assert!(message.contains("2 个目录"), "实际：{message}");
+
+    let list_path = root.join("cache").join("todds.txt");
+    let list_path_text = list_path.display().to_string();
+    let listed = std::fs::read_to_string(&list_path).expect("路径列表应落盘");
+    let lines: Vec<&str> = listed.lines().collect();
+    let expected_paths = [mod_a.display().to_string(), mod_b.display().to_string()];
+    assert_eq!(
+        lines,
+        expected_paths
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        "只写存在的模组目录：{listed}"
+    );
+    let seen =
+        std::fs::read_to_string(root.join("todds-paths-seen.txt")).expect("脚本应读到路径列表");
+    assert_eq!(seen, listed);
+    let args = std::fs::read_to_string(root.join("todds-args.txt")).expect("脚本应记录参数");
+    let args: Vec<&str> = args.lines().collect();
+    let mut expected_args = vec![
+        "-f", "BC1", "-af", "BC7", "-o", "-vf", "-fs", "-ss", "Textures", "-t", "-p",
+    ];
+    expected_args.push(list_path_text.as_str());
+    assert_eq!(args, expected_args);
+
+    // 关闭 active_mods_target：改为 local_folder + workshop_folder，clean 强制 clean 预设。
+    let local_dir = root.join("local_mods");
+    let workshop_dir = root.join("workshop");
+    std::fs::create_dir_all(&local_dir).expect("建本地目录");
+    std::fs::create_dir_all(&workshop_dir).expect("建工坊目录");
+    write_todds_settings(
+        &root,
+        serde_json::json!({
+            "todds_active_mods_target": false,
+            "todds_overwrite": false,
+            "instances": {
+                "Default": {
+                    "name": "Default",
+                    "local_folder": local_dir.display().to_string(),
+                    "workshop_folder": workshop_dir.display().to_string()
+                }
+            }
+        }),
+    );
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/todds/run", r#"{"action":"clean"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(message.contains("TODDS 清理完成"), "实际：{message}");
+    assert!(message.contains("2 个目录"), "实际：{message}");
+    let listed = std::fs::read_to_string(&list_path).expect("路径列表应更新");
+    let lines: Vec<&str> = listed.lines().collect();
+    let expected_paths = [
+        local_dir.display().to_string(),
+        workshop_dir.display().to_string(),
+    ];
+    assert_eq!(
+        lines,
+        expected_paths
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+    );
+    let args = std::fs::read_to_string(root.join("todds-args.txt")).expect("脚本应记录参数");
+    let args: Vec<&str> = args.lines().collect();
+    assert_eq!(args.first().copied(), Some("-cl"));
+    assert!(args.contains(&"-o"), "clean 预设固定 -o：{args:?}");
+    assert!(!args.contains(&"-f"), "clean 预设不带优化开关：{args:?}");
+    assert_eq!(args.last().copied(), Some(list_path_text.as_str()));
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn todds_run_rejects_unavailable_invalid_and_empty_preconditions() {
+    let root = unique_root("todds-reject");
+    write_todds_settings(&root, serde_json::json!({}));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state.clone());
+
+    let (status, body) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{body}");
+    assert_eq!(body["code"], "invalid_request");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("TODDS 不可用"),
+        "实际：{body}"
+    );
+
+    let fake = write_fake_todds(&root, FakeTodds::Ok);
+    state.set_todds(Some(fake));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/todds/run", r#"{"action":"bogus"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("未知的 TODDS 操作"),
+        "实际：{body}"
+    );
+
+    let (status, body) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("没有可处理的目录"),
+        "实际：{body}"
+    );
+
+    let mod_dir = root.join("mods").join("One");
+    std::fs::create_dir_all(&mod_dir).expect("建模组目录");
+    state.set_mods(vec![listed_at(&mod_dir, "Test.One")]);
+    write_todds_settings(
+        &root,
+        serde_json::json!({
+            "todds_preset": "custom",
+            "todds_custom_command": "-f 'BC1"
+        }),
+    );
+    let (status, body) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("自定义 TODDS 命令"),
+        "实际：{body}"
+    );
+
+    let (_, tasks) = call(app.clone(), get_with_token("/api/tasks")).await;
+    assert!(
+        tasks["items"].as_array().is_some_and(Vec::is_empty),
+        "前置条件失败不应起任务：{tasks}"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn todds_failure_marks_task_failed_with_exit_code_and_tail() {
+    let root = unique_root("todds-fail");
+    let mod_dir = root.join("mods").join("One");
+    std::fs::create_dir_all(&mod_dir).expect("建模组目录");
+    write_todds_settings(&root, serde_json::json!({}));
+    let fake = write_fake_todds(&root, FakeTodds::Fail);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![listed_at(&mod_dir, "Test.One")]);
+    state.set_todds(Some(fake));
+    let app = router(state);
+
+    let (status, response) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "实际：{task}");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(message.contains("TODDS 执行失败"), "实际：{message}");
+    assert!(message.contains("7"), "应带退出码：{message}");
+    assert!(message.contains("todds failed"), "应带输出尾部：{message}");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn todds_conflict_and_cancel_do_not_leave_task_running() {
+    let root = unique_root("todds-cancel");
+    let mod_dir = root.join("mods").join("One");
+    std::fs::create_dir_all(&mod_dir).expect("建模组目录");
+    write_todds_settings(&root, serde_json::json!({}));
+    let fake = write_fake_todds(&root, FakeTodds::Slow);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![listed_at(&mod_dir, "Test.One")]);
+    state.set_todds(Some(fake));
+    let app = router(state);
+
+    let (status, response) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task_id = response["task_id"].as_str().expect("task_id");
+
+    let (status, body) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{body}");
+    assert_eq!(body["code"], "conflict");
+
+    let (status, body) = call(
+        app.clone(),
+        post_with_token(&format!("/api/tasks/{task_id}/cancel")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["status"], "cancelled", "实际：{body}");
+
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let (_, tasks) = call(app.clone(), get_with_token("/api/tasks")).await;
+    let task = tasks["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["id"] == task_id))
+        .expect("任务应仍在列表");
+    assert_eq!(task["status"], "cancelled", "迟到结果不能覆盖取消：{task}");
+    assert_eq!(task["message"], "已取消");
+
+    std::fs::remove_dir_all(&root).ok();
+}

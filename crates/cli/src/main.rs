@@ -35,6 +35,9 @@ enum Command {
         /// SteamCMD 可执行文件或安装目录；缺省读 RIMSORT_STEAMCMD
         #[arg(long = "steamcmd", value_name = "PATH")]
         steamcmd: Option<PathBuf>,
+        /// TODDS 可执行文件或含 todds(.exe) 的目录；缺省读 RIMSORT_TODDS 或随包目录
+        #[arg(long = "todds", value_name = "PATH")]
+        todds: Option<PathBuf>,
     },
     /// 打印版本与数据目录
     Version,
@@ -74,7 +77,8 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             port,
             mods,
             steamcmd,
-        } => serve(port, &mods, steamcmd).await,
+            todds,
+        } => serve(port, &mods, steamcmd, todds).await,
         Command::Db(args) => cmd::db::run(args),
         Command::BuildDb(args) => cmd::build_db::run(args).await,
         Command::Settings(args) => cmd::settings::run(args),
@@ -82,7 +86,12 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     }
 }
 
-async fn serve(port: u16, mods: &[PathBuf], steamcmd: Option<PathBuf>) -> anyhow::Result<ExitCode> {
+async fn serve(
+    port: u16,
+    mods: &[PathBuf],
+    steamcmd: Option<PathBuf>,
+    todds: Option<PathBuf>,
+) -> anyhow::Result<ExitCode> {
     let paths = Paths::resolve()?;
     paths.ensure_layout()?;
 
@@ -96,6 +105,11 @@ async fn serve(port: u16, mods: &[PathBuf], steamcmd: Option<PathBuf>) -> anyhow
         None => rimsort_server::steamcmd_from_env(),
     };
     state.set_steamcmd(steamcmd.clone());
+    let todds = match todds {
+        Some(path) => Some(rimsort_server::resolve_todds(path)),
+        None => rimsort_server::todds_from_env_or_bundled(),
+    };
+    state.set_todds(todds.clone());
     let mut listed = Vec::new();
     for dir in mods {
         let scanned = scan_root(dir, ModType::Local, &ScanOptions::default())?;
@@ -115,6 +129,10 @@ async fn serve(port: u16, mods: &[PathBuf], steamcmd: Option<PathBuf>) -> anyhow
     match &steamcmd {
         Some(path) => println!("steamcmd {}", path.display()),
         None => println!("steamcmd none"),
+    }
+    match &todds {
+        Some(path) => println!("todds {}", path.display()),
+        None => println!("todds none"),
     }
 
     serve_with_shutdown(listener, state.clone(), async {

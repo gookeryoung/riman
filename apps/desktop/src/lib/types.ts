@@ -371,3 +371,17 @@ export interface GitInstallRequest {
   /** 可选；覆盖 URL 的 `/tree/<branch>` 或仓库默认分支。 */
   branch?: string;
 }
+
+/** `GET /api/todds/status`：TODDS 可执行文件是否可用。 */
+export interface ToddsStatus {
+  available: boolean;
+}
+
+/** TODDS 操作：optimize 按设置预设优化，clean 强制清理。 */
+export type ToddsAction = "optimize" | "clean";
+
+/** `POST /api/todds/run` 请求体（202 返回 `{ task_id }`，kind = `todds`）。 */
+export interface ToddsRunRequest {
+  /** 缺省为 optimize。 */
+  action?: ToddsAction;
+}

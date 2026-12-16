@@ -128,6 +128,8 @@ struct Inner {
     steam_base: RwLock<String>,
     /// SteamCMD 可执行文件；`None` 表示未配置（下载入口关闭，H19）。
     steamcmd: RwLock<Option<PathBuf>>,
+    /// TODDS 可执行文件；`None` 表示未配置（纹理优化入口关闭，H19）。
+    todds: RwLock<Option<PathBuf>>,
     /// GitHub API 根地址；测试指向本地 stub，生产用官方地址。
     github_base: RwLock<String>,
     /// `RIMSORT_GITHUB_TOKEN` 的启动快照；测试可显式覆盖，避免受宿主环境影响（H14）。
@@ -177,6 +179,7 @@ impl AppState {
                 player_log: RwLock::new(None),
                 steam_base: RwLock::new(DEFAULT_BASE_URL.to_string()),
                 steamcmd: RwLock::new(None),
+                todds: RwLock::new(None),
                 github_base: RwLock::new(GITHUB_BASE_URL.to_string()),
                 github_env_token: RwLock::new(rimsort_integrations::github::env_token()),
                 tasks: RwLock::new(BTreeMap::new()),
@@ -225,6 +228,15 @@ impl AppState {
 
     pub fn steamcmd(&self) -> Option<PathBuf> {
         read_lock(&self.inner.steamcmd).clone()
+    }
+
+    /// 注入 TODDS 可执行文件（CLI `--todds` / 环境变量 / 测试）；`None` 关闭纹理优化能力。
+    pub fn set_todds(&self, executable: Option<PathBuf>) {
+        *write_lock(&self.inner.todds) = executable;
+    }
+
+    pub fn todds(&self) -> Option<PathBuf> {
+        read_lock(&self.inner.todds).clone()
     }
 
     /// 覆盖 GitHub API 根地址（只给测试 / 代理用）。

@@ -17,6 +17,7 @@ pub mod github;
 pub mod http;
 pub mod secret;
 pub mod steam;
+pub mod todds;
 pub mod update;
 
 pub use cancel::CancelToken;

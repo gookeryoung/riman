@@ -20,6 +20,7 @@ mod settings;
 mod state;
 pub mod steam;
 mod task;
+pub mod todds;
 mod token;
 
 use std::future::Future;
@@ -38,6 +39,9 @@ pub use player_log::default_player_log_path;
 pub use state::{AppState, InstanceRuntime};
 pub use steam::{STEAMCMD_ENV, resolve_steamcmd, steamcmd_from_env};
 pub use task::{Task, TaskStatus};
+pub use todds::{
+    TODDS_ENV, bundled_todds, resolve_todds, todds_from_env, todds_from_env_or_bundled,
+};
 pub use token::Token;
 
 /// 默认只绑回环；非回环需要显式配置（H11）。
@@ -80,6 +84,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/github/status", get(github::status))
         .route("/api/github/update/check", post(github::check_update))
         .route("/api/git/install", post(git::install))
+        .route("/api/todds/status", get(todds::status))
+        .route("/api/todds/run", post(todds::run))
         .route("/api/sort", post(api::start_sort))
         .route("/api/sort/apply", post(api::apply_sort))
         .route("/api/tasks", get(api::list_tasks))

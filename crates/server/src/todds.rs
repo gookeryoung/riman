@@ -1,0 +1,361 @@
+//! TODDS 外部集成接线：纹理优化 / 清理任务（ADR 0001 P3）。
+//!
+//! 与 SteamCMD 相同的注入口径：`rimsort serve --todds <路径>` 或环境变量
+//! `RIMSORT_TODDS`（桌面壳读同一变量，并回退到可执行文件旁的 `todds/` 目录）；
+//! 未配置 / 文件不存在时 `GET /api/todds/status` 返回 `available = false`（H19）。
+//! 参与目录取设置 `todds_active_mods_target`：true 用当前激活列表，false 用当前实例的
+//! `local_folder` 与 `workshop_folder`；路径列表写到 `<root>/cache/todds.txt`。
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use rimsort_core::{Paths, SettingsStore};
+use rimsort_integrations::CancelToken;
+use rimsort_integrations::todds::{
+    ToddsConfig, ToddsError, ToddsMode, ToddsRunner, write_path_list,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::api::TaskRef;
+use crate::error::ApiError;
+use crate::state::AppState;
+use crate::task::TaskStatus;
+
+/// 覆盖 TODDS 可执行文件（或含 `todds(.exe)` 的目录）的环境变量。
+pub const TODDS_ENV: &str = "RIMSORT_TODDS";
+
+/// 把用户给的路径解析成 TODDS 可执行文件。
+///
+/// 目录按平台补 `todds.exe`（Windows）或 `todds`（Linux / macOS）；文件原样返回。
+/// 路径不存在时不报错，交给调用方按「TODDS 不可用」处理。
+pub fn resolve_todds(path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
+    if !path.is_dir() {
+        return path.to_path_buf();
+    }
+    path.join(todds_executable_name())
+}
+
+fn todds_executable_name() -> &'static str {
+    if cfg!(windows) { "todds.exe" } else { "todds" }
+}
+
+/// 读 `RIMSORT_TODDS`；空串视为未配置。
+pub fn todds_from_env() -> Option<PathBuf> {
+    let raw = std::env::var_os(TODDS_ENV)?;
+    let text = raw.to_string_lossy();
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(resolve_todds(trimmed))
+}
+
+/// 随包目录候选：`<exe 目录>/todds/` 与 `<exe 目录>/resources/todds/`（与 Python 版一致）。
+pub fn bundled_todds() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    let directory = executable.parent()?;
+    let name = todds_executable_name();
+    [
+        directory.join("todds").join(name),
+        directory.join("resources").join("todds").join(name),
+    ]
+    .into_iter()
+    .find(|candidate| candidate.is_file())
+}
+
+/// 桌面壳与 CLI 的常规入口：环境变量优先，其次可执行文件旁的随包目录。
+pub fn todds_from_env_or_bundled() -> Option<PathBuf> {
+    todds_from_env().or_else(bundled_todds)
+}
+
+/// 从设置里读 TODDS 需要的字段；只读，不写盘。
+struct ToddsSettings {
+    preset: String,
+    custom_command: String,
+    active_mods_target: bool,
+    dry_run: bool,
+    overwrite: bool,
+    local_folder: Option<PathBuf>,
+    workshop_folder: Option<PathBuf>,
+}
+
+fn load_todds_settings(paths: &Paths) -> Result<ToddsSettings, String> {
+    let loaded = SettingsStore::new(paths.clone())
+        .load()
+        .map_err(|error| format!("读取设置失败：{error}"))?;
+    let mut settings = loaded.settings;
+    settings.ensure_instance_defaults(paths.root());
+    let (local_folder, workshop_folder) = settings
+        .active_instance()
+        .map(|instance| {
+            (
+                non_empty_path(&instance.local_folder),
+                non_empty_path(&instance.workshop_folder),
+            )
+        })
+        .unwrap_or((None, None));
+    Ok(ToddsSettings {
+        preset: settings.todds_preset.trim().to_string(),
+        custom_command: settings.todds_custom_command.trim().to_string(),
+        active_mods_target: settings.todds_active_mods_target,
+        dry_run: settings.todds_dry_run,
+        overwrite: settings.todds_overwrite,
+        local_folder,
+        workshop_folder,
+    })
+}
+
+fn non_empty_path(value: &str) -> Option<PathBuf> {
+    let trimmed = value.trim();
+    (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+}
+
+/// `GET /api/todds/status` 的响应（前端 `ToddsStatus`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ToddsStatus {
+    /// 注入的 TODDS 可执行文件存在：可发起纹理优化 / 清理任务。
+    pub available: bool,
+}
+
+/// `GET /api/todds/status`：只回能力布尔值，不回显路径（H12）。
+pub async fn status(State(state): State<AppState>) -> Json<ToddsStatus> {
+    Json(ToddsStatus {
+        available: state.todds().is_some_and(|path| path.is_file()),
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToddsAction {
+    Optimize,
+    Clean,
+}
+
+impl ToddsAction {
+    fn parse(raw: Option<&str>) -> Result<Self, ApiError> {
+        match raw.map(str::trim) {
+            None | Some("") | Some("optimize") => Ok(Self::Optimize),
+            Some("clean") => Ok(Self::Clean),
+            Some(other) => Err(ApiError::invalid_request(format!(
+                "未知的 TODDS 操作：{other}，可用 optimize / clean"
+            ))),
+        }
+    }
+
+    fn mode(self) -> ToddsMode {
+        match self {
+            Self::Optimize => ToddsMode::Optimize,
+            Self::Clean => ToddsMode::Clean,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Optimize => "TODDS 优化完成",
+            Self::Clean => "TODDS 清理完成",
+        }
+    }
+}
+
+/// `POST /api/todds/run` 请求体。
+#[derive(Debug, Deserialize)]
+pub struct ToddsRunBody {
+    /// `optimize`（缺省）或 `clean`。
+    #[serde(default)]
+    pub action: Option<String>,
+}
+
+/// `POST /api/todds/run`：起一个 TODDS 任务，返回 `202 + task_id`。
+///
+/// 未配置 / 不存在的可执行文件、非法操作、自定义命令无法解析、没有可处理目录均
+/// `400 invalid_request`；已有未终态 `kind = todds` 任务 `409 conflict`。
+pub async fn run(
+    State(state): State<AppState>,
+    Json(body): Json<ToddsRunBody>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let action = ToddsAction::parse(body.action.as_deref())?;
+
+    let Some(executable) = state.todds() else {
+        return Err(ApiError::invalid_request(
+            "TODDS 不可用：未配置 TODDS 路径（用 `rimsort serve --todds <路径>` 或环境变量 RIMSORT_TODDS 指定）",
+        ));
+    };
+    if !executable.is_file() {
+        return Err(ApiError::invalid_request(format!(
+            "TODDS 不可用：{}",
+            executable.display()
+        )));
+    }
+
+    let paths = state.paths().clone();
+    let settings = tokio::task::spawn_blocking(move || load_todds_settings(&paths))
+        .await
+        .map_err(|error| ApiError::internal(format!("读取 TODDS 设置失败：{error}")))?
+        .map_err(ApiError::invalid_request)?;
+
+    let candidates: Vec<PathBuf> = if settings.active_mods_target {
+        state.active_order()
+    } else {
+        settings
+            .local_folder
+            .iter()
+            .chain(settings.workshop_folder.iter())
+            .cloned()
+            .collect()
+    };
+    let targets = existing_absolute_dirs(candidates);
+    if targets.is_empty() {
+        let reason = if settings.active_mods_target {
+            "当前激活列表里没有已存在的模组目录"
+        } else {
+            "当前实例未配置可用的本地 / 创意工坊模组目录"
+        };
+        return Err(ApiError::invalid_request(format!(
+            "TODDS 没有可处理的目录：{reason}"
+        )));
+    }
+
+    let runner = ToddsRunner::new(ToddsConfig {
+        executable,
+        preset: settings.preset,
+        dry_run: settings.dry_run,
+        overwrite: settings.overwrite,
+        custom_command: settings.custom_command,
+    });
+    // 自定义命令引号不配对在起任务前就报 400，不建必然失败的任务。
+    runner
+        .command_args(action.mode(), Path::new("todds.txt"))
+        .map_err(|error| ApiError::invalid_request(error.to_string()))?;
+
+    let task = state
+        .try_create_task("todds")
+        .ok_or_else(|| ApiError::conflict("已有 TODDS 任务进行中"))?;
+    let worker = state.clone();
+    let task_id = task.id.clone();
+    let dry_run = settings.dry_run;
+    tokio::spawn(async move {
+        run_todds(worker, task_id, runner, action, dry_run, targets).await;
+    });
+    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+}
+
+fn existing_absolute_dirs(candidates: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut seen = BTreeSet::new();
+    let mut targets = Vec::new();
+    for candidate in candidates {
+        if candidate.as_os_str().is_empty() || !candidate.is_dir() {
+            continue;
+        }
+        let absolute = std::path::absolute(&candidate).unwrap_or(candidate);
+        if seen.insert(absolute.clone()) {
+            targets.push(absolute);
+        }
+    }
+    targets
+}
+
+async fn run_todds(
+    state: AppState,
+    task_id: String,
+    runner: ToddsRunner,
+    action: ToddsAction,
+    dry_run: bool,
+    targets: Vec<PathBuf>,
+) {
+    let total = targets.len();
+    if state
+        .update_task(
+            &task_id,
+            TaskStatus::Running,
+            Some(10),
+            format!("准备运行 TODDS（{total} 个目录）"),
+        )
+        .is_none()
+    {
+        return;
+    }
+
+    let path_list = state.paths().cache_dir().join("todds.txt");
+    if let Err(error) = write_path_list(&path_list, &targets) {
+        state.update_task(
+            &task_id,
+            TaskStatus::Failed,
+            None,
+            format!("TODDS 执行失败：{error}"),
+        );
+        return;
+    }
+
+    let cancel = CancelToken::new();
+    // 取消是协作式的：轮询任务是否已到终态，及时杀掉 TODDS 子进程。
+    let watcher = {
+        let state = state.clone();
+        let task_id = task_id.clone();
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                if !state.task_is_active(&task_id) {
+                    cancel.cancel();
+                    break;
+                }
+            }
+        })
+    };
+
+    let result = runner.run(action.mode(), &path_list, &cancel).await;
+    watcher.abort();
+
+    match result {
+        Ok(_report) => {
+            let label = if dry_run {
+                "TODDS 试运行完成"
+            } else {
+                action.label()
+            };
+            state.update_task(
+                &task_id,
+                TaskStatus::Succeeded,
+                Some(100),
+                format!("{label}（{total} 个目录）"),
+            );
+        }
+        Err(ToddsError::Cancelled) => {
+            state.update_task(&task_id, TaskStatus::Cancelled, None, "已取消");
+        }
+        Err(error) => {
+            let message = match &error {
+                ToddsError::Failed { .. } => error.to_string(),
+                _ => format!("TODDS 执行失败：{error}"),
+            };
+            state.update_task(&task_id, TaskStatus::Failed, None, message);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_todds_accepts_directory_and_file() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or_default();
+        let dir = std::env::temp_dir().join(format!(
+            "rimsort-todds-resolve-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("建临时目录");
+        let executable = dir.join(todds_executable_name());
+        std::fs::write(&executable, b"stub").expect("写占位文件");
+        assert_eq!(resolve_todds(&dir), executable);
+        assert_eq!(resolve_todds(&executable), executable);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

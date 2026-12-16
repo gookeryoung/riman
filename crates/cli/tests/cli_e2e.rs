@@ -35,6 +35,7 @@ fn serve_help_documents_port_and_mods() {
     assert!(text.contains("--port"), "缺少 --port：{text}");
     assert!(text.contains("--mods"), "缺少 --mods：{text}");
     assert!(text.contains("--steamcmd"), "缺少 --steamcmd：{text}");
+    assert!(text.contains("--todds"), "缺少 --todds：{text}");
 }
 
 #[test]

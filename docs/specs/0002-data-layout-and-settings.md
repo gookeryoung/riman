@@ -41,6 +41,7 @@ Tauri 默认的 `currentUser` 会把程序装进 `$LOCALAPPDATA\<产品名>`，�
 | `instances/<名字>/` | 实例工作区 | 实例管理 |
 | `instances.lock` | 单实例锁（操作系统文件锁，不是「文件存在即锁定」） | 启动时 |
 | `cache/steam/` | WebAPI 缓存 | 集成层 |
+| `cache/todds.txt` | TODDS 每次运行前重写的路径列表（每行一个目录，最后作为位置参数传给 todds） | server |
 | `<platform-log-dir>/` | 日志：Windows 在 `%LOCALAPPDATA%\RimSort\Logs`，Linux 走平台日志目录 | 运行时 |
 
 ## 2. 环境变量
@@ -52,6 +53,7 @@ Tauri 默认的 `currentUser` 会把程序装进 `$LOCALAPPDATA\<产品名>`，�
 | `RIMSORT_PORT` | 仅 `rimsort serve` 生效，指定端口（默认 0） | 高于配置 |
 | `RIMSORT_STEAM_API_KEY` | 仅 `rimsort build-db` 生效：Steam WebAPI key，`--api-key` 的下一级回退（S0004 §1.2） | 低于 `--api-key`、高于 `settings.json` 的 `steam_apikey` |
 | `RIMSORT_STEAMCMD` | SteamCMD 可执行文件或含 `steamcmd.exe`（Windows）/ `steamcmd.sh`（Linux）的安装目录；`rimsort serve` 与桌面壳读取，`--steamcmd` 优先。为空 / 文件不存在时下载能力关闭，其余功能不受影响 | 低于 `--steamcmd`、高于默认（无） |
+| `RIMSORT_TODDS` | TODDS 可执行文件或含 `todds.exe` / `todds` 的目录；`rimsort serve` 与桌面壳读取，`--todds` 优先；桌面壳另外回退到可执行文件旁的 `todds/` 或 `resources/todds/`。未配置 / 文件不存在时纹理优化能力关闭，其余功能不受影响 | 低于 `--todds`、高于随包目录 |
 | `RIMSORT_GITHUB_TOKEN` | GitHub token（CI / 高级用户） | 兜底：低于 keyring 与 `settings.json`（ADR 0006 D3） |
 | `RUST_LOG` | 日志过滤（`tracing` 语法） | 运行时 |
 
@@ -125,8 +127,11 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 | `text_editor_location` | string | `""` | 外部编辑器 |
 | `text_editor_folder_arg` | string | `""` | 编辑器目录参数 |
 | `text_editor_file_arg` | string | `""` | 编辑器文件参数 |
-| `todds_preset` | string | `"optimized"` | TODDS 预设 |
-| `todds_custom_command` | string | `""` | 自定义命令 |
+| `todds_preset` | string | `"optimized"` | TODDS 预设：`optimized` / `clean` / `custom`（其他值按 optimized） |
+| `todds_custom_command` | string | `""` | 自定义命令（shell 风格分词） |
+| `todds_active_mods_target` | bool | true | `true` 只处理激活模组目录；`false` 处理当前实例的 `local_folder` 与 `workshop_folder` |
+| `todds_dry_run` | bool | false | 传 `-v -dr` 试运行，不实际写盘 |
+| `todds_overwrite` | bool | false | optimized 预设用 `-o` 覆盖已有 DDS，否则 `-on` |
 | `auto_run_todds_before_launch` | bool | false | 启动前跑 TODDS |
 | `auto_delete_orphaned_dds` | bool | false | 清理孤立 DDS |
 

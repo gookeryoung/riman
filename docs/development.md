@@ -83,6 +83,7 @@ rimsort-rs/
 | `RIMSORT_DEV` | `1` 时数据根为 `./data` | 空 |
 | `RIMSORT_PORT` | `rimsort serve` 端口 | `0`（系统分配） |
 | `RIMSORT_STEAMCMD` | SteamCMD 可执行文件或安装目录（`rimsort serve` / 桌面壳；`--steamcmd` 优先） | 空（下载入口关闭） |
+| `RIMSORT_TODDS` | TODDS 可执行文件或安装目录（`rimsort serve` / 桌面壳；`--todds` 优先） | 空（纹理优化入口关闭） |
 | `RIMSORT_GITHUB_TOKEN` | GitHub token | 空 |
 | `RUST_LOG` | 日志过滤 | `info` |
 

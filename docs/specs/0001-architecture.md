@@ -9,7 +9,7 @@
 ## 1. 形态
 
 RimSort（Rust 版）是一个桌面应用：Tauri 2 窗口承载 Svelte 5 界面，进程内嵌一个只监听回环的 axum 服务，
-领域逻辑在 `rimsort-core`，外部世界（Steam / GitHub / git / SteamCMD）在 `rimsort-integrations`。
+领域逻辑在 `rimsort-core`，外部世界（Steam / GitHub / git / SteamCMD / TODDS / rentry）在 `rimsort-integrations`。
 
 | 进程 | 职责 | 生命周期 |
 |---|---|---|
@@ -84,6 +84,8 @@ token 检查得 `401`）。SSE 的 `GET /api/events` 同样带 `Access-Control-A
 | GET | `/api/github/status` | GitHub 凭据 / 更新检查能力探测（只回掩码） |
 | POST | `/api/github/update/check` | 检查 RimSort 最新 release |
 | POST | `/api/git/install` | 从 Git 仓库安装模组到本地模组目录（任务） |
+| GET | `/api/todds/status` | TODDS 可用性探测 |
+| POST | `/api/todds/run` | 运行 TODDS 纹理优化 / 清理（任务） |
 | GET | `/api/settings` | 读取设置（凭据掩码） |
 | PATCH | `/api/settings` | 修改设置（白名单字段） |
 | GET | `/api/tasks` | 任务列表 |
@@ -121,7 +123,9 @@ token 检查得 `401`）。SSE 的 `GET /api/events` 同样带 `Access-Control-A
 - `GET /api/github/status` → `GitHubStatus = { token_configured, token_source, token_masked, update_check_enabled }`。token 按 keyring → `settings.json` 的 `github_token` → `RIMSORT_GITHUB_TOKEN`（启动快照）解析，`token_source` 为 `keyring` / `settings` / `environment` / `none`；`token_masked` 只给掩码（如 `****cdef`，无 token 为 `null`），绝不回显明文（H12）。没有 token 仍可调用公开只读接口（H19）；设置读取失败按无 token、更新检查开启降级。
 - `POST /api/github/update/check`：无 body。按 `github_update_check_enabled`（关闭时 `400 invalid_request`）查 `RimSort/RimSort` 最新稳定 release，只有 tag 比当前版本新才返回 `UpdateCheckResult = { available, current_version, latest_version, name, published_at, notes }`；无更新 / 无 release / 只有预发布时 `available = false` 且 latest 相关字段为 `null`。`notes` 按 Python 版截断到 200 字符；GitHub 网络、认证、限流、5xx 与响应解析失败 `502 upstream_error`。
 - `POST /api/git/install`：body `{ url, branch? }`。`url` 支持 `http(s)`、`ssh://`、`git@host:path`、`file://`，GitHub 浏览链接的 `/tree/<branch>` 会提取分支并被显式 `branch` 覆盖；地址内嵌用户名 / 密码或非法仓库名（含路径分隔符 / Windows 保留名）`400 invalid_request`。当前实例的 `local_folder` 为空、不是绝对路径或目录不存在 `400 invalid_request`；目标目录 `local_folder/<repo>` 已存在且非空、或已有未终态 `git-install` 任务 `409 conflict`。返回 `202 { task_id }`，任务 `kind = git-install`：在目标父目录的临时目录浅克隆（`depth = 1`，超时 300 s，可取消）、校验 `About/About.xml` 后移入目标；失败 / 取消不留下目标目录。token 只作为内存凭据用于 `https://github.com`，不拼进 URL、不落盘。成功重新扫描实例、替换内存模组列表并推 `mods_changed`（`active` / `inactive`），任务 `succeeded / progress = 100`，消息 `已安装模组 <目录名>`。
-- 前端契约以 `apps/desktop/src/lib/types.ts` 为唯一类型源（字段 snake_case）：`/api/bootstrap`、`/api/settings`、`/api/instance`、`/api/mods`、`/api/mods/{id}`、`/api/logs/player` 已按契约落地（见上）；Steam 新增 `SteamStatus` / `SteamDownloadRequest` / `SteamCollectionImportRequest` / `SteamCollectionImportResult` 类型，GitHub / Git 新增 `GitHubStatus` / `UpdateCheckResult` / `GitInstallRequest` 类型；`/api/dbs` 与 `/api/rules` 为超集（多 `exists` / `error` 字段，前端忽略）。桌面界面默认走真 server，`?mock=1` 只用于无 server 的纯前端调试。
+- `GET /api/todds/status` → `ToddsStatus = { available }`：注入的 TODDS 可执行文件存在时为 `true`，只回布尔值，不回显路径（H12 / H19）。路径来自 `rimsort serve --todds <路径>`、环境变量 `RIMSORT_TODDS`，或可执行文件旁的 `todds/todds(.exe)` / `resources/todds/todds(.exe)`；可传可执行文件或含 todds 的目录。
+- `POST /api/todds/run`：body `{ action? }`，`action` 为 `optimize`（缺省，按设置 `todds_preset` / `todds_custom_command` / `todds_dry_run` / `todds_overwrite`）或 `clean`（强制 clean 预设，仍受 `todds_dry_run` 控制）。参与目录按 `todds_active_mods_target`：`true` 取当前激活列表里存在的目录，`false` 取当前实例的 `local_folder` 与 `workshop_folder`；目录去重后写到 `<root>/cache/todds.txt`（每行一个绝对路径），最后作为位置参数传给 TODDS。未配置 / 可执行文件不存在、未知 `action`、自定义命令引号不配对、没有可处理目录均 `400 invalid_request`（不起任务）；已有未终态 `kind = todds` 任务 `409 conflict`。返回 `202 { task_id }`；任务 `succeeded / progress = 100` 消息为 `TODDS 优化完成（N 个目录）` / `TODDS 清理完成（N 个目录）`，`todds_dry_run` 时为 `TODDS 试运行完成（N 个目录）`；退出码非 0 任务 `failed`，消息带退出码与输出尾部；取消走协作式杀子进程。
+- 前端契约以 `apps/desktop/src/lib/types.ts` 为唯一类型源（字段 snake_case）：`/api/bootstrap`、`/api/settings`、`/api/instance`、`/api/mods`、`/api/mods/{id}`、`/api/logs/player` 已按契约落地（见上）；Steam 新增 `SteamStatus` / `SteamDownloadRequest` / `SteamCollectionImportRequest` / `SteamCollectionImportResult` 类型，GitHub / Git 新增 `GitHubStatus` / `UpdateCheckResult` / `GitInstallRequest` 类型，TODDS 新增 `ToddsStatus` / `ToddsAction` / `ToddsRunRequest` 类型；`/api/dbs` 与 `/api/rules` 为超集（多 `exists` / `error` 字段，前端忽略）。桌面界面默认走真 server，`?mock=1` 只用于无 server 的纯前端调试。
 
 ## 5. 启动与关闭
 
@@ -157,6 +161,7 @@ token 检查得 `401`）。SSE 的 `GET /api/events` 同样带 `Access-Control-A
 | `app/controllers/sort_controller.py` | `core::sort` | 排序编排 |
 | `app/utils/db_builder_core.py` | `core::db` + `integrations::steam` | 建库 |
 | `app/utils/steam/` | `integrations::steam` | 三通道 |
+| `app/utils/todds/`、`app/controllers/todds_controller.py` | `integrations::todds`、`server::todds` | TODDS 纹理优化 / 清理 |
 | `app/views/`、`app/windows/` | `apps/desktop` | 界面 |
 | `app/cli/` | `crates/cli` | 命令行 |
 
