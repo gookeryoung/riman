@@ -1,6 +1,6 @@
 # ADR 0014: 用户数据根目录迁移到 `~/.rimsort-rs`
 
-Status: Implemented（2026-12-16 人工评审确认，P0–P2 已落地；工作区有他人在途改动，按 AGENTS §6.2 停在提交前，提交列待回填 commit sha）
+Status: Implemented（2026-12-16 人工评审确认，P0–P2 已落地，提交 e9c664e）
 Date: 2026-12-16
 Related: `docs/specs/0002-data-layout-and-settings.md`、`docs/specs/0001-architecture.md`、`docs/development.md`、`packaging/README.md`、ADR 0008、ADR 0004、ADR 0009；`crates/core/src/paths.rs`、`crates/core/src/instances/mod.rs`
 
@@ -200,17 +200,17 @@ CLI：
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 已落地 | `crates/core/src/paths.rs`、`crates/core/src/migration.rs`、`crates/cli/src/cmd/data.rs`、`crates/cli/src/main.rs`、`apps/desktop/src-tauri/src/main.rs` | `crates/core/tests/migration.rs`、`crates/cli/tests/data_e2e.rs` | 待提交 |
-| P1 | 已落地 | `crates/server/src/state.rs`、`crates/server/src/data.rs`、`crates/server/src/lib.rs`、`crates/server/src/event.rs`、`crates/server/src/error.rs`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/stores/app.svelte.ts`、`apps/desktop/src/components/MigrationWizard.svelte`、`apps/desktop/src/App.svelte` | `crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | 待提交 |
-| P2 | 已落地 | `docs/specs/0002-data-layout-and-settings.md`、`docs/specs/0001-architecture.md`、`docs/specs/0006-http-api.md`、`docs/development.md`、`packaging/README.md`、`packaging/windows/portable/README.txt` | `docs/releases/smoke-2026-12-16-user-data-root.md` | 待提交 |
+| P0 | 已落地 | `crates/core/src/paths.rs`、`crates/core/src/migration.rs`、`crates/cli/src/cmd/data.rs`、`crates/cli/src/main.rs`、`apps/desktop/src-tauri/src/main.rs` | `crates/core/tests/migration.rs`、`crates/cli/tests/data_e2e.rs` | e9c664e |
+| P1 | 已落地 | `crates/server/src/state.rs`、`crates/server/src/data.rs`、`crates/server/src/lib.rs`、`crates/server/src/event.rs`、`crates/server/src/error.rs`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/stores/app.svelte.ts`、`apps/desktop/src/components/MigrationWizard.svelte`、`apps/desktop/src/App.svelte` | `crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | e9c664e |
+| P2 | 已落地 | `docs/specs/0002-data-layout-and-settings.md`、`docs/specs/0001-architecture.md`、`docs/specs/0006-http-api.md`、`docs/development.md`、`packaging/README.md`、`packaging/windows/portable/README.txt` | `docs/releases/smoke-2026-12-16-user-data-root.md` | e9c664e |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 / P1 / P2 已落地并通过对应测试；因工作区同时存在他人在途改动（已暂存与未暂存），按 `AGENTS.md` §6.2 例外停在提交前，未执行 `git commit`，落地状态表「提交」列待回填 commit sha
+- 当前阶段：P0 / P1 / P2 已落地并通过对应测试，实现与文档已提交 `e9c664e`；工作区剩余他人在途改动未纳入本次提交
 - 已完成：
   - P0：默认根 `~/.rimsort-rs` 与三平台旧根候选、`logs/`、Unix `0700`；迁移库（锁 / staging / 过滤 / 路径改写 / 校验 / manifest / 原子提交 / initialize）；CLI `data migrate|status` 与 `migration_required` 退出码 4 门禁、桌面壳启动门禁
   - P1：健康扩展与迁移门禁、`POST /api/data/migrate`、`POST /api/data/initialize`、SSE `migration_progress` 与完成后重装配；桌面全屏迁移向导、i18n、mock 迁移态与契约测试
   - P2：真实旧目录 `%LOCALAPPDATA%\RimSort` 的 `config` 模式实机冒烟（124 文件 / 52988492 B，旧根未变、路径改写正确、二次迁移拒绝、回滚可读；记录见 `docs/releases/smoke-2026-12-16-user-data-root.md`）；S0001 / S0002 / S0006 / 开发指南 / 打包说明回填；ADR 0008 D1/D7 改为指向本 ADR
   - 验证：`cargo test -p rimsort-core --test migration`（11 passed）、`cargo test -p rimsort-core --lib paths`（9 passed）、`cargo test -p rimsort-cli --test data_e2e`（7 passed）、`cargo test -p rimsort-cli --test cli_e2e`（5 passed）、`cargo test -p rimsort-server --test api_e2e`（119 passed）、`cargo check`（`apps/desktop/src-tauri`）、`make ui`（通过，含 `npm run check` 与 `vitest` 109 passed）
-- 下一步：他人在途改动提交或清理后，按本次路径拆分提交并把状态表「提交」列回填为 commit sha、Status 改为 Implemented；提交后跑一次全量 `make check` + `make ui` 复核
+- 下一步：本次实现已提交 `e9c664e`；工作区他人在途改动由其所属任务继续提交并复核全量门禁（当前 `ModListIoDialog.svelte` 的 svelte-check 警告来自并发改动）
 - 已知坑：本机真实旧根 `%LOCALAPPDATA%\RimSort` 的 `backups/saves` 约 22.5 GB、`instances` 约 1.6 GB；实机冒烟用 `config` 模式，`full` 模式仅由测试夹具覆盖、24 GB 实机耗时未测；桌面端视觉仅通过 `svelte-check` 与构建，未做浏览器人工点检；`RIMSORT_HOME` 显式覆盖时不做旧根探测；ADR 0008 D1/D7 已改写指向本 ADR
