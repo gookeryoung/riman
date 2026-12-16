@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// 三平台打包脚本（ADR 0009 P0 / D1 交付矩阵 / D2 体积预算）。
+// Windows / Linux 两平台打包脚本（ADR 0009 P0 / D1 交付矩阵 / D2 体积预算）。
 //
 // 为什么把「打包」从文档搬进脚本：
-//   交付矩阵写「Windows 出 NSIS + 便携 zip、Linux 出 AppImage + deb、macOS 出 dmg」，
-//   如果只写在文档里，每次发版都要靠人记得三平台各跑什么命令、产物叫什么名字。
+//   交付矩阵写「Windows 出 NSIS + 便携 zip、Linux 出 AppImage + deb」，
+//   如果只写在文档里，每次发版都要靠人记得两个平台各跑什么命令、产物叫什么名字。
 //   名字一变，用户升级脚本和下载页链接就一起坏。
 //
 // 口径：
-//   平台与产物名由 planFor() 唯一决定，CI 用 `--dry-run` 就能校验三平台计划；
+//   平台与产物名由 planFor() 唯一决定，CI 用 `--dry-run` 就能校验两平台计划；
 //   真实构建时按计划调 `tauri build`，把产物归集到 dist/ 并核对 H1 体积预算。
 //   版本来自 VERSION（见 scripts/version.mjs），构建前先校验落点一致。
 //
@@ -28,15 +28,15 @@ import { ROOT, inspect, problemsOf } from "./version.mjs";
 export const BUDGET_MB = { nsis: 25, appimage: 35 };
 
 /** Node 的 process.platform 与本仓的交付平台名不是一一对应，只在此处翻译。 */
-const OS_ALIAS = { win32: "windows", linux: "linux", darwin: "macos" };
+const OS_ALIAS = { win32: "windows", linux: "linux" };
 
 /**
  * 交付矩阵的唯一实现：目标平台 + 架构 + 版本 → 打包命令与产物清单。
  * 产物名格式 `RimSort-<version>-<os>-<arch>[-setup].<ext>`，改这里等于改下载页契约。
  */
 export function planFor({ os, arch, version }) {
-  if (!["windows", "linux", "macos"].includes(os)) {
-    throw new Error(`不支持的平台：${os}（只支持 windows / linux / macos）`);
+  if (!["windows", "linux"].includes(os)) {
+    throw new Error(`不支持的平台：${os}（只支持 windows / linux）`);
   }
   if (!["x64", "arm64"].includes(arch)) {
     throw new Error(`不支持的架构：${arch}（只支持 x64 / arm64）`);
@@ -68,12 +68,7 @@ export function planFor({ os, arch, version }) {
     };
   }
 
-  return {
-    os,
-    arch,
-    bundles: ["dmg"],
-    artifacts: [{ kind: "dmg", bundleDir: "dmg", ext: ".dmg", name: `${base}.dmg`, budgetMb: null }],
-  };
+  throw new Error(`不支持的平台：${os}（只支持 windows / linux）`);
 }
 
 export function currentTarget(platform = process.platform, cpu = process.arch) {
@@ -295,7 +290,7 @@ function main(argv) {
     return 2;
   }
   if (opts.help) {
-    console.log("用法：node scripts/package.mjs [--dry-run] [--os windows|linux|macos] [--arch x64|arm64] [--out dist]");
+    console.log("用法：node scripts/package.mjs [--dry-run] [--os windows|linux] [--arch x64|arm64] [--out dist]");
     return 0;
   }
 

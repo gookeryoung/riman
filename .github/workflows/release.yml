@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 先证明这棵 tag 指向的树是自洽的，再花四个 runner 去构建。
+  # 先证明这棵 tag 指向的树是自洽的，再花两个 runner 去构建。
   verify:
     runs-on: ubuntu-latest
     steps:
@@ -31,9 +31,9 @@ jobs:
             exit 1
           fi
           echo "版本 $version"
-      - name: 三平台打包计划（dry-run）
+      - name: 两平台打包计划（dry-run）
         run: |
-          for os in windows linux macos; do
+          for os in windows linux; do
             node scripts/package.mjs --dry-run --os "$os" --arch x64
           done
       - name: 完整门禁
@@ -51,10 +51,6 @@ jobs:
             target: windows-x64
           - os: ubuntu-latest
             target: linux-x64
-          - os: macos-13
-            target: macos-x64
-          - os: macos-14
-            target: macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

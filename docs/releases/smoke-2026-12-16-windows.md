@@ -131,7 +131,7 @@
    （`installer.nsi` 仍为 `!define INSTALLMODE "perMachine"` / `RequestExecutionLevel admin`）双击会弹 UAC，
    留待人工管理员双击复测；已完成的替代核对是 7-Zip 解包确认内含新 exe。
 5. **仍未做**：探测失败时的空白表单手动指定（本机自动探测总能命中，仅 §6 验证过非法路径校验）、
-   第 2–5 项、Linux / macOS 冒烟。
+   第 2–5 项、Linux 冒烟。
 
 ## 8. NSIS 安装包人工复测与旧版回退实跑（同日）
 

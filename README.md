@@ -52,8 +52,8 @@ npm run dev
 |---|---|
 | agent 规则与角色卡 | 已迁移 |
 | 工程门禁（文档 / 约束 / ADR / 依赖方向 / fmt / clippy） | 已就位 |
-| 架构与迁移决策 | ADR 0002 / 0006 已实现；ADR 0001 落地 P0–P2（P3 起步）、ADR 0004 / 0007 / 0008 已接受并落地 P0–P2；ADR 0005 已实现（P0/P1/P2 全部落地）；ADR 0003 已接受；ADR 0009 已接受，P0 / P2 已落地、P1 在 Windows 上实证（Linux / macOS 待首个 tag） |
-| 交付与发布 | 版本单一来源（`VERSION`）+ 三平台打包脚本 + tag 触发的 `release.yml`；实测 Windows NSIS 4.7 MB / 便携 zip 6.3 MB、Linux deb 6.68 MB；性能基准与 20% 回归门禁（`make bench-check`）；冒烟清单与灰度 / 回退流程见 `docs/releases/`（2026-12-16 Windows 冒烟预检见 `docs/releases/smoke-2026-12-16-windows.md`） |
+| 架构与迁移决策 | ADR 0002 / 0006 已实现；ADR 0001 落地 P0–P2（P3 起步）、ADR 0004 / 0007 / 0008 已接受并落地 P0–P2；ADR 0005 已实现（P0/P1/P2 全部落地）；ADR 0003 已接受；ADR 0009 已接受，P0 / P2 已落地、P1 在 Windows 上实证（Linux 待首个 tag） |
+| 交付与发布 | 版本单一来源（`VERSION`）+ Windows / Linux 打包脚本 + tag 触发的 `release.yml`；实测 Windows NSIS 4.7 MB / 便携 zip 6.3 MB、Linux deb 7.26 MB；性能基准与 20% 回归门禁（`make bench-check`）；冒烟清单与灰度 / 回退流程见 `docs/releases/`（2026-12-16 Windows 冒烟预检见 `docs/releases/smoke-2026-12-16-windows.md`） |
 | Rust 工作区 | P0–P2 已落地（core 读取链 + ModsConfig 保真写回 + server 回环面/排序任务/SSE/五库 `/api/dbs`/`/api/rules` 读写/`/api/logs/player` 日志分析/`/api/dbs/update` 本地元数据更新/`/api/sort/apply` + 实例装配 + CLI `serve`/`sort` + Steam WebAPI/ACF/SteamCMD 适配 + Git/GitHub 集成 + 设置读写与 0→1 迁移） |
 | 桌面壳与界面 | Svelte 界面 P0/P1/P2 已落地（列表 / 详情 / 拖拽 / 筛选 / 设置 / 规则编辑器 / 数据库 / 日志分析，`?mock=1` 演示）；Tauri 2 壳已建并接实例（读 `settings.json`、扫描本地 + 创意工坊、按 `ModsConfig.xml` 还原激活顺序，内嵌 server + token 注入）；server 已提供 `/api/rules`、`/api/logs/player` 与 `/api/dbs/update`，剩余契约（`ModSummary` 全字段、`/api/settings`）未开始 |
 

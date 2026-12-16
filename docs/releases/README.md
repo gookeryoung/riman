@@ -7,7 +7,7 @@
 
 - 版本唯一真源是仓库根的 `VERSION`，`make version` 校验四处落点一致，`make bump V=X.Y.Z` 同步升版；
 - tag 形如 `v0.1.0`，与 `VERSION` 必须一致——`release.yml` 的第一个作业就是校验这一点，不一致直接停；
-- 产物由 `node scripts/package.mjs` 在 CI 三平台构建，命名 `RimSort-<版本>-<os>-<arch>-…`，
+- 产物由 `node scripts/package.mjs` 在 CI 的 Windows / Linux 两平台构建，命名 `RimSort-<版本>-<os>-<arch>-…`，
   体积按 H1 判定（Windows 安装包 ≤ 25 MB、AppImage ≤ 35 MB）；
 - 构建产物上传为 workflow artifact，**不自动创建 GitHub Release**：签名与发布由人执行（见 ADR 0009 边界）。
 
@@ -21,7 +21,7 @@
 
 | 阶段 | 对象 | 进入条件 | 退出条件 | 出问题怎么办 |
 |---|---|---|---|---|
-| **S0 内部 dogfood** | 维护者 + 3～5 份真实 modlist | 三平台 CI 产物齐、冒烟 1/2/6 通过 | 连续 7 天无阻断级缺陷（排序错序、写回损坏、启动失败） | 直接换回旧版，缺陷修完重跑 S0 |
+| **S0 内部 dogfood** | 维护者 + 3～5 份真实 modlist | Windows / Linux CI 产物齐、冒烟 1/2/6 通过 | 连续 7 天无阻断级缺陷（排序错序、写回损坏、启动失败） | 直接换回旧版，缺陷修完重跑 S0 |
 | **S1 公开 beta** | 愿意尝鲜的用户，与旧版并存下载 | S0 退出、冒烟六项全过、`bench-check` 绿 | beta 期无回退事故，且收到 ≥ 5 份不同 modlist 的排序反馈 | 撤 beta 下载位，旧版仍在原位置提供 |
 | **S2 默认下载** | 所有新用户 | S1 稳定 ≥ 2 周、旧版下载不撤（I1） | — | 把默认下载位切回旧版，保留新版的已知问题说明 |
 
@@ -36,7 +36,7 @@
 每个 tag 发版前做一次，10 分钟内能做完；S2 之前必须做过至少一次完整演练，并留记录。
 
 1. 在干净用户目录下安装**新版**，跑一遍扫描 → 排序 → 写回；
-2. 记下数据目录（Windows `%LOCALAPPDATA%\RimSort`；Linux `~/.local/share/RimSort`；macOS `~/Library/Application Support/RimSort`）的关键文件：
+2. 记下数据目录（Windows `%LOCALAPPDATA%\RimSort`；Linux `~/.local/share/RimSort`）的关键文件：
    `settings.json`、数据库、`ModsConfig.xml` 备份；
 3. 卸载新版，安装**上一版**，用同一数据目录启动；
 4. 确认：无「设置损坏」提示、模组列表与激活状态可读、能再次排序与写回；
@@ -81,7 +81,6 @@
 
 ## 5. 平台限制（写进每次发布说明）
 
-- **macOS 未签名**：Gatekeeper 需手动允许（右键打开），与 Python 版现状一致；
 - **Linux**：需要系统 WebKitGTK；缺失时安装包注明依赖，启动给缺失提示而不是崩溃；
 - **Windows**：安装包（NSIS）是 `perMachine`，装到 `%ProgramFiles%\RimSort`，需要管理员权限——不能装进
   `%LOCALAPPDATA%\RimSort`，那里是数据目录（与 Python 版共用）；便携版不写注册表，解压到任意目录即用，

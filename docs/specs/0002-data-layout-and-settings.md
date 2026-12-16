@@ -14,7 +14,6 @@
 |---|---|
 | Windows | `%LOCALAPPDATA%\RimSort` |
 | Linux | `~/.local/share/RimSort` |
-| macOS | `~/Library/Application Support/RimSort` |
 
 Windows 的默认根与 Python 版 `PlatformDirs(appname="RimSort", appauthor=False).user_data_dir` 一致，
 是本地（非漫游）目录 `%LOCALAPPDATA%\RimSort`：两版交替运行读的是同一份 `settings.json`（ADR 0008 D1/D7）。
@@ -42,7 +41,7 @@ Tauri 默认的 `currentUser` 会把程序装进 `$LOCALAPPDATA\<产品名>`，�
 | `instances/<名字>/` | 实例工作区 | 实例管理 |
 | `instances.lock` | 单实例锁（操作系统文件锁，不是「文件存在即锁定」） | 启动时 |
 | `cache/steam/` | WebAPI 缓存 | 集成层 |
-| `<platform-log-dir>/` | 日志：Windows 在 `%LOCALAPPDATA%\RimSort\Logs`，Linux / macOS 走平台日志目录 | 运行时 |
+| `<platform-log-dir>/` | 日志：Windows 在 `%LOCALAPPDATA%\RimSort\Logs`，Linux 走平台日志目录 | 运行时 |
 
 ## 2. 环境变量
 
@@ -207,8 +206,6 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
   （`~/snap/steam/common/.local/share/Steam`），回落 `~/.steam/steam`；配置目录优先 Proton 前缀
   `<Steam>/steamapps/compatdata/294100/pfx/drive_c/users/steamuser/AppData/LocalLow/Ludeon Studios/RimWorld by Ludeon Studios/Config`
   （存在时），否则 `~/.config/unity3d/Ludeon Studios/RimWorld by Ludeon Studios/Config`。
-- macOS：Steam 根 `~/Library/Application Support/Steam`；游戏目录取 `<common>/RimWorld` 下的
-  `*.app` 包（没有则 `RimWorldMac.app`）；配置目录 `~/Library/Application Support/Rimworld/Config`。
 - `local_folder` 一律是 `<game_folder>/Mods`；填入 `workshop_folder` 时与 Python 版一致一并打开
   `steam_client_integration` 与 `launch_via_steam_protocol`。
 

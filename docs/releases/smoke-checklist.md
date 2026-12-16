@@ -28,7 +28,7 @@
 | 2026-12-16 | 0.1.0（规则库接入排序修复后） | Windows x64 | 4（规则生效链路，更新数据库未做） | 修复前 `/api/sort` 未读外置规则库；修复后 PUT `/api/rules/user` 写 `loadBottom`，点排序 2000 项末项变为 `Synth.M2000`，其余 1999 项相对顺序不变；新增 3 个 e2e；更新数据库与第 3、5 项未做 | [smoke-2026-12-16-windows.md](smoke-2026-12-16-windows.md) §10 |
 | 2026-12-16 | 0.1.0（第 4 项完整 UI 链路） | Windows x64 | 4（通过，本地 Configured Path 来源） | 工具→数据库更新 Steam 库（entries 0→3，任务成功）；规则编辑器改 `Synth.Charlie` 置底并保存；点排序后顺序变为 Alpha/Bravo/Delta/Charlie，规则生效且其余顺序不变；在线 Steam 端点未触发 | [smoke-2026-12-16-windows.md](smoke-2026-12-16-windows.md) §11 |
 | 2026-12-16 | 0.1.0（模拟断网） | Windows x64 | 5（模拟断网，部分通过） | 代理指向 `127.0.0.1:9` 模拟断网：首屏 325 模组（31 激活）不崩溃；Steam 库在线更新任务 `failed` 并提示「网络请求失败」；`/api/health` 200、排序成功；4 模组合成夹具排序+保存写回成功并生成备份；非物理断网、真实数据未写回 | [smoke-2026-12-16-windows.md](smoke-2026-12-16-windows.md) §12 |
-| 2026-12-16 | 0.1.0（Linux 部分记录） | Linux x64（WSL2 Ubuntu 26.04） | 产物 + CLI 排序 + Xvfb GUI 启动（非六项完整冒烟） | Linux clippy `-D warnings` 通过（补 `parse_reg_install_path` cfg 修复）；重建 deb 7,258,060 B；合成 2000 CLI 排序中位数 22.3 ms；Xvfb 下出现 1280x800 `RimSort` 窗口并扫描 2000 模组、进程存活；AppImage 与 macOS 未做 | [smoke-2026-12-16-linux.md](smoke-2026-12-16-linux.md) |
+| 2026-12-16 | 0.1.0（Linux 部分记录） | Linux x64（WSL2 Ubuntu 26.04） | 产物 + CLI 排序 + Xvfb GUI 启动（非六项完整冒烟） | Linux clippy `-D warnings` 通过（补 `parse_reg_install_path` cfg 修复）；重建 deb 7,258,060 B；合成 2000 CLI 排序中位数 22.3 ms；Xvfb 下出现 1280x800 `RimSort` 窗口并扫描 2000 模组、进程存活；AppImage 未做 | [smoke-2026-12-16-linux.md](smoke-2026-12-16-linux.md) |
 | 待填写 | 待填写 | 待填写 | 1–6 | 待填写 | 待填写 |
 
 ## 3. 判定

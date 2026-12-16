@@ -32,14 +32,6 @@ test("Linux：AppImage + deb，AppImage 受 35 MB 预算约束", () => {
   assert.equal(plan.artifacts[0].budgetMb, BUDGET_MB.appimage);
 });
 
-test("macOS：dmg 按架构区分", () => {
-  const arm = planFor({ os: "macos", arch: "arm64", version: "0.1.0" });
-  assert.deepEqual(arm.bundles, ["dmg"]);
-  assert.equal(arm.artifacts[0].name, "RimSort-0.1.0-macos-arm64.dmg");
-  const x64 = planFor({ os: "macos", arch: "x64", version: "0.1.0" });
-  assert.equal(x64.artifacts[0].name, "RimSort-0.1.0-macos-x64.dmg");
-});
-
 test("planFor 拒绝矩阵外的平台与架构", () => {
   assert.throws(() => planFor({ os: "freebsd", arch: "x64", version: "0.1.0" }), /不支持的平台/);
   assert.throws(() => planFor({ os: "linux", arch: "riscv64", version: "0.1.0" }), /不支持的架构/);
@@ -47,7 +39,8 @@ test("planFor 拒绝矩阵外的平台与架构", () => {
 
 test("currentTarget 把 Node 平台名翻译成交付矩阵名", () => {
   assert.deepEqual(currentTarget("win32", "x64"), { os: "windows", arch: "x64" });
-  assert.deepEqual(currentTarget("darwin", "arm64"), { os: "macos", arch: "arm64" });
+  assert.deepEqual(currentTarget("linux", "x64"), { os: "linux", arch: "x64" });
+  assert.throws(() => currentTarget("darwin", "arm64"), /不在交付矩阵内/);
   assert.throws(() => currentTarget("aix", "x64"), /不在交付矩阵内/);
 });
 

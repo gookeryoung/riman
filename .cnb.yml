@@ -38,7 +38,6 @@
         node --test "scripts/tests/*.test.mjs"
         node scripts/package.mjs --dry-run --os windows --arch x64
         node scripts/package.mjs --dry-run --os linux --arch x64
-        node scripts/package.mjs --dry-run --os macos --arch x64
         echo "scripts ok"
 
     - name: rust

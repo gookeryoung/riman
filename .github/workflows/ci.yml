@@ -40,7 +40,7 @@ jobs:
           make adr-check
 
   # 版本号与打包计划不依赖 Cargo / 桌面壳，任何阶段都能跑：
-  # 三平台 dry-run 让「交付矩阵」在还没出产物时就能被校验。
+  # Windows / Linux 双平台 dry-run 让「交付矩阵」在还没出产物时就能被校验。
   scripts:
     runs-on: ubuntu-latest
     steps:
@@ -52,9 +52,9 @@ jobs:
         run: node scripts/version.mjs --check
       - name: 治理脚本单测
         run: node --test "scripts/tests/*.test.mjs"
-      - name: 三平台打包计划
+      - name: 两平台打包计划
         run: |
-          for os in windows linux macos; do
+          for os in windows linux; do
             node scripts/package.mjs --dry-run --os "$os" --arch x64
           done
 

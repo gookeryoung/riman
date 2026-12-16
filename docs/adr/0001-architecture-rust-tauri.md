@@ -117,7 +117,7 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 | 日志分析 | `crates/core/src/logs.rs`：`PlayerLogReport` / `LogLine` / `LogStats`、`classify_line`（exception > error > warning > keybind > mod_issue > info > other）、`scrub_paths`（Windows 盘符与 `/Users /home /tmp /var /opt`）、`analyze_player_log(path, tail)`；平台路径在 `crates/server/src/player_log.rs`，可用 `RIMSORT_PLAYER_LOG` 覆盖 |
 | 实例装配 | `crates/server/src/instance.rs`：读 `settings.json` 的 active instance，扫 `local_folder`（Local）与 `workshop_folder`（SteamWorkshop）并按 `path_hash` 去重，再按实例 `ModsConfig.xml` 还原激活顺序；缺配置 / 坏目录只记警告 |
 | 任务系统 | `AppState` 持 `broadcast` 事件总线与内存任务表；排序在 `spawn_blocking` 里跑，落状态前复查取消标记；终态不被迟到结果覆盖 |
-| 桌面壳 | `apps/desktop/src-tauri`：`setup` 里解析 `Paths`、取单实例锁、按实例扫描并还原激活顺序、`bind_local(0)`、`initialization_script` 注入 `window.__RIMSORT__`；关窗先 `prevent_close`，等 server 收尾（≤ 5 s）再退出；`bundle.active = true`（ADR 0009 P1 接上三平台产物，见 `0ddde64`） |
+| 桌面壳 | `apps/desktop/src-tauri`：`setup` 里解析 `Paths`、取单实例锁、按实例扫描并还原激活顺序、`bind_local(0)`、`initialization_script` 注入 `window.__RIMSORT__`；关窗先 `prevent_close`，等 server 收尾（≤ 5 s）再退出；`bundle.active = true`（ADR 0009 P1 接上 Windows / Linux 产物，见 `0ddde64`） |
 | cli | `rimsort serve`（扫描 `--mods` 并打印 api/token）、`rimsort version`、`rimsort sort`（ADR 0003 落地）、`rimsort build-db`（Steam 全量建库，`061beb2`） |
 | 门禁 | `scripts/check-deps.mjs` 读 `cargo metadata` 校验依赖方向，接入 `make check-fast` |
 
@@ -140,12 +140,12 @@ DB Builder 只能靠 `app/utils/db_builder_core.py` 二次抽取得以在 CLI �
 - 已知坑：
   - 实例装配只认 `settings.json` 的 active instance：没有实例 / 目录空时首屏就是空列表；CLI `serve` 用 `--mods` 直扫，不读实例，也不接受写回。
   - 壳只做了 `cargo check` / `clippy` 与编译验证，没有启动冒烟（会弹窗，留给人工或 CI 的 GUI 任务）；首次 `make dev` 需 `npm install` 装好 `@tauri-apps/cli`。
-  - `bundle.active = true`（`0ddde64`）：三平台产物与安装包实测见 ADR 0009；图标沿用 Python 版 `AppIcon.ico`，许可证核对留给发布期。
+  - `bundle.active = true`（`0ddde64`）：Windows / Linux 产物与安装包实测见 ADR 0009；图标沿用 Python 版 `AppIcon.ico`，许可证核对留给发布期。
   - `/api/dbs` 五库中 `use_this_instead` 与 `rimworld_versions` 没有版本字段，`version` 恒 0，只报条目数；每次请求全量解析（50 MB 库约 0.4 s），后续加 ETag / 缓存。
   - `/api/dbs/update` 的 Steam 网络面：配置非空 `steam_apikey` 时走 `QueryFiles` 全量发现并与现有库合并（`061beb2`），key 格式非法直接 400；没配 key 时降级公开端点，只刷新**已知** pfid（现有库 + 已装模组），不会发现库里没有的新模组。全量发现与 `rimsort build-db` 共用 `rimsort_server::db_build`；`community_rules` 仍只读本地文件，URL / GitHub 下载未接；`user_rules` 没有外部源，直接 400。
   - 全量建库的 DLC 软依赖只在 `--features steamworks` 且 Steam 可用时查询，默认构建跳过并在任务消息 / CLI 警告里说明；启用该特性后 `SteamClient::app_dependencies` 对需要查的条目按顺序阻塞执行，全量 3 万条会很久（Python 版多进程并行），后续再分批并行或只查新增条目。CLI `--limit N` 只截取发现列表前 N 个；server 全量更新没有限额。缺失子项补拉失败保留已有结果，warning 写进任务消息 / CLI stderr。
   - `/api/rules` 的 `timestamp` 一律由服务端写当前时间，客户端传什么都不算；备份落在 `backups/rules/`，没有清理策略，也没有并发写锁（单实例锁已覆盖多进程，但同进程两个 PUT 仍可能交叠）。
-  - `/api/logs/player` 按平台固定目录找 `Player.log`（Windows 的 `LocalLow\Ludeon Studios\...`、Linux 的 `~/.config/unity3d/...`、macOS 的 `~/Library/Logs/...`），可用 `RIMSORT_PLAYER_LOG` 覆盖；整份日志读进内存再切尾部，几十 MB 的大日志会占内存，后续改按块反向读。
+  - `/api/logs/player` 按平台固定目录找 `Player.log`（Windows 的 `LocalLow\Ludeon Studios\...`、Linux 的 `~/.config/unity3d/...`），可用 `RIMSORT_PLAYER_LOG` 覆盖；整份日志读进内存再切尾部，几十 MB 的大日志会占内存，后续改按块反向读。
   - 日志分类是子串近似（没有 regex），与前端 `logs.ts` 的正则在词边界上可能差一条；两边规则要改就一起改。
   - `/api/sort/apply` 只按 packageId 写 `<activeMods>`：未知 `packageId`、`knownExpansions`、`modListVersion` 等其余字段原样保留（`ModsConfig` 保真）；备份落在 `backups/mods_config/`，没有清理策略。
   - `/api/mods/active` 只改内存：界面改完启用项要再调 `/api/sort/apply` 才落盘；不调就退出会丢改动。

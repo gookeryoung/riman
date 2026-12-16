@@ -120,10 +120,9 @@ npm run tauri dev    # 或直接用 make dev
 |---|---|---|
 | Windows | `nsis` | `RimSort-<版本>-windows-<arch>-setup.exe` + `-portable.zip` |
 | Linux | `appimage,deb` | `RimSort-<版本>-linux-<arch>.AppImage` / `.deb` |
-| macOS | `dmg` | `RimSort-<版本>-macos-<arch>.dmg` |
 
 - `make dist DRY=1` 只打印计划（版本 / bundler / 产物名 / 预算），桌面壳还没建立时也能校验交付矩阵；
-  CI 对三平台各跑一遍。
+  CI 对 Windows / Linux 两平台各跑一遍。
 - 体积按 H1 判定：Windows 安装包 > 25 MB 或 AppImage > 35 MB，脚本直接失败，不发版。
 - 实测体积记录到 `docs/specs/0005-migration-roadmap.md` §8。
 - 便携包不是裸 zip：脚本先拼 staging 目录（exe + `resources/` + `packaging/windows/portable/README.txt`
@@ -136,8 +135,8 @@ npm run tauri dev    # 或直接用 make dev
   `CARGO_TARGET_DIR` 指到工作区外（`F:\DevCache\cargo-target`），写死 `apps/desktop/src-tauri/target`
   会「构建成功但脚本找不到包」。
 - Windows 实测（0.1.0，2026-12-16 修正后）：NSIS 安装包 4.7 MB、便携 zip 6.3 MB（zip 内是 17.9 MB 的
-  `rimsort-desktop.exe`；早先的 1.4 MB 包误把 CLI 的 `rimsort.exe` 当成桌面壳打了进去）；Linux / macOS 由
-  `release.yml` 在 tag 时构建，本机不出这两个平台的产物。
+  `rimsort-desktop.exe`；早先的 1.4 MB 包误把 CLI 的 `rimsort.exe` 当成桌面壳打了进去）；Linux 由
+  `release.yml` 在 tag 时构建，本机不出 Linux 产物。
 
 性能基准与回归门禁（ADR 0009 D7）的入口、口径与基线维护见
 [`docs/benchmarks/README.md`](benchmarks/README.md)：`make bench` 记录、`make bench-check` 与基线比对，
@@ -174,11 +173,11 @@ CI 的 `bench` 作业跑同一组命令。
 
 | 平台 | 配置 | 作业 |
 |---|---|---|
-| GitHub Actions | `.github/workflows/ci.yml` | `docs`（治理）、`scripts`（版本号 / 脚本单测 / 三平台打包计划）、`rust`（`Cargo.toml` 存在时启用）、`bench`（基准 + 回归比对） |
+| GitHub Actions | `.github/workflows/ci.yml` | `docs`（治理）、`scripts`（版本号 / 脚本单测 / Windows / Linux 打包计划）、`rust`（`Cargo.toml` 存在时启用）、`bench`（基准 + 回归比对） |
 | CNB 云原生构建 | `.cnb.yml` | `governance`、`scripts`、`rust`（无工作区时跳过）、`ui`（无 `apps/desktop` 时跳过） |
 
 - 触发：`main` 的 push 与 `pull_request`；CNB 的构建记录在仓库「云原生构建」页。
 - tag 构建走 `.github/workflows/release.yml`：先校验 tag 与 `VERSION` 一致，再跑 `make check` / `make ui`，
-  然后三平台矩阵打包并上传 artifact；**不自动创建 GitHub Release**（签名与发布由人执行，ADR 0009 D6）。
+  然后 Windows / Linux 两平台矩阵打包并上传 artifact；**不自动创建 GitHub Release**（签名与发布由人执行，ADR 0009 D6）。
 - 不在 CI 里加重试、`--no-verify` 或条件跳过绕过失败：红了修根因（`AGENTS.md` §3.2）。
 - `target`、cargo registry 走 CNB 卷缓存；`Cargo.lock` 提交后 `build` 阶段才可复现。

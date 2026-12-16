@@ -33,4 +33,4 @@ release `rimsort` 跑 `rimsort sort --mods game/Mods --config config/ModsConfig.
   `0x200004 "RimSort": ("rimsort-desktop" "Rimsort-desktop") 1280x800+0+0`，
   日志 `info: 扫描到 2000 个模组，激活 2000 个`；Mesa / WebKitGTK 的渲染警告不影响启动，无崩溃。
 - 未做：真实桌面环境（非 Xvfb）首屏渲染与点击、冷启动计时、六项清单的 GUI 交互、安装 deb 后的
-  桌面启动项；macOS 无环境，记录未做。
+  桌面启动项。

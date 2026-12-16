@@ -10,7 +10,6 @@ Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子
 
 - Windows：`%LOCALAPPDATA%\RimSort`（`platformdirs` 的 `user_data_dir` 在 Windows 上是本地目录，不是漫游 `%APPDATA%`）
 - Linux：`~/.local/share/RimSort`
-- macOS：`~/Library/Application Support/RimSort`
 
 目录内包含 `settings.json`、`dbs/`、`modlists/`、`themes/`、`backups/`、`browser/` 与 `instances/<名字>/`。
 `settings.json` 有近百个字段（`app/models/settings.py`），其中 `instances` 字典保存每个实例的游戏目录、

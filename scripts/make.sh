@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # RimSort 本地任务入口：Makefile 只做目标映射，实际逻辑都在这里。
-# 兼容 Windows（Git Bash）与 Linux / macOS；CI 直接调用同名目标。
+# 兼容 Windows（Git Bash）与 Linux；CI 直接调用同名目标。
 #
 # 约定：
 # - 每个门禁步骤单独打一行结果，成功只留一行、失败才展开输出；
