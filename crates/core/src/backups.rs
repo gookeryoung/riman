@@ -248,8 +248,21 @@ mod tests {
     #[test]
     fn prune_files_keeps_most_recent_by_mtime_then_name() {
         let dir = temp("prune-files");
-        for name in ["ModsConfig-3.xml", "ModsConfig-1.xml", "ModsConfig-2.xml"] {
-            fs::write(dir.join(name), b"x").expect("写备份文件");
+        let base = UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        // 2 最新；3 与 1 修改时间相同，按名字倒序应保留 3、清理 1。
+        for (name, offset) in [
+            ("ModsConfig-3.xml", 0),
+            ("ModsConfig-1.xml", 0),
+            ("ModsConfig-2.xml", 1),
+        ] {
+            let file = fs::File::options()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .open(dir.join(name))
+                .expect("写备份文件");
+            file.set_modified(base + std::time::Duration::from_secs(offset))
+                .expect("设修改时间");
         }
         let removed = prune_files(&dir, 2).expect("清理");
         assert_eq!(removed, 1);
