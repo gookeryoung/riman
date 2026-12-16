@@ -31,6 +31,7 @@ Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子
 | D7 | 旧版共存 | 允许与 Python 版交替运行（读同一目录），不允许同时运行 | 迁移期用户需要回退验证 | 独立数据副本：用户改动会分叉 | `docs/development.md` |
 | D8 | 实例目录 | `instances/<名字>/` 结构与字段名不变；`instance_folder_override` 继续生效 | 已有实例可直接打开 | 换布局 + 迁移：收益为零 | `crates/core/src/instances/mod.rs` |
 | D9 | 导出 / 导入 | 提供 `rimsort settings export <file>` 与 `import <file>`（JSON，含 schema_version） | 用户换机 / 排障需要 | 只靠手工复制：容易漏 dbs | `crates/cli/src/cmd/settings.rs` |
+| D10 | Rust 独有的界面偏好 | 单独放数据根 `ui-prefs.json`（`theme` / `show_tags`）；不进 `settings.json` | Python 版保存设置时只写自己认识的字段，塞进 `settings.json` 的值会被旧版抹掉；`settings.json` 只留与 Python 逐字同名的字段 | 往 `settings.json` 追加 Rust 字段：两版交替运行丢值 | `crates/core/src/settings/ui_prefs.rs` |
 
 ## 不变量
 
@@ -46,6 +47,7 @@ Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子
 | 路径 | 内容 |
 |---|---|
 | `settings.json` | 全局设置（含 `instances` 字典） |
+| `ui-prefs.json` | Rust 独有的界面偏好（`theme` / `show_tags`，D10；Python 版不读写） |
 | `dbs/` | 元数据库与辅助库（见 S0004） |
 | `modlists/` | 用户保存的模组列表 |
 | `themes/` | 用户主题 |
@@ -123,15 +125,21 @@ Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子
 > 连带决定：Tauri NSIS 默认 `currentUser` 会装进 `$LOCALAPPDATA\RimSort`，与数据目录同名冲突，
 > 安装模式改为 `perMachine`（`%ProgramFiles%\RimSort`，需管理员）；不想装安装包的用户用便携 zip。
 
+`GET /api/settings` / `PATCH /api/settings`（2026-12-16 落地）按上表做字段映射：`locale ↔ language`
+（`zh ↔ zh_CN`、`en ↔ en_US`，其他语言读作 `en`）、`show_startup_impact ↔ mod_list_startup_impact`，
+`theme` / `show_tags` 写 `ui-prefs.json`（D10）；`PATCH` 改 `settings.json` 前经
+`SettingsStore::save_with_backup` 备份，未知字段与键序不变（I4）；只读模式下 `PATCH` 回 `409 conflict`。
+
 ## 交接（会话结束更新）
 
 - 当前阶段：P0 / P1 / P2 全部落地（P0/P1 `e918eaf`，P2 `103fdc7`）
 - 已完成：目录解析与单实例锁（复用既有 `Paths`）、全字段模型、未知字段与键序保留、
   4 空格 JSON、原子写、10 份备份与保留策略、`schema_version` 0→1、旧版扁平字段 → `Default`
   实例、`run_args` 四种历史形态归一化、当前实例失效修复、只读降级、`settings export|import`、
-  `GET /api/settings/health`
-- 下一步：设置界面接 `read_only` 显示顶部横幅（属 ADR 0007 的界面工作）；收集 3 份真实
-  `settings.json`（单实例 / 多实例 / 自定义目录）做回归样本；排序算法改从设置读 `sorting_algorithm`
+  `GET /api/settings/health`、`GET|PATCH /api/settings`（2026-12-16：`ui-prefs.json` 存 `theme` /
+  `show_tags`，改 `settings.json` 前备份；排序任务改读设置快照的 `sorting_algorithm`）
+- 下一步：收集 3 份真实 `settings.json`（单实例 / 多实例 / 自定义目录）做回归样本；实例路径编辑与
+  自动探测（ADR 0009 P1）走独立实例接口，不混进 `PATCH /api/settings`
 - 已知坑：旧版顶层 `steamcmd_install_path` 是**父目录**语义（下面还有 `SteamCMD/`、`steam/`），
   不能直接当成实例目录，迁移只保留原字段并给实例补默认目录；类型不符的字段运行时用默认值、
   磁盘原值不动；Python 的 Steam 集成自愈会静默清空 `workshop_folder`，违反 I3，未移植（归 ADR 0005）

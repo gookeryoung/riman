@@ -16,6 +16,7 @@
 mod backup;
 mod error;
 mod migrate;
+mod ui_prefs;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,7 @@ use crate::instances::{DEFAULT_INSTANCE_NAME, Instance, Instances};
 use crate::paths::Paths;
 
 pub use error::{SettingsError, SettingsResult};
+pub use ui_prefs::{UiPrefs, UiPrefsStore, UiTheme};
 
 /// 当前设置结构版本。新增字段不升版本；改变字段形状或语义才升。
 pub const SCHEMA_VERSION: u32 = 1;
@@ -385,6 +387,16 @@ impl SettingsStore {
 
     /// 显式保存。只做原子替换，不额外备份——调用方负责在合并/导入前自行备份。
     pub fn save(&self, settings: &Settings) -> SettingsResult<()> {
+        self.write(settings)
+    }
+
+    /// 用户在界面改设置：先把原文件整份备份进 `backups/settings/`（沿用 D4 的保留份数），
+    /// 再原子写。原文件尚不存在时只写不备份。
+    pub fn save_with_backup(&self, settings: &Settings) -> SettingsResult<()> {
+        let path = self.paths.settings_file();
+        if path.exists() {
+            backup::create(&self.paths.settings_backups_dir(), &path, self.backup_limit)?;
+        }
         self.write(settings)
     }
 

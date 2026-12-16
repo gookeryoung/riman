@@ -40,6 +40,11 @@ impl Paths {
         self.root.join("settings.json")
     }
 
+    /// Rust 独有的界面偏好（主题 / 标签显示）；Python 版不读写（S0002 §1）。
+    pub fn ui_prefs_file(&self) -> PathBuf {
+        self.root.join("ui-prefs.json")
+    }
+
     pub fn dbs_dir(&self) -> PathBuf {
         self.root.join("dbs")
     }

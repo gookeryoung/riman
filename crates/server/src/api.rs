@@ -22,6 +22,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::error::ApiError;
 use crate::event::ServerEvent;
+use crate::settings::{SettingsPatch, SettingsSummary};
 use crate::state::{AppState, SettingsHealth};
 use crate::task::{Task, TaskStatus};
 
@@ -39,13 +40,6 @@ pub async fn health() -> Json<Health> {
     })
 }
 
-#[derive(Debug, Serialize)]
-pub struct ModStats {
-    pub total: usize,
-    pub valid: usize,
-    pub invalid: usize,
-}
-
 /// `/api/settings/health`：设置迁移结果与只读降级原因（ADR 0008 D5 / P2）。
 ///
 /// 载荷在启动时定下，不实时读盘：设置改了要重启才反映，符合「文件是真值、
@@ -54,27 +48,101 @@ pub async fn settings_health(State(state): State<AppState>) -> Json<SettingsHeal
     Json(state.settings_health().clone())
 }
 
-/// `/api/bootstrap`：首屏一次拿齐的摘要。
+/// `/api/bootstrap`：首屏一次拿齐的摘要（前端 `Bootstrap`，`apps/desktop/src/lib/types.ts`）。
 #[derive(Debug, Serialize)]
 pub struct Bootstrap {
     pub version: &'static str,
-    pub home: String,
-    pub mods: ModStats,
-    pub uptime_secs: u64,
+    pub instance: InstanceInfo,
+    pub counts: BootstrapCounts,
+    pub dbs: Vec<DbStatus>,
+    pub read_only: bool,
+    pub read_only_reason: Option<String>,
+    pub settings: SettingsSummary,
 }
 
-pub async fn bootstrap(State(state): State<AppState>) -> Json<Bootstrap> {
-    let (total, valid, invalid) = state.mod_counts();
-    Json(Bootstrap {
-        version: env!("CARGO_PKG_VERSION"),
-        home: state.paths().root().display().to_string(),
-        mods: ModStats {
-            total,
-            valid,
-            invalid,
+/// 当前实例：没有解析到实例时 `name` / `path_hash` 都是空串。
+#[derive(Debug, Serialize)]
+pub struct InstanceInfo {
+    pub name: String,
+    pub path_hash: String,
+}
+
+/// 侧栏与状态栏的计数。`warnings` 目前恒为 0（服务端还没有警告来源）；
+/// `errors` 是无效模组数（缺 About / 坏 XML / 缺 packageId）。
+#[derive(Debug, Serialize)]
+pub struct BootstrapCounts {
+    pub active: usize,
+    pub inactive: usize,
+    pub total: usize,
+    pub warnings: usize,
+    pub errors: usize,
+}
+
+pub async fn bootstrap(State(state): State<AppState>) -> Result<Json<Bootstrap>, ApiError> {
+    let instance = match state.instance() {
+        Some(instance) => InstanceInfo {
+            name: instance.name,
+            path_hash: rimsort_core::hash::path_hash(&instance.config_folder),
         },
-        uptime_secs: state.uptime().as_secs(),
-    })
+        None => InstanceInfo {
+            name: String::new(),
+            path_hash: String::new(),
+        },
+    };
+    let mods = state.mods();
+    let total = mods.len();
+    let errors = mods.iter().filter(|item| !item.valid).count();
+    let active = state.mods_in_active_order().len();
+    let dbs_dir = state.paths().dbs_dir().to_path_buf();
+    let dbs = tokio::task::spawn_blocking(move || collect_db_statuses(&dbs_dir))
+        .await
+        .map_err(|error| ApiError::internal(format!("读取元数据库状态失败：{error}")))?;
+    let health = state.settings_health();
+    Ok(Json(Bootstrap {
+        version: env!("CARGO_PKG_VERSION"),
+        instance,
+        counts: BootstrapCounts {
+            active,
+            inactive: total.saturating_sub(active),
+            total,
+            warnings: 0,
+            errors,
+        },
+        dbs,
+        read_only: health.read_only,
+        read_only_reason: health.reason.clone(),
+        settings: state.settings_summary(),
+    }))
+}
+
+/// `/api/settings`：当前设置摘要（不返回凭据类字段，H12）。
+pub async fn get_settings(State(state): State<AppState>) -> Json<SettingsSummary> {
+    Json(state.settings_summary())
+}
+
+/// `PATCH /api/settings`：只改白名单字段（前端 `SettingsPatch`）。
+///
+/// 未知字段 / 类型不符 / 枚举越界 `400 invalid_request`；设置处于只读模式 `409 conflict`。
+/// `theme` / `show_tags` 写 `ui-prefs.json`，其余读改写 `settings.json`（写前备份）。
+/// 成功返回落盘后的完整摘要。
+pub async fn patch_settings(
+    State(state): State<AppState>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<SettingsSummary>, ApiError> {
+    let health = state.settings_health();
+    if health.read_only {
+        let reason = health.reason.clone().unwrap_or_default();
+        return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
+    }
+    let patch = SettingsPatch::parse(&body).map_err(ApiError::invalid_request)?;
+    let current = state.settings_summary();
+    let paths = state.paths().clone();
+    let next =
+        tokio::task::spawn_blocking(move || crate::settings::persist(&paths, &current, &patch))
+            .await
+            .map_err(|error| ApiError::internal(format!("保存设置失败：{error}")))??;
+    state.set_settings_summary(next.clone());
+    Ok(Json(next))
 }
 
 #[derive(Debug, Deserialize)]
@@ -247,11 +315,12 @@ fn run_sort(state: AppState, task_id: String) {
             .collect();
     }
 
-    // 算法固定 Topological；等设置接线后改读 `settings.json` 的 `sorting_algorithm`。
-    match Sorter::new(&mods, &active)
-        .with_algorithm(SortAlgorithm::Topological)
-        .sort()
-    {
+    // 算法读设置快照（`PATCH /api/settings` 的 `sorting_algorithm`）；越界值回落 Topological。
+    let algorithm = match state.sorting_algorithm() {
+        "Alphabetical" => SortAlgorithm::Alphabetical,
+        _ => SortAlgorithm::Topological,
+    };
+    match Sorter::new(&mods, &active).with_algorithm(algorithm).sort() {
         Ok(result) => {
             // 取消是协作式的：落状态前再确认一次，取消之后迟到的结果直接丢弃。
             if !state.task_is_active(&task_id) {

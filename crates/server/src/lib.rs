@@ -11,6 +11,7 @@ mod error;
 mod event;
 pub mod instance;
 pub mod player_log;
+mod settings;
 mod state;
 mod task;
 mod token;
@@ -39,6 +40,10 @@ pub const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/api/bootstrap", get(api::bootstrap))
+        .route(
+            "/api/settings",
+            get(api::get_settings).patch(api::patch_settings),
+        )
         .route("/api/settings/health", get(api::settings_health))
         .route("/api/mods", get(api::list_mods))
         .route("/api/mods/active", post(api::set_active_mods))

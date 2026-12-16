@@ -88,7 +88,7 @@ token 检查得 `401`）。SSE 的 `GET /api/events` 同样带 `Access-Control-A
 
 已落地的任务与事件（2026-12-15，ADR 0001 P1）：
 
-- `POST /api/sort` → `202 { task_id }`。任务 `kind = sort`，跑完把顺序写进「激活顺序」并推 `mods_changed`；有环时任务 `failed`，同时推 `error`（`code = sort_cycle`）。算法固定 `Topological`，请求体忽略。
+- `POST /api/sort` → `202 { task_id }`。任务 `kind = sort`，跑完把顺序写进「激活顺序」并推 `mods_changed`；有环时任务 `failed`，同时推 `error`（`code = sort_cycle`）。算法取设置快照的 `sorting_algorithm`（`PATCH /api/settings` 可改，越界值回落 `Topological`），请求体忽略。
 - `POST /api/sort/apply` → `202 { task_id }`（`kind = apply`）。把激活顺序按 packageId 写回实例的 `ModsConfig.xml`：先备份到 `backups/mods_config/`，再原子写；无 packageId 的项跳过并在消息里报数。没有实例上下文时 `400 invalid_request`，`ModsConfig.xml` 不存在或解析失败时任务 `failed`。
 - `GET /api/tasks` → `{ items: Task[] }`，最新在前。`Task = { id, kind, status, progress, message, started_at, finished_at }`，时间为 unix 秒，`progress` 0–100 或 `null`。
 - `POST /api/tasks/{id}/cancel` → `200 + Task`；未知 id 是 `404 not_found`，已结束的任务原样返回（幂等）。取消是协作式的：排序毫秒级，取消只在落状态前生效。
@@ -99,18 +99,18 @@ token 检查得 `401`）。SSE 的 `GET /api/events` 同样带 `Access-Control-A
 - `GET /api/rules/{source}` → `RulesDocument = { timestamp, rules }`，`source` 只收 `community` / `user`（其他值 `400 invalid_request`）；文件不存在时返回空文档（`timestamp = 0`）。`PUT /api/rules/{source}` 接收同形文档：server 把 `timestamp` 换成当前时间、原文件先备份到 `backups/rules/`、再原子写，未知字段原样保留，成功后推 `dbs_changed`；规则库整份写回上限 64 MB。
 - `GET /api/dbs/{key}/verify` → `{ key, label, exists, report?, error? }`，`key` 收 `steam` / `community` / `user`（也收界面口径的 `community_rules` / `user_rules`），其他值 `400 invalid_request`；`report = { entries, duplicate_keys, unknown_fields, empty_package_id, invalid_url, has_issues }`，与 `rimsort db verify` 同源（`rimsort_core::db::verify`）。只读，文件不存在时 `exists = false` 且不带 `error`。
 - 桌面壳（Tauri 2）：`setup` 里解析 `Paths`、取单实例锁、读 `settings.json` 的 active instance，扫描 `local_folder`（本地模组）与 `workshop_folder`（创意工坊），再按实例的 `ModsConfig.xml` 还原激活顺序；随后 `bind_local(0)`，用 `initialization_script` 注入 `window.__RIMSORT__ = { baseUrl, token }`；关窗先拦下，等 server 收尾（≤ 5 s）再退出。坏目录 / 缺 `ModsConfig.xml` 只记警告，不拦启动。
+- `GET /api/bootstrap` → `{ version, instance, counts, dbs, read_only, read_only_reason, settings }`（前端 `Bootstrap`）。`instance = { name, path_hash }` 来自启动时解析的实例（`path_hash` 是实例 `config_folder` 的稳定哈希；没解析到实例时两者都是空串）；`counts = { active, inactive, total, warnings, errors }`，`inactive = total - active`，`warnings` 暂恒为 0（服务端还没有警告来源），`errors` 是无效模组数；`dbs` 与 `/api/dbs` 的 `items` 同形；`read_only` / `read_only_reason` 取自设置健康状态；`settings` 与 `GET /api/settings` 同形。
+- `GET /api/settings` → `SettingsSummary = { theme, locale, mod_type_filter, show_tags, show_startup_impact, sorting_algorithm }`（内存快照，启动读一次，不返回凭据字段）。字段映射：`theme`（`dark` / `light`）与 `show_tags` 存 `ui-prefs.json`（ADR 0008 D10）；`locale`（`en` / `zh`）↔ `settings.json` 的 `language`（`en_US` / `zh_CN`，其他语言读作 `en`）；`show_startup_impact` ↔ `mod_list_startup_impact`；`mod_type_filter` / `sorting_algorithm` 同名。
+- `PATCH /api/settings`：body 是白名单字段的任意子集；未知键、类型不符、枚举越界 `400 invalid_request`，设置处于只读模式 `409 conflict`；未出现的字段保持当前值。`theme` / `show_tags` 写 `ui-prefs.json`，其余字段读改写 `settings.json`（写前经 `SettingsStore::save_with_backup` 备份到 `backups/settings/`，未知字段与键序不变）。成功返回落盘后的完整 `SettingsSummary`。
 - `/api/mods` 目前返回精简 `ModSummary`（只含 `path_hash / name / package_id / mod_type / valid / invalid_reason`），前端完整契约未对齐。
 
 前端契约以 `apps/desktop/src/lib/types.ts` 为唯一类型源（字段 snake_case），当前是**待实现契约**：
 
-- `/api/mods` 查询参数：`list`、`query`、`field`、`sources`、`type`、`tags`、`tag_mode`、`include_no_tags`、`sort`、`desc`、`offset`、`limit`；响应 `{ total, offset, limit, items }`，`items` 为 `ModSummary`。
-- `/api/bootstrap` 响应：`{ version, instance, counts, dbs, read_only, read_only_reason, settings }`，其中 `counts` 含 `active / inactive / total / warnings / errors`。
+- `/api/mods` 查询参数：`list`、`query`、`field`、`sources`、`type`、`tags`、`tag_mode`、`include_no_tags`、`sort`、`desc`、`offset`、`limit`；响应 `{ total, offset, limit, items }`，`items` 为 `ModSummary`（`/api/mods` 尚未对齐，见下）。
 - 详情 `ModDetail` 在 `ModSummary` 上增加 `description`、`folder`、`steam_url`、`published_file_id`、`folder_size`、`last_touched`、`filesystem_modified`、`workshop_updated`、`notes`、`dependencies`、`dependents`、`preview_url`。
 - `GET /api/logs/player?tail=5000` → `PlayerLogReport = { available, name, size, modified_at, lines, stats }`；`tail` 收敛到 100–20000，`lines[].number` 按整个文件计，`lines[].level` 为 `info / warning / error / exception / keybind / mod_issue / other`，行文本里的绝对路径换成 `<path>`；找不到日志（或没配置路径）时 `available = false` 并返回空 `lines`。分类与脱敏在 `rimsort_core::logs`，判定顺序与前端 `logs.ts` 一致。
 - `POST /api/dbs/update`：body `{ key }`，当前接 `steam` / `community_rules`。`steam` 按 `external_steam_metadata_source` 分流：`Configured Path` 读 `external_steam_metadata_file_path`，其余值走无需 API key 的 `ISteamRemoteStorage/GetPublishedFileDetails`，只刷新已知 pfid（现有库 + 已装模组的 `published_file_id`），补丁只写 `steamName / url / tags / dependencies / unpublished`，`packageId` 等本地字段在 `update_steam_db` 流式合并时保留。`community_rules` 只读 `external_community_rules_file_path`，整份覆盖并盖服务端 `timestamp`。写库前都备份到 `backups/db/`；配置缺失 / 文件不存在 / 没有已知 pfid 直接 `400`；其余 key 暂不支持。返回 `202 { task_id }`，任务 `kind = db`，完成后推 `dbs_changed`。
-- `GET /api/rules/{source}` 的读写、`GET /api/logs/player`、`POST /api/dbs/update` 均已落地（见上）；`/api/settings` 仍是待实现契约。
-- P2 的数据库、规则与日志面板可以逐步从 `?mock=1` 切到真数据（`/api/dbs`、`/api/rules`、`/api/logs/player`）。
-- `/api/mods` 目前只实现 `filter / limit / offset` 与 `list` 过滤，bootstrap 也仍是精简版；对齐前桌面界面用 `?mock=1` 的演示数据，类型定义是后端要补齐的契约。
+- 「已落地」一节已含 `/api/bootstrap`、`/api/settings`、`/api/rules`、`/api/logs/player`、`/api/dbs*`；`/api/mods` 只实现 `filter / limit / offset` 与 `list` 过滤，完整 `ModSummary` / `ModDetail` 与查询参数待对齐。对齐前桌面界面用 `?mock=1` 的演示数据，类型定义是后端要补齐的契约。
 
 ## 5. 启动与关闭
 

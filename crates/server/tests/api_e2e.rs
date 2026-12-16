@@ -161,12 +161,169 @@ async fn bootstrap_requires_token() {
 }
 
 #[tokio::test]
-async fn bootstrap_counts_valid_and_invalid() {
+async fn bootstrap_matches_frontend_contract() {
     let (status, body) = call(router(state()), get_with_token("/api/bootstrap")).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["mods"]["total"], 2);
-    assert_eq!(body["mods"]["valid"], 1);
-    assert_eq!(body["mods"]["invalid"], 1);
+    assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(body["counts"]["total"], 2);
+    assert_eq!(body["counts"]["active"], 1);
+    assert_eq!(body["counts"]["inactive"], 1);
+    assert_eq!(body["counts"]["warnings"], 0);
+    assert_eq!(body["counts"]["errors"], 1);
+    assert_eq!(body["read_only"], false);
+    assert!(body["read_only_reason"].is_null());
+    assert!(
+        body["dbs"].as_array().is_some_and(|dbs| dbs.len() == 5),
+        "bootstrap 应带五库状态"
+    );
+    let settings = &body["settings"];
+    assert_eq!(settings["theme"], "dark");
+    assert_eq!(settings["locale"], "en");
+    assert_eq!(settings["mod_type_filter"], true);
+    assert_eq!(settings["show_tags"], false);
+    assert_eq!(settings["show_startup_impact"], false);
+    assert_eq!(settings["sorting_algorithm"], "Topological");
+    assert_eq!(body["instance"]["name"], "");
+    assert!(body["instance"]["path_hash"].is_string());
+}
+
+#[tokio::test]
+async fn settings_get_returns_frontend_summary() {
+    let root = unique_root("settings-get");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (status, body) = call(router(state), get_with_token("/api/settings")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["theme"], "dark");
+    assert_eq!(body["locale"], "en");
+    assert_eq!(body["mod_type_filter"], true);
+    assert_eq!(body["show_tags"], false);
+    assert_eq!(body["show_startup_impact"], false);
+    assert_eq!(body["sorting_algorithm"], "Topological");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+fn patch_json_with_token(body: &str) -> Request<Body> {
+    Request::builder()
+        .method("PATCH")
+        .uri("/api/settings")
+        .header("x-rimsort-token", TOKEN)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("构造请求")
+}
+
+#[tokio::test]
+async fn settings_patch_persists_to_disk_and_survives_restart() {
+    let root = unique_root("settings-patch");
+    // 预置一个未知字段：PATCH 写回后它必须还在（ADR 0008 I4）。
+    std::fs::write(
+        root.join("settings.json"),
+        r#"{"schema_version": 1, "my_future_field": "keep-me"}"#,
+    )
+    .expect("预置设置");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let count_backups = || {
+        std::fs::read_dir(root.join("backups").join("settings"))
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.file_name().to_string_lossy().starts_with("settings-"))
+                    .count()
+            })
+            .unwrap_or(0)
+    };
+    // 启动时补齐默认字段也会备份一次（Normalized）；这里只数 PATCH 新增的备份。
+    let backups_before = count_backups();
+
+    let request = patch_json_with_token(
+        r#"{"theme":"light","locale":"zh","show_tags":true,"show_startup_impact":true,"mod_type_filter":false,"sorting_algorithm":"Alphabetical"}"#,
+    );
+    let (status, body) = call(router(state.clone()), request).await;
+    assert_eq!(status, StatusCode::OK, "响应：{body}");
+    assert_eq!(body["theme"], "light");
+    assert_eq!(body["locale"], "zh");
+    assert_eq!(body["show_tags"], true);
+    assert_eq!(body["show_startup_impact"], true);
+    assert_eq!(body["mod_type_filter"], false);
+    assert_eq!(body["sorting_algorithm"], "Alphabetical");
+
+    // GET 与 PATCH 响应一致（内存快照已更新）。
+    let (_, again) = call(router(state), get_with_token("/api/settings")).await;
+    assert_eq!(again, body);
+
+    // ui-prefs.json 只写界面偏好。
+    let prefs = std::fs::read_to_string(root.join("ui-prefs.json")).expect("读 ui-prefs.json");
+    assert!(prefs.contains("\"theme\": \"light\""), "实际：{prefs}");
+    assert!(prefs.contains("\"show_tags\": true"), "实际：{prefs}");
+
+    // settings.json 写的是 Python 兼容字段名。
+    let saved: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("settings.json")).expect("读 settings.json"),
+    )
+    .expect("设置是 JSON");
+    assert_eq!(saved["language"], "zh_CN");
+    assert_eq!(saved["mod_list_startup_impact"], true);
+    assert_eq!(saved["mod_type_filter"], false);
+    assert_eq!(saved["sorting_algorithm"], "Alphabetical");
+    assert_eq!(saved["schema_version"], 1);
+    assert_eq!(saved["my_future_field"], "keep-me");
+    assert!(saved.get("theme").is_none(), "界面偏好不进 settings.json");
+
+    // 改设置前先备份原文件（ADR 0008 D4）。
+    assert_eq!(count_backups(), backups_before + 1, "应新增一份改前备份");
+
+    // 重启（新 AppState）后快照来自磁盘。
+    let restarted = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (status, reloaded) = call(router(restarted), get_with_token("/api/settings")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(reloaded, body);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn settings_patch_rejects_unknown_fields_and_bad_values() {
+    let root = unique_root("settings-patch-bad");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let before = std::fs::read_to_string(root.join("settings.json")).expect("设置已建");
+
+    for body in [
+        r#"{"nope":true}"#,
+        r#"{"theme":"solarized"}"#,
+        r#"{"locale":"fr"}"#,
+        r#"{"show_tags":"yes"}"#,
+        r#"{"sorting_algorithm":"Random"}"#,
+        r#"[]"#,
+    ] {
+        let (status, response) = call(router(state.clone()), patch_json_with_token(body)).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "body={body} 响应：{response}"
+        );
+        assert_eq!(response["code"], "invalid_request");
+    }
+
+    assert_eq!(
+        std::fs::read_to_string(root.join("settings.json")).expect("设置仍在"),
+        before,
+        "非法请求不得改盘"
+    );
+    assert!(!root.join("ui-prefs.json").exists());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn settings_patch_is_rejected_in_read_only_mode() {
+    let root = unique_root("settings-patch-readonly");
+    std::fs::write(root.join("settings.json"), r#"{"schema_version": 99}"#).expect("未来版本设置");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+
+    let (status, body) = call(router(state), patch_json_with_token(r#"{"theme":"light"}"#)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "conflict");
+    assert!(!root.join("ui-prefs.json").exists(), "只读模式不写盘");
+    std::fs::remove_dir_all(&root).ok();
 }
 
 #[tokio::test]
