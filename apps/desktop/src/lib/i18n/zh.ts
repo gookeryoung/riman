@@ -122,6 +122,8 @@ export const zh: Record<string, string> = {
   "detail.aux.ignore_warnings": "忽略此模组的警告",
   "detail.aux.save": "保存元数据",
   "detail.aux.saved": "元数据已保存",
+  "detail.aux.saved_many": "已更新 {count} 个模组的元数据",
+  "detail.aux.bulk_color_hint": "已选中 {count} 个模组，保存时颜色标记会应用到全部所选模组。",
   "detail.aux.invalid_color": "颜色必须是 #rrggbb",
   "detail.aux.read_only": "设置只读，无法编辑元数据",
   "detail.description": "描述",

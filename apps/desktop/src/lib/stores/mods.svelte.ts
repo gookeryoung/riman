@@ -28,7 +28,8 @@ export function defaultQuery(list: ListId): ModQuery {
     tags: [],
     tag_mode: "any",
     include_no_tags: false,
-    sort: list === "inactive" ? "modified_time" : "name",
+    // 活动列表按服务端激活顺序展示，不发送排序参数；未活动列表默认按修改时间倒序浏览。
+    sort: list === "inactive" ? "modified_time" : null,
     desc: list === "inactive",
     offset: 0,
     limit: PAGE_LIMIT,
@@ -180,17 +181,41 @@ class ModsStore {
     }
   }
 
+  /** 批量保存同一组元数据（多选改颜色等）；逐项调用既有接口并回写缓存。 */
+  async patchAuxMany(ids: readonly string[], patch: ModAuxPatch): Promise<void> {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) return;
+    const updated: ModDetail[] = [];
+    let failure: unknown = null;
+    for (const id of unique) {
+      try {
+        updated.push(await getApi().patchModAux(id, patch));
+      } catch (error) {
+        failure = error;
+        break;
+      }
+    }
+    if (updated.length > 0) {
+      const byId = new Map(updated.map((item) => [item.id, item]));
+      this.details = {
+        ...this.details,
+        ...Object.fromEntries(updated.map((item) => [item.id, item])),
+      };
+      const apply = (items: ModSummary[]): ModSummary[] =>
+        items.map((item) => {
+          const next = byId.get(item.id);
+          return next ? { ...item, color: next.color, tags: next.tags } : item;
+        });
+      this.active.items = apply(this.active.items);
+      this.inactive.items = apply(this.inactive.items);
+      this.rememberTags(updated);
+    }
+    if (failure) throw failure;
+  }
+
   /** 保存颜色 / 标签 / 备注 / 忽略警告；同步详情缓存与两个列表里的摘要字段。 */
   async patchAux(id: string, patch: ModAuxPatch): Promise<void> {
-    const updated = await getApi().patchModAux(id, patch);
-    this.details = { ...this.details, [id]: updated };
-    const apply = (items: ModSummary[]): ModSummary[] =>
-      items.map((item) =>
-        item.id === id ? { ...item, color: updated.color, tags: updated.tags } : item,
-      );
-    this.active.items = apply(this.active.items);
-    this.inactive.items = apply(this.inactive.items);
-    this.rememberTags([updated]);
+    await this.patchAuxMany([id], patch);
   }
 
   async toggleActive(id: string): Promise<void> {

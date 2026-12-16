@@ -20,7 +20,7 @@
 
   let { list, expanded, ontoggle, onlistchange }: Props = $props();
 
-  const LISTS: readonly ListId[] = ["active", "inactive"];
+  const LISTS: readonly ListId[] = ["inactive", "active"];
   const TYPES: readonly ModTypeFilter[] = ["all", "csharp", "xml"];
   const TAG_MODES: readonly TagMatchMode[] = ["any", "all"];
 

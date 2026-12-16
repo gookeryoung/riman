@@ -7,8 +7,10 @@
   import { unityRichTextToHtml } from "$lib/richtext";
   import { app } from "$lib/stores/app.svelte";
   import { mods } from "$lib/stores/mods.svelte";
+  import { selection } from "$lib/stores/selection.svelte";
   import { settings } from "$lib/stores/settings.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
+  import type { ModAuxPatch } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
 
   interface Props {
@@ -24,10 +26,15 @@
   const hasIssues = $derived(
     Boolean(detail && (detail.errors.length > 0 || detail.warnings.length > 0)),
   );
+  // 多选时（且当前详情属于所选集合）颜色标记应用到全部所选模组。
+  const bulkColorTargets = $derived(
+    detail && selection.count > 1 && selection.has(detail.id) ? [...selection.ids] : [],
+  );
   let previewFailed = $state(false);
   let savingAux = $state(false);
   let colorEnabled = $state(false);
   let colorDraft = $state("#4c9aff");
+  let colorTouched = $state(false);
   let tagsDraft = $state("");
   let notesDraft = $state("");
   let ignoreWarningsDraft = $state(false);
@@ -48,24 +55,43 @@
     tagsDraft = formatTagsInput(current.tags);
     notesDraft = current.notes;
     ignoreWarningsDraft = current.ignore_warnings;
+    colorTouched = false;
   });
 
+  function normalizedColor(value: string | null): string | null {
+    return value ? value.toLowerCase() : null;
+  }
+
+  function sameTags(left: readonly string[], right: readonly string[]): boolean {
+    return left.length === right.length && left.every((tag, index) => tag === right[index]);
+  }
+
   async function saveAux(): Promise<void> {
-    if (!detail || settings.readOnly || savingAux) return;
+    const current = detail;
+    if (!current || settings.readOnly || savingAux) return;
     const color = colorEnabled ? colorDraft.trim() : null;
     if (color !== null && !isValidHexColor(color)) {
       toasts.push(t("detail.aux.invalid_color"), "error");
       return;
     }
+    const colorChanged = normalizedColor(color) !== normalizedColor(current.color);
+    const bulkColor = bulkColorTargets.length > 1 && (colorTouched || colorChanged);
+    const tags = parseTagsInput(tagsDraft);
+    const patch: ModAuxPatch = {};
+    if (!bulkColor && colorChanged) patch.color = color;
+    if (!sameTags(tags, current.tags)) patch.tags = tags;
+    if (notesDraft !== current.notes) patch.notes = notesDraft;
+    if (ignoreWarningsDraft !== current.ignore_warnings) patch.ignore_warnings = ignoreWarningsDraft;
+
     savingAux = true;
     try {
-      await mods.patchAux(detail.id, {
-        color,
-        tags: parseTagsInput(tagsDraft),
-        notes: notesDraft,
-        ignore_warnings: ignoreWarningsDraft,
-      });
-      toasts.push(t("detail.aux.saved"), "success", 1800);
+      if (bulkColor) await mods.patchAuxMany(bulkColorTargets, { color });
+      if (Object.keys(patch).length > 0) await mods.patchAux(current.id, patch);
+      if (bulkColor) {
+        toasts.push(t("detail.aux.saved_many", { count: bulkColorTargets.length }), "success", 1800);
+      } else {
+        toasts.push(t("detail.aux.saved"), "success", 1800);
+      }
     } catch (error) {
       toasts.push(errorMessage(error), "error");
     } finally {
@@ -243,12 +269,19 @@
         {#if settings.readOnly}
           <span class="empty-note">{t("detail.aux.read_only")}</span>
         {/if}
+        {#if bulkColorTargets.length > 1}
+          <p class="aux-bulk-hint">
+            <Icon name="layers" size={13} />
+            <span>{t("detail.aux.bulk_color_hint", { count: bulkColorTargets.length })}</span>
+          </p>
+        {/if}
         <div class="aux-form">
           <div class="aux-color-row">
             <label class="check-row">
               <input
                 type="checkbox"
                 bind:checked={colorEnabled}
+                onchange={() => (colorTouched = true)}
                 disabled={settings.readOnly || savingAux}
               />
               <span>{t("detail.aux.color_enable")}</span>
@@ -257,12 +290,16 @@
               type="color"
               aria-label={t("detail.aux.color")}
               bind:value={colorDraft}
+              oninput={() => (colorTouched = true)}
               disabled={!colorEnabled || settings.readOnly || savingAux}
             />
             {#if colorEnabled}
               <button
                 class="btn sm"
-                onclick={() => (colorEnabled = false)}
+                onclick={() => {
+                  colorEnabled = false;
+                  colorTouched = true;
+                }}
                 disabled={settings.readOnly || savingAux}
               >
                 {t("detail.aux.clear_color")}

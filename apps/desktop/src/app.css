@@ -1926,6 +1926,7 @@ select {
 .dialog-body {
   padding: 14px;
   overflow-y: auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -2196,16 +2197,8 @@ select {
 /* ---------------------------------------------------------------- P2 工具 */
 
 .dialog.wide {
-  width: min(980px, 96vw);
-  height: min(720px, 88vh);
+  width: min(860px, 96vw);
   max-height: 88vh;
-}
-
-.dialog.wide .dialog-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  padding: 0;
-  overflow: hidden;
 }
 
 .tools {
@@ -2982,6 +2975,24 @@ select {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.aux-bulk-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.aux-bulk-hint .icon {
+  flex: 0 0 auto;
+  margin-top: 1px;
 }
 
 .aux-color-row {

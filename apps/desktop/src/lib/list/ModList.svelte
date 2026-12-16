@@ -332,7 +332,7 @@
         <select
           class="pane-sort"
           aria-label={t("filter.sort")}
-          value={listState.query.sort}
+          value={listState.query.sort ?? "modified_time"}
           onchange={(event) => listState.setQuery({ sort: event.currentTarget.value as SortKey })}
         >
           {#each SORT_KEYS as key (key)}

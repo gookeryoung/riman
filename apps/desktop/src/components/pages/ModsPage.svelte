@@ -26,7 +26,8 @@
 
   let { onsort, onsave, onrun, launching = false, onrestore, onfocuslist }: Props = $props();
 
-  const LISTS: readonly ListId[] = ["active", "inactive"];
+  // 与 Python 版 RimSort 一致：左侧未活动列表，右侧活动列表。
+  const LISTS: readonly ListId[] = ["inactive", "active"];
 
   let filtersList = $state<ListId>("active");
   let filtersExpanded = $state(false);
@@ -222,16 +223,16 @@
       </div>
       <div class="lists" data-mobile-list={narrowList}>
         <ModList
-          list="active"
-          onopenfilters={openFilters}
-          onrequestdetail={openDetail}
-          onfocuslist={() => onfocuslist?.("active")}
-        />
-        <ModList
           list="inactive"
           onopenfilters={openFilters}
           onrequestdetail={openDetail}
           onfocuslist={() => onfocuslist?.("inactive")}
+        />
+        <ModList
+          list="active"
+          onopenfilters={openFilters}
+          onrequestdetail={openDetail}
+          onfocuslist={() => onfocuslist?.("active")}
         />
       </div>
     </div>

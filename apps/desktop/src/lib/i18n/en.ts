@@ -122,6 +122,8 @@ export const en: Record<string, string> = {
   "detail.aux.ignore_warnings": "Ignore warnings for this mod",
   "detail.aux.save": "Save metadata",
   "detail.aux.saved": "Metadata saved",
+  "detail.aux.saved_many": "Updated metadata for {count} mods",
+  "detail.aux.bulk_color_hint": "{count} mods selected; saving applies the color label to all of them.",
   "detail.aux.invalid_color": "Color must be #rrggbb",
   "detail.aux.read_only": "Settings are read-only; metadata cannot be edited",
   "detail.description": "Description",

@@ -50,7 +50,8 @@ export interface ModQuery {
   tags: string[];
   tag_mode: TagMatchMode;
   include_no_tags: boolean;
-  sort: SortKey;
+  /** null 表示不请求排序，保持服务端传入顺序（活动列表按激活顺序返回）。 */
+  sort: SortKey | null;
   desc: boolean;
   offset: number;
   limit: number;

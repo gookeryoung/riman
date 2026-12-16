@@ -1131,6 +1131,22 @@ async fn sort_task_orders_the_active_list() {
     assert_eq!(items[1]["package_id"], "Bob.Tools");
 }
 
+#[tokio::test]
+async fn active_list_keeps_load_order_and_ignores_sort_params() {
+    let app = router(sortable_state());
+    let (status, body) = call(
+        app,
+        get_with_token("/api/mods?list=active&sort=name&desc=false"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        active_package_ids(&body),
+        vec!["Bob.Tools", "Carol.Core"],
+        "活动列表按激活顺序返回，忽略 sort / desc"
+    );
+}
+
 fn plain_three_mods() -> Vec<ListedMod> {
     vec![
         listed("C:/mods/Alpha.Mod", "a.mod", "Alpha", true),

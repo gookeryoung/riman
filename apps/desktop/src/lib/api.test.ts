@@ -69,6 +69,12 @@ describe("encodeModQuery", () => {
     expect(params.has("query")).toBe(false);
     expect(params.get("sources")).toBe("");
   });
+
+  it("sort 为 null 时省略 sort 参数，保持服务端返回顺序", () => {
+    const params = encodeModQuery({ ...query, list: "active", sort: null, desc: false });
+    expect(params.has("sort")).toBe(false);
+    expect(params.get("list")).toBe("active");
+  });
 });
 
 describe("mapError", () => {
