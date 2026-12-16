@@ -128,11 +128,16 @@ npm run tauri dev    # 或直接用 make dev
 - 实测体积记录到 `docs/specs/0005-migration-roadmap.md` §8。
 - 便携包不是裸 zip：脚本先拼 staging 目录（exe + `resources/` + `packaging/windows/portable/README.txt`
   + 根 `LICENSE.md` 拷成的 `LICENSE.txt`）再压缩；随包文件的边界见 `packaging/README.md`。
+- Windows 安装包（NSIS）的 `bundle.windows.nsis.installMode` 固定为 `perMachine`：装到
+  `%ProgramFiles%\RimSort`，需要管理员权限。不能改回 Tauri 默认的 `currentUser`——它装进
+  `$LOCALAPPDATA\RimSort`，与数据根 `%LOCALAPPDATA%\RimSort`（与 Python 版 `platformdirs` 一致，
+  见 S0002 §1）同名冲突；不想装安装包的用户用便携 zip。
 - 产物目录按 `cargo metadata` 返回的真实 `target_directory` 定位：本仓 `.cargo/config.toml` 把
   `CARGO_TARGET_DIR` 指到工作区外（`F:\DevCache\cargo-target`），写死 `apps/desktop/src-tauri/target`
   会「构建成功但脚本找不到包」。
-- Windows 实测（0.1.0）：NSIS 安装包 4.1 MB、便携 zip 1.4 MB；Linux / macOS 由 `release.yml` 在 tag 时构建，
-  本机不出这两个平台的产物。
+- Windows 实测（0.1.0，2026-12-16 修正后）：NSIS 安装包 4.7 MB、便携 zip 6.3 MB（zip 内是 17.9 MB 的
+  `rimsort-desktop.exe`；早先的 1.4 MB 包误把 CLI 的 `rimsort.exe` 当成桌面壳打了进去）；Linux / macOS 由
+  `release.yml` 在 tag 时构建，本机不出这两个平台的产物。
 
 性能基准与回归门禁（ADR 0009 D7）的入口、口径与基线维护见
 [`docs/benchmarks/README.md`](benchmarks/README.md)：`make bench` 记录、`make bench-check` 与基线比对，

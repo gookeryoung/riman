@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "../version.mjs";
-import { BUDGET_MB, budgetVerdict, buildCommand, currentTarget, formatMb, megabytes, padDisplay, planFor, portablePlan } from "../package.mjs";
+import { BUDGET_MB, budgetVerdict, buildCommand, currentTarget, desktopBinNames, formatMb, megabytes, padDisplay, planFor, portablePlan } from "../package.mjs";
 
 test("Windows：NSIS 安装包 + 便携 zip，安装包受 25 MB 预算约束", () => {
   const plan = planFor({ os: "windows", arch: "x64", version: "0.1.0" });
@@ -72,6 +72,22 @@ test("portablePlan：便携包带使用说明与许可证，且源文件真实�
   for (const item of plan) {
     assert.ok(existsSync(join(ROOT, item.from)), `随包文件不存在：${item.from}`);
   }
+});
+
+test("便携包按 cargo metadata 的 bin 名定位桌面壳，不按 productName 猜", () => {
+  // Windows 大小写不敏感：productName 是 RimSort，同一 target 目录里 CLI 的 rimsort.exe 会被
+  // existsSync("RimSort.exe") 命中，便携 zip 就打成命令行程序了。bin 名只认 cargo metadata。
+  const meta = {
+    packages: [
+      { name: "rimsort-desktop", targets: [{ name: "rimsort-desktop", kind: ["bin"] }] },
+    ],
+  };
+  assert.deepEqual(desktopBinNames(meta), ["rimsort-desktop"]);
+  assert.deepEqual(
+    desktopBinNames({ packages: [{ name: "x", targets: [{ name: "libx", kind: ["lib"] }] }] }),
+    [],
+  );
+  assert.deepEqual(desktopBinNames(null), []);
 });
 
 test("打包命令：优先 package.json 脚本，其次本地 CLI，都没有则返回 null", () => {

@@ -36,7 +36,7 @@
 每个 tag 发版前做一次，10 分钟内能做完；S2 之前必须做过至少一次完整演练，并留记录。
 
 1. 在干净用户目录下安装**新版**，跑一遍扫描 → 排序 → 写回；
-2. 记下 `%APPDATA%\RimSort`（Linux：`~/.config/rimsort`；macOS：`~/Library/Application Support/RimSort`）的关键文件：
+2. 记下数据目录（Windows `%LOCALAPPDATA%\RimSort`；Linux `~/.local/share/RimSort`；macOS `~/Library/Application Support/RimSort`）的关键文件：
    `settings.json`、数据库、`ModsConfig.xml` 备份；
 3. 卸载新版，安装**上一版**，用同一数据目录启动；
 4. 确认：无「设置损坏」提示、模组列表与激活状态可读、能再次排序与写回；
@@ -83,4 +83,6 @@
 
 - **macOS 未签名**：Gatekeeper 需手动允许（右键打开），与 Python 版现状一致；
 - **Linux**：需要系统 WebKitGTK；缺失时安装包注明依赖，启动给缺失提示而不是崩溃；
-- **Windows**：便携版不写注册表，数据仍在 `%APPDATA%\RimSort`，删目录即卸载。
+- **Windows**：安装包（NSIS）是 `perMachine`，装到 `%ProgramFiles%\RimSort`，需要管理员权限——不能装进
+  `%LOCALAPPDATA%\RimSort`，那里是数据目录（与 Python 版共用）；便携版不写注册表，解压到任意目录即用，
+  两种形态的数据都在 `%LOCALAPPDATA%\RimSort`，便携版删解压目录即卸载。

@@ -89,31 +89,49 @@ Python 版的交付事实：Nuitka 打包，Windows / Linux / macOS 三平台压
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `VERSION`、`scripts/version.mjs`、`scripts/package.mjs`、`.github/workflows/ci.yml` | `make check-fast`、`make dist DRY=1` | 901f1ce |
-| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md` | Windows 实跑 `make dist`（NSIS 4.1 MB / 便携 zip 1.4 MB）；Linux / macOS 与冒烟六项待首个 tag | 0ddde64 |
+| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md` | Windows 实机预检见 `docs/releases/smoke-2026-12-16-windows.md`（第 1 项不过）；Linux / macOS 与冒烟其余项待首个 tag | 0ddde64 |
 | P2 | 已落地 | `crates/core/benches/sort.rs`、`crates/core/benches/scan.rs`、`scripts/check-bench.mjs`、`docs/benchmarks/README.md`、`docs/releases/README.md` | `make bench`、`make bench-check`（基线 `docs/benchmarks/baseline.json`） | 88a0976 |
+
+> P1 预检（2026-12-16，Windows 真机，记录见 `docs/releases/smoke-2026-12-16-windows.md`）：**未通过，不进 beta**。
+> 一并修正：① `crates/core/src/paths.rs` 的 Windows 默认数据根 `%APPDATA%` → `%LOCALAPPDATA%`（与 Python 版一致，
+> ADR 0008 勘误、S0002 §1）；② NSIS `installMode: perMachine`（`%ProgramFiles%\RimSort`，需管理员），
+> 避开与数据目录撞名；③ 便携 zip 按 `cargo metadata` 的 bin 名取桌面壳 exe（早先的 1.4 MB zip 误装了 CLI），
+> 尺寸 4.1 MB / 1.4 MB → 4.7 MB / 6.3 MB。仍阻断第 1 项的问题：server 缺 CORS（webview 跨源调 `127.0.0.1` 被拒）、
+> `/api/bootstrap` 与 `/api/settings` 契约未对齐前端、无 RimWorld 目录自动探测与设置页路径编辑。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 / P2 已落地；P1 在 Windows 上跑通真实产物，Linux / macOS 与冒烟清单待首个 tag 验证
+- 当前阶段：P0 / P2 已落地；P1 在 Windows 上出了真实产物并做了首轮冒烟预检——第 1 项不通过，P1 仍「进行中」
 - 已完成：
   - P0：版本号单一来源（`VERSION` + 校验 / 升版脚本）、三平台打包脚本与 H1 体积判定、CI 版本一致与打包计划作业；
   - P1：`tauri.conf.json` 打开 bundle 并补齐五件套图标与元数据；`packaging/` 定义随包资产边界，
     便携包改为 staging 拼装（exe + `resources/` + 便携说明 + `LICENSE.txt`）后压缩；产物目录改由
     `cargo metadata` 解析（`CARGO_TARGET_DIR` 指向工作区外）；`release.yml` 按 tag 出三平台产物；
-    冒烟清单六项 + 判定规则；
+    冒烟清单六项 + 判定规则；2026-12-16 预检修正数据根（`LOCALAPPDATA`）、NSIS 安装模式（`perMachine`）、
+    便携包 exe 选择（`cargo metadata` 的 bin 名），记录见 `docs/releases/smoke-2026-12-16-windows.md`；
   - P2：`crates/core/benches/`（sort / scan，自写 harness，三次取中位数）、`docs/benchmarks/`（口径 + 基线）、
     `scripts/check-bench.mjs`（超 H3 预算失败；同平台相对基线退化 > 20% 失败）、`make bench` /
     `make bench-check`、CI `bench` 作业、`docs/releases/README.md`（灰度三阶段 / 回退演练 / 发布说明模板）。
 - 实测数字（2000 模组合成数据，三次取中位数）：Windows x64 排序 28.5 / 35.1 ms、扫描 147.3 ms、
-  安装包 4.1 MB、便携 zip 1.4 MB；Linux x64（WSL Ubuntu 26.04，ext4）排序 14.9 / 23.3 ms、扫描 6.9 ms、
-  deb 6.68 MB。扫描差约 20 倍来自文件系统（NTFS vs ext4）——这也是「跨平台只判预算、不比相对退化」的实证理由。
+  安装包 4.7 MB（`perMachine`）、便携 zip 6.3 MB；Linux x64（WSL Ubuntu 26.04，ext4）排序 14.9 / 23.3 ms、
+  扫描 6.9 ms、deb 6.68 MB。扫描差约 20 倍来自文件系统（NTFS vs ext4）——这也是「跨平台只判预算、不比相对退化」的实证理由。
 - 下一步（首个 tag 之前）：
-  1. 推 tag 触发 `release.yml`，确认 AppImage（本地因 GitHub 下载 linuxdeploy 不可达未能出包）与
+  1. **P1 阻断**：内嵌 server 补 CORS——放行 webview 源（`http://tauri.localhost`、`tauri://localhost`、
+     开发用 `http://localhost:1420`）与 `X-RimSort-Token` 头，并把 `OPTIONS` 预检放到 token 中间件之前；
+  2. **P1 阻断**：`/api/bootstrap` 对齐前端 `Bootstrap`（`instance` / `counts` / `dbs` / `read_only` / `settings`），
+     实现 `GET|PATCH /api/settings` 与 `ModSummary` 全字段（ADR 0001 待实现契约；`theme` / `locale` 进 schema 前先在 ADR 0008 决策）；
+  3. **P1 阻断**：首次启动自动探测 RimWorld 目录（Windows：Steam 根与 `libraryfolders.vdf`、各盘
+     `steamapps\common\RimWorld`、`%USERPROFILE%\AppData\LocalLow\Ludeon Studios\RimWorld by Ludeon Studios\Config`、
+     `steamapps\workshop\content\294100`）并给设置页路径编辑；
+  4. 重跑冒烟第 1 项，再补第 2–5 项（需 2000+ 模组列表）与第 6 项的旧版实跑；macOS / Linux 各补一份；
+  5. 推 tag 触发 `release.yml`，确认 AppImage（本地因 GitHub 下载 linuxdeploy 不可达未能出包）与
      macOS（x64 / arm64 dmg）真实出包，并检查 AppImage ≤ 35 MB；
-  2. 冒烟清单在 Windows 上先跑一遍并留记录（`docs/releases/`），macOS / Linux 各补一份；
-  3. 在 Linux CI 上录一份稳定基线，再把该平台的相对退化判定打开（当前只有 Windows 判 20% 退化）；
-  4. 冷启动到首屏 ≤ 1.2 s 仍是手工项（冒烟第 1 项），没有自动化基准。
+  6. 在 Linux CI 上录一份稳定基线，再把该平台的相对退化判定打开（当前只有 Windows 判 20% 退化）；
+  7. 冷启动到首屏 ≤ 1.2 s 仍是手工项（冒烟第 1 项），没有自动化基准。
 - 已知坑：`CARGO_TARGET_DIR` 被指到工作区外，任何「按默认 `target/` 找产物」的脚本都会静默找不到包；
+  该 target 目录还被多个项目共用，`release/nsis/x64/installer.nsi` 会被别的构建覆盖，核对 NSIS 配置要在刚构建完时看；
+  Windows 文件系统大小写不敏感，CLI 的 `rimsort.exe` 会被 `RimSort.exe` 命中，找桌面壳只能靠 `cargo metadata` 的 bin 名；
+  与 Python 版交替运行：Rust 写回 `schema_version` 后 Python 保存时会丢掉它，下次 Rust 启动会再补一次并多一份备份；
   Linux 的 AppImage 打包要现下 `linuxdeploy`，本机到 GitHub 不通，只能在 CI 出包（deb 不受影响）；
   Tauri 在 Linux 依赖系统 WebKitGTK（`release.yml` 已装依赖，但发行版差异仍需实机验证）；
   macOS 未签名，Gatekeeper 需手动放行；`release.yml` 只上传 artifact，不建 Release。

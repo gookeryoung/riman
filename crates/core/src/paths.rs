@@ -148,8 +148,10 @@ fn non_empty_var(name: &str) -> Option<String> {
 fn default_root() -> CoreResult<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        if let Some(appdata) = non_empty_var("APPDATA") {
-            return Ok(PathBuf::from(appdata).join("RimSort"));
+        // 与 Python 版 `PlatformDirs(appname="RimSort", appauthor=False).user_data_dir`
+        // 对齐：Windows 上是 `%LOCALAPPDATA%\RimSort`，不是漫游 `%APPDATA%`（ADR 0008 D1/D7）。
+        if let Some(local_appdata) = non_empty_var("LOCALAPPDATA") {
+            return Ok(PathBuf::from(local_appdata).join("RimSort"));
         }
     }
     #[cfg(target_os = "macos")]
@@ -206,6 +208,16 @@ mod tests {
             root.join("backups").join("settings")
         );
         assert_eq!(paths.instance_lock_file(), root.join("instances.lock"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_default_root_matches_python_local_appdata() {
+        let Some(local) = non_empty_var("LOCALAPPDATA") else {
+            return;
+        };
+        let root = default_root().expect("LOCALAPPDATA 存在时应解析出默认根");
+        assert_eq!(root, PathBuf::from(local).join("RimSort"));
     }
 
     #[test]

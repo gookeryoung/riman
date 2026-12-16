@@ -28,6 +28,11 @@
     "category": "Utility",
     "shortDescription": "RimWorld 模组管理器",
     "longDescription": "RimSort 扫描模组、按规则排序并写回 ModsConfig.xml；数据目录与 Python 版兼容。",
-    "publisher": "RimSort"
+    "publisher": "RimSort",
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine"
+      }
+    }
   }
 }

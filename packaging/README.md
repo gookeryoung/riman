@@ -12,3 +12,6 @@
 - **构建工具不放这里**：`scripts/` 才是工具目录；本目录只被读取与拷贝（`AGENTS.md` §4）。
 - 便携 zip 里的 `LICENSE.txt` 由脚本从仓库根 `LICENSE.md` 拷入，不在这里保留副本，避免两份许可文本漂移。
 - 改这里的文案等于改用户看到的东西：同步 `docs/development.md` 的打包章节，并在发布冒烟清单里核对。
+- Windows 安装包的安装模式在 `apps/desktop/src-tauri/tauri.conf.json` 的 `bundle.windows.nsis.installMode`
+  设为 `perMachine`（装到 `%ProgramFiles%\RimSort`，需管理员）。不能改回 Tauri 默认的 `currentUser`：
+  那会装进 `$LOCALAPPDATA\RimSort`，与数据目录 `%LOCALAPPDATA%\RimSort`（与 Python 版共用，S0002 §1）冲突。

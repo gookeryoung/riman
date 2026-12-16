@@ -156,10 +156,10 @@ function printPlan(plan, outDir) {
  * 产物目录不能写死成 `target/`：本仓把 CARGO_TARGET_DIR 指到了工作区外（见 `.cargo/config.toml`），
  * 写死会让「构建成功但脚本找不到包」。问 cargo 要真实路径，顺带兼容 CI 的自定义缓存目录。
  */
-let cachedTargetDir = null;
+let cachedMetadata = null;
 
-function tauriTargetDir() {
-  if (cachedTargetDir) return cachedTargetDir;
+function tauriMetadata() {
+  if (cachedMetadata) return cachedMetadata;
   const manifest = join(ROOT, "apps/desktop/src-tauri/Cargo.toml");
   const result = spawnSync(
     "cargo",
@@ -169,18 +169,30 @@ function tauriTargetDir() {
   if (result.status !== 0 || !result.stdout) {
     throw new Error(`cargo metadata 失败：${(result.stderr || "").trim() || "无输出"}`);
   }
-  cachedTargetDir = JSON.parse(result.stdout).target_directory;
-  return cachedTargetDir;
+  cachedMetadata = JSON.parse(result.stdout);
+  return cachedMetadata;
+}
+
+function tauriTargetDir() {
+  return tauriMetadata().target_directory;
 }
 
 function tauriReleaseDir() {
   return join(tauriTargetDir(), "release");
 }
 
-function tauriCrateName() {
-  const manifest = join(ROOT, "apps/desktop/src-tauri/Cargo.toml");
-  if (!existsSync(manifest)) return null;
-  return /^name\s*=\s*"([^"]+)"/m.exec(readFileSync(manifest, "utf8"))?.[1] ?? null;
+/**
+ * 桌面壳的 bin 名（来自 cargo metadata，`--no-deps` 只剩桌面壳自己）。
+ *
+ * 不能拿 productName 猜 exe 名：Windows 文件系统大小写不敏感，productName 是 `RimSort`，
+ * 而同一 target 目录里还有 CLI 的 `rimsort.exe`——`existsSync("RimSort.exe")` 会命中它，
+ * 便携 zip 于是把命令行程序当成桌面壳打了进去（0.1.0 实测 zip 里的 RimSort.exe 只有 3.6 MB）。
+ */
+export function desktopBinNames(meta) {
+  const pkg = meta?.packages?.[0];
+  return (pkg?.targets ?? [])
+    .filter((target) => Array.isArray(target.kind) && target.kind.includes("bin"))
+    .map((target) => target.name);
 }
 
 /**
@@ -196,15 +208,15 @@ export function portablePlan() {
 
 function makePortableZip(artifact, outFile) {
   const release = tauriReleaseDir();
-  const conf = join(ROOT, "apps/desktop/src-tauri/tauri.conf.json");
-  const productName = existsSync(conf) ? readJson(conf).productName : null;
-  const crateName = tauriCrateName();
-  const named = [productName, crateName]
-    .filter(Boolean)
-    .map((name) => join(release, `${name}.exe`))
+  const binNames = desktopBinNames(tauriMetadata());
+  const exe = binNames
+    .map((name) => join(release, process.platform === "win32" ? `${name}.exe` : name))
     .find((candidate) => existsSync(candidate));
-  const exe = named ?? newestWithExt(release, ".exe");
-  if (!exe) throw new Error(`找不到可便携打包的 exe（${release}）：先确认 tauri 构建产物名`);
+  if (!exe) {
+    throw new Error(
+      `找不到桌面壳 exe（${release}）：期望 ${binNames.join(" / ") || "（cargo metadata 里没有 bin target）"}——先确认 tauri build 成功`,
+    );
+  }
 
   // 先拼 staging 目录再整目录压缩：直接压多个绝对路径会把目录层级带进 zip。
   const staging = join(ROOT, "target/portable-staging");

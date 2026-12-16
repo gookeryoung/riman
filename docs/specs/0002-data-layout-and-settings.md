@@ -2,7 +2,7 @@
 
 规格编号：S0002
 来源代码：`crates/core/src/paths.rs`、`crates/core/src/settings/`、`crates/core/src/instances/mod.rs`（已落地）；对照 Python 版 `app/utils/app_info.py`、`app/models/settings.py`、`app/models/instance.py`
-最后核对：2026-12-15（设置读写、备份、迁移与 `settings export|import` 已落地）
+最后核对：2026-12-16（校正 Windows 默认数据根为 `%LOCALAPPDATA%\RimSort`，补 NSIS 安装位置）
 相关 ADR：ADR 0008、ADR 0004、ADR 0005
 相关约束：H10、H9、H13
 
@@ -12,9 +12,15 @@
 
 | 平台 | 默认路径 |
 |---|---|
-| Windows | `%APPDATA%\RimSort` |
+| Windows | `%LOCALAPPDATA%\RimSort` |
 | Linux | `~/.local/share/RimSort` |
 | macOS | `~/Library/Application Support/RimSort` |
+
+Windows 的默认根与 Python 版 `PlatformDirs(appname="RimSort", appauthor=False).user_data_dir` 一致，
+是本地（非漫游）目录 `%LOCALAPPDATA%\RimSort`：两版交替运行读的是同一份 `settings.json`（ADR 0008 D1/D7）。
+正因如此 Windows 安装包（NSIS）用 `perMachine` 装到 `%ProgramFiles%\RimSort`，不落进 `%LOCALAPPDATA%\RimSort`——
+Tauri 默认的 `currentUser` 会把程序装进 `$LOCALAPPDATA\<产品名>`，正好与数据目录同名冲突；
+不装安装包的用户用便携 zip（解压到任意目录，数据仍在 `%LOCALAPPDATA%\RimSort`）。
 
 | 相对路径 | 内容 | 由谁写 |
 |---|---|---|

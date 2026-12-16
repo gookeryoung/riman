@@ -1,0 +1,66 @@
+# 冒烟记录：Windows x64（0.1.0，2026-12-16）
+
+按 [冒烟清单](smoke-checklist.md) 在 Windows 真机（x64）对 0.1.0 的便携 zip 与 NSIS 安装包做**预检**。
+结论：**未通过，不进 beta**——第 1 项首屏不可用（见 §2），第 2–5 项本次未执行。
+
+## 1. 结果
+
+| # | 检查项 | 结果 | 证据 / 说明 |
+|---|---|---|---|
+| 1 | 全新安装 → 首次启动 | 不通过 | 见 §2；另缺 RimWorld 目录自动探测与设置页路径编辑（§5） |
+| 2 | 2000+ 模组：扫描 → 排序 → 写回 | 未执行 | 真机只有 325 个模组（4 本地 + 321 创意工坊），没有 2000+ 列表；性能数字见 [基准口径](../benchmarks/README.md) |
+| 3 | 切换实例 | 未执行 | 界面打不开（第 1 项） |
+| 4 | 更新数据库 → 规则编辑器改一条 → 重新排序 | 未执行 | 同上 |
+| 5 | 断网启动 | 未执行 | — |
+| 6 | 回退旧版 | 数据层通过，未实跑旧版 | 见 §3 |
+
+## 2. 第 1 项：首屏「无法连接本地服务」
+
+环境：Windows x64 真机；`RimSort-0.1.0-windows-x64-portable.zip` 解压到 `F:\DevCache\rimsort-smoke\portable`。
+
+1. 双击 `rimsort-desktop.exe`：窗口出现（标题 RimSort，webview 文档地址 `http://tauri.localhost/`），
+   随后显示错误页「无法连接本地服务」/「无法连接本地服务，请确认 rimsort serve 正在运行」。
+2. 进程活着并持有 `%LOCALAPPDATA%\RimSort\instances.lock`（内容 `pid=43728`）：数据根已落在
+   `%LOCALAPPDATA%\RimSort`，单实例锁生效；关闭窗口后锁立即释放（`rimsort serve` 可重新拿到锁）。
+3. 另起 `rimsort serve --port 18777`（隔离 `RIMSORT_HOME`）验证跨源调用：
+   - `OPTIONS /api/bootstrap`，带 `Origin: http://tauri.localhost`、`Access-Control-Request-Method: GET`、
+     `Access-Control-Request-Headers: x-rimsort-token` → **401**，响应里没有任何 `Access-Control-*` 头；
+   - `GET /api/health` 带同一 `Origin` → 200，但响应同样没有 `Access-Control-Allow-Origin`。
+
+判定：webview 页面源是 `http://tauri.localhost`，调 `http://127.0.0.1:<port>` 属跨源；server 没有 CORS 层，
+`OPTIONS` 预检还被 token 中间件挡成 401 → 浏览器判网络错误，前端进 `connection = "error"`，**首屏不可用**。
+即使补上 CORS，`/api/bootstrap` 的载荷（`version` / `home` / `mods` / `uptime_secs`）与前端 `Bootstrap` 类型
+（`instance` / `counts` / `dbs` / `read_only` / `settings`）也对不上——ADR 0001 已记为待实现契约。
+
+## 3. 第 6 项：数据目录兼容（数据层）
+
+- Python 原版真实数据在 `%LOCALAPPDATA%\RimSort`：96 个键、`current_instance = 原版1.6`、两个实例都指向真实
+  RimWorld / LocalLow Config / 创意工坊目录、`modlists/` 10 份，**没有** `schema_version`。
+- 原代码 Windows 默认根用 `APPDATA`（漫游）：`rimsort version` 打出 `data C:\Users\zhou\AppData\Roaming\RimSort`，
+  与 Python 版不是同一目录。改 `LOCALAPPDATA` 后输出 `data C:\Users\zhou\AppData\Local\RimSort`。
+- 用隔离副本（复制 `settings.json` + `modlists/`）跑 `rimsort settings export`：0→1 迁移只新增
+  `schema_version: 1`，其余 96 个键逐字不变，`backups/settings/settings-<ts>.json`（7,231 B）已生成，无 warning。
+- 实机双击便携版后核对真机 `settings.json`：同样只多出 `schema_version: 1`，其余字段不变，备份
+  `settings-1797388148.json` 已生成。
+- Python 版读取时 `_from_dict` 对不认识的键直接跳过（`app/models/settings.py:567`），多出的 `schema_version` 不会报错。
+
+未做：没有真正启动 Python 原版去读迁移后的 `settings.json`（本机 Python 环境缺依赖，见 §5）。
+
+## 4. 本次一并修掉的打包 / 数据目录缺陷
+
+| 缺陷 | 现象 | 修正 |
+|---|---|---|
+| Windows 数据根写成 `%APPDATA%` | 与 Python 版 `%LOCALAPPDATA%` 不兼容 | `crates/core/src/paths.rs` 改 `LOCALAPPDATA`（ADR 0008 勘误、S0002 §1） |
+| NSIS 默认 `currentUser` | 装进 `$LOCALAPPDATA\RimSort`，与数据目录同名冲突 | `tauri.conf.json` 加 `bundle.windows.nsis.installMode = "perMachine"`（`%ProgramFiles%\RimSort`，需管理员） |
+| 便携 zip 装错 exe | 1.4 MB 的 zip 里 `RimSort.exe` 其实是 CLI（3.6 MB）：Windows 大小写不敏感，`RimSort.exe` 命中了 `rimsort.exe` | `scripts/package.mjs` 按 `cargo metadata` 的 bin 名取 `rimsort-desktop.exe`；zip 6.3 MB，哈希与 `release/rimsort-desktop.exe` 一致 |
+
+## 5. 未做的验证与阻塞
+
+- **NSIS 安装包未实跑**：`perMachine` 需要管理员提权，当前会话无提权；只核对了生成的 `installer.nsi`
+  （`!define INSTALLMODE "perMachine"`、`RequestExecutionLevel admin`、`$PROGRAMFILES64\${PRODUCTNAME}`）。
+- **首次启动自动探测 RimWorld 目录没实现**：没有注册表 / `libraryfolders.vdf` 探测，设置页也没有路径编辑；
+  全新机器（没有 Python 版配置）启动是 0 个模组。
+- **冷启动到首屏 ≤ 1.2 s 未测**：界面进错误页，没有可测的「首屏」。
+- **2000+ 模组列表未测**：真机只有 325 个模组。
+- **CORS、`/api/bootstrap` 完整契约、`/api/settings`、`ModSummary` 全字段**：ADR 0001 已列为待实现契约，本次未改。
+- **Python 原版实跑未做**：本机 `python` 缺 `platformdirs` 等依赖，没有启动旧版验证读回。

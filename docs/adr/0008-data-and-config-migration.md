@@ -8,7 +8,7 @@ Related: `docs/specs/0002-data-layout-and-settings.md`、ADR 0002、ADR 0004；P
 
 Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子目录（`app/utils/app_info.py:117-161`）：
 
-- Windows：`%APPDATA%\RimSort`
+- Windows：`%LOCALAPPDATA%\RimSort`（`platformdirs` 的 `user_data_dir` 在 Windows 上是本地目录，不是漫游 `%APPDATA%`）
 - Linux：`~/.local/share/RimSort`
 - macOS：`~/Library/Application Support/RimSort`
 
@@ -115,6 +115,13 @@ Python 版用 `platformdirs` 决定数据目录，并在启动时创建全套子
 `GET /api/settings/health` 的载荷在 `AppState` 构造时定下（启动读一次），不实时读盘：既符合
 「文件是真值、内存是快照」的口径，也避免健康检查本身触发迁移写盘。读取失败时端点仍返回
 `200`，用 `status = "error"` + `read_only = true` + `reason` 表达，启动不被坏配置阻断。
+
+> 勘误（2026-12-16，Windows 实机）：Python 版 `PlatformDirs(..., appauthor=False).user_data_dir`
+> 在 Windows 上是 `%LOCALAPPDATA%\RimSort`，本文原稿与 S0002 写成 `%APPDATA%` 与事实不符。
+> `crates/core/src/paths.rs` 的 Windows 默认根已改为 `LOCALAPPDATA`，否则 D1/D7「与旧版读同一目录」
+> 落空（该机 `%LOCALAPPDATA%\RimSort` 里有 Python 版真实配置与 10 份模组列表，`%APPDATA%` 下空无一物）。
+> 连带决定：Tauri NSIS 默认 `currentUser` 会装进 `$LOCALAPPDATA\RimSort`，与数据目录同名冲突，
+> 安装模式改为 `perMachine`（`%ProgramFiles%\RimSort`，需管理员）；不想装安装包的用户用便携 zip。
 
 ## 交接（会话结束更新）
 

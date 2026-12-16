@@ -113,6 +113,7 @@
 | 2026-12-15 | 0.1.0 | 未测 | 39.8 ms | 50.9 ms | 未测 | 未测 | 未测 |
 | 2026-12-15 | 0.1.0（`make bench`） | 147.3 ms | 28.5 ms | 35.1 ms | 未测 | 未测 | 4.1 MB（NSIS）/ 1.4 MB（便携 zip） |
 | 2026-12-15 | 0.1.0（WSL Ubuntu 26.04, ext4） | 6.9 ms | 14.9 ms | 23.3 ms | 未测 | 未测 | 6.68 MB（deb） |
+| 2026-12-16 | 0.1.0（数据根 / 安装模式 / 便携包修正后） | 147.3 ms | 28.5 ms | 35.1 ms | 未测 | 未测 | 4.7 MB（NSIS）/ 6.3 MB（便携 zip） |
 
 > 只填实测数字；未测写「未测」，不写估算值。
 >
@@ -128,6 +129,11 @@
 > 第四行在 WSL Ubuntu 26.04（ext4）上跑同一个 `make bench`：扫描快约 20 倍，差在文件系统而不是算法，
 > 这也说明跨平台不该比较相对值（ADR 0009 D7 的同平台判定）。Linux 的 AppImage 本地未出包——
 > 打包要现下 `linuxdeploy`，本机到 GitHub 不通——留给 CI 验证；deb 6.68 MB 已在本地产出。
+>
+> 2026-12-16 修正：便携 zip 早先（1.4 MB）把同一 target 目录里 CLI 的 `rimsort.exe` 当成桌面壳打了进去——
+> Windows 文件系统大小写不敏感，`existsSync("RimSort.exe")` 命中了 `rimsort.exe`。现在按 `cargo metadata`
+> 的 bin 名取 `rimsort-desktop.exe`（17.9 MB），zip 6.3 MB；NSIS 改为 `perMachine`（4.7 MB），装到
+> `%ProgramFiles%\RimSort`，不再与数据目录 `%LOCALAPPDATA%\RimSort` 撞名。
 
 ## 9. 交付物清单
 
