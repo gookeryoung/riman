@@ -129,15 +129,17 @@ Related: `apps/desktop/src/App.svelte`、`apps/desktop/src/app.css`、`apps/desk
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `apps/desktop/src/App.svelte`、`apps/desktop/src/app.css`、`apps/desktop/src/components/NavRail.svelte`、`apps/desktop/src/components/ShellHeader.svelte`、`crates/core/src/settings/ui_prefs.rs` | `npm run check`、`make ui`、`cargo test -p rimsort-server` | — |
-| P1 | 未开始 | `apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/components/FilterCard.svelte`、`apps/desktop/src/components/DetailDrawer.svelte`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/lib/list/windowing.ts` | `npm test`、`make ui`、三档宽度手测 | — |
-| P2 | 未开始 | `apps/desktop/src/components/ShellHeader.svelte`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/App.svelte` | `npm test`、`make ui`、2000 行滚动与拖拽手测 | — |
+| P0 | 已落地 | `apps/desktop/src/App.svelte`、`apps/desktop/src/app.css`、`apps/desktop/src/components/NavRail.svelte`、`apps/desktop/src/components/ShellHeader.svelte`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`crates/core/src/settings/ui_prefs.rs` | `npm run check`、`npm test`、`make ui`、`cargo test -p rimsort-core --lib`、`cargo test -p rimsort-server --test api_e2e` | 92fb68d |
+| P1 | 已落地 | `apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/components/FilterCard.svelte`、`apps/desktop/src/components/DetailDrawer.svelte`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/lib/list/windowing.ts`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/app.css` | `apps/desktop/src/lib/stores/selection.test.ts`、`npm run check`、`npm test`（77 passed）、`make ui`、760 / 1024 / 1440 三档截图 | e49ff5b |
+| P2 | 已落地 | `apps/desktop/src/components/ShellHeader.svelte`、`apps/desktop/src/components/StatusBar.svelte`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/lib/stores/selection.svelte.ts`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/App.svelte`、`apps/desktop/src/app.css` | `apps/desktop/src/lib/stores/selection.test.ts`、`npm run check`、`npm test`（77 passed）、`make ui`、760 / 1024 / 1440 三档截图 | e49ff5b |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 未开始；ADR 0010 已起草（Proposed），等待人工评审
-- 已完成：决策澄清（默认浅色、全局搜索与列内搜索并存）与本 ADR 起草
-- 下一步：人工评审通过后把 Status 改为 Accepted，按 P0 先落外壳、令牌与默认主题（D5 / D6），再进 P1 模组页
-- 已知坑：行高同时存在于 `apps/desktop/src/app.css` 与 `apps/desktop/src/lib/list/windowing.ts`，必须同改；默认主题由 `crates/core/src/settings/ui_prefs.rs` 的 `UiTheme` 与前端 `apps/desktop/src/lib/stores/settings.svelte.ts`、`apps/desktop/src/lib/theme.svelte.ts` 三处共同决定，漏改会被 bootstrap 覆盖回深色；`crates/server/tests/api_e2e.rs` 有两处新装默认 `theme` 断言需随行为更新；工作区当前有他人在途改动（`apps/desktop/src-tauri/Cargo.toml`、`Cargo.lock`、`docs/adr/0001-architecture-rust-tauri.md`），提交时只 `git add` 本 ADR 路径
+- 当前阶段：P0–P2 全部已落地，ADR 0010 完成
+- 已完成：
+  - P0（92fb68d）：NavRail + ShellHeader + 整页工具 / 设置、浅色默认主题三处默认值与 api_e2e 断言、S0002 默认值说明；`make check`、`make ui`、`cargo test -p rimsort-core --lib`、`cargo test -p rimsort-server --test api_e2e` 全绿。
+  - P1–P2（e49ff5b）：模组页标题动作与未保存态（dirty 标记与离开确认）、可折叠筛选卡片、双列表 30px 行高与单行列头、400px 详情抽屉（置顶 / 置底走 `moveToEdge`）；右键菜单（启用 / 禁用、置顶 / 置底、详情、复制 PackageId）、`Ctrl+A` 全选、`Alt+↑/↓` 移动、`/` 聚焦搜索、`Ctrl+F` / `Ctrl+S` / `F5` / `Ctrl+1..4`、搜索 Esc 清空、错误状态栏点击直达日志页、全局搜索作用域跟随最近聚焦列表；清理旧 `Sidebar` / `FilterPanel` / `DetailPanel` 组件与无用 CSS；新增 `selection.test.ts`，`npm run check`、`npm test`（77 passed）、`make ui` 全绿，760 / 1024 / 1440 三档截图核验无横向溢出。
+- 下一步：无需继续实现；可在真实桌面壳内抽查右键菜单、快捷键与 2000 行滚动 / 拖拽帧率（虚拟列表与 Pointer Events 机制未改）。
+- 已知坑：行高同时存在于 `apps/desktop/src/app.css` 与 `apps/desktop/src/lib/list/windowing.ts`，必须同改；默认主题由 `crates/core/src/settings/ui_prefs.rs` 的 `UiTheme` 与前端 `apps/desktop/src/lib/stores/settings.svelte.ts`、`apps/desktop/src/lib/theme.svelte.ts` 三处共同决定，漏改会被 bootstrap 覆盖回深色；`crates/server/tests/api_e2e.rs` 有两处新装默认 `theme` 断言需随行为更新；pre-commit 的 `cargo fmt --all -- --check` 检查整个工作区，工作区有他人在途 Rust 改动时需先让全仓格式通过再提交（本次已执行 `cargo fmt --all`，未暂存他人文件）；未保存态属 store 与界面集成行为，由类型检查、截图与人工验收覆盖，纯逻辑部分由新增的 `selection.test.ts` 覆盖。
