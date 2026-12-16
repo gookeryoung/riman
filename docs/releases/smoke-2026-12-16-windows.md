@@ -7,7 +7,8 @@
 > RimWorld 路径自动探测、设置页路径编辑均已修复并在真机复测通过（见 §6）；第 2–5 项仍未执行。
 >
 > 当晚重打产物复测（见 §7）：`dist/` 的 NSIS 与便携 zip 已用修复后的代码重打；便携 zip 在全新目录 +
-> 空数据根下首次启动自动探测并显示首屏，冷启动到首屏中位数 0.516 s；NSIS 双击安装仍需管理员提权。
+> 空数据根下首次启动自动探测并显示首屏，冷启动到首屏中位数 0.516 s；NSIS 双击安装随后由人工复测通过（§8），
+> 同节记录旧版回退实跑。
 
 ## 1. 结果
 
@@ -131,3 +132,37 @@
    留待人工管理员双击复测；已完成的替代核对是 7-Zip 解包确认内含新 exe。
 5. **仍未做**：探测失败时的空白表单手动指定（本机自动探测总能命中，仅 §6 验证过非法路径校验）、
    第 2–5 项、Linux / macOS 冒烟。
+
+## 8. NSIS 安装包人工复测与旧版回退实跑（同日）
+
+1. **NSIS 双击安装（人工，12:24）**：管理员提权下运行 `RimSort-0.1.0-windows-x64-setup.exe` 完成安装：
+   `C:\Program Files\RimSort\rimsort-desktop.exe`（18,355,712 B，SHA-256 `822062AE…`，与 7-Zip 解包的 NSIS
+   载荷一致）、`uninstall.exe`；注册表卸载项 `DisplayName = RimSort`、`DisplayVersion = 0.1.0`、
+   `InstallLocation = "C:\Program Files\RimSort"`。安装后 12:24:38 启动过应用（`%LOCALAPPDATA%\RimSort\instances.lock`
+   记录 `pid=16372`）；数据目录仍为 `%LOCALAPPDATA%\RimSort`，未与安装目录冲突。
+   第 1 项在 Windows x64 的安装包路径至此补齐：便携 zip（§7）与 NSIS 安装包均完成首次启动。
+2. **第 6 项旧版实跑（人工，12:26）**：Python 原版 `C:\Environment\RimSort-v1.10.1\RimSort.exe` 启动，
+   窗口标题 `RimSort v1.10.1 | 原版1.6 Instance`——能读当前数据根与实例，未停在设置损坏错误页；
+   旧版保存时把 7,070 B（含 `schema_version: 1`）写回为 7,231 B 的 Python 格式（`schema_version` 被去掉，
+   生成 `backups/settings/settings.json.backup` / `.old`），与 ADR 0008 已知行为一致（下次 Rust 启动会补回
+   `schema_version` 并多一份备份）。旧版界面里的模组列表与只读横幅细节以人工复测为准。
+
+## 9. 第 2 项（合成 2000 模组的离线链路；游戏内确认未做）
+
+真实机只有 325 个模组，无法对真实 2000+ 列表做「进游戏确认」；改用 2000 个合成模组
+（`F:\DevCache\rimsort-smoke\synth-2000`，独立 `RIMSORT_HOME`，不碰真机数据与游戏目录）验证
+扫描 → 排序 → 写回 → 备份全链路。每个模组为 `game\Mods\ModNNNN\About\About.xml`，
+`packageId = Synth.MNNNN`，除 `Synth.M0001` 外各有 1 条指向更小下标的 `loadAfter`（共 1999 条边），
+初始 `ModsConfig.xml` 的 2000 个激活项按 NNNN 倒序（全部违背依赖约束）。
+
+- **CLI 计时**（release `rimsort sort --mods game\Mods --config config\ModsConfig.xml --time`，三次）：
+  排序 26.6 / 27.5 / 27.0 ms（中位数 27.0 ms，≤ 300 ms）；进程墙钟 229.8 / 221.4 / 191.5 ms
+  （含扫描 2000 个模组、解析与打印）。排序输出 2000 行、去重 2000、依赖违例 0。
+- **GUI 端到端**（安装版 `C:\Program Files\RimSort\rimsort-desktop.exe`，`RIMSORT_HOME` 指向合成数据根）：
+  首屏 0.779 s、活动 `[2000]`、bootstrap `counts = {active: 2000, inactive: 0, total: 2000, warnings: 0, errors: 0}`；
+  点「排序」→ 任务 `succeeded`「已排序 2000 个模组（0 条警告）」（界面等待 69 ms）；
+  点「保存」→ 任务 `succeeded`「已写回 2000 个模组（跳过 0 个无 packageId）」（界面等待 47 ms），状态栏「已写回 ModsConfig.xml」。
+- **写回核对**：`config\ModsConfig.xml` 的 `activeMods` 2000 项、首项 `Synth.M0001`、末项 `Synth.M1991`、
+  1999 条 `loadAfter` 违例 0；`home\backups\mods_config\ModsConfig-1797395347.xml`（50,154 B）为改前倒序
+  （首 `Synth.M2000`、末 `Synth.M0001`）。
+- **未做**：冒烟第 2 项的「进游戏确认」（需要真实 2000+ 模组列表并由 RimWorld 加载）；第 3–5 项未执行。
