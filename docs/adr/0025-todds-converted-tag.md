@@ -32,7 +32,7 @@ TODDS 转换模组纹理后目前没有持久化的“已转换”状态，用�
 
 ## 不变量
 
-- **I1 零真实路径落盘 / 下发**：状态文件与 HTTP 字段只出现 `path_hash`、`package_id`、`published_file_id`、哈希与 unix 秒，不含绝对路径或目录名；`ModSummary` / `ModDetail` 只新增布尔值。
+- **I1 零真实路径落盘 / 下发**：状态文件与 HTTP 字段只出现 `path_hash`、`package_id`、`published_file_id`、哈希、unix 秒与来源枚举，不含绝对路径或目录名；`ModSummary` / `ModDetail` 只新增布尔值、转换时间与来源。
 - **I2 状态降级不伤主流程**：状态文件缺失 / 损坏 / 不可写只记 warning；`GET /api/mods` 不因状态读取失败报错，转换 / 删除 / 安装 / 下载的响应与磁盘结果不因状态写失败回滚。
 - **I3 只有成功且非试运行的转换新增标记**：TODDS 失败 / 取消 / 试运行不改状态；清理由 `clean` 成功且非试运行或主动清除触发。
 - **I4 更新 / 重装必失效**：应用内删除、覆盖安装、Git fast-forward、SteamCMD 下载 / 订阅变更、`clean` 成功后清除对应记录；外部更新 / 手工重装由指纹不匹配判为未转换。
@@ -54,7 +54,8 @@ TODDS 转换模组纹理后目前没有持久化的“已转换”状态，用�
       "package_id": "author.mod",
       "published_file_id": "1234567890",
       "fingerprint": "9a8b7c6d5e4f3021",
-      "converted_at": 1790000000
+      "converted_at": 1790000000,
+      "source": "texture_convert"
     }
   }
 }
@@ -62,12 +63,12 @@ TODDS 转换模组纹理后目前没有持久化的“已转换”状态，用�
 
 - `mods` 缺失 / 空对象等价于无记录；`published_file_id` 缺省与 `null` 等价。
 - 单条记录缺少必填字段（`package_id` / `fingerprint`）或类型不符时忽略该条；顶层非对象、`schema_version != 1` 或 JSON 解析失败按空状态处理并记 warning。
-- 判定只用 `package_id` 与 `fingerprint`；`converted_at` 仅保留信息。
+- 判定只用 `package_id` 与 `fingerprint`；`converted_at` 与 `source`（`texture_convert` / `todds_optimize` / `launch_hook`，旧记录省略视为 `null`）仅保留信息。
 
 ### 接口与前端
 
-- `GET /api/mods`：每个 `ModSummary` 增加 `todds_converted: boolean`；`GET /api/mods/{path_hash}`：`ModDetail` 继承同字段，判定口径一致。
-- 前端：`ModRow.svelte` 徽标 `TODDS`、`DetailDrawer.svelte` chip “TODDS 已转换”，`mockApi.ts` 同步维护 mock 状态。
+- `GET /api/mods`：每个 `ModSummary` 增加 `todds_converted: boolean`、`todds_converted_at: number | null` 与 `todds_converted_source: string | null`（P1）；`GET /api/mods/{path_hash}`：`ModDetail` 继承同字段，判定口径一致。列表支持 `todds` 筛选（`all` / `converted` / `unconverted`）与 `sort=todds_converted`（按 `todds_converted_at` 排序，未转换视为 0）。
+- 前端：`ModRow.svelte` 徽标 `TODDS`、`DetailDrawer.svelte` chip “TODDS 已转换”及转换时间 / 来源信息行、`FilterCard.svelte` 转换状态筛选 chip 与分段控件、`ModList.svelte` 排序项，`mockApi.ts` 同步维护 mock 状态与筛选 / 排序。
 
 ### 兼容与迁移
 
@@ -111,13 +112,13 @@ TODDS 转换模组纹理后目前没有持久化的“已转换”状态，用�
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `crates/core/src/textures/state.rs`、`crates/core/src/hash.rs`、`crates/core/src/lib.rs`、`crates/core/src/paths.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/mods/scan.rs`、`crates/core/src/textures/mod.rs`、`crates/server/src/state.rs`、`crates/server/src/mods_view.rs`、`crates/server/src/api.rs`、`crates/server/src/textures.rs`、`crates/server/src/todds.rs`、`crates/server/src/mods_delete.rs`、`crates/server/src/mods_zip.rs`、`crates/server/src/git.rs`、`crates/server/src/steam.rs`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/components/DetailDrawer.svelte`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/dev/fixtures.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`、`apps/desktop/src/lib/stores/mods.test.ts`、`apps/desktop/src/lib/stores/selection.test.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `crates/core/src/textures/state.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/dev/mockApi.test.ts` | `0c1ed3e` / `2ad2065` / `556dbc7` |
-| P1 | 未开始 | 待评估 | 待评估 | — |
+| P1 | 已落地 | `crates/core/src/textures/state.rs`、`crates/core/src/lib.rs`、`crates/server/src/state.rs`、`crates/server/src/mods_view.rs`、`crates/server/src/api.rs`、`crates/server/src/textures.rs`、`crates/server/src/todds.rs`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/components/FilterCard.svelte`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/components/DetailDrawer.svelte`、`apps/desktop/src/lib/dev/fixtures.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `crates/core/src/textures/state.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`、`apps/desktop/src/lib/stores/mods.test.ts`、`npm test -- --run`（166 passed）、`make check`、`make ui` | `5be5091` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Implemented，P0 已落地；分层提交：`0c1ed3e`（core）→ `303fa91`（integrations）→ `2ad2065`（server/cli）→ `556dbc7`（desktop）→ `6e57aa7`（packaging/scripts）→ `ea10270`（docs）
-- 已完成：D1–D7 落地（core 状态 / 指纹 / 原子写，server 三处标记与全部清除入口，`ModSummary.todds_converted`，前端徽标 / 详情 chip / mock / i18n，S0002 / S0006 / S0007 / S0009 / S0010 / S0011 回填，core 单测 + E2E + mockApi 测试）
-- 下一步：P1 待评估；S0007 / S0006 已收紧，新契约先转引 S0009–S0012 或拆文件
-- 已知坑：工作区存在并行会话的在途改动（ADR 0024 等），提交时只应 `git add` 本次路径；S0007 已接近 32 KB 上限（本次压缩了两处无关实现细节措辞才容纳 ADR 0025 摘要句），后续回填 S0007 前先拆文件或转引 S0009–S0011；S0006 也已逼近上限。
+- 当前阶段：Implemented，P0（`0c1ed3e` / `2ad2065` / `556dbc7`）与 P1（`5be5091`）已落地
+- 已完成：P0 D1–D7 落地（core 状态 / 指纹 / 原子写，server 三处标记与全部清除入口，`ModSummary.todds_converted`，前端徽标 / 详情 chip / mock / i18n，S0002 / S0006 / S0007 / S0009 / S0010 / S0011 回填，core 单测 + E2E + mockApi 测试）；P1 记录来源枚举 `texture_convert` / `todds_optimize` / `launch_hook` 与 `todds_converted_at`，详情页展示时间 / 来源，列表支持 `todds` 筛选（`all` / `converted` / `unconverted`）与 `sort=todds_converted`，S0006 同步并压缩冗词保持 ≤ 32 KB
+- 下一步：无未落地分期；新契约继续维护在 S0006 / S0009–S0012
+- 已知坑：S0007 / S0006 已接近 32 KB 上限，后续回填先拆文件或转引 S0009–S0012；`todds` 筛选在 `mockApi` 与 server 两处实现都要同步；筛选参数缺省 `all`，旧客户端不传保持兼容
