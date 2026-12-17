@@ -1,6 +1,6 @@
 # ADR 0027: 应用更新下载与桌面壳安装交接
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-17
 Related: ADR 0006（GitHub 集成）、ADR 0012（对齐路线 P4 应用更新）、ADR 0024（SteamCMD / TODDS 自更新）；S0007、S0013
 相关约束：H1、H4、H5、H6、H12、H14、H18、H19
@@ -105,13 +105,13 @@ ADR 0012 P4 的「应用更新」目前只完成前半段：
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `crates/core/src/paths.rs`、`crates/integrations/src/update.rs`、`crates/server/src/app_update.rs`、`crates/server/src/state.rs`、`crates/server/src/lib.rs`、`apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/src/app_update.rs`、`apps/desktop/src/components/IntegrationsPanel.svelte`、`apps/desktop/src/lib/runtime.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | 待实现 | — |
+| P0 | 已落地 | `crates/core/src/paths.rs`、`crates/integrations/src/update.rs`、`crates/server/src/app_update.rs`、`crates/server/src/state.rs`、`crates/server/src/lib.rs`、`apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/src/app_update.rs`、`apps/desktop/src/components/IntegrationsPanel.svelte`、`apps/desktop/src/lib/runtime.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `crates/integrations/src/update.rs`、`crates/server/src/app_update.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src-tauri/src/app_update.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/runtime.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`；`make check`、`make ui`、`npm test -- --run`（171 passed）全绿 | `fdf3dee` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted，P0 实现中（应用更新下载 + 桌面壳安装交接）。
-- 已完成：方案与契约起草。
-- 下一步：实现 server 下载任务与壳交接、前端入口，跑门禁后回填落地状态。
-- 已知坑：`AppState` 需同时 manage 到 Tauri 壳才能在原生命令里取 prepared；Linux AppImage 目标路径来自 `$APPIMAGE` 而非 `current_exe`；任务消息与错误不得已含绝对路径（H12）。
+- 当前阶段：Implemented，P0（`fdf3dee`）已落地
+- 已完成：D1–D6 落地（`POST /api/github/update/download` 互斥任务与固定错误码、`.part` 临时文件 + sha256 + 100 MiB 上限、`cache/updates/` 与内存 prepared、Tauri `install_app_update`（Windows exe / msi 交互启动、Linux AppImage `.new` / `.bak` 原子替换与启动清理）、集成面板下载 / 轮询 / 安装流程、i18n / mock / 类型，S0013 与 README 规格索引；E2E 覆盖成功 / 缺摘要 / 摘要不匹配 / 不支持安装器 / 超限 / 开关 / 并发 / 取消，桌面壳单测与前端测试通过）
+- 下一步：P1 在真实 Windows 安装器与 Linux AppImage 发布流程中做人工冒烟（安装 / 取消 UAC / 重新启动后版本号）；后续按需补下载字节进度与旧安装包备份
+- 已知坑：`download_and_prepare` 在失败 / 取消时会同时删除 `.part` 与同名旧最终文件，缓存不留不可信安装包；`AppState` 已被 Tauri 壳 manage，原生命令取 prepared 后再清空；Linux AppImage 仅替换文件并在退出后由用户重新启动（旧进程持锁时不能拉起新实例）；`install_app_update` 成功约 1.5 s 后走 `Shell::stop` 退出；本机验证期间如桌面调试实例正在运行会锁住 Windows 构建产物，Tauri 壳单测用独立 `rustc --test` 或关闭调试实例后再跑
