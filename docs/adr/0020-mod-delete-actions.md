@@ -1,6 +1,6 @@
 # ADR 0020: 模组删除动作与订阅入口收口
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-17
 Related: ADR 0007、ADR 0018；S0006、S0007、S0009
 
@@ -60,13 +60,13 @@ Related: ADR 0007、ADR 0018；S0006、S0007、S0009
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `crates/core/src/mods/delete.rs`、`crates/core/src/aux_db/mod.rs`、`crates/server/src/mods_delete.rs`、`apps/desktop/src/lib/modDelete.ts`、`apps/desktop/src/components/pages/ModsPage.svelte` | `crates/core/src/mods/delete.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | — |
+| P0 | 已落地 | `crates/core/src/mods/delete.rs`、`crates/core/src/aux_db/mod.rs`、`crates/server/src/mods_delete.rs`、`apps/desktop/src/lib/modDelete.ts`、`apps/desktop/src/components/pages/ModsPage.svelte` | `crates/core/src/mods/delete.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | `7315da0` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted；P0 进行中（实现与本地单测 / E2E / 前端构建已通过，待提交后回填 sha）。
-- 已完成：core 删除域逻辑与 aux 清理、server `POST /api/mods/delete` 与 E2E、前端删除下拉与订阅入口移除、规格书 S0006 / S0007 / S0009。
-- 下一步：提交实现并回填 P0 commit sha，Status 改为 Implemented。
+- 当前阶段：Implemented；P0 已落地（`7315da0`）。
+- 已完成：core 删除域逻辑与 aux 清理、server `POST /api/mods/delete` 与 E2E、前端删除下拉与订阅入口移除、规格书 S0006 / S0007 / S0009；`make check` 与 `make ui` 通过。
+- 下一步：无；后续若需按订阅状态过滤模组列表或增加更多删除动作，另起 ADR 重新评估。
 - 已知坑：Windows 下 unix 符号链接单测被 `cfg(unix)` 跳过；未启用 Steamworks feature 的构建只覆盖订阅门控，不创建真实 Steamworks 子进程任务；`delete_keep_dds` / `delete_dds_only` 未整目录移除时不触发 Steam 联动。
