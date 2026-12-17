@@ -7,6 +7,7 @@
   import FilterCard from "../FilterCard.svelte";
   import ModListIoDialog from "../ModListIoDialog.svelte";
   import RentryDialog from "../RentryDialog.svelte";
+  import SteamBrowserDialog from "../tools/SteamBrowserDialog.svelte";
   import WorkshopUpdatesDialog from "../tools/WorkshopUpdatesDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
   import ModList from "$lib/list/ModList.svelte";
@@ -50,6 +51,7 @@
   let confirmClear = $state(false);
   let rentryOpen = $state(false);
   let workshopUpdatesOpen = $state(false);
+  let steamBrowserOpen = $state(false);
   let ioMode = $state<"import" | "export" | null>(null);
   let checkOpen = $state(false);
   let narrowList = $state<ListId>("active");
@@ -163,6 +165,7 @@
     else if (ioMode) ioMode = null;
     else if (rentryOpen) rentryOpen = false;
     else if (workshopUpdatesOpen) workshopUpdatesOpen = false;
+    else if (steamBrowserOpen) steamBrowserOpen = false;
     else if (checkOpen) checkOpen = false;
     else if (detailOpen) closeDetail();
   }
@@ -211,6 +214,15 @@
       >
         <Icon name="refresh" size={15} />
         <span class="label">{t("mods.workshop_updates.action")}</span>
+      </button>
+      <button
+        class="btn ghost"
+        title={t("mods.steam_browser.action")}
+        aria-label={t("mods.steam_browser.action")}
+        onclick={() => (steamBrowserOpen = true)}
+      >
+        <Icon name="search" size={15} />
+        <span class="label">{t("mods.steam_browser.action")}</span>
       </button>
       <button
         class="btn ghost"
@@ -397,6 +409,10 @@
 
 {#if workshopUpdatesOpen}
   <WorkshopUpdatesDialog onclose={() => (workshopUpdatesOpen = false)} />
+{/if}
+
+{#if steamBrowserOpen}
+  <SteamBrowserDialog onclose={() => (steamBrowserOpen = false)} />
 {/if}
 
 {#if pendingDelete}
