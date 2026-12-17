@@ -27,6 +27,11 @@ export const zh: Record<string, string> = {
   "mods.unsaved": "未保存",
   "mods.unsaved_hint": "有未保存的更改，保存后写入 ModsConfig.xml",
   "mods.meta": "活动 {active} · 未活动 {inactive} · 警告 {warnings} · 错误 {errors}",
+  "mods.tools.action": "更多工具",
+  "mods.tools.menu_aria": "更多工具",
+  "mods.tools.section.list": "列表",
+  "mods.tools.section.tools": "模组工具",
+  "mods.tools.section.danger": "危险操作",
 
   "list.all": "全部 [{count}]",
   "list.active": "活动 [{count}]",

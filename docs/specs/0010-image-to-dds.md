@@ -33,7 +33,7 @@
 
 ## 前端契约
 
-- `ModsPage.svelte` 顶部操作栏在「删除模组」左侧新增「图片转 DDS」按钮：选中 ≥ 1 个模组、非只读、无运行中任务时可用（否则置灰并给出 `no_selection` / `readonly` 提示）。入口只存在于模组页，不提供任意图片操作入口；弹窗无文件选择器、拖拽或上传，仅处理请求传入的已扫描模组。
+- `ModsPage.svelte` 顶部操作栏的「更多工具」菜单提供「图片转 DDS」入口：选中 ≥ 1 个模组、非只读、无运行中任务时可用（否则置灰并给出 `no_selection` / `readonly` 提示）。入口只存在于模组页，不提供任意图片操作入口；弹窗无文件选择器、拖拽或上传，仅处理请求传入的已扫描模组。
 - `TextureConvertDialog.svelte`：打开时调用 `GET /api/todds/status`，加载中显示提示，`available = false` 时禁用提交并提示用 `--todds` / `RIMSORT_TODDS` 配置；表单含格式（`auto` / `bc1` / `bc7`）、目标 DDS 存在时（`skip` / `overwrite` / `rename`）、生成 mipmap、尺寸补齐到 4 的倍数（`-fs`）四个选项；提交调用 `runTextureConvert`（`POST /api/textures/convert`），成功 toast「已提交图片转 DDS 任务」并关闭，失败在对话框内展示服务端错误。
 - 类型（`types.ts`）：`TextureConvertFormat`、`TextureOverwritePolicy`、`TextureConvertOptions`、`TextureConvertRequest`、`TextureConvertEntry`、`TextureConvertDetail`（并入 `TaskDetail`）；任务 `kind = "texture_convert"` 的显示名为「图片转 DDS」。`api.ts` 新增 `runTextureConvert`，`mockApi.ts` 提供同形校验与任务模拟。
 - 中文 / 英文 i18n 文案位于 `apps/desktop/src/lib/i18n/{zh,en}.ts` 的 `mods.texture_convert.*` 与 `task.kind.texture_convert`。

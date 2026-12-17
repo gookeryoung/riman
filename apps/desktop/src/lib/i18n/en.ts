@@ -27,6 +27,11 @@ export const en: Record<string, string> = {
   "mods.unsaved": "Unsaved",
   "mods.unsaved_hint": "You have unsaved changes; save to write ModsConfig.xml",
   "mods.meta": "{active} active · {inactive} inactive · {warnings} warnings · {errors} errors",
+  "mods.tools.action": "More tools",
+  "mods.tools.menu_aria": "More tools",
+  "mods.tools.section.list": "Lists",
+  "mods.tools.section.tools": "Mod tools",
+  "mods.tools.section.danger": "Danger zone",
 
   "list.all": "All [{count}]",
   "list.active": "Active [{count}]",

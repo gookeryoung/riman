@@ -64,6 +64,8 @@
   let isNarrow = $state(false);
   let deleteMenuOpen = $state(false);
   let deleteMenuWrap = $state<HTMLDivElement | null>(null);
+  let toolsMenuOpen = $state(false);
+  let toolsMenuWrap = $state<HTMLDivElement | null>(null);
   let pendingDelete = $state<{ action: ModDeleteAction; ids: string[]; steamCount: number } | null>(
     null,
   );
@@ -129,7 +131,23 @@
 
   function toggleDeleteMenu(): void {
     if (deleteDisabled) return;
+    toolsMenuOpen = false;
     deleteMenuOpen = !deleteMenuOpen;
+  }
+
+  function toggleToolsMenu(): void {
+    deleteMenuOpen = false;
+    toolsMenuOpen = !toolsMenuOpen;
+  }
+
+  function closeActionMenus(): void {
+    deleteMenuOpen = false;
+    toolsMenuOpen = false;
+  }
+
+  function runToolAction(action: () => void): void {
+    toolsMenuOpen = false;
+    action();
   }
 
   function openTextureConvert(): void {
@@ -176,16 +194,17 @@
   }
 
   function onWindowPointerDown(event: PointerEvent): void {
-    if (!deleteMenuOpen) return;
-    if (deleteMenuWrap && event.target instanceof Node && deleteMenuWrap.contains(event.target)) {
+    if (!deleteMenuOpen && !toolsMenuOpen) return;
+    if (!(event.target instanceof Node)) return;
+    if (deleteMenuWrap?.contains(event.target) || toolsMenuWrap?.contains(event.target)) {
       return;
     }
-    deleteMenuOpen = false;
+    closeActionMenus();
   }
 
   function onWindowKeydown(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.key !== "Escape") return;
-    if (deleteMenuOpen) deleteMenuOpen = false;
+    if (deleteMenuOpen || toolsMenuOpen) closeActionMenus();
     else if (pendingDelete) pendingDelete = null;
     else if (confirmClear) confirmClear = false;
     else if (ioMode) ioMode = null;
@@ -227,82 +246,26 @@
 
     <div class="page-actions">
       <button
-        class="btn ghost"
-        title={t("rentry.action")}
-        aria-label={t("rentry.action")}
-        onclick={() => (rentryOpen = true)}
+        class="btn ghost icon-action"
+        title={t("action.restore")}
+        aria-label={t("action.restore")}
+        disabled={settings.readOnly}
+        onclick={onrestore}
       >
-        <Icon name="download" size={15} />
-        <span class="label">{t("rentry.action")}</span>
+        <Icon name="undo" size={15} />
       </button>
       <button
-        class="btn ghost"
-        title={t("mods.workshop_updates.action")}
-        aria-label={t("mods.workshop_updates.action")}
-        onclick={() => (workshopUpdatesOpen = true)}
-      >
-        <Icon name="refresh" size={15} />
-        <span class="label">{t("mods.workshop_updates.action")}</span>
-      </button>
-      <button
-        class="btn ghost"
-        title={t("mods.steam_browser.action")}
-        aria-label={t("mods.steam_browser.action")}
-        onclick={() => (steamBrowserOpen = true)}
+        class="btn ghost icon-action"
+        title={t("action.check")}
+        aria-label={t("action.check")}
+        onclick={() => (checkOpen = true)}
       >
         <Icon name="search" size={15} />
-        <span class="label">{t("mods.steam_browser.action")}</span>
       </button>
-      <button
-        class="btn ghost"
-        title={t("mods.git_update.action")}
-        aria-label={t("mods.git_update.action")}
-        onclick={() => (gitUpdateOpen = true)}
-      >
-        <Icon name="layers" size={15} />
-        <span class="label">{t("mods.git_update.action")}</span>
-      </button>
-      <button
-        class="btn ghost"
-        title={t("mods.zip_install.action")}
-        aria-label={t("mods.zip_install.action")}
-        onclick={() => (zipInstallOpen = true)}
-      >
-        <Icon name="upload" size={15} />
-        <span class="label">{t("mods.zip_install.action")}</span>
-      </button>
-      <button
-        class="btn ghost"
-        title={t("modio.menu.import")}
-        aria-label={t("modio.menu.import")}
-        onclick={() => (ioMode = "import")}
-      >
-        <Icon name="download" size={15} />
-        <span class="label">{t("modio.menu.import")}</span>
-      </button>
-      <button
-        class="btn ghost"
-        title={t("modio.menu.export")}
-        aria-label={t("modio.menu.export")}
-        onclick={() => (ioMode = "export")}
-      >
-        <Icon name="upload" size={15} />
-        <span class="label">{t("modio.menu.export")}</span>
-      </button>
-      <button
-        class="btn ghost"
-        title={textureConvertHint}
-        aria-label={t("mods.texture_convert.action")}
-        disabled={textureConvertDisabled}
-        onclick={openTextureConvert}
-      >
-        <Icon name="archive" size={15} />
-        <span class="label">{t("mods.texture_convert.action")}</span>
-      </button>
-      <div class="delete-menu-wrap" bind:this={deleteMenuWrap}>
+      <div class="menu-wrap" bind:this={deleteMenuWrap}>
         <button
-          class="btn ghost danger"
-          title={deleteHint}
+          class="btn ghost danger icon-action menu-trigger"
+          title={deleteHint ?? t("mods.delete.action")}
           aria-label={t("mods.delete.action")}
           aria-haspopup="menu"
           aria-expanded={deleteMenuOpen}
@@ -310,17 +273,16 @@
           onclick={toggleDeleteMenu}
         >
           <Icon name="trash" size={15} />
-          <span class="label">{t("mods.delete.action")}</span>
           <Icon name="chevron-down" size={12} />
         </button>
         {#if deleteMenuOpen}
-          <div class="delete-menu" role="menu" aria-label={t("mods.delete.menu_aria")}>
+          <div class="action-menu delete-menu" role="menu" aria-label={t("mods.delete.menu_aria")}>
             {#each DELETE_ACTIONS as action (action)}
               {#if action === "delete_unsubscribe"}
-                <div class="delete-menu-sep" role="separator"></div>
+                <div class="action-menu-sep" role="separator"></div>
               {/if}
               <button
-                class="delete-menu-item"
+                class="action-menu-item"
                 role="menuitem"
                 onclick={() => chooseDeleteAction(action)}
               >
@@ -330,35 +292,104 @@
           </div>
         {/if}
       </div>
-      <button
-        class="btn ghost danger"
-        title={t("action.clear")}
-        aria-label={t("action.clear")}
-        disabled={settings.readOnly}
-        onclick={() => (confirmClear = true)}
-      >
-        <Icon name="trash" size={15} />
-        <span class="label">{t("action.clear")}</span>
-      </button>
-      <button
-        class="btn ghost"
-        title={t("action.restore")}
-        aria-label={t("action.restore")}
-        disabled={settings.readOnly}
-        onclick={onrestore}
-      >
-        <Icon name="undo" size={15} />
-        <span class="label">{t("action.restore")}</span>
-      </button>
-      <button
-        class="btn ghost"
-        title={t("action.check")}
-        aria-label={t("action.check")}
-        onclick={() => (checkOpen = true)}
-      >
-        <Icon name="search" size={15} />
-        <span class="label">{t("action.check")}</span>
-      </button>
+      <div class="menu-wrap" bind:this={toolsMenuWrap}>
+        <button
+          class="btn ghost icon-action menu-trigger"
+          title={t("mods.tools.action")}
+          aria-label={t("mods.tools.action")}
+          aria-haspopup="menu"
+          aria-expanded={toolsMenuOpen}
+          onclick={toggleToolsMenu}
+        >
+          <Icon name="wrench" size={15} />
+          <Icon name="chevron-down" size={12} />
+        </button>
+        {#if toolsMenuOpen}
+          <div class="action-menu tools-menu" role="menu" aria-label={t("mods.tools.menu_aria")}>
+            <div class="action-menu-heading">{t("mods.tools.section.list")}</div>
+            <button
+              class="action-menu-item"
+              role="menuitem"
+              onclick={() => runToolAction(() => (ioMode = "import"))}
+            >
+              <Icon name="download" size={14} />
+              <span>{t("modio.menu.import")}</span>
+            </button>
+            <button
+              class="action-menu-item"
+              role="menuitem"
+              onclick={() => runToolAction(() => (ioMode = "export"))}
+            >
+              <Icon name="upload" size={14} />
+              <span>{t("modio.menu.export")}</span>
+            </button>
+            <button
+              class="action-menu-item"
+              role="menuitem"
+              onclick={() => runToolAction(() => (rentryOpen = true))}
+            >
+              <Icon name="download" size={14} />
+              <span>{t("rentry.action")}</span>
+            </button>
+            <div class="action-menu-sep" role="separator"></div>
+            <div class="action-menu-heading">{t("mods.tools.section.tools")}</div>
+            <button
+              class="action-menu-item"
+              role="menuitem"
+              aria-label={t("mods.texture_convert.action")}
+              title={textureConvertDisabled ? textureConvertHint : undefined}
+              disabled={textureConvertDisabled}
+              onclick={() => runToolAction(openTextureConvert)}
+            >
+              <Icon name="archive" size={14} />
+              <span>{t("mods.texture_convert.action")}</span>
+            </button>
+            <button
+              class="action-menu-item"
+              role="menuitem"
+              onclick={() => runToolAction(() => (zipInstallOpen = true))}
+            >
+              <Icon name="upload" size={14} />
+              <span>{t("mods.zip_install.action")}</span>
+            </button>
+            <button
+              class="action-menu-item"
+              role="menuitem"
+              onclick={() => runToolAction(() => (gitUpdateOpen = true))}
+            >
+              <Icon name="layers" size={14} />
+              <span>{t("mods.git_update.action")}</span>
+            </button>
+            <button
+              class="action-menu-item"
+              role="menuitem"
+              onclick={() => runToolAction(() => (workshopUpdatesOpen = true))}
+            >
+              <Icon name="refresh" size={14} />
+              <span>{t("mods.workshop_updates.action")}</span>
+            </button>
+            <button
+              class="action-menu-item"
+              role="menuitem"
+              onclick={() => runToolAction(() => (steamBrowserOpen = true))}
+            >
+              <Icon name="search" size={14} />
+              <span>{t("mods.steam_browser.action")}</span>
+            </button>
+            <div class="action-menu-sep" role="separator"></div>
+            <div class="action-menu-heading">{t("mods.tools.section.danger")}</div>
+            <button
+              class="action-menu-item danger"
+              role="menuitem"
+              disabled={settings.readOnly}
+              onclick={() => runToolAction(() => (confirmClear = true))}
+            >
+              <Icon name="trash" size={14} />
+              <span>{t("confirm.clear.confirm")}</span>
+            </button>
+          </div>
+        {/if}
+      </div>
       <button
         class="btn"
         title={t("action.sort")}
@@ -527,16 +558,27 @@
     border-color: var(--danger);
   }
 
-  .delete-menu-wrap {
+  .icon-action {
+    width: 30px;
+    padding: 0;
+  }
+
+  .menu-trigger {
+    width: auto;
+    padding: 0 5px;
+    gap: 2px;
+  }
+
+  .menu-wrap {
     position: relative;
   }
 
-  .delete-menu {
+  .action-menu {
     position: absolute;
     top: calc(100% + 4px);
     right: 0;
     z-index: 50;
-    min-width: 230px;
+    min-width: 200px;
     padding: 4px;
     display: flex;
     flex-direction: column;
@@ -546,12 +588,25 @@
     box-shadow: var(--shadow);
   }
 
-  .delete-menu-item {
+  .delete-menu {
+    min-width: 230px;
+  }
+
+  .action-menu-heading {
+    padding: 4px 10px 2px;
+    color: var(--faint);
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+
+  .action-menu-item {
     display: flex;
     align-items: center;
+    gap: 8px;
     height: 30px;
     padding: 0 10px;
     border: 0;
+    border-radius: 5px;
     background: transparent;
     color: var(--text);
     font-size: 12px;
@@ -560,14 +615,48 @@
     white-space: nowrap;
   }
 
-  .delete-menu-item:hover,
-  .delete-menu-item:focus-visible {
+  .action-menu-item :global(.icon) {
+    flex: 0 0 auto;
+    color: var(--muted);
+  }
+
+  .action-menu-item:hover:not(:disabled),
+  .action-menu-item:focus-visible:not(:disabled) {
     background: var(--accent-soft);
     color: var(--accent);
     outline: none;
   }
 
-  .delete-menu-sep {
+  .action-menu-item:hover:not(:disabled) :global(.icon),
+  .action-menu-item:focus-visible:not(:disabled) :global(.icon) {
+    color: var(--accent);
+  }
+
+  .action-menu-item:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .action-menu-item.danger {
+    color: var(--danger);
+  }
+
+  .action-menu-item.danger :global(.icon) {
+    color: var(--danger);
+  }
+
+  .action-menu-item.danger:hover:not(:disabled),
+  .action-menu-item.danger:focus-visible:not(:disabled) {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+
+  .action-menu-item.danger:hover:not(:disabled) :global(.icon),
+  .action-menu-item.danger:focus-visible:not(:disabled) :global(.icon) {
+    color: var(--danger);
+  }
+
+  .action-menu-sep {
     height: 1px;
     margin: 4px 2px;
     background: var(--border);
