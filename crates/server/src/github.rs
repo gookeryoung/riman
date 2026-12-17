@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 use crate::error::ApiError;
 use crate::state::AppState;
 
-const UPDATE_OWNER: &str = "RimSort";
-const UPDATE_REPO: &str = "RimSort";
+pub(crate) const UPDATE_OWNER: &str = "RimSort";
+pub(crate) const UPDATE_REPO: &str = "RimSort";
 /// 与 Python 版一致：release notes 截断到 200 字符，避免响应体被长 changelog 撑大。
 const RELEASE_NOTES_LIMIT: usize = 200;
 
@@ -445,6 +445,7 @@ fn api_error_from_update(error: UpdateError) -> ApiError {
         UpdateError::Cancelled => ApiError::conflict("更新检查已取消"),
         UpdateError::MissingDigest
         | UpdateError::ChecksumMismatch { .. }
+        | UpdateError::TooLarge { .. }
         | UpdateError::NoAssetForPlatform
         | UpdateError::Io { .. } => ApiError::internal(error.to_string()),
     }

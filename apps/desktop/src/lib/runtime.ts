@@ -1,4 +1,5 @@
 import { ApiError, createApi, type ApiClient } from "./api";
+import type { AppUpdateInstallOutcome } from "./types";
 
 export interface RuntimeConfig {
   baseUrl: string;
@@ -12,6 +13,9 @@ export interface RuntimeConfig {
 /** 桌面壳注入的原生保存：弹出文件对话框并写盘，取消返回 null，成功返回保存路径。 */
 export type SaveModlistExportFn = (content: string) => Promise<string | null>;
 
+/** 桌面壳注入的原生应用更新安装：消费 server 已校验的安装包，返回平台交接结果。 */
+export type InstallAppUpdateFn = () => Promise<AppUpdateInstallOutcome>;
+
 declare global {
   interface Window {
     /** Tauri 壳通过 initialization_script 注入（S0001 §5 第 5 步）。 */
@@ -19,6 +23,7 @@ declare global {
       baseUrl?: string;
       token?: string;
       saveModlistExport?: SaveModlistExportFn;
+      installAppUpdate?: InstallAppUpdateFn;
     };
   }
 }
@@ -27,6 +32,12 @@ declare global {
 export function nativeSaveModlistExport(): SaveModlistExportFn | undefined {
   if (typeof window === "undefined") return undefined;
   return window.__RIMSORT__?.saveModlistExport;
+}
+
+/** 桌面壳原生应用更新安装；浏览器 / mock 模式缺省，调用方需禁用自动安装（S0013）。 */
+export function nativeInstallAppUpdate(): InstallAppUpdateFn | undefined {
+  if (typeof window === "undefined") return undefined;
+  return window.__RIMSORT__?.installAppUpdate;
 }
 
 export function readRuntimeConfig(): RuntimeConfig {

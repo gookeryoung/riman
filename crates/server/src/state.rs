@@ -25,6 +25,7 @@ use rimsort_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
 use rimsort_integrations::steam::availability;
 use rimsort_integrations::steam::webapi::DEFAULT_BASE_URL;
 use rimsort_integrations::steam::worker;
+use rimsort_integrations::update::PreparedUpdate;
 use serde::Serialize;
 use tokio::sync::{broadcast, watch};
 
@@ -406,6 +407,8 @@ struct Inner {
     rentry_base: RwLock<String>,
     /// `RIMSORT_GITHUB_TOKEN` 的启动快照；测试可显式覆盖，避免受宿主环境影响（H14）。
     github_env_token: RwLock<Option<String>>,
+    /// 已下载并校验的应用更新安装包（ADR 0027）；仅内存态，桌面壳取走后清空。
+    prepared_update: RwLock<Option<PreparedUpdate>>,
     tasks: RwLock<BTreeMap<String, Task>>,
     next_task: AtomicU64,
     events: broadcast::Sender<ServerEvent>,
@@ -487,6 +490,7 @@ impl AppState {
                 github_base: RwLock::new(GITHUB_BASE_URL.to_string()),
                 rentry_base: RwLock::new(RENTRY_BASE_URL.to_string()),
                 github_env_token: RwLock::new(rimsort_integrations::github::env_token()),
+                prepared_update: RwLock::new(None),
                 tasks: RwLock::new(BTreeMap::new()),
                 next_task: AtomicU64::new(0),
                 events,
@@ -1245,6 +1249,32 @@ impl AppState {
     /// 通知所有长连接收尾，由 `serve_with_shutdown` 在关闭开始时调用。
     pub(crate) fn signal_shutdown(&self) {
         let _ = self.inner.shutting_down.send(true);
+    }
+
+    /// 最近一次下载并校验通过的应用更新包副本（ADR 0027）。
+    pub fn prepared_update(&self) -> Option<PreparedUpdate> {
+        read_lock(&self.inner.prepared_update).clone()
+    }
+
+    pub fn set_prepared_update(&self, update: PreparedUpdate) {
+        *write_lock(&self.inner.prepared_update) = Some(update);
+    }
+
+    pub fn clear_prepared_update(&self) {
+        *write_lock(&self.inner.prepared_update) = None;
+    }
+
+    /// 仅当当前 prepared 仍等于 `expected` 时清空，避免误清新任务的结果。
+    pub fn clear_prepared_update_if(&self, expected: &PreparedUpdate) {
+        let mut slot = write_lock(&self.inner.prepared_update);
+        if slot.as_ref() == Some(expected) {
+            *slot = None;
+        }
+    }
+
+    /// 桌面壳消费 prepared 后清空；没有时返回 `None`。
+    pub fn take_prepared_update(&self) -> Option<PreparedUpdate> {
+        write_lock(&self.inner.prepared_update).take()
     }
 
     // ---- 任务 ----

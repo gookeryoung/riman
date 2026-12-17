@@ -5,6 +5,7 @@
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
   import { t } from "$lib/i18n/index.svelte";
+  import { nativeInstallAppUpdate, type InstallAppUpdateFn } from "$lib/runtime";
   import { settings } from "$lib/stores/settings.svelte";
   import { status } from "$lib/stores/status.svelte";
   import { steamStatus } from "$lib/stores/steam.svelte";
@@ -15,6 +16,7 @@
     SettingsPatch,
     SteamAcfImportResult,
     SteamStatus,
+    Task,
     ToddsAction,
     ToddsStatus,
     ToddsUpdateCheck,
@@ -48,6 +50,9 @@
   let gitBranch = $state("");
 
   let updateResult = $state<UpdateCheckResult | null>(null);
+  let updateDownloading = $state(false);
+  let updateMessage = $state("");
+  const nativeInstallUpdate = nativeInstallAppUpdate();
   let acfResult = $state<SteamAcfImportResult | null>(null);
   let acfInput = $state<HTMLInputElement | null>(null);
 
@@ -68,6 +73,7 @@
     steam ? t(`integrations.steam.steamworks_state.${steam.steamworks}`) : "",
   );
   const canCheckUpdate = $derived(Boolean(github?.update_check_enabled));
+  const canInstallUpdate = $derived(Boolean(nativeInstallUpdate));
   const canCreatePr = $derived(Boolean(github?.token_configured));
   const canRunTodds = $derived(Boolean(todds?.available));
   const toddsManaged = $derived(Boolean(todds?.managed));
@@ -467,6 +473,7 @@
   async function checkUpdate(): Promise<void> {
     githubError = null;
     updateResult = null;
+    if (!updateDownloading) updateMessage = "";
     busy = "github-update";
     try {
       updateResult = await getApi().checkGithubUpdate();
@@ -475,6 +482,89 @@
       status.set(t("status.failed", { message: githubError }), "error");
     } finally {
       busy = null;
+    }
+  }
+
+  async function downloadAndInstallUpdate(): Promise<void> {
+    githubError = null;
+    if (!updateResult?.available) return;
+    if (!nativeInstallUpdate) {
+      githubError = t("integrations.github.update.no_native");
+      return;
+    }
+    busy = "github-update-download";
+    updateMessage = t("integrations.github.update.downloading");
+    try {
+      const task = await getApi().downloadGithubUpdate();
+      updateDownloading = true;
+      void watchUpdateDownload(task.task_id, nativeInstallUpdate);
+    } catch (error) {
+      updateMessage = "";
+      githubError = errorMessage(error);
+      status.set(t("status.failed", { message: githubError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function watchUpdateDownload(
+    taskId: string,
+    install: InstallAppUpdateFn,
+  ): Promise<void> {
+    for (let attempt = 0; attempt < 900 && !destroyed; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      if (destroyed) return;
+      let task: Task | undefined;
+      try {
+        const response = await getApi().listTasks();
+        task = response.items.find((item) => item.id === taskId);
+      } catch (error) {
+        if (destroyed) return;
+        updateDownloading = false;
+        updateMessage = "";
+        githubError = errorMessage(error);
+        return;
+      }
+      if (!task) continue;
+      if (task.status === "running" || task.status === "queued") {
+        if (task.message) updateMessage = task.message;
+        continue;
+      }
+      updateDownloading = false;
+      if (task.status === "cancelled") {
+        updateMessage = "";
+        status.set(t("integrations.github.update.cancelled"), "info", 4000);
+        return;
+      }
+      if (task.status === "failed") {
+        updateMessage = "";
+        githubError = task.message || t("integrations.github.update.failed");
+        status.set(t("status.failed", { message: githubError }), "error");
+        return;
+      }
+      updateMessage = t("integrations.github.update.installing");
+      try {
+        const outcome = await install();
+        status.set(
+          t(
+            outcome === "appimage_replaced"
+              ? "integrations.github.update.appimage_restart"
+              : "integrations.github.update.installer_started",
+          ),
+          "success",
+          5000,
+        );
+      } catch (error) {
+        updateMessage = "";
+        githubError = errorMessage(error);
+        status.set(t("status.failed", { message: githubError }), "error");
+      }
+      return;
+    }
+    if (!destroyed) {
+      updateDownloading = false;
+      updateMessage = "";
+      githubError = t("integrations.github.update.timeout");
     }
   }
 
@@ -935,16 +1025,33 @@
         <button
           class="btn"
           onclick={() => void checkUpdate()}
-          disabled={busy !== null || !canCheckUpdate}
+          disabled={busy !== null || updateDownloading || !canCheckUpdate}
         >
           {busy === "github-update"
             ? t("integrations.github.update.checking")
             : t("integrations.github.update.action")}
         </button>
+        {#if updateResult?.available}
+          <button
+            class="btn"
+            onclick={() => void downloadAndInstallUpdate()}
+            disabled={busy !== null || updateDownloading || !canCheckUpdate || !canInstallUpdate}
+          >
+            {updateDownloading
+              ? t("integrations.github.update.downloading")
+              : t("integrations.github.update.install")}
+          </button>
+        {/if}
         {#if github && !github.update_check_enabled}
           <span class="field-hint">{t("integrations.github.update.disabled")}</span>
         {/if}
       </div>
+      {#if updateMessage}
+        <p class="field-hint" role="status">{updateMessage}</p>
+      {/if}
+      {#if updateResult?.available && !canInstallUpdate}
+        <p class="field-hint">{t("integrations.github.update.no_native")}</p>
+      {/if}
       {#if updateResult}
         <div class="result" role="status">
           {#if updateResult.available}

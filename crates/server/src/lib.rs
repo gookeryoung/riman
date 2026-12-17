@@ -6,6 +6,7 @@
 //! 真值以 `GET /api/tasks` 为准（S0001 §4）。
 
 mod api;
+mod app_update;
 mod check_view;
 mod cors;
 pub mod data;
@@ -153,6 +154,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/tools/status", get(tools::status))
         .route("/api/github/status", get(github::status))
         .route("/api/github/update/check", post(github::check_update))
+        .route("/api/github/update/download", post(app_update::download))
         .route(
             "/api/github/pull-request",
             post(github::create_pull_request),

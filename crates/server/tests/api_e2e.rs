@@ -5078,6 +5078,117 @@ async fn github_release_stub(status: u16, body: Value) -> String {
     format!("http://{addr}")
 }
 
+const APP_UPDATE_FIXTURE_PAYLOAD: &[u8] = b"rimsort-app-update-fixture-payload";
+const APP_UPDATE_FIXTURE_SHA256: &str =
+    "d1df620fd9c36a81764646e1a4e3aa104ccadecb00173f3fcd699aee05008b14";
+
+fn app_update_fixture_asset_name() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "RimSort-windows-x86_64-setup.exe"
+    } else {
+        "RimSort-linux-x86_64.AppImage"
+    }
+}
+
+#[derive(Clone)]
+struct AppUpdateStubState {
+    release: Value,
+    payload: axum::body::Bytes,
+    delay: Duration,
+    requests: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+struct AppUpdateStub {
+    base: String,
+    requests: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+/// 本地 release stub：`/releases/latest` 返回最新稳定版，`/download/<asset>` 返回安装包字节。
+async fn app_update_stub(
+    asset_name: &str,
+    digest: Option<&str>,
+    size_override: Option<u64>,
+    delay: Duration,
+) -> AppUpdateStub {
+    use axum::extract::State;
+    use axum::response::IntoResponse;
+    use axum::routing::get;
+
+    async fn release_handler(State(stub): State<AppUpdateStubState>) -> axum::Json<Value> {
+        axum::Json(stub.release)
+    }
+
+    async fn download_handler(State(stub): State<AppUpdateStubState>) -> axum::response::Response {
+        stub.requests
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if !stub.delay.is_zero() {
+            tokio::time::sleep(stub.delay).await;
+        }
+        (StatusCode::OK, stub.payload).into_response()
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定 stub 端口");
+    let addr = listener.local_addr().expect("stub 地址");
+    let base = format!("http://{addr}");
+    let size = size_override.unwrap_or(APP_UPDATE_FIXTURE_PAYLOAD.len() as u64);
+    let release = serde_json::json!({
+        "tag_name": "v99.0.0",
+        "name": "RimSort v99",
+        "body": "fixture",
+        "prerelease": false,
+        "draft": false,
+        "published_at": "2026-12-17T00:00:00Z",
+        "assets": [{
+            "name": asset_name,
+            "browser_download_url": format!("{base}/download/{asset_name}"),
+            "size": size,
+            "digest": digest,
+        }],
+    });
+    let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let state = AppUpdateStubState {
+        release,
+        payload: axum::body::Bytes::from_static(APP_UPDATE_FIXTURE_PAYLOAD),
+        delay,
+        requests: requests.clone(),
+    };
+    let app = Router::new()
+        .route(
+            "/repos/RimSort/RimSort/releases/latest",
+            get(release_handler),
+        )
+        .route("/download/{name}", get(download_handler))
+        .with_state(state);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("stub 服务");
+    });
+    AppUpdateStub { base, requests }
+}
+
+async fn wait_app_update_task(app: &Router, task_id: &str) -> Value {
+    for _ in 0..400 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let (status, body) = call(app.clone(), get_with_token("/api/tasks")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let Some(items) = body["items"].as_array() else {
+            continue;
+        };
+        let Some(task) = items
+            .iter()
+            .find(|item| item["id"].as_str() == Some(task_id))
+        else {
+            continue;
+        };
+        let state = task["status"].as_str().unwrap_or_default();
+        if matches!(state, "succeeded" | "failed" | "cancelled") {
+            return task.clone();
+        }
+    }
+    panic!("app-update 任务 {task_id} 未在超时内进入终态");
+}
+
 #[tokio::test]
 async fn github_status_reports_token_source_without_leaking_secret() {
     let root = unique_root("github-status");
@@ -5174,6 +5285,283 @@ async fn github_update_check_reports_newer_release_and_respects_toggle() {
     assert_eq!(status, StatusCode::OK, "实际：{body}");
     assert_eq!(body["available"], false);
     assert!(body["latest_version"].is_null());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn github_update_download_prepares_and_verifies_installer() {
+    let root = unique_root("app-update-ok");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    let asset_name = app_update_fixture_asset_name();
+    let digest = format!("sha256:{APP_UPDATE_FIXTURE_SHA256}");
+    let stub = app_update_stub(asset_name, Some(&digest), None, Duration::ZERO).await;
+    state.set_github_base(stub.base.clone());
+    write_github_settings(&root, None, true, None);
+    let app = router(state.clone());
+
+    let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{body}");
+    let task_id = body["task_id"].as_str().expect("task_id").to_string();
+    let task = wait_app_update_task(&app, &task_id).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["kind"], "app-update");
+    assert_eq!(task["progress"], 100);
+    assert_eq!(task["detail"]["asset_name"], asset_name);
+    assert_eq!(task["detail"]["sha256"], APP_UPDATE_FIXTURE_SHA256);
+    let expected_installer = if cfg!(target_os = "windows") {
+        "windows-exe"
+    } else {
+        "appimage"
+    };
+    assert_eq!(task["detail"]["installer"], expected_installer);
+    assert_eq!(
+        stub.requests.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "成功下载应只请求一次资产"
+    );
+    let root_text = root.display().to_string();
+    assert!(
+        !task.to_string().contains(&root_text),
+        "任务响应不能泄露数据目录路径：{task}"
+    );
+    assert!(
+        !task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("cache"),
+        "任务消息只应包含资产名：{task}"
+    );
+
+    let prepared = state.prepared_update().expect("应保留 prepared 状态");
+    assert_eq!(prepared.asset_name, asset_name);
+    assert_eq!(prepared.sha256, APP_UPDATE_FIXTURE_SHA256);
+    assert_eq!(
+        prepared.path,
+        root.join("cache").join("updates").join(asset_name)
+    );
+    assert_eq!(
+        std::fs::read(&prepared.path).expect("读已下载安装包"),
+        APP_UPDATE_FIXTURE_PAYLOAD
+    );
+    assert!(
+        !root
+            .join("cache")
+            .join("updates")
+            .join(format!("{asset_name}.part"))
+            .exists(),
+        "校验成功后不应残留 .part"
+    );
+
+    let taken = state.take_prepared_update().expect("壳应能取走 prepared");
+    assert_eq!(taken.path, prepared.path);
+    assert!(state.prepared_update().is_none(), "取走后应为空");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn github_update_download_rejects_bad_assets_without_installing() {
+    let root = unique_root("app-update-reject");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    write_github_settings(&root, None, true, None);
+    let app = router(state.clone());
+    let asset_name = app_update_fixture_asset_name();
+
+    // 缺 digest：任务失败且不请求资产下载。
+    let missing = app_update_stub(asset_name, None, None, Duration::ZERO).await;
+    state.set_github_base(missing.base.clone());
+    let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_app_update_task(&app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "{task}");
+    assert_eq!(task["detail"]["code"], "update.missing_digest");
+    assert_eq!(
+        missing.requests.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "缺摘要不应发起下载"
+    );
+    assert!(state.prepared_update().is_none());
+
+    // 摘要不匹配：任务失败，缓存不留 .part / 最终文件。
+    let mismatch = app_update_stub(
+        asset_name,
+        Some("sha256:0000000000000000000000000000000000000000000000000000000000000000"),
+        None,
+        Duration::ZERO,
+    )
+    .await;
+    state.set_github_base(mismatch.base.clone());
+    let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_app_update_task(&app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "{task}");
+    assert_eq!(task["detail"]["code"], "update.checksum_mismatch");
+    assert_eq!(
+        mismatch.requests.load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    assert!(
+        std::fs::read_dir(root.join("cache").join("updates"))
+            .expect("读缓存目录")
+            .next()
+            .is_none(),
+        "校验失败后缓存目录应为空"
+    );
+    assert!(state.prepared_update().is_none());
+
+    // 不支持的安装包类型（zip）：不请求下载。
+    let zip_name = if cfg!(target_os = "windows") {
+        "RimSort-windows-x86_64-portable.zip"
+    } else {
+        "RimSort-linux-x86_64-portable.zip"
+    };
+    let digest = format!("sha256:{APP_UPDATE_FIXTURE_SHA256}");
+    let unsupported = app_update_stub(zip_name, Some(&digest), None, Duration::ZERO).await;
+    state.set_github_base(unsupported.base.clone());
+    let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_app_update_task(&app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "{task}");
+    assert_eq!(task["detail"]["code"], "update.unsupported_installer");
+    assert_eq!(
+        unsupported
+            .requests
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "不支持的安装包不应下载"
+    );
+
+    // 资产声明超过 100 MiB：不请求下载。
+    let too_large = app_update_stub(
+        asset_name,
+        Some(&digest),
+        Some(100 * 1024 * 1024 + 1),
+        Duration::ZERO,
+    )
+    .await;
+    state.set_github_base(too_large.base.clone());
+    let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_app_update_task(&app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "{task}");
+    assert_eq!(task["detail"]["code"], "update.too_large");
+    assert_eq!(
+        too_large.requests.load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+    assert!(state.prepared_update().is_none());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn github_update_download_respects_toggle_and_single_flight() {
+    let root = unique_root("app-update-gate");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    let asset_name = app_update_fixture_asset_name();
+    let digest = format!("sha256:{APP_UPDATE_FIXTURE_SHA256}");
+    let stub = app_update_stub(asset_name, Some(&digest), None, Duration::ZERO).await;
+    state.set_github_base(stub.base.clone());
+    let app = router(state.clone());
+
+    write_github_settings(&root, None, false, None);
+    let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{body}");
+    assert_eq!(body["code"], "invalid_request");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("github_update_check_enabled"),
+        "实际：{body}"
+    );
+
+    write_github_settings(&root, None, true, None);
+    let holding = state.create_task("app-update");
+    let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{body}");
+    assert_eq!(body["code"], "conflict");
+    state.cancel_task(&holding.id);
+
+    let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{body}");
+    let task_id = body["task_id"].as_str().expect("task_id");
+    let task = wait_app_update_task(&app, task_id).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    let taken = state.take_prepared_update().expect("prepared");
+    let _ = std::fs::remove_file(&taken.path);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn github_update_download_cancellation_cleans_cache() {
+    let root = unique_root("app-update-cancel");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    let asset_name = app_update_fixture_asset_name();
+    let digest = format!("sha256:{APP_UPDATE_FIXTURE_SHA256}");
+    let stub = app_update_stub(asset_name, Some(&digest), None, Duration::from_secs(5)).await;
+    state.set_github_base(stub.base.clone());
+    write_github_settings(&root, None, true, None);
+    let app = router(state.clone());
+
+    let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id").to_string();
+
+    let mut saw_download_stage = false;
+    for _ in 0..200 {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let (status, body) = call(app.clone(), get_with_token("/api/tasks")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let Some(task) = body["items"].as_array().and_then(|items| {
+            items
+                .iter()
+                .find(|item| item["id"].as_str() == Some(&task_id))
+        }) else {
+            continue;
+        };
+        let message = task["message"].as_str().unwrap_or_default();
+        if message.starts_with("正在下载") {
+            assert!(
+                message.contains(asset_name),
+                "消息只应包含资产名：{message}"
+            );
+            assert!(
+                !message.contains(&root.display().to_string()),
+                "下载消息不能泄露本机路径：{message}"
+            );
+            saw_download_stage = true;
+            break;
+        }
+    }
+    assert!(saw_download_stage, "任务应进入下载阶段");
+
+    let (status, body) = call(
+        app.clone(),
+        post_with_token(&format!("/api/tasks/{task_id}/cancel")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["status"], "cancelled", "{body}");
+
+    let task = wait_app_update_task(&app, &task_id).await;
+    assert_eq!(task["status"], "cancelled", "{task}");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(state.prepared_update().is_none(), "取消不能留下 prepared");
+    let update_dir = root.join("cache").join("updates");
+    if update_dir.exists() {
+        let leftovers: Vec<_> = std::fs::read_dir(&update_dir)
+            .expect("读缓存目录")
+            .filter_map(Result::ok)
+            .collect();
+        assert!(leftovers.is_empty(), "取消后缓存目录不能有残留文件");
+    }
 
     std::fs::remove_dir_all(&root).ok();
 }

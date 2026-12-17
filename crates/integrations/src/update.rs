@@ -96,6 +96,9 @@ impl InstallerKind {
     }
 }
 
+/// 单个应用更新安装包的最大字节数（ADR 0027 D2）。
+pub const MAX_APP_UPDATE_BYTES: u64 = 100 * 1024 * 1024;
+
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
     #[error(transparent)]
@@ -104,6 +107,8 @@ pub enum UpdateError {
     MissingDigest,
     #[error("校验失败：期望 {expected}，实际 {actual}")]
     ChecksumMismatch { expected: String, actual: String },
+    #[error("安装包超过上限 {limit} 字节")]
+    TooLarge { limit: u64 },
     #[error("没有匹配当前平台的安装包")]
     NoAssetForPlatform,
     #[error("文件操作失败：{message}")]
@@ -118,11 +123,20 @@ impl UpdateError {
             Self::GitHub(err) => err.code(),
             Self::MissingDigest => "update.missing_digest",
             Self::ChecksumMismatch { .. } => "update.checksum_mismatch",
+            Self::TooLarge { .. } => "update.too_large",
             Self::NoAssetForPlatform => "update.no_asset",
             Self::Io { .. } => "update.io",
             Self::Cancelled => "update.cancelled",
         }
     }
+}
+
+/// 是否支持应用内自动安装（ADR 0027）：Windows exe / msi 与 Linux AppImage。
+pub fn is_install_supported(kind: InstallerKind) -> bool {
+    matches!(
+        kind,
+        InstallerKind::WindowsExe | InstallerKind::WindowsMsi | InstallerKind::AppImage
+    )
 }
 
 /// 已经下载并通过 sha256 校验的安装包。
@@ -243,6 +257,14 @@ pub async fn download_and_prepare(
     expected_sha256: Option<&str>,
     cancel: Option<&CancelToken>,
 ) -> Result<PreparedUpdate, UpdateError> {
+    if let Some(size) = asset.size
+        && size > MAX_APP_UPDATE_BYTES
+    {
+        return Err(UpdateError::TooLarge {
+            limit: MAX_APP_UPDATE_BYTES,
+        });
+    }
+
     let expected = expected_sha256
         .map(normalize_digest)
         .or_else(|| asset.sha256().map(normalize_digest))
@@ -258,6 +280,7 @@ pub async fn download_and_prepare(
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "rimsort-update.bin".to_string());
     let destination = directory.join(&file_name);
+    let part = part_path(&destination);
 
     let url = url::Url::parse(&asset.browser_download_url).map_err(|err| {
         UpdateError::GitHub(GitHubError::Validation {
@@ -265,14 +288,55 @@ pub async fn download_and_prepare(
         })
     })?;
 
-    client.download(&url, &destination, cancel).await?;
+    if let Err(err) = client.download(&url, &part, cancel).await {
+        cleanup_download(&destination, &part);
+        return Err(err.into());
+    }
 
-    let actual = sha256_file(&destination).map_err(|err| UpdateError::Io {
-        message: err.to_string(),
-    })?;
+    let size = match std::fs::metadata(&part) {
+        Ok(metadata) => metadata.len(),
+        Err(err) => {
+            cleanup_download(&destination, &part);
+            return Err(UpdateError::Io {
+                message: err.to_string(),
+            });
+        }
+    };
+    if size > MAX_APP_UPDATE_BYTES {
+        cleanup_download(&destination, &part);
+        return Err(UpdateError::TooLarge {
+            limit: MAX_APP_UPDATE_BYTES,
+        });
+    }
+
+    let actual = match sha256_file(&part) {
+        Ok(actual) => actual,
+        Err(err) => {
+            cleanup_download(&destination, &part);
+            return Err(UpdateError::Io {
+                message: err.to_string(),
+            });
+        }
+    };
     if !actual.eq_ignore_ascii_case(&expected) {
-        let _ = std::fs::remove_file(&destination);
+        cleanup_download(&destination, &part);
         return Err(UpdateError::ChecksumMismatch { expected, actual });
+    }
+
+    // Windows 上 rename 不能覆盖已存在目标；先删旧文件（忽略 NotFound）。
+    if let Err(err) = std::fs::remove_file(&destination)
+        && err.kind() != std::io::ErrorKind::NotFound
+    {
+        cleanup_download(&destination, &part);
+        return Err(UpdateError::Io {
+            message: err.to_string(),
+        });
+    }
+    if let Err(err) = std::fs::rename(&part, &destination) {
+        cleanup_download(&destination, &part);
+        return Err(UpdateError::Io {
+            message: err.to_string(),
+        });
     }
 
     Ok(PreparedUpdate {
@@ -281,6 +345,18 @@ pub async fn download_and_prepare(
         sha256: actual,
         installer: InstallerKind::from_asset_name(&asset.name),
     })
+}
+
+fn part_path(destination: &Path) -> PathBuf {
+    let mut name = destination.as_os_str().to_os_string();
+    name.push(".part");
+    PathBuf::from(name)
+}
+
+/// 失败或取消时同时删 `.part` 与可能存在的旧最终文件，缓存里不留下不可信安装包。
+fn cleanup_download(destination: &Path, part: &Path) {
+    let _ = std::fs::remove_file(part);
+    let _ = std::fs::remove_file(destination);
 }
 
 /// 比较 `v1.2.3` 形式的版本号。任一侧无法解析时返回 `None`（不据此提示更新）。
@@ -348,6 +424,7 @@ fn to_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::github::GitHubConfig;
 
     fn asset(name: &str) -> ReleaseAsset {
         ReleaseAsset {
@@ -438,5 +515,96 @@ mod tests {
     fn normalizes_digest_prefix_and_case() {
         assert_eq!(normalize_digest("sha256:ABCD"), "abcd");
         assert_eq!(normalize_digest("abcd"), "abcd");
+    }
+
+    fn dummy_client() -> GitHubClient {
+        GitHubClient::new(GitHubConfig::new()).expect("默认配置应可建客户端")
+    }
+
+    #[test]
+    fn install_support_covers_only_exe_msi_and_appimage() {
+        assert!(is_install_supported(InstallerKind::WindowsExe));
+        assert!(is_install_supported(InstallerKind::WindowsMsi));
+        assert!(is_install_supported(InstallerKind::AppImage));
+        assert!(!is_install_supported(InstallerKind::Zip));
+        assert!(!is_install_supported(InstallerKind::Deb));
+        assert!(!is_install_supported(InstallerKind::Dmg));
+        assert!(!is_install_supported(InstallerKind::Unknown));
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_asset_before_creating_files() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut oversized = asset("RimSort-windows-x64.exe");
+        oversized.size = Some(MAX_APP_UPDATE_BYTES + 1);
+        let err = download_and_prepare(&dummy_client(), &oversized, dir.path(), None, None)
+            .await
+            .expect_err("超限资产应拒绝");
+        assert!(matches!(err, UpdateError::TooLarge { .. }), "{err}");
+        assert_eq!(err.code(), "update.too_large");
+        assert!(
+            std::fs::read_dir(dir.path())
+                .expect("读目录")
+                .next()
+                .is_none(),
+            "超限拒绝不应写任何文件"
+        );
+    }
+
+    #[tokio::test]
+    async fn cleans_part_file_on_checksum_mismatch() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let payload = b"fake installer bytes".to_vec();
+        Mock::given(method("GET"))
+            .and(path("/asset.exe"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+            .mount(&server)
+            .await;
+        let mut candidate = asset("RimSort-windows-x64.exe");
+        candidate.browser_download_url = format!("{}/asset.exe", server.uri());
+        candidate.size = Some(payload.len() as u64);
+        candidate.digest = Some("sha256:0000".to_string());
+        let dir = tempfile::tempdir().expect("临时目录");
+        let err = download_and_prepare(&dummy_client(), &candidate, dir.path(), None, None)
+            .await
+            .expect_err("摘要不匹配应失败");
+        assert!(matches!(err, UpdateError::ChecksumMismatch { .. }), "{err}");
+        assert_eq!(err.code(), "update.checksum_mismatch");
+        assert!(
+            std::fs::read_dir(dir.path())
+                .expect("读目录")
+                .next()
+                .is_none(),
+            "校验失败不能留下 .part 或最终文件"
+        );
+    }
+
+    #[tokio::test]
+    async fn verifies_digest_and_finalizes_installer() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let payload = b"fake installer bytes".to_vec();
+        Mock::given(method("GET"))
+            .and(path("/asset.exe"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
+            .mount(&server)
+            .await;
+        let mut candidate = asset("RimSort-windows-x64.exe");
+        candidate.browser_download_url = format!("{}/asset.exe", server.uri());
+        candidate.size = Some(payload.len() as u64);
+        candidate.digest = Some(format!("sha256:{}", to_hex(&Sha256::digest(&payload))));
+        let dir = tempfile::tempdir().expect("临时目录");
+        let prepared = download_and_prepare(&dummy_client(), &candidate, dir.path(), None, None)
+            .await
+            .expect("下载并校验应成功");
+        assert_eq!(prepared.installer, InstallerKind::WindowsExe);
+        assert_eq!(prepared.path, dir.path().join("RimSort-windows-x64.exe"));
+        assert_eq!(std::fs::read(&prepared.path).expect("读文件"), payload);
+        assert!(!dir.path().join("RimSort-windows-x64.exe.part").exists());
     }
 }

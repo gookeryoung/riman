@@ -396,6 +396,21 @@ describe("mockApi ADR 0016", () => {
     expect(after.invalid_mods.some((item) => item.id === cleanedId)).toBe(false);
   });
 
+  it("应用更新下载返回已成功的演示任务", async () => {
+    const api = createMockApi();
+    const ref = await api.downloadGithubUpdate();
+    const task = (await api.listTasks()).items.find((item) => item.id === ref.task_id);
+    expect(task).toMatchObject({
+      kind: "app-update",
+      status: "succeeded",
+      detail: {
+        asset_name: "RimSort-demo.AppImage",
+        installer: "appimage",
+        sha256: "00",
+      },
+    });
+  });
+
   it("排序任务 detail 按顺序是否变化标记 order_changed", async () => {
     const api = createMockApi();
     const { defaultQuery } = await import("../stores/mods.svelte");

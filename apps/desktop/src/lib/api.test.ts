@@ -298,6 +298,7 @@ describe("外部集成端点", () => {
     await api.checkWorkshopUpdates();
     await api.getGithubStatus();
     await api.checkGithubUpdate();
+    await api.downloadGithubUpdate();
     await api.createGithubPullRequest(pull);
     await api.installGit({ url: "https://github.com/o/r", branch: "main" });
     await api.checkGitMods();
@@ -344,6 +345,7 @@ describe("外部集成端点", () => {
       ["/api/steam/workshop/check-updates", "POST", {}],
       ["/api/github/status", "GET", null],
       ["/api/github/update/check", "POST", {}],
+      ["/api/github/update/download", "POST", {}],
       ["/api/github/pull-request", "POST", pull],
       ["/api/git/install", "POST", { url: "https://github.com/o/r", branch: "main" }],
       ["/api/git/check", "POST", {}],

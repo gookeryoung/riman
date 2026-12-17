@@ -371,7 +371,8 @@ export type TaskDetail =
   | GitUpdateDetail
   | ZipInstallDetail
   | ZipConflictDetail
-  | TextureConvertDetail;
+  | TextureConvertDetail
+  | AppUpdateDetail;
 
 export function isSortWarningsDetail(
   detail: TaskDetail | null | undefined,
@@ -994,6 +995,26 @@ export interface UpdateCheckResult {
   published_at: string | null;
   notes: string | null;
 }
+
+/** `app-update` 任务支持的安装器（ADR 0027 / S0013）。 */
+export type AppUpdateInstaller = "windows-exe" | "windows-msi" | "appimage";
+
+/** `app-update` 任务成功终态的 `Task.detail`。 */
+export interface AppUpdateSuccessDetail {
+  asset_name: string;
+  installer: AppUpdateInstaller;
+  sha256: string;
+}
+
+/** `app-update` 任务失败终态的 `Task.detail`。 */
+export interface AppUpdateFailureDetail {
+  code: string;
+}
+
+export type AppUpdateDetail = AppUpdateSuccessDetail | AppUpdateFailureDetail;
+
+/** 桌面壳 `install_app_update` 原生命令的成功返回值。 */
+export type AppUpdateInstallOutcome = "installer_started" | "appimage_replaced";
 
 /** `POST /api/git/install` 请求体（202 返回 `{ task_id }`，kind = `git-install`）。 */
 export interface GitInstallRequest {

@@ -145,6 +145,11 @@ impl Paths {
         self.root.join("cache")
     }
 
+    /// 应用更新安装包缓存（ADR 0027）：位于 `cache/` 下，full 迁移不复制。
+    pub fn updates_dir(&self) -> PathBuf {
+        self.cache_dir().join("updates")
+    }
+
     /// 托管 SteamCMD 安装目录（ADR 0024：外部集成面板安装 / 重装的落盘位置）。
     pub fn steamcmd_dir(&self) -> PathBuf {
         self.root.join("steamcmd")

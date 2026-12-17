@@ -244,6 +244,8 @@ export interface ApiClient {
   getGithubStatus(): Promise<GitHubStatus>;
   /** 检查 RimSort 新版本。 */
   checkGithubUpdate(): Promise<UpdateCheckResult>;
+  /** 下载并校验 RimSort 最新稳定版安装包（返回 202 + task_id，kind = app-update）。 */
+  downloadGithubUpdate(): Promise<TaskRef>;
   /** 建分支、写文本文件并创建 PR。 */
   createGithubPullRequest(request: GitHubPullRequestRequest): Promise<GitHubPullRequestResult>;
   /** 提交 Git 模组安装任务（返回 202 + task_id）。 */
@@ -483,6 +485,11 @@ export function createApi(options: ApiOptions): ApiClient {
     getGithubStatus: () => request<GitHubStatus>("/api/github/status"),
     checkGithubUpdate: () =>
       request<UpdateCheckResult>("/api/github/update/check", {
+        method: "POST",
+        body: "{}",
+      }),
+    downloadGithubUpdate: () =>
+      request<TaskRef>("/api/github/update/download", {
         method: "POST",
         body: "{}",
       }),

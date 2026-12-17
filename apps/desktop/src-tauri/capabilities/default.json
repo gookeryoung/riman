@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "主窗口只拿 core 的默认权限：自定义命令只有 save_modlist_export（原生保存对话框），数据全走内嵌 HTTP 面。",
+  "description": "主窗口只拿 core 的默认权限：自定义命令只有 save_modlist_export（原生保存对话框）与 install_app_update（安装已校验的应用更新），数据全走内嵌 HTTP 面。",
   "windows": ["main"],
   "permissions": ["core:default"]
 }

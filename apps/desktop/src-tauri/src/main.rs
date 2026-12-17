@@ -9,6 +9,8 @@
 // 调试构建保留控制台，方便看 `eprintln!` 诊断输出。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_update;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -70,7 +72,10 @@ fn main() {
         std::process::exit(code);
     }
     let app = match tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![save_modlist_export])
+        .invoke_handler(tauri::generate_handler![
+            save_modlist_export,
+            install_app_update
+        ])
         .setup(setup)
         .build(tauri::generate_context!())
     {
@@ -141,6 +146,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     state.set_player_log(rimsort_server::default_player_log_path());
     // 导出模组的默认目录来自 Paths::modlists_dir()（默认 ~/.rimsort-rs/modlists）。
     app.manage(paths);
+    // 应用更新安装交接（ADR 0027）：原生命令需要从 managed AppState 取 prepared 安装包。
+    app.manage(state.clone());
+    app_update::cleanup_stale_backup();
     // 端口 0 由系统分配：同一台机器开两个实例也不会撞端口。
     let listener = tauri::async_runtime::block_on(bind_local(0))?;
     let base_url = format!("http://{}", listener.local_addr()?);
@@ -164,7 +172,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     // 文件落盘不经 HTTP：保存对话框只在壳里弹，前端只拿返回的保存路径。
     let script = format!(
         "window.__RIMSORT__ = {{ baseUrl: {base_url:?}, token: {token:?}, \
-         saveModlistExport: (content) => window.__TAURI_INTERNALS__.invoke('save_modlist_export', {{ content }}) }};"
+         saveModlistExport: (content) => window.__TAURI_INTERNALS__.invoke('save_modlist_export', {{ content }}), \
+         installAppUpdate: () => window.__TAURI_INTERNALS__.invoke('install_app_update') }};"
     );
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("RimSort")
@@ -196,6 +205,36 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
 
     Ok(())
+}
+
+/// 前端 `installAppUpdate()` 对应的原生命令：消费 server 已校验的更新包并完成平台交接。
+///
+/// 成功（`installer_started` / `appimage_replaced`）后清空 prepared，约 1.5 s 后走
+/// 与关窗一致的 server 收尾流程并退出；失败不退出、不消费 prepared。
+#[tauri::command]
+async fn install_app_update(app: tauri::AppHandle) -> Result<String, String> {
+    let state = app.state::<AppState>().inner().clone();
+    let Some(prepared) = state.prepared_update() else {
+        return Err("尚未下载更新包或已安装，请重新下载".to_string());
+    };
+    let path = prepared.path.clone();
+    let installer = prepared.installer.as_str();
+    let appimage = std::env::var_os("APPIMAGE").map(PathBuf::from);
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        app_update::install_prepared(&path, installer, appimage.as_deref())
+    })
+    .await
+    .map_err(|_| "安装更新失败".to_string())??;
+    state.clear_prepared_update_if(&prepared);
+
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let shell = handle.state::<Arc<Shell>>().inner().clone();
+        shell.stop().await;
+        handle.exit(0);
+    });
+    Ok(outcome.as_str().to_string())
 }
 
 /// 前端 `saveModlistExport(content)` 对应的原生命令：弹出保存对话框并写入导出文本。

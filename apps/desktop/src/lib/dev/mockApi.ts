@@ -1497,6 +1497,17 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       };
     },
 
+    async downloadGithubUpdate() {
+      await wait(DELAY_MS);
+      return demoTask("app-update", "已下载并校验 RimSort-demo.AppImage", {
+        detail: {
+          asset_name: "RimSort-demo.AppImage",
+          installer: "appimage",
+          sha256: "00",
+        },
+      });
+    },
+
     async createGithubPullRequest(pull) {
       await wait(DELAY_MS);
       if (

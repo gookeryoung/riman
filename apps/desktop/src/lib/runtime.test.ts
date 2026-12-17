@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { nativeSaveModlistExport } from "./runtime";
+import { nativeInstallAppUpdate, nativeSaveModlistExport } from "./runtime";
 
 describe("nativeSaveModlistExport", () => {
   afterEach(() => {
@@ -30,5 +30,26 @@ describe("nativeSaveModlistExport", () => {
     const save = vi.fn(async (_content: string): Promise<string | null> => null);
     vi.stubGlobal("window", { __RIMSORT__: { saveModlistExport: save } });
     await expect(nativeSaveModlistExport()?.("<ModsConfigData />")).resolves.toBeNull();
+  });
+});
+
+describe("nativeInstallAppUpdate", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("无 window 或未注入桥时返回 undefined，浏览器模式禁用自动安装", () => {
+    expect(nativeInstallAppUpdate()).toBeUndefined();
+    vi.stubGlobal("window", { __RIMSORT__: { baseUrl: "http://127.0.0.1:1", token: "t" } });
+    expect(nativeInstallAppUpdate()).toBeUndefined();
+  });
+
+  it("透传桌面壳注入的安装函数并返回平台结果", async () => {
+    const install = vi.fn(async () => "appimage_replaced" as const);
+    vi.stubGlobal("window", { __RIMSORT__: { installAppUpdate: install } });
+    const bridge = nativeInstallAppUpdate();
+    expect(bridge).toBe(install);
+    await expect(bridge?.()).resolves.toBe("appimage_replaced");
+    expect(install).toHaveBeenCalledTimes(1);
   });
 });
