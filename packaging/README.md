@@ -6,6 +6,7 @@
 | 路径 | 用途 | 谁使用 |
 |---|---|---|
 | `windows/portable/README.txt` | 便携 zip 里的使用说明（启动、数据目录、卸载、许可） | `scripts/package.mjs` 打进 `RimSort-<版本>-windows-<arch>-portable.zip` |
+| `windows/steam_api64.dll` | Steamworks SDK 运行库（来自 `steamworks-sys 0.13.0` win64 redistributable，ADR 0024）；桌面壳通过 `tauri.windows.conf.json` 随 NSIS 安装到 exe 同目录，便携 zip 一并带上 | 链接了 `steamworks` 特性的 Windows 桌面构建与 Steamworks 一次性子进程 |
 
 约定：
 

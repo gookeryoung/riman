@@ -178,7 +178,7 @@ cmd_bench() {
   fi
   local bench rc=0
   mkdir -p "$BENCH_OUT"
-  for bench in sort scan; do
+  for bench in sort scan save import check mods_config db logs; do
     printf '\n基准 %s\n' "$bench"
     cargo bench -p rimsort-core --bench "$bench" -- \
       "$@" --out "$BENCH_OUT/$bench.json" --runs "$BENCH_RUNS" || rc=1

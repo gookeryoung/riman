@@ -2,7 +2,7 @@
 // 基准回归检查（ADR 0009 D7）：把本次结果和 docs/benchmarks/baseline.json 比。
 //
 // 两条判定，分开算：
-// - 超 H3 预算 → 失败。预算（2000 模组扫描 ≤ 2 s、单次排序 ≤ 300 ms）是绝对值，
+// - 超预算 → 失败。预算（H3 的扫描 / 排序 / 以及各工程护栏）是绝对值，
 //   任何平台都该判；
 // - 相对基线退化超过容差（默认 20%）→ 失败。但只在「同平台」时判：不同 CPU /
 //   CI 机型之间绝对值不可比，硬比会把门禁变成噪音（误报一次，之后所有人都会跳过它）。
@@ -121,7 +121,7 @@ console.log(
 if (!samePlatform) {
   console.log(
     `  注意   平台不同（基线 ${baseline.platform}，本次 ${results.platform}），`
-      + "跨平台绝对值不可比：只判 H3 预算，相对退化加 --force 才判。",
+      + "跨平台绝对值不可比：只判绝对预算，相对退化加 --force 才判。",
   );
 }
 
@@ -138,7 +138,7 @@ for (const [name, metric] of [...results.metrics.entries()].sort(([a], [b]) => a
   const regressed = compareRegression && delta !== null && delta > options.tolerance;
 
   if (overBudget) {
-    failures.push(`${name} ${metric.median_ms.toFixed(2)} ms 超预算 ${budget.toFixed(0)} ms（H3）`);
+    failures.push(`${name} ${metric.median_ms.toFixed(2)} ms 超预算 ${budget.toFixed(0)} ms`);
   }
   if (regressed) {
     failures.push(

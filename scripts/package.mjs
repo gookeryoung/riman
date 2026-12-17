@@ -233,7 +233,7 @@ function makePortableZip(artifact, outFile) {
   mkdirSync(staging, { recursive: true });
   cpSync(exe, join(staging, exe.split(/[\\/]/).pop()));
 
-  for (const extra of ["resources", "WebView2Loader.dll"]) {
+  for (const extra of ["resources", "WebView2Loader.dll", "steam_api64.dll"]) {
     const p = join(release, extra);
     if (existsSync(p)) cpSync(p, join(staging, extra), { recursive: true });
   }
