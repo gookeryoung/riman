@@ -1,6 +1,6 @@
 [package]
 name = "rimsort-integrations"
-description = "RimSort 外部适配层：Steam、SteamCMD、GitHub、git、TODDS"
+description = "RimSort 外部适配层：Steam、SteamCMD、GitHub、git、TODDS、内置纹理编码"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -23,9 +23,11 @@ steamworks = ["dep:steamworks", "dep:rimsort-steamworks-ffi"]
 base64 = "0.22"
 git2 = "0.21"
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"], optional = true }
+png = "0.18.1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
 rimsort-core = { path = "../core" }
 rimsort-steamworks-ffi = { path = "../steamworks-ffi", optional = true }
+rusty_dds = { version = "0.11.6", default-features = false, features = ["encode"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10"
@@ -38,5 +40,7 @@ url = "2.5.9"
 zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
+# 测试里解码刚生成的 DDS 做往返断言；生产构建只开 encode（不含 decode 与 simd，crate 内 forbid unsafe）。
+rusty_dds = { version = "0.11.6", default-features = false, features = ["encode", "decode"] }
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
 wiremock = "0.6.5"

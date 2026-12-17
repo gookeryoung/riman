@@ -1698,6 +1698,9 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         targets.push(id);
       }
       const options = request.options ?? {};
+      if (options.backend && !["todds", "rust"].includes(options.backend)) {
+        throw new ApiError("invalid_request", "options.backend 只接受 todds / rust", 400);
+      }
       if (options.format && !["auto", "bc1", "bc7"].includes(options.format)) {
         throw new ApiError("invalid_request", "options.format 只接受 auto / bc1 / bc7", 400);
       }

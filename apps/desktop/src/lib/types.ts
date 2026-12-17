@@ -1150,11 +1150,15 @@ export interface ToddsRunRequest {
 /** 图片转 DDS 的输出格式（TODDS 只支持 BC1 / BC7，没有 BC3）。 */
 export type TextureConvertFormat = "auto" | "bc1" | "bc7";
 
+/** 编码后端：默认外部 TODDS，可显式选择内置纯 Rust 编码器。 */
+export type TextureConvertBackend = "todds" | "rust";
+
 /** 目标 `.dds` 已存在时的处理策略。 */
 export type TextureOverwritePolicy = "skip" | "overwrite" | "rename";
 
 /** `POST /api/textures/convert` 的转换选项（缺省值由服务端补全）。 */
 export interface TextureConvertOptions {
+  backend?: TextureConvertBackend;
   format?: TextureConvertFormat;
   mipmaps?: boolean;
   fix_size?: boolean;

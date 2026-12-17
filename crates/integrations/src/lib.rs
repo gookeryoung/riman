@@ -24,6 +24,7 @@ pub mod rentry;
 pub mod secret;
 pub mod shell;
 pub mod steam;
+pub mod texture_encode;
 pub mod todds;
 pub mod todds_install;
 pub mod update;

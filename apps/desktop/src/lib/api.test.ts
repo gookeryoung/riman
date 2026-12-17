@@ -310,7 +310,13 @@ describe("外部集成端点", () => {
     await api.runTodds("clean");
     await api.runTextureConvert({
       ids: ["a"],
-      options: { format: "bc7", mipmaps: false, fix_size: true, overwrite: "rename" },
+      options: {
+        backend: "rust",
+        format: "bc7",
+        mipmaps: false,
+        fix_size: true,
+        overwrite: "rename",
+      },
     });
 
     const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
@@ -353,7 +359,13 @@ describe("外部集成端点", () => {
         "POST",
         {
           ids: ["a"],
-          options: { format: "bc7", mipmaps: false, fix_size: true, overwrite: "rename" },
+          options: {
+            backend: "rust",
+            format: "bc7",
+            mipmaps: false,
+            fix_size: true,
+            overwrite: "rename",
+          },
         },
       ],
     ]);

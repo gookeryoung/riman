@@ -281,7 +281,13 @@ describe("mockApi ADR 0016", () => {
 
     const ref = await api.runTextureConvert({
       ids: expansion ? [local.id, expansion.id] : [local.id],
-      options: { format: "bc7", mipmaps: false, fix_size: true, overwrite: "rename" },
+      options: {
+        backend: "rust",
+        format: "bc7",
+        mipmaps: false,
+        fix_size: true,
+        overwrite: "rename",
+      },
     });
     const task = (await api.listTasks()).items.find((item) => item.id === ref.task_id);
     expect(task?.kind).toBe("texture_convert");
@@ -313,6 +319,12 @@ describe("mockApi ADR 0016", () => {
     });
     await expect(api.runTextureConvert({ ids: ["missing"] })).rejects.toMatchObject({
       code: "not_found",
+    });
+    await expect(
+      api.runTextureConvert({ ids: [local.id], options: { backend: "native" as never } }),
+    ).rejects.toMatchObject({
+      code: "invalid_request",
+      message: expect.stringContaining("backend"),
     });
   });
 

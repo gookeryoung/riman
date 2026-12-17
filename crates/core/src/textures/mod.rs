@@ -67,9 +67,34 @@ impl OverwritePolicy {
     }
 }
 
-/// 单次转换选项（P0 来自请求体，不落设置）。
+/// 编码后端（ADR 0023 P1）：默认沿用外部 TODDS，可显式选择内置纯 Rust 编码器。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextureBackend {
+    Todds,
+    Rust,
+}
+
+impl TextureBackend {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "todds" => Some(Self::Todds),
+            "rust" => Some(Self::Rust),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Todds => "todds",
+            Self::Rust => "rust",
+        }
+    }
+}
+
+/// 单次转换选项（来自请求体，不落设置）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextureConvertOptions {
+    pub backend: TextureBackend,
     pub format: DdsFormat,
     pub mipmaps: bool,
     pub fix_size: bool,
@@ -79,6 +104,7 @@ pub struct TextureConvertOptions {
 impl Default for TextureConvertOptions {
     fn default() -> Self {
         Self {
+            backend: TextureBackend::Todds,
             format: DdsFormat::Auto,
             mipmaps: true,
             fix_size: true,
@@ -332,6 +358,15 @@ mod tests {
         assert_eq!(OverwritePolicy::parse("replace"), None);
         assert_eq!(DdsFormat::Auto.as_str(), "auto");
         assert_eq!(OverwritePolicy::Skip.as_str(), "skip");
+        assert_eq!(TextureBackend::parse("todds"), Some(TextureBackend::Todds));
+        assert_eq!(TextureBackend::parse("rust"), Some(TextureBackend::Rust));
+        assert_eq!(TextureBackend::parse("auto"), None);
+        assert_eq!(TextureBackend::Todds.as_str(), "todds");
+        assert_eq!(TextureBackend::Rust.as_str(), "rust");
+        assert_eq!(
+            TextureConvertOptions::default().backend,
+            TextureBackend::Todds
+        );
     }
 
     #[test]

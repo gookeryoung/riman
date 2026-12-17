@@ -6147,6 +6147,31 @@ fn write_png_file(path: &std::path::Path, content: &str) {
     std::fs::write(path, content.as_bytes()).expect("写 PNG fixture");
 }
 
+fn write_png_bytes(path: &std::path::Path, content: &[u8]) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("创建纹理目录");
+    }
+    std::fs::write(path, content).expect("写 PNG fixture");
+}
+
+/// 4x4 不透明纯红 RGBA PNG（rust 后端 E2E 真实输入）。
+const PNG_OPAQUE_RED: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x08, 0x06, 0x00, 0x00, 0x00, 0xa9, 0xf1, 0x9e,
+    0x7e, 0x00, 0x00, 0x00, 0x12, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+    0x1f, 0x19, 0x33, 0x90, 0x2e, 0x00, 0x00, 0x3c, 0x40, 0x1f, 0xe1, 0x1a, 0xf3, 0xa5, 0x48, 0x00,
+    0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+/// 4x4 半透明纯蓝 RGBA PNG（alpha = 128，触发 Auto → BC7）。
+const PNG_HALF_ALPHA_BLUE: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x04, 0x08, 0x06, 0x00, 0x00, 0x00, 0xa9, 0xf1, 0x9e,
+    0x7e, 0x00, 0x00, 0x00, 0x11, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0x60, 0x60, 0xf8, 0xdf,
+    0x80, 0x8a, 0x49, 0x16, 0x00, 0x00, 0x1a, 0x59, 0x17, 0xf1, 0x28, 0x1e, 0x29, 0xc2, 0x00, 0x00,
+    0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
 fn read_task_detail_entry(value: &Value) -> (&str, &str, &str) {
     (
         value["id"].as_str().unwrap_or_default(),
@@ -6284,6 +6309,141 @@ async fn texture_convert_converts_selected_mod_pngs_and_reports_detail() {
             .join(&task_id)
             .exists(),
         "任务结束后应清理暂存目录"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn texture_convert_rust_backend_encodes_real_pngs_without_todds() {
+    let root = unique_root("texture-convert-rust");
+    let mod_dir = root.join("mods").join("RustMod");
+    let textures = mod_dir.join("Textures");
+    let opaque = textures.join("opaque.png");
+    let alpha = textures.join("alpha.png");
+    let broken = textures.join("broken.png");
+    write_png_bytes(&opaque, PNG_OPAQUE_RED);
+    write_png_bytes(&alpha, PNG_HALF_ALPHA_BLUE);
+    write_png_file(&broken, "not-a-png");
+
+    write_todds_settings(&root, serde_json::json!({}));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_todds_host_autodetect(false);
+    let item = listed_at(&mod_dir, "Test.RustMod");
+    let id = item.path_hash.clone();
+    state.set_mods(vec![item]);
+    let app = router(state);
+
+    let body = serde_json::json!({
+        "ids": [id],
+        "options": {
+            "backend": "rust",
+            "format": "auto",
+            "mipmaps": true,
+            "fix_size": true,
+            "overwrite": "skip"
+        }
+    })
+    .to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task_id = response["task_id"].as_str().expect("task_id").to_string();
+    let task = wait_for_task(app.clone(), &task_id).await;
+    assert_eq!(task["kind"], "texture_convert", "实际：{task}");
+    assert_eq!(task["status"], "failed", "实际：{task}");
+    assert_eq!(task["progress"], 100, "实际：{task}");
+    assert_eq!(task["detail"]["converted"], 2, "实际：{task}");
+    assert_eq!(task["detail"]["skipped"], serde_json::json!([]));
+    let failed = task["detail"]["failed"].as_array().expect("failed");
+    assert_eq!(failed.len(), 1, "实际：{task}");
+    assert_eq!(
+        read_task_detail_entry(&failed[0]),
+        (id.as_str(), "Textures/broken.png", "encode_failed")
+    );
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("图片转 DDS 失败：1 个文件未转换"),
+        "实际：{message}"
+    );
+    assert!(
+        !task.to_string().contains(&root.display().to_string()),
+        "任务 detail / message 不能泄露绝对路径：{task}"
+    );
+
+    let opaque_dds = std::fs::read(textures.join("opaque.dds")).expect("不透明 PNG 应生成 DDS");
+    assert_eq!(&opaque_dds[..4], b"DDS ");
+    assert_eq!(&opaque_dds[84..88], b"DXT1", "Auto 不透明应输出 BC1/DXT1");
+    assert_eq!(
+        u32::from_le_bytes(opaque_dds[28..32].try_into().expect("mip")),
+        3
+    );
+    let alpha_dds = std::fs::read(textures.join("alpha.dds")).expect("透明 PNG 应生成 DDS");
+    assert_eq!(&alpha_dds[..4], b"DDS ");
+    assert_eq!(&alpha_dds[84..88], b"DX10", "Auto 含 alpha 应输出 BC7/DX10");
+    assert_eq!(
+        u32::from_le_bytes(alpha_dds[128..132].try_into().expect("dxgi")),
+        98,
+        "DXGI_FORMAT_BC7_UNORM"
+    );
+    assert_eq!(
+        u32::from_le_bytes(alpha_dds[28..32].try_into().expect("mip")),
+        3
+    );
+    assert!(
+        !textures.join("broken.dds").exists(),
+        "坏 PNG 不应生成目标 DDS"
+    );
+    assert_eq!(std::fs::read(&opaque).expect("源 PNG 保留"), PNG_OPAQUE_RED);
+    assert_eq!(
+        std::fs::read(&alpha).expect("源 PNG 保留"),
+        PNG_HALF_ALPHA_BLUE
+    );
+    assert!(
+        !root
+            .join("cache")
+            .join("texture-convert")
+            .join(&task_id)
+            .exists(),
+        "任务结束后应清理暂存目录"
+    );
+
+    // 移除坏 PNG 后再次转换（覆盖模式）：全部成功且无需 TODDS。
+    std::fs::remove_file(&broken).expect("移除坏 PNG");
+    let body = serde_json::json!({
+        "ids": [id],
+        "options": {
+            "backend": "rust",
+            "format": "bc1",
+            "mipmaps": false,
+            "fix_size": true,
+            "overwrite": "overwrite"
+        }
+    })
+    .to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["converted"], 2, "实际：{task}");
+    assert_eq!(task["message"], "图片转 DDS 完成：2 个文件", "实际：{task}");
+    let alpha_dds = std::fs::read(textures.join("alpha.dds")).expect("覆盖模式应重写 alpha.dds");
+    assert_eq!(
+        &alpha_dds[84..88],
+        b"DXT1",
+        "显式 BC1 应丢弃 alpha 并写 DXT1"
+    );
+    assert_eq!(
+        u32::from_le_bytes(alpha_dds[28..32].try_into().expect("mip")),
+        1,
+        "关闭 mipmap 后 mip 数应为 1"
     );
 
     std::fs::remove_dir_all(&root).ok();
@@ -6478,6 +6638,8 @@ async fn texture_convert_validates_requests_and_gates() {
         (r#"{"ids":[""]}"#, "空字符串"),
         (r#"{"ids":["x"],"extra":1}"#, "未知字段"),
         (r#"{"ids":["x"],"options":{"format":"bc3"}}"#, "BC3"),
+        (r#"{"ids":["x"],"options":{"backend":"auto"}}"#, "backend"),
+        (r#"{"ids":["x"],"options":{"backend":1}}"#, "backend"),
         (
             r#"{"ids":["x"],"options":{"overwrite":"bogus"}}"#,
             "overwrite",
@@ -6514,6 +6676,18 @@ async fn texture_convert_validates_requests_and_gates() {
             .contains("TODDS 不可用"),
         "实际：{response}"
     );
+
+    // 显式选择内置 Rust 后端时跳过 TODDS 门控，按未知 id 返回 404。
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/textures/convert",
+            r#"{"ids":["missing"],"options":{"backend":"rust"}}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "实际：{response}");
+    assert_eq!(response["code"], "not_found");
 
     let fake = write_fake_todds(&root, FakeTodds::Convert);
     state.set_todds(Some(fake));

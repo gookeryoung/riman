@@ -5,7 +5,11 @@
   import { errorMessage } from "$lib/errors";
   import { t } from "$lib/i18n/index.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
-  import type { TextureConvertFormat, TextureOverwritePolicy } from "$lib/types";
+  import type {
+    TextureConvertBackend,
+    TextureConvertFormat,
+    TextureOverwritePolicy,
+  } from "$lib/types";
   import Modal from "$lib/ui/Modal.svelte";
 
   interface Props {
@@ -16,6 +20,7 @@
   let { ids, onclose }: Props = $props();
 
   let alive = true;
+  let backend = $state<TextureConvertBackend>("todds");
   let format = $state<TextureConvertFormat>("auto");
   let mipmaps = $state(true);
   let fixSize = $state(true);
@@ -26,23 +31,32 @@
   let submitError = $state<string | null>(null);
 
   const uniqueIds = $derived([...new Set(ids)]);
+  const backendAvailable = $derived(
+    backend === "rust" || toddsAvailable === true,
+  );
   const canSubmit = $derived(
-    uniqueIds.length > 0 && toddsAvailable === true && !submitting,
+    uniqueIds.length > 0 && !checking && backendAvailable && !submitting,
   );
   const submitTitle = $derived(
-    toddsAvailable === false
-      ? t("mods.texture_convert.todds_unavailable")
-      : toddsAvailable === null
-        ? t("mods.texture_convert.loading_status")
+    checking
+      ? t("mods.texture_convert.loading_status")
+      : backend === "todds" && toddsAvailable === false
+        ? t("mods.texture_convert.todds_unavailable")
         : t("mods.texture_convert.submit"),
   );
 
   onMount(async () => {
     try {
       const status = await getApi().getToddsStatus();
-      if (alive) toddsAvailable = status.available;
+      if (alive) {
+        toddsAvailable = status.available;
+        if (!status.available) backend = "rust";
+      }
     } catch {
-      if (alive) toddsAvailable = false;
+      if (alive) {
+        toddsAvailable = false;
+        backend = "rust";
+      }
     } finally {
       if (alive) checking = false;
     }
@@ -60,6 +74,7 @@
       await getApi().runTextureConvert({
         ids: uniqueIds,
         options: {
+          backend,
           format,
           mipmaps,
           fix_size: fixSize,
@@ -108,11 +123,27 @@
 
     {#if checking}
       <p class="hint">{t("mods.texture_convert.loading_status")}</p>
-    {:else if toddsAvailable === false}
+    {:else if backend === "todds" && toddsAvailable === false}
       <p class="notice error" role="alert">
         {t("mods.texture_convert.todds_unavailable")}
       </p>
     {/if}
+
+    <label class="field" for="texture-convert-backend">
+      <span class="field-label">{t("mods.texture_convert.backend")}</span>
+      <select
+        id="texture-convert-backend"
+        value={backend}
+        disabled={submitting}
+        onchange={(event) => {
+          backend = (event.currentTarget as HTMLSelectElement)
+            .value as TextureConvertBackend;
+        }}
+      >
+        <option value="todds">{t("mods.texture_convert.backend.todds")}</option>
+        <option value="rust">{t("mods.texture_convert.backend.rust")}</option>
+      </select>
+    </label>
 
     <label class="field" for="texture-convert-format">
       <span class="field-label">{t("mods.texture_convert.format")}</span>

@@ -1,9 +1,9 @@
 //! `POST /api/textures/convert`：选中模组内 PNG 纹理批量转 DDS（ADR 0023）。
 //!
 //! 领域规则在 `rimsort_core::textures::plan_mod_textures`（只扫 `<模组>/Textures/`、
-//! 处理覆盖策略与相对路径）；本模块负责 HTTP 校验、只读 / TODDS 门控、跳过官方
-//! 内容、隔离暂存目录、调用 TODDS 以及把结果原子写回目标 `.dds`。请求、响应、任务
-//! 文案与 `detail` 都不含真实绝对路径（H12）。
+//! 处理覆盖策略与相对路径）；本模块负责 HTTP 校验、只读 / 后端门控、跳过官方
+//! 内容、隔离暂存目录、调用 TODDS 或内置纯 Rust 编码器以及把结果原子写回目标
+//! `.dds`。请求、响应、任务文案与 `detail` 都不含真实绝对路径（H12）。
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,10 +12,12 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use rimsort_core::textures::{
-    DdsFormat, OverwritePolicy, TextureConvertOptions, TextureSkip, plan_mod_textures,
+    DdsFormat, OverwritePolicy, TextureBackend, TextureConvertOptions, TextureSkip,
+    plan_mod_textures,
 };
 use rimsort_core::{ModType, TextureJob};
 use rimsort_integrations::CancelToken;
+use rimsort_integrations::texture_encode::{RustEncodeOptions, encode_png_to_dds};
 use rimsort_integrations::todds::{ToddsConfig, ToddsConvertOptions, ToddsError, ToddsRunner};
 use serde::Serialize;
 use serde_json::Value;
@@ -75,19 +77,25 @@ fn parse_options(fields: &serde_json::Map<String, Value>) -> Result<TextureConve
     if let Some(key) = fields.keys().find(|key| {
         !matches!(
             key.as_str(),
-            "format" | "mipmaps" | "fix_size" | "overwrite"
+            "backend" | "format" | "mipmaps" | "fix_size" | "overwrite"
         )
     }) {
         return Err(format!("options 含未知字段：{key}"));
     }
     let mut options = TextureConvertOptions::default();
+    if let Some(value) = fields.get("backend") {
+        let Some(raw) = value.as_str() else {
+            return Err("options.backend 必须是字符串".to_string());
+        };
+        options.backend = TextureBackend::parse(raw)
+            .ok_or_else(|| "options.backend 只接受 todds / rust".to_string())?;
+    }
     if let Some(value) = fields.get("format") {
         let Some(raw) = value.as_str() else {
             return Err("options.format 必须是字符串".to_string());
         };
-        options.format = DdsFormat::parse(raw).ok_or_else(|| {
-            "options.format 只接受 auto / bc1 / bc7（TODDS 不支持 BC3）".to_string()
-        })?;
+        options.format = DdsFormat::parse(raw)
+            .ok_or_else(|| "options.format 只接受 auto / bc1 / bc7（不支持 BC3）".to_string())?;
     }
     if let Some(value) = fields.get("mipmaps") {
         let Some(flag) = value.as_bool() else {
@@ -129,9 +137,10 @@ pub struct TextureConvertDetail {
 
 /// `POST /api/textures/convert`：body `{ ids, options? }`，返回 `202 + task_id`。
 ///
-/// 校验顺序：字段 / 选项 `400` → 设置只读 `409` → TODDS 不可用 `400` →
-/// 未知 id `404` → 已有 TODDS / 转换任务 `409`。官方内容跳过、没有可转换 PNG
-/// 或全部候选被跳过都不算错误：仍创建任务并直接以 `succeeded` 结束（0 个文件）。
+/// 校验顺序：字段 / 选项 `400` → 设置只读 `409` → 后端可用性 `400`（仅
+/// `backend = todds` 检查 TODDS，`rust` 始终可用）→ 未知 id `404` → 已有
+/// TODDS / 转换任务 `409`。官方内容跳过、没有可转换 PNG 或全部候选被跳过都
+/// 不算错误：仍创建任务并直接以 `succeeded` 结束（0 个文件）。
 pub async fn convert(
     State(state): State<AppState>,
     Json(body): Json<Value>,
@@ -143,14 +152,20 @@ pub async fn convert(
         return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
     }
 
-    let Some(executable) = state.todds() else {
-        return Err(ApiError::invalid_request(
-            "TODDS 不可用：未配置 TODDS 路径（用 `rimsort serve --todds <路径>` 或环境变量 RIMSORT_TODDS 指定）",
-        ));
+    let todds_runner = match request.options.backend {
+        TextureBackend::Todds => {
+            let Some(executable) = state.todds() else {
+                return Err(ApiError::invalid_request(
+                    "TODDS 不可用：未配置 TODDS 路径（用 `rimsort serve --todds <路径>` 或环境变量 RIMSORT_TODDS 指定）",
+                ));
+            };
+            if !executable.is_file() {
+                return Err(ApiError::invalid_request("TODDS 不可用：可执行文件不存在"));
+            }
+            Some(ToddsRunner::new(ToddsConfig::new(executable)))
+        }
+        TextureBackend::Rust => None,
     };
-    if !executable.is_file() {
-        return Err(ApiError::invalid_request("TODDS 不可用：可执行文件不存在"));
-    }
 
     let mut targets = Vec::with_capacity(request.ids.len());
     let mut skipped: Vec<TextureEntry> = Vec::new();
@@ -175,25 +190,39 @@ pub async fn convert(
     let task = state
         .try_create_exclusive_task(TEXTURE_TASK_KIND, &["todds", TEXTURE_TASK_KIND])
         .ok_or_else(|| ApiError::conflict("已有 TODDS 或图片转 DDS 任务进行中"))?;
-    let runner = ToddsRunner::new(ToddsConfig::new(executable));
-    let todds_options = ToddsConvertOptions {
-        format: request.options.format,
-        mipmaps: request.options.mipmaps,
-        fix_size: request.options.fix_size,
-    };
     let task_id = task.id.clone();
     let state_for_worker = state.clone();
-    tokio::spawn(async move {
-        run_conversion(
-            state_for_worker,
-            task_id,
-            runner,
-            todds_options,
-            jobs,
-            skipped,
-        )
-        .await;
-    });
+    match request.options.backend {
+        TextureBackend::Todds => {
+            let runner = todds_runner.expect("TODDS 可用性已在建任务前校验");
+            let todds_options = ToddsConvertOptions {
+                format: request.options.format,
+                mipmaps: request.options.mipmaps,
+                fix_size: request.options.fix_size,
+            };
+            tokio::spawn(async move {
+                run_conversion(
+                    state_for_worker,
+                    task_id,
+                    runner,
+                    todds_options,
+                    jobs,
+                    skipped,
+                )
+                .await;
+            });
+        }
+        TextureBackend::Rust => {
+            let rust_options = RustEncodeOptions {
+                format: request.options.format,
+                mipmaps: request.options.mipmaps,
+                fix_size: request.options.fix_size,
+            };
+            tokio::spawn(async move {
+                run_rust_conversion(state_for_worker, task_id, rust_options, jobs, skipped).await;
+            });
+        }
+    }
     Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
 }
 
@@ -213,6 +242,29 @@ fn entry(id: &str, file: &str, reason: &str) -> TextureEntry {
     }
 }
 
+fn finish_empty(state: &AppState, task_id: &str, skipped: &[TextureEntry]) {
+    let message = if skipped.is_empty() {
+        "所选模组没有可转换的 PNG 纹理（仅处理 Textures/ 目录下的 PNG）".to_string()
+    } else if skipped
+        .iter()
+        .any(|entry| matches!(entry.reason.as_str(), "exists" | "not_allowed"))
+    {
+        format!(
+            "图片转 DDS 完成：0 个文件（跳过 {} 个，目标 DDS 已存在或不可覆盖，可调整覆盖策略）",
+            skipped.len()
+        )
+    } else {
+        format!("图片转 DDS 完成：0 个文件（跳过 {} 个）", skipped.len())
+    };
+    state.update_task_with_detail(
+        task_id,
+        TaskStatus::Succeeded,
+        Some(100),
+        message,
+        Some(detail_json(0, skipped, &[])),
+    );
+}
+
 async fn run_conversion(
     state: AppState,
     task_id: String,
@@ -222,26 +274,7 @@ async fn run_conversion(
     skipped: Vec<TextureEntry>,
 ) {
     if jobs.is_empty() {
-        let message = if skipped.is_empty() {
-            "所选模组没有可转换的 PNG 纹理（仅处理 Textures/ 目录下的 PNG）".to_string()
-        } else if skipped
-            .iter()
-            .any(|entry| matches!(entry.reason.as_str(), "exists" | "not_allowed"))
-        {
-            format!(
-                "图片转 DDS 完成：0 个文件（跳过 {} 个，目标 DDS 已存在或不可覆盖，可调整覆盖策略）",
-                skipped.len()
-            )
-        } else {
-            format!("图片转 DDS 完成：0 个文件（跳过 {} 个）", skipped.len())
-        };
-        state.update_task_with_detail(
-            &task_id,
-            TaskStatus::Succeeded,
-            Some(100),
-            message,
-            Some(detail_json(0, &skipped, &[])),
-        );
+        finish_empty(&state, &task_id, &skipped);
         return;
     }
     let total = jobs.len();
@@ -387,43 +420,14 @@ async fn run_conversion(
                 }
             }
             let _ = std::fs::remove_dir_all(&staging);
-            // ADR 0025 D5：本次有文件写入且该模组没有失败条目才标记。
-            let to_mark: Vec<_> = state
-                .mods()
-                .into_iter()
-                .filter(|item| {
-                    converted_ids.iter().any(|id| id == &item.path_hash)
-                        && !failed.iter().any(|entry| entry.id == item.path_hash)
-                })
-                .collect();
-            state
-                .mark_todds_converted(&to_mark, rimsort_core::ToddsConvertedSource::TextureConvert);
-            let detail = detail_json(converted, &skipped, &failed);
-            if failed.is_empty() {
-                let message = if skipped.is_empty() {
-                    format!("图片转 DDS 完成：{converted} 个文件")
-                } else {
-                    format!(
-                        "图片转 DDS 完成：{converted} 个文件（跳过 {} 个）",
-                        skipped.len()
-                    )
-                };
-                state.update_task_with_detail(
-                    &task_id,
-                    TaskStatus::Succeeded,
-                    Some(100),
-                    message,
-                    Some(detail),
-                );
-            } else {
-                state.update_task_with_detail(
-                    &task_id,
-                    TaskStatus::Failed,
-                    Some(100),
-                    format!("图片转 DDS 失败：{} 个文件未转换", failed.len()),
-                    Some(detail),
-                );
-            }
+            finish_converted(
+                &state,
+                &task_id,
+                converted,
+                &converted_ids,
+                &skipped,
+                failed,
+            );
         }
         Err(ToddsError::Cancelled) => {
             let _ = std::fs::remove_dir_all(&staging);
@@ -454,6 +458,168 @@ async fn run_conversion(
             );
         }
     }
+}
+
+/// 任务成功 / 部分失败收尾：标记成功模组、写终态 detail 与固定消息（ADR 0025 D5）。
+fn finish_converted(
+    state: &AppState,
+    task_id: &str,
+    converted: usize,
+    converted_ids: &[String],
+    skipped: &[TextureEntry],
+    failed: Vec<TextureEntry>,
+) {
+    let to_mark: Vec<_> = state
+        .mods()
+        .into_iter()
+        .filter(|item| {
+            converted_ids.iter().any(|id| id == &item.path_hash)
+                && !failed.iter().any(|entry| entry.id == item.path_hash)
+        })
+        .collect();
+    state.mark_todds_converted(&to_mark, rimsort_core::ToddsConvertedSource::TextureConvert);
+    let detail = detail_json(converted, skipped, &failed);
+    if failed.is_empty() {
+        let message = if skipped.is_empty() {
+            format!("图片转 DDS 完成：{converted} 个文件")
+        } else {
+            format!(
+                "图片转 DDS 完成：{converted} 个文件（跳过 {} 个）",
+                skipped.len()
+            )
+        };
+        state.update_task_with_detail(
+            task_id,
+            TaskStatus::Succeeded,
+            Some(100),
+            message,
+            Some(detail),
+        );
+    } else {
+        state.update_task_with_detail(
+            task_id,
+            TaskStatus::Failed,
+            Some(100),
+            format!("图片转 DDS 失败：{} 个文件未转换", failed.len()),
+            Some(detail),
+        );
+    }
+}
+
+/// Rust 后端的逐文件进度百分比：从 10（准备）到 90（最后一个文件开始前），终态 100。
+fn rust_progress_percent(done: usize, total: usize) -> u8 {
+    if total == 0 {
+        return 100;
+    }
+    let done = done.min(total);
+    10 + ((done * 80) / total) as u8
+}
+
+/// 内置纯 Rust BCn 编码后端：逐文件解码 / 编码到暂存目录并原子写回。
+///
+/// 源 PNG 只读，始终不修改；任务被取消（`task_is_active` 转 false）时在下一个
+/// 检查点退出并清理暂存目录，尚未写回的文件不会落盘；已写回文件保留。
+async fn run_rust_conversion(
+    state: AppState,
+    task_id: String,
+    options: RustEncodeOptions,
+    jobs: Vec<TextureJob>,
+    skipped: Vec<TextureEntry>,
+) {
+    if jobs.is_empty() {
+        finish_empty(&state, &task_id, &skipped);
+        return;
+    }
+    let total = jobs.len();
+    if state
+        .update_task(
+            &task_id,
+            TaskStatus::Running,
+            Some(10),
+            format!("正在准备 {total} 个 PNG 纹理"),
+        )
+        .is_none()
+    {
+        return;
+    }
+
+    let staging = state
+        .paths()
+        .cache_dir()
+        .join("texture-convert")
+        .join(&task_id);
+    let _ = std::fs::remove_dir_all(&staging);
+    if std::fs::create_dir_all(staging.join("jobs")).is_err() {
+        state.update_task_with_detail(
+            &task_id,
+            TaskStatus::Failed,
+            None,
+            "创建纹理暂存目录失败",
+            Some(detail_json(0, &skipped, &failed_all(&jobs, "io_error"))),
+        );
+        return;
+    }
+
+    let mut converted = 0usize;
+    let mut converted_ids: Vec<String> = Vec::new();
+    let mut failed: Vec<TextureEntry> = Vec::new();
+    for (index, job) in jobs.into_iter().enumerate() {
+        if !state.task_is_active(&task_id) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return;
+        }
+        if state
+            .update_task(
+                &task_id,
+                TaskStatus::Running,
+                Some(rust_progress_percent(index, total)),
+                format!("正在转换纹理 {}/{}：{}", index + 1, total, job.file),
+            )
+            .is_none()
+        {
+            let _ = std::fs::remove_dir_all(&staging);
+            return;
+        }
+
+        let directory = staging.join("jobs").join(index.to_string());
+        let staged_dds = directory.join("texture.dds");
+        if std::fs::create_dir_all(&directory).is_err() {
+            failed.push(entry(&job.id, &job.file, "io_error"));
+            continue;
+        }
+        let source = job.source.clone();
+        let destination = staged_dds.clone();
+        let encoded =
+            tokio::task::spawn_blocking(move || encode_png_to_dds(&source, &destination, &options))
+                .await;
+        // 编码期间可能被取消：写回前再确认任务仍活跃，避免取消后落盘新 DDS。
+        if !state.task_is_active(&task_id) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return;
+        }
+        match encoded {
+            Ok(Ok(_info)) => match publish_dds(&staged_dds, &job.target, &task_id) {
+                Ok(()) => {
+                    converted += 1;
+                    if !converted_ids.contains(&job.id) {
+                        converted_ids.push(job.id.clone());
+                    }
+                }
+                Err(reason) => failed.push(entry(&job.id, &job.file, reason)),
+            },
+            Ok(Err(error)) => failed.push(entry(&job.id, &job.file, error.reason_code())),
+            Err(_) => failed.push(entry(&job.id, &job.file, "encode_failed")),
+        }
+    }
+    let _ = std::fs::remove_dir_all(&staging);
+    finish_converted(
+        &state,
+        &task_id,
+        converted,
+        &converted_ids,
+        &skipped,
+        failed,
+    );
 }
 
 fn failed_all(jobs: &[TextureJob], reason: &str) -> Vec<TextureEntry> {
@@ -501,4 +667,20 @@ fn publish_dds(staged_dds: &Path, target: &Path, task_id: &str) -> Result<(), &'
         return Err("io_error");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rust_progress_percent;
+
+    #[test]
+    fn rust_progress_spans_prepare_range_without_reaching_terminal() {
+        assert_eq!(rust_progress_percent(0, 4), 10);
+        assert_eq!(rust_progress_percent(1, 4), 30);
+        assert_eq!(rust_progress_percent(2, 4), 50);
+        assert_eq!(rust_progress_percent(3, 4), 70);
+        assert_eq!(rust_progress_percent(4, 4), 90);
+        assert_eq!(rust_progress_percent(99, 4), 90);
+        assert_eq!(rust_progress_percent(0, 0), 100);
+    }
 }
