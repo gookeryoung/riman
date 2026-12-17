@@ -17,6 +17,7 @@ mod git;
 mod github;
 mod github_mods;
 pub mod instance;
+mod instance_lifecycle;
 mod instance_paths;
 mod launch;
 mod log_tools;
@@ -48,7 +49,7 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::middleware::{self, Next};
 use axum::response::Response;
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post};
 use tokio::net::TcpListener;
 
 pub use error::ApiError;
@@ -96,8 +97,23 @@ pub fn router(state: AppState) -> Router {
             "/api/instance/autodetect",
             post(api::autodetect_instance_paths),
         )
-        .route("/api/instances", get(api::list_instances))
+        .route(
+            "/api/instances",
+            get(api::list_instances).post(instance_lifecycle::create_instance),
+        )
         .route("/api/instances/switch", post(api::switch_instance))
+        .route(
+            "/api/instances/restore",
+            post(instance_lifecycle::restore_instance),
+        )
+        .route(
+            "/api/instances/{name}/backup",
+            post(instance_lifecycle::backup_instance),
+        )
+        .route(
+            "/api/instances/{name}",
+            delete(instance_lifecycle::delete_instance),
+        )
         .route("/api/mods", get(api::list_mods))
         .route("/api/mods/active", post(api::set_active_mods))
         .route("/api/mods/delete", post(mods_delete::delete_mods))

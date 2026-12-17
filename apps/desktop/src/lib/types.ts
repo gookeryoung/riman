@@ -292,6 +292,41 @@ export interface InstanceSwitchRequest {
   name: string;
 }
 
+/** `POST /api/instances` 请求体（ADR 0030）：无 `clone_from` 为空白实例，有则为克隆。 */
+export interface InstanceCreateRequest {
+  name: string;
+  clone_from?: string;
+  copy_local_mods?: boolean;
+  copy_workshop?: boolean;
+}
+
+/** `POST /api/instances/restore` 请求体（ADR 0030）。 */
+export interface InstanceRestoreRequest {
+  archive: string;
+  name?: string;
+  overwrite?: boolean;
+}
+
+export type InstanceTaskAction = "create" | "clone" | "backup" | "restore" | "delete";
+
+/** `instance` 任务成功终态的 `Task.detail`。 */
+export interface InstanceTaskSuccessDetail {
+  action: InstanceTaskAction;
+  name: string;
+  /** 备份任务返回的受管归档文件名（不含目录）。 */
+  file?: string;
+  /** 恢复时因目录不存在而被清空的路径字段数量。 */
+  cleared_paths?: number;
+}
+
+/** `instance` 任务失败终态的 `Task.detail`。 */
+export interface InstanceTaskFailureDetail {
+  action: InstanceTaskAction;
+  code: string;
+}
+
+export type InstanceTaskDetail = InstanceTaskSuccessDetail | InstanceTaskFailureDetail;
+
 /** `POST /api/instance/autodetect` 的候选：只含真实存在的目录，`null` 表示没探测到。 */
 export interface DetectedPaths {
   game_folder: string | null;
@@ -374,7 +409,8 @@ export type TaskDetail =
   | TextureConvertDetail
   | AppUpdateDetail
   | GitHubModTaskDetail
-  | GitHubModTaskErrorDetail;
+  | GitHubModTaskErrorDetail
+  | InstanceTaskDetail;
 
 export function isSortWarningsDetail(
   detail: TaskDetail | null | undefined,

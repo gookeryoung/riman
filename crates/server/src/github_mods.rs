@@ -37,7 +37,7 @@ use crate::state::AppState;
 use crate::task::TaskStatus;
 
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
-const GITHUB_MOD_TASK_KINDS: &[&str] = &["github-mod", "git-install", "zip-install"];
+const GITHUB_MOD_TASK_KINDS: &[&str] = &["github-mod", "git-install", "zip-install", "instance"];
 const GITHUB_MOD_KIND: &str = "github-mod";
 
 #[derive(Clone)]

@@ -24,6 +24,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
 tracing = "0.1.45"
+# 实例备份 / 恢复归档（ADR 0030）；与 integrations 复用同一版本。
+zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 # 与 integrations 复用同一 crate / 锁文件版本，仅用于生成离线本地仓库 fixture（H14）。
@@ -32,6 +34,4 @@ http-body-util = "0.1.5"
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["io-util"] }
 tower = { version = "0.5.3", features = ["util"] }
-# 离线生成社区规则库 ZIP fixture（H14；版本与 integrations 依赖一致）。
-zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
 

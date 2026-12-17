@@ -31,7 +31,7 @@ use crate::task::TaskStatus;
 
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
 const GIT_UPDATE_TIMEOUT: Duration = Duration::from_secs(300);
-const GIT_TASK_KINDS: &[&str] = &["git-install", "git-check", "git-update"];
+const GIT_TASK_KINDS: &[&str] = &["git-install", "git-check", "git-update", "instance"];
 
 #[derive(Clone)]
 struct GitInstallSettings {

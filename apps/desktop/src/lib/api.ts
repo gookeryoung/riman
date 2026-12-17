@@ -22,9 +22,11 @@ import type {
   GitInstallRequest,
   Health,
   ImportLegacySteamKeyResult,
+  InstanceCreateRequest,
   InstanceList,
   InstancePaths,
   InstancePathsPatch,
+  InstanceRestoreRequest,
   InitializeResult,
   MigrationMode,
   MigrationReport,
@@ -194,6 +196,14 @@ export interface ApiClient {
   listInstances(): Promise<InstanceList>;
   /** 切换当前实例：server 写回 settings.json 并按目标实例重扫模组。 */
   switchInstance(name: string): Promise<InstanceList>;
+  /** 创建空白实例或从已有实例克隆（202 + task_id，kind = instance，ADR 0030）。 */
+  createInstance(request: InstanceCreateRequest): Promise<TaskRef>;
+  /** 把实例工作区备份为受管 ZIP（202 + task_id，kind = instance）。 */
+  backupInstance(name: string): Promise<TaskRef>;
+  /** 从受管备份文件名或绝对路径恢复实例（202 + task_id，kind = instance）。 */
+  restoreInstance(request: InstanceRestoreRequest): Promise<TaskRef>;
+  /** 删除自定义实例的受管工作区与设置条目（202 + task_id，kind = instance）。 */
+  deleteInstance(name: string): Promise<TaskRef>;
   listTasks(): Promise<{ items: Task[] }>;
   cancelTask(id: string): Promise<void>;
   subscribeEvents(onEvent: (event: ServerEvent) => void, signal?: AbortSignal): Promise<void>;
@@ -403,6 +413,25 @@ export function createApi(options: ApiOptions): ApiClient {
       request<InstanceList>("/api/instances/switch", {
         method: "POST",
         body: JSON.stringify({ name }),
+      }),
+    createInstance: (requestBody) =>
+      request<TaskRef>("/api/instances", {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      }),
+    backupInstance: (name) =>
+      request<TaskRef>(`/api/instances/${encodeURIComponent(name)}/backup`, {
+        method: "POST",
+        body: "{}",
+      }),
+    restoreInstance: (requestBody) =>
+      request<TaskRef>("/api/instances/restore", {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      }),
+    deleteInstance: (name) =>
+      request<TaskRef>(`/api/instances/${encodeURIComponent(name)}`, {
+        method: "DELETE",
       }),
     listTasks: () => request<{ items: Task[] }>("/api/tasks"),
     cancelTask: (id) =>

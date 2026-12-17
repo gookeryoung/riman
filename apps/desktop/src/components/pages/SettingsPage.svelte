@@ -1,5 +1,6 @@
 <script lang="ts">
   import IntegrationsPanel from "../IntegrationsPanel.svelte";
+  import InstancesSettingsSection from "../InstancesSettingsSection.svelte";
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
   import { formatUnixSeconds } from "$lib/format";
@@ -19,7 +20,15 @@
   } from "$lib/types";
   import Icon, { type IconName } from "$lib/ui/Icon.svelte";
 
-  type SectionId = "general" | "sorting" | "launch" | "backup" | "paths" | "integrations" | "sources";
+  type SectionId =
+    | "general"
+    | "sorting"
+    | "launch"
+    | "backup"
+    | "paths"
+    | "instances"
+    | "integrations"
+    | "sources";
 
   interface SectionDef {
     id: SectionId;
@@ -67,6 +76,13 @@
       labelKey: "settings.paths",
       hintKey: "settings.rail_hint.paths",
       descKey: "settings.paths.hint",
+    },
+    {
+      id: "instances",
+      icon: "layers",
+      labelKey: "settings.section.instances",
+      hintKey: "settings.rail_hint.instances",
+      descKey: "settings.desc.instances",
     },
     {
       id: "integrations",
@@ -483,6 +499,8 @@
 
       {#if section === "integrations"}
         <IntegrationsPanel />
+      {:else if section === "instances"}
+        <InstancesSettingsSection />
       {:else}
         <div class="settings-cards">
           {#if section === "general"}

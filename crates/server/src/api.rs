@@ -285,10 +285,9 @@ pub async fn switch_instance(
         let reason = health.reason.clone().unwrap_or_default();
         return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
     }
-    let busy = state
-        .tasks()
-        .iter()
-        .any(|task| matches!(task.kind.as_str(), "sort" | "apply") && !task.status.is_terminal());
+    let busy = state.tasks().iter().any(|task| {
+        matches!(task.kind.as_str(), "sort" | "apply" | "instance") && !task.status.is_terminal()
+    });
     if busy {
         return Err(ApiError::conflict("排序或写回任务进行中，稍后再切换实例"));
     }

@@ -2,8 +2,8 @@
 
 规格编号：S0002
 来源代码：`crates/core/src/paths.rs`、`crates/core/src/migration.rs`、`crates/core/src/settings/`、`crates/core/src/instances/mod.rs`（已落地）；对照 Python 版 `app/utils/app_info.py`、`app/models/settings.py`、`app/models/instance.py`
-最后核对：2026-12-16（ADR 0014：默认数据根统一为 `~/.rimsort-rs`，平台旧目录仅作只读迁移来源）
-相关 ADR：ADR 0014、ADR 0008、ADR 0004、ADR 0005
+最后核对：2026-12-17（实例生命周期见 S0015）
+相关 ADR：ADR 0014、ADR 0008、ADR 0004、ADR 0005、ADR 0030
 相关约束：H10、H9、H13
 
 ## 1. 目录
@@ -48,7 +48,8 @@ Windows 安装包（NSIS）仍用 `perMachine` 装到 `%ProgramFiles%\RimSort`�
 | `backups/settings/` | 设置备份（保留 10 份） | 迁移与备份 |
 | `backups/saves/` | 启动前存档目录备份（`<UTC 时间戳>/`，按 `auto_backup_retention_count` 清理） | 启动功能 |
 | `backups/rimsort_installation/` | 安装目录备份 | 更新前备份 |
-| `instances/<名字>/` | 实例工作区 | 实例管理 |
+| `backups/instances/` | 实例受管 ZIP 与覆盖恢复预备份（格式见 S0015） | 实例生命周期 |
+| `instances/<名字>/` | 实例工作区（结构见 S0015） | 实例管理 |
 | `instances.lock` | 单实例锁（操作系统文件锁，不是「文件存在即锁定」） | 启动时 |
 | `cache/steam/` | WebAPI 缓存 | 集成层 |
 | `cache/todds.txt` | TODDS 每次运行前重写的路径列表（每行一个目录，最后作为位置参数传给 todds） | server |
@@ -286,9 +287,7 @@ PATH → Windows 常见 Steam / SteamCMD 目录。TODDS 自动识别顺序：随
 设置页的路径编辑走独立接口 `GET|PATCH /api/instance` 与 `POST /api/instance/autodetect`（不混进
 `PATCH /api/settings`；校验口径与重新扫描行为见 S0006）。设置页「自动探测」按钮把探测到的非 null
 路径写入表单草稿：**覆盖草稿已有值**（探测为 `null` 的字段保持原值），只改草稿、点「保存」才经
-`PATCH /api/instance` 落盘；启动自动填充仍只填空字段、不覆盖已有值。设置页的自动探测结果、保存结果
-与操作失败（含「外部集成」分组的提交 / 失败提示）统一显示在底部状态栏，不弹浮层 toast，避免遮挡表单操作；
-成功 / 一致的结果带绿色对勾标识，失败 / 未探测到的结果带红叉标识（状态栏全局口径：success 绿色对勾、error 红叉）。
+`PATCH /api/instance` 落盘；启动自动填充仍只填空字段、不覆盖已有值。设置页的自动探测 / 保存结果与操作失败（含「外部集成」分组）统一显示在底部状态栏（不弹浮层 toast）；状态栏成功带绿色对勾、失败带红叉。
 `PATCH /api/settings` 的 P0 / P1 白名单字段
 （排序 / 扫描 5 开关、`run_args`、`launch_via_steam_protocol`、`auto_run_todds_before_launch`、
 `backup_saves_on_launch`、`auto_backup_retention_count`、`max_backups`、`clear_moves_dlc`、
@@ -298,6 +297,10 @@ PATH → Windows 常见 Steam / SteamCMD 目录。TODDS 自动识别顺序：随
 运行时切换当前实例走 `GET /api/instances` 与 `POST /api/instances/switch`（ADR 0011）：切换只改
 `current_instance` / `current_instance_path`（走 `SettingsStore::save_with_backup`，备份落 `backups/settings/`）
 并按目标实例重扫模组与 `ModsConfig.xml`；不复制 / 删除实例目录，也不写 `ModsConfig.xml`。
+
+### 4.1 实例生命周期
+
+实例生命周期端点、受管归档格式、保护规则与设置页分组见 S0015。
 
 ## 5. 模组来源与优先级
 

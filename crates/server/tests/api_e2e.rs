@@ -826,6 +826,340 @@ async fn instance_switch_rejects_bad_requests() {
     std::fs::remove_dir_all(&readonly_root).ok();
 }
 
+fn delete_with_token(path: &str) -> Request<Body> {
+    Request::builder()
+        .method("DELETE")
+        .uri(path)
+        .header("x-rimsort-token", TOKEN)
+        .body(Body::empty())
+        .expect("构造 DELETE 请求")
+}
+
+#[tokio::test]
+async fn instance_lifecycle_create_clone_backup_restore_delete_end_to_end() {
+    let root = unique_root("instances-lifecycle");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+
+    // 创建空白实例：工作区与两个默认目录落在受管 instances/ 下。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/instances", r#"{"name":"Alpha"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["kind"], "instance");
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["detail"]["action"], "create");
+    assert_eq!(task["detail"]["name"], "Alpha");
+
+    let alpha_ws = root.join("instances").join("Alpha");
+    let alpha_config = alpha_ws.join("InstanceData").join("Config");
+    let alpha_local = alpha_ws.join("Mods");
+    assert!(alpha_config.is_dir(), "空白实例应建配置目录");
+    assert!(alpha_local.is_dir(), "空白实例应建本地模组目录");
+
+    // 写入可克隆的配置与本地模组。
+    std::fs::write(alpha_config.join("ModsConfig.xml"), b"<ModsConfigData/>").expect("写配置");
+    let alpha_mod = alpha_local.join("Alpha.Mod").join("About");
+    std::fs::create_dir_all(&alpha_mod).expect("建本地模组");
+    std::fs::write(alpha_mod.join("About.xml"), b"<ModMetaData/>").expect("写模组");
+
+    let settings_text = std::fs::read_to_string(root.join("settings.json")).expect("设置已建");
+    let settings: Value = serde_json::from_str(&settings_text).expect("settings JSON");
+    assert_eq!(
+        settings["instances"]["Alpha"]["config_folder"].as_str(),
+        Some(alpha_config.display().to_string().as_str())
+    );
+    assert_eq!(
+        settings["instances"]["Alpha"]["local_folder"].as_str(),
+        Some(alpha_local.display().to_string().as_str())
+    );
+
+    // 克隆：复制 config 与本地模组，不复制游戏目录；不复制 workshop（继承源路径）。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/instances",
+            r#"{"name":"Beta","clone_from":"Alpha","copy_local_mods":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["detail"]["action"], "clone");
+    let beta_ws = root.join("instances").join("Beta");
+    assert_eq!(
+        std::fs::read(
+            beta_ws
+                .join("InstanceData")
+                .join("Config")
+                .join("ModsConfig.xml")
+        )
+        .expect("Beta 配置已复制"),
+        b"<ModsConfigData/>"
+    );
+    assert!(
+        beta_ws
+            .join("Mods")
+            .join("Alpha.Mod")
+            .join("About")
+            .join("About.xml")
+            .is_file(),
+        "Beta 本地模组应复制"
+    );
+    assert!(!beta_ws.join("Workshop").exists(), "默认不复制 workshop");
+
+    // 备份 Alpha。
+    let (status, body) = call(app.clone(), post_with_token("/api/instances/Alpha/backup")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["detail"]["action"], "backup");
+    let archive = task["detail"]["file"]
+        .as_str()
+        .expect("备份文件名")
+        .to_string();
+    assert!(archive.ends_with(".zip"));
+    let archive_path = root.join("backups").join("instances").join(&archive);
+    assert!(archive_path.is_file(), "受管备份文件应存在");
+    assert!(!archive.contains(&root.display().to_string()));
+
+    // 改动 Alpha 后再覆盖恢复：内容回到备份时刻，旧工作区先自动留档。
+    std::fs::write(alpha_config.join("ModsConfig.xml"), b"changed").expect("改配置");
+    let restore_body = serde_json::json!({
+        "archive": archive,
+        "name": "Alpha",
+        "overwrite": true
+    })
+    .to_string();
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/instances/restore", &restore_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["detail"]["action"], "restore");
+    assert_eq!(task["detail"]["name"], "Alpha");
+    assert_eq!(
+        std::fs::read(alpha_config.join("ModsConfig.xml")).expect("恢复后配置存在"),
+        b"<ModsConfigData/>"
+    );
+    let backup_count = std::fs::read_dir(root.join("backups").join("instances"))
+        .expect("备份目录")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".zip"))
+        .count();
+    assert!(backup_count >= 2, "覆盖恢复前应先备份旧工作区");
+
+    // 已存在且未允许覆盖 → 409；非法名称 / 重复名称 / 缺失克隆源校验。
+    let (status, reply) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/instances/restore",
+            &serde_json::json!({"archive": archive, "name": "Alpha"}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    let (status, reply) = call(
+        app.clone(),
+        post_json_with_token("/api/instances", r#"{"name":"Default"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+    let (status, reply) = call(
+        app.clone(),
+        post_json_with_token("/api/instances", r#"{"name":"Alpha"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+    let (status, reply) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/instances",
+            r#"{"name":"NoSource","clone_from":"Missing"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{reply}");
+
+    // 从同一归档恢复成新名称：工作区路径被改写到新实例目录。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/instances/restore",
+            &serde_json::json!({"archive": archive, "name": "Gamma"}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["detail"]["name"], "Gamma");
+    let gamma_ws = root.join("instances").join("Gamma");
+    assert_eq!(
+        std::fs::read(
+            gamma_ws
+                .join("InstanceData")
+                .join("Config")
+                .join("ModsConfig.xml")
+        )
+        .expect("Gamma 配置存在"),
+        b"<ModsConfigData/>"
+    );
+    let settings_text = std::fs::read_to_string(root.join("settings.json")).expect("设置");
+    let settings: Value = serde_json::from_str(&settings_text).expect("settings JSON");
+    assert_eq!(
+        settings["instances"]["Gamma"]["config_folder"].as_str(),
+        Some(
+            gamma_ws
+                .join("InstanceData")
+                .join("Config")
+                .display()
+                .to_string()
+                .as_str()
+        )
+    );
+
+    // 删除：自定义非当前实例可删，工作区与设置条目都移除；当前 / Default 被拒绝。
+    let (status, body) = call(app.clone(), delete_with_token("/api/instances/Gamma")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["detail"]["action"], "delete");
+    assert!(!gamma_ws.exists(), "删除后工作区应移除");
+    let settings_text = std::fs::read_to_string(root.join("settings.json")).expect("设置");
+    let settings: Value = serde_json::from_str(&settings_text).expect("settings JSON");
+    assert!(settings["instances"].get("Gamma").is_none());
+
+    let (status, reply) = call(app.clone(), delete_with_token("/api/instances/Default")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{reply}");
+
+    let (status, _) = call(
+        app.clone(),
+        post_json_with_token("/api/instances/switch", r#"{"name":"Beta"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, reply) = call(app.clone(), delete_with_token("/api/instances/Beta")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{reply}");
+
+    // 所有任务响应不含本机绝对路径（H12）。
+    let (_, tasks) = call(app.clone(), get_with_token("/api/tasks")).await;
+    assert!(
+        !tasks.to_string().contains(&root.display().to_string()),
+        "任务响应不能回显绝对路径：{tasks}"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn instance_restore_rejects_corrupt_and_zip_slip_archives() {
+    use std::io::Write as _;
+
+    let root = unique_root("instances-archive-bad");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+    let backups = root.join("backups").join("instances");
+    std::fs::create_dir_all(&backups).expect("建受管备份目录");
+
+    // 损坏归档：任务失败并给出固定错误码，不写入实例。
+    std::fs::write(backups.join("broken.zip"), b"not a zip").expect("写坏归档");
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/instances/restore",
+            r#"{"archive":"broken.zip","name":"Broken"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "{task}");
+    assert_eq!(task["detail"]["code"], "instance.invalid_archive");
+    assert!(!root.join("instances").join("Broken").exists());
+
+    // Zip Slip 归档：整包拒绝，绝不在实例目录外落文件。
+    let slip_path = backups.join("slip.zip");
+    let manifest = serde_json::json!({
+        "schema_version": 1,
+        "name": "Sneaky",
+        "instance": {"name": "Sneaky"}
+    });
+    let file = std::fs::File::create(&slip_path).expect("建 slip.zip");
+    let mut writer = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    writer
+        .start_file("rimsort-instance.json", options)
+        .expect("写 manifest");
+    writer
+        .write_all(manifest.to_string().as_bytes())
+        .expect("写 manifest 字节");
+    writer
+        .add_directory("workspace/", options)
+        .expect("写 workspace 目录");
+    writer
+        .start_file("workspace/../../evil.txt", options)
+        .expect("写越界条目");
+    writer.write_all(b"evil").expect("写越界字节");
+    writer.finish().expect("收尾 zip");
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/instances/restore", r#"{"archive":"slip.zip"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "{task}");
+    assert_eq!(task["detail"]["code"], "instance.invalid_archive");
+    assert!(!root.join("evil.txt").exists(), "越界文件不能写出");
+    assert!(!root.join("instances").join("Sneaky").exists());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn instance_lifecycle_rejects_busy_and_read_only() {
+    let root = unique_root("instances-busy-readonly");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state.clone());
+    let active = state.create_task("sort");
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/instances", r#"{"name":"Busy"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    state.cancel_task(&active.id);
+    std::fs::remove_dir_all(&root).ok();
+
+    let readonly_root = unique_root("instances-readonly");
+    std::fs::write(
+        readonly_root.join("settings.json"),
+        r#"{"schema_version": 99}"#,
+    )
+    .expect("未来版本设置");
+    let readonly = AppState::with_token(Paths::from_root(readonly_root.clone()), Token::new(TOKEN));
+    let app = router(readonly);
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/instances", r#"{"name":"ReadOnly"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, body) = call(app, delete_with_token("/api/instances/Default")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    std::fs::remove_dir_all(&readonly_root).ok();
+}
+
 #[tokio::test]
 async fn mods_list_returns_frontend_summary_shape() {
     let (status, body) = call(router(state()), get_with_token("/api/mods")).await;

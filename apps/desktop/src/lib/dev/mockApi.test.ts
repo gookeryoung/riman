@@ -509,4 +509,66 @@ describe("mockApi ADR 0016", () => {
     const secondTask = (await api.listTasks()).items.find((item) => item.id === second.task_id);
     expect(secondTask?.detail).toMatchObject({ order_changed: false });
   });
+
+  it("实例生命周期 mock 覆盖创建、克隆、备份、恢复、删除与保护规则（ADR 0030）", async () => {
+    const api = createMockApi();
+    const taskById = async (id: string) =>
+      (await api.listTasks()).items.find((item) => item.id === id);
+
+    await expect(api.createInstance({ name: "Default" })).rejects.toMatchObject({ status: 400 });
+    await expect(api.createInstance({ name: "Demo" })).rejects.toMatchObject({ status: 409 });
+    await expect(
+      api.createInstance({ name: "Ghost", clone_from: "Missing" }),
+    ).rejects.toMatchObject({ status: 404 });
+
+    const createdRef = await api.createInstance({ name: "Blank" });
+    expect(await taskById(createdRef.task_id)).toMatchObject({
+      kind: "instance",
+      status: "succeeded",
+      detail: { action: "create", name: "Blank" },
+    });
+    const cloneRef = await api.createInstance({
+      name: "Cloned",
+      clone_from: "Demo",
+      copy_local_mods: false,
+      copy_workshop: true,
+    });
+    expect(await taskById(cloneRef.task_id)).toMatchObject({
+      kind: "instance",
+      detail: { action: "clone", name: "Cloned" },
+    });
+    expect((await api.listInstances()).items.map((item) => item.name)).toContain("Cloned");
+
+    const backupRef = await api.backupInstance("Demo");
+    const backupTask = await taskById(backupRef.task_id);
+    expect(backupTask?.detail).toMatchObject({ action: "backup", name: "Demo" });
+    const file = (backupTask?.detail as { file?: string } | undefined)?.file ?? "";
+    expect(file.endsWith(".zip")).toBe(true);
+
+    await expect(
+      api.restoreInstance({ archive: file, name: "Demo" }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      api.restoreInstance({ archive: file, name: "Demo", overwrite: true }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(api.restoreInstance({ archive: "missing.zip" })).rejects.toMatchObject({
+      status: 400,
+    });
+    const restoreRef = await api.restoreInstance({ archive: file, name: "Restored" });
+    expect(await taskById(restoreRef.task_id)).toMatchObject({
+      kind: "instance",
+      status: "succeeded",
+      detail: { action: "restore", name: "Restored" },
+    });
+    expect((await api.listInstances()).items.map((item) => item.name)).toContain("Restored");
+
+    await expect(api.deleteInstance("Default")).rejects.toMatchObject({ status: 400 });
+    await expect(api.deleteInstance("Demo")).rejects.toMatchObject({ status: 409 });
+    const deleteRef = await api.deleteInstance("Alt");
+    expect(await taskById(deleteRef.task_id)).toMatchObject({
+      kind: "instance",
+      detail: { action: "delete", name: "Alt" },
+    });
+    expect((await api.listInstances()).items.map((item) => item.name)).not.toContain("Alt");
+  });
 });

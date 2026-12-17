@@ -246,6 +246,42 @@ describe("实例列表与切换端点", () => {
   });
 });
 
+describe("实例生命周期端点", () => {
+  it("创建 / 备份 / 恢复 / 删除使用约定的方法、编码路径与请求体（ADR 0030）", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ task_id: "t1" })) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    const create = {
+      name: "Second",
+      clone_from: "Default",
+      copy_local_mods: false,
+      copy_workshop: true,
+    };
+    const restore = { archive: "Second-20261217-000001.zip", name: "Third", overwrite: true };
+
+    await expect(api.createInstance(create)).resolves.toEqual({ task_id: "t1" });
+    await expect(api.backupInstance("My Instance")).resolves.toEqual({ task_id: "t1" });
+    await expect(api.restoreInstance(restore)).resolves.toEqual({ task_id: "t1" });
+    await expect(api.deleteInstance("My Instance")).resolves.toEqual({ task_id: "t1" });
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/instances",
+      "http://x/api/instances/My%20Instance/backup",
+      "http://x/api/instances/restore",
+      "http://x/api/instances/My%20Instance",
+    ]);
+    expect(calls.map(([, init]) => init.method)).toEqual(["POST", "POST", "POST", "DELETE"]);
+    expect(JSON.parse(String(calls[0]?.[1].body))).toEqual(create);
+    expect(calls[1]?.[1].body).toBe("{}");
+    expect(JSON.parse(String(calls[2]?.[1].body))).toEqual(restore);
+    expect(calls[3]?.[1].body).toBeUndefined();
+  });
+});
+
 describe("外部集成端点", () => {
   it("Steam / Git / TODDS / GitHub 的请求方法、路径与请求体符合契约", async () => {
     const fetchImpl = vi.fn(async () =>

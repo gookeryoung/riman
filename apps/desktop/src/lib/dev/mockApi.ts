@@ -20,6 +20,7 @@ import type {
   FileSearchRequest,
   GitHubModItem,
   InstancePaths,
+  InstanceTaskSuccessDetail,
   MigrationMode,
   MigrationReport,
   ModDetail,
@@ -158,8 +159,10 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
   const dbs = fixture.dbs.map((db) => ({ ...db }));
   const rules: Record<RulesSource, RulesDocument> = createRulesDocuments(mods);
   const playerLog = createPlayerLog();
-  const instanceNames = ["Demo", "Alt"];
+  let instanceNames = ["Demo", "Alt"];
   let currentInstance = "Demo";
+  const instanceBackups: { file: string; source: string }[] = [];
+  let instanceBackupSeq = 0;
   let instancePaths: InstancePaths = {
     name: currentInstance,
     game_folder: "/demo/RimWorld",
@@ -1012,6 +1015,80 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         current: currentInstance,
         items: instanceNames.map((item) => ({ name: item, current: item === currentInstance })),
       };
+    },
+
+    async createInstance(request) {
+      await wait(DELAY_MS);
+      const name = request.name.trim();
+      if (!name || name.length > 64) {
+        throw new ApiError("invalid_request", "实例名不能为空且不能超过 64 个字符", 400);
+      }
+      if (name.toLowerCase() === "default") {
+        throw new ApiError("invalid_request", "Default 为保留实例名", 400);
+      }
+      if (instanceNames.includes(name)) {
+        throw new ApiError("conflict", "实例名已存在", 409);
+      }
+      const source = request.clone_from?.trim();
+      if (source && !instanceNames.includes(source)) {
+        throw new ApiError("not_found", `没有名为 ${source} 的实例`, 404);
+      }
+      instanceNames = [...instanceNames, name];
+      const action = source ? "clone" : "create";
+      const detail: InstanceTaskSuccessDetail = { action, name };
+      return demoTask("instance", source ? `已克隆实例 ${name}` : `已创建实例 ${name}`, {
+        detail,
+      });
+    },
+
+    async backupInstance(name) {
+      await wait(DELAY_MS);
+      if (!instanceNames.includes(name)) {
+        throw new ApiError("not_found", `没有名为 ${name} 的实例`, 404);
+      }
+      instanceBackupSeq += 1;
+      const file = `${name}-20261217-0000${instanceBackupSeq}.zip`;
+      instanceBackups.unshift({ file, source: name });
+      const detail: InstanceTaskSuccessDetail = { action: "backup", name, file };
+      return demoTask("instance", `已备份实例 ${name}`, { detail });
+    },
+
+    async restoreInstance(request) {
+      await wait(DELAY_MS);
+      const archive = instanceBackups.find((item) => item.file === request.archive.trim());
+      if (!archive) {
+        throw new ApiError("invalid_request", "归档文件不存在", 400);
+      }
+      const target = (request.name ?? archive.source).trim();
+      if (!target || target.toLowerCase() === "default") {
+        throw new ApiError("invalid_request", "实例名不合法", 400);
+      }
+      const exists = instanceNames.includes(target);
+      if (exists && !request.overwrite) {
+        throw new ApiError("conflict", "目标实例已存在；覆盖恢复需要 overwrite=true", 409);
+      }
+      if (exists && currentInstance === target) {
+        throw new ApiError("conflict", "当前实例不能覆盖恢复，请先切换实例", 409);
+      }
+      if (!exists) instanceNames = [...instanceNames, target];
+      const detail: InstanceTaskSuccessDetail = { action: "restore", name: target, cleared_paths: 0 };
+      return demoTask("instance", `已恢复实例 ${target}`, { detail });
+    },
+
+    async deleteInstance(name) {
+      await wait(DELAY_MS);
+      if (name.toLowerCase() === "default") {
+        throw new ApiError("invalid_request", "Default 为保留实例名", 400);
+      }
+      if (!instanceNames.includes(name)) {
+        throw new ApiError("not_found", `没有名为 ${name} 的实例`, 404);
+      }
+      if (currentInstance === name) {
+        throw new ApiError("conflict", "当前实例不能删除，请先切换实例", 409);
+      }
+      instanceNames = instanceNames.filter((item) => item !== name);
+      const detail: InstanceTaskSuccessDetail = { action: "delete", name };
+      return demoTask("instance", `已删除实例 ${name}`, { detail });
     },
 
     async patchInstancePaths(patch) {
