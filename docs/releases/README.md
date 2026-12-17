@@ -59,7 +59,7 @@
 
 ### 与旧版的关系
 
-- 数据目录与旧版兼容，可随时回退（ADR 0008）。
+- 数据目录：与旧版的兼容 / 迁移关系（ADR 0014）；回退方式。
 - 旧版下载仍在：<链接>
 
 ### 性能
@@ -81,7 +81,8 @@
 
 ## 5. 平台限制（写进每次发布说明）
 
-- **Linux**：需要系统 WebKitGTK；缺失时安装包注明依赖，启动给缺失提示而不是崩溃；
-- **Windows**：安装包（NSIS）是 `perMachine`，装到 `%ProgramFiles%\RimSort`，需要管理员权限——不能装进
-  `%LOCALAPPDATA%\RimSort`，那里是数据目录（与 Python 版共用）；便携版不写注册表，解压到任意目录即用，
-  两种形态的数据都在 `%LOCALAPPDATA%\RimSort`，便携版删解压目录即卸载。
+- **Linux**：需要系统 WebKitGTK；缺失时安装包注明依赖，启动给缺失提示而不是崩溃；桌面版不编译
+  Steamworks（订阅联动仅 Windows 桌面默认可用）；
+- **Windows**：安装包（NSIS）是 `perMachine`，装到 `%ProgramFiles%\RimSort`，需要管理员权限；便携版不写
+  注册表，解压到任意目录即用，删解压目录即卸载。两种形态的数据根都是 `%USERPROFILE%\.rimsort-rs`
+  （ADR 0014），旧目录 `%LOCALAPPDATA%\RimSort` 仅作为首次迁移的只读来源。

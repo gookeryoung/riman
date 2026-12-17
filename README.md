@@ -10,12 +10,12 @@ RimWorld 的跨平台模组管理器，正在从 Python + PySide6 迁移到 **Ru
 
 ## 下载
 
-当前版本：[v0.1.0](https://cnb.cool/gkzhou/rimsort-rs/-/releases/tag/v0.1.0)（发布说明见 [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md)）。
+当前版本：[v0.1.1](https://cnb.cool/gkzhou/rimsort-rs/-/releases/tag/v0.1.1)（发布说明见 [docs/releases/v0.1.1.md](docs/releases/v0.1.1.md)）。
 
 | 平台 | 产物 |
 |---|---|
-| Windows x64 | `RimSort-0.1.0-windows-x64-setup.exe`（NSIS，需管理员权限）、`RimSort-0.1.0-windows-x64-portable.zip` |
-| Linux x64 | `RimSort-0.1.0-linux-x64.AppImage`、`RimSort-0.1.0-linux-x64.deb` |
+| Windows x64 | `RimSort-0.1.1-windows-x64-setup.exe`（NSIS，需管理员权限）、`RimSort-0.1.1-windows-x64-portable.zip` |
+| Linux x64 | `RimSort-0.1.1-linux-x64.AppImage`、`RimSort-0.1.1-linux-x64.deb` |
 
 ## 先读哪几份
 
