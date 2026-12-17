@@ -1,6 +1,6 @@
 # ADR 0031: 模组分组与联动数据模型
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-17
 Related: ADR 0004（数据库格式）、ADR 0014（数据根与迁移）、ADR 0028（`github_mods` 附加表先例）、ADR 0030（分隔线方案）、ADR 0032（交互实现）；S0004、S0006、S0016
 相关约束：H3、H4、H5、H7、H8、H9、H10、H12、H14、H18
@@ -119,14 +119,14 @@ CREATE INDEX IF NOT EXISTS idx_mod_links_link ON mod_links (link_id);
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/aux_db/mod.rs`、`crates/server/src/mods_groups.rs`、`crates/server/src/mods_view.rs`、`crates/server/src/api.rs`、`crates/server/src/lib.rs` | `crates/core/src/aux_db/mod.rs`、`crates/server/tests/api_e2e.rs` | — |
-| P1 | 未开始 | `crates/server/src/mods_groups.rs`、`crates/core/src/aux_db/mod.rs`、`crates/server/src/mods_view.rs` | `crates/server/tests/api_e2e.rs` | — |
+| P0 | 已落地 | `crates/core/src/aux_db/mod.rs`、`crates/server/src/mods_groups.rs`、`crates/server/src/mods_view.rs`、`crates/server/src/api.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/fixtures.ts`、`apps/desktop/src/lib/dev/mockApi.ts` | `crates/core/src/aux_db/mod.rs`、`crates/server/tests/groups_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | b2be4d9、c41812e、81bfc12 |
+| P1 | 已落地 | `crates/core/src/aux_db/mod.rs`、`crates/server/src/mods_groups.rs`、`crates/server/src/lib.rs`、`crates/server/src/mods_view.rs`、`apps/desktop/src/lib/stores/groups.svelte.ts`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/components/DragLayer.svelte` | `crates/core/src/aux_db/mod.rs`、`crates/server/tests/groups_e2e.rs`、`apps/desktop/src/lib/stores/mods.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | c41812e、81bfc12 |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted，待实施
-- 已完成：决策记录 D1–D7 与不变量 I1–I7
-- 下一步：P0 数据层与 API（`aux_db` 新表 + 分组端点 + 列表契约）
-- 已知坑：S0006 / S0007 已无空间，新契约写 S0016；`ModSummary` 两个新字段需要在 `apps/desktop/src/lib/dev/fixtures.ts` 的每个 fixture 模组上补齐（TS 严格模式）
+- 当前阶段：Implemented，P0 与 P1 均已落地并通过门禁
+- 已完成：D1–D7 与 I1–I7；`aux.db` 三张新表与 `AuxStore` 方法、分组 / 联动 / 标签管理端点、`ModSummary.group_id/link_id` 与 `group` 过滤 / `sort=group`、S0016 规格
+- 下一步：无未完成项；后续若新增删除模组的入口，继续经由 `AuxStore::delete` 清理成员与只剩 1 个成员的联动集
+- 已知坑：S0006 / S0007 已无空间，新契约集中在 S0016；`ModSummary` 两个新字段在 fixture 与测试里的每个字面量都要补齐（TS 严格模式）；`groups_e2e` 里 `ids` 预期按 `path_hash` 字典序排

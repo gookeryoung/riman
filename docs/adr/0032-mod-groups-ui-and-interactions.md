@@ -1,6 +1,6 @@
 # ADR 0032: 分组管理与联动拖动交互
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-17
 Related: ADR 0031（数据模型与端契）、ADR 0030（活动列表分隔线）、ADR 0007（前端契约）、ADR 0012（aux 编辑）；S0006、S0007、S0016
 相关约束：H2、H3、H7、H8、H14、H16、H18
@@ -75,15 +75,15 @@ ADR 0031 只给了数据与端点；本 ADR 定前端交互。现状证据：
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `apps/desktop/src/components/GroupsDialog.svelte`、`apps/desktop/src/components/FilterCard.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/stores/groups.svelte.ts`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/dev/fixtures.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `apps/desktop/src/lib/dev/mockApi.test.ts` | — |
-| P1 | 未开始 | `apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/lib/components/DragLayer.svelte` | `apps/desktop/src/lib/stores/mods.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | — |
-| P2 | 未开始 | `apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/components/TagsDialog.svelte`、`crates/server/src/mods_groups.rs`、`crates/core/src/aux_db/mod.rs` | `crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/dev/mockApi.test.ts` | — |
+| P0 | 已落地 | `apps/desktop/src/components/GroupsDialog.svelte`、`apps/desktop/src/components/FilterCard.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/stores/groups.svelte.ts`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/dev/fixtures.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `apps/desktop/src/lib/dev/mockApi.test.ts`、`apps/desktop/src/lib/api.test.ts` | 81bfc12 |
+| P1 | 已落地 | `apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/components/DragLayer.svelte`、`apps/desktop/src/components/FilterCard.svelte` | `apps/desktop/src/lib/stores/mods.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | 81bfc12 |
+| P2 | 已落地 | `apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/components/TagsDialog.svelte`、`crates/server/src/mods_groups.rs`、`crates/core/src/aux_db/mod.rs` | `crates/server/tests/groups_e2e.rs`、`apps/desktop/src/lib/stores/mods.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | c41812e、81bfc12 |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted，待实施
-- 已完成：决策记录 D1–D8 与不变量 I1–I6
-- 下一步：P0 分组管理面板与批量设组（依赖 ADR 0031 P0 端点）
-- 已知坑：`ModList` 多处引用 `listState.items`，折叠过滤后要统一换成派生 `items`
+- 当前阶段：Implemented，P0 / P1 / P2 均已落地并通过门禁
+- 已完成：D1–D8 与 I1–I6；分组管理对话框、批量工具条（设组 / 设为联动 / 取消联动 / 启停）、分组筛选行与未启用列表折叠、联动块拖动 / 松散徽标 / 聚拢联动组、撤销重做（快捷键与头部按钮）、标签管理对话框
+- 下一步：无未完成项；若要给活动列表也加折叠或按组重排显示，另起 ADR（ADR 0030 分隔线与 I1 仍有效）
+- 已知坑：折叠过滤后 `ModList` 的虚拟窗口 / 命中 / 键盘统一用派生 `items`；`make ui` 的 svelte-check 要求所有 `ModSummary` 字面量补齐 `group_id` / `link_id`；`ConfirmDialog.svelte` 与对话框同目录，用 `./ConfirmDialog.svelte` 引入
