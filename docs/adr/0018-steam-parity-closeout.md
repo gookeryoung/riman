@@ -60,7 +60,7 @@ ADR 0012 把第 4 批（P4）定为「Workshop 更新检查与更新面板、Ste
 
 ### P2：订阅 HTTP 面与界面入口
 
-1. `crates/server/src/steam.rs`：`subscribe` / `unsubscribe` / `resubscribe` 三个 handler，校验与门控按 D5；创建 `kind = "steamworks"` 任务（`Task.detail` 存结果）；复用 `AppState` 中按需构造的 `Steamworks` 句柄（进程内只初始化一次，`OnceLock` 或 `State` 内缓存，初始化失败缓存错误原因，`POST /api/steam/ensure` 后可重试）。
+1. `crates/server/src/steam.rs`：`subscribe` / `unsubscribe` / `resubscribe` 三个 handler，校验与门控按 D5；创建 `kind = "steamworks"` 任务（`Task.detail` 存结果）；复用 `AppState` 中按需构造的 `Steamworks` 句柄（进程内只初始化一次，`OnceLock` 或 `State` 内缓存，初始化失败缓存错误原因，`POST /api/steam/ensure` 后可重试）。（2026-12-17 真实验证后修订：server 进程不再初始化 Steamworks，改为一次性子进程，见下方「修订」节。）
 2. 黑名单过滤：读 `crates/core` 的 `Blacklist` 模型（沿用返回 `ignored` 列表，被忽略的 id 不进入原生调用）。
 3. 前端：`api.ts` 增加三个调用与类型；右键菜单 / 缺失模组面板 / 详情抽屉按 D6 加入动作与置灰提示；i18n zh / en 文案；mockApi 补样例。
 
@@ -105,6 +105,14 @@ ADR 0012 把第 4 批（P4）定为「Workshop 更新检查与更新面板、Ste
 - **负向**：新增 5 个端点与 3 个设置字段，HTTP 契约与前端类型需要同步维护；`steam_appid.txt` 管理会在游戏目录写入一个文件；进程探测依赖平台命令输出格式。
 - **风险与缓解**：平台命令输出差异（Windows 不同语言的 `tasklist` 输出）→ 只按进程名子串判断且用 fixture 测试，失败按「未知 = 未运行」保守处理；ACF 写坏 → 原子写 + `.backup` + golden 对照；订阅批量操作慢 → 已有任务模型与并发门控。
 
+## 修订：Steamworks 一次性子进程（2026-12-17）
+
+真实验证发现 Steam 按进程追踪 App Running：进程内 `SteamAPI_Init` 后即使 `SteamAPI_Shutdown` 也仍视为 App 294100 运行，`unsubscribe` 的 ACF 条目移除与内容清理要等进程退出（drop 后等 11.5 秒与 5 分钟均未清理，停进程后 4 秒内提交）；DB Builder 的 DLC 依赖查询在 server 进程内初始化也有同样问题。修订：
+
+- server / CLI 主进程不再初始化 Steamworks；`AppState` 只缓存最近一次探测状态，`GET /api/steam/status` 契约不变。
+- `crates/integrations/src/steam/worker.rs` 把原生调用放到短命子进程：默认调用当前 exe 的隐藏子命令 `rimsort steamworks-worker <action> [pfid...]`（`RIMSORT_STEAMWORKS_WORKER` 可覆盖，stdout 结果行 `RIMSORT_STEAMWORKS_RESULT {json}`），子进程退出后 Steam 立即提交清理。
+- `ensure` 用 `probe` 子进程，订阅三端点用 `subscribe` / `unsubscribe` / `resubscribe`，DB Builder DLC 依赖用 `app-dependencies`；`Task.detail`、门控、黑名单与降级口径不变。
+
 ## 落地状态（随实现更新）
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
@@ -120,10 +128,11 @@ ADR 0012 把第 4 批（P4）定为「Workshop 更新检查与更新面板、Ste
 
 - 当前阶段：`Implemented`；P0–P3 的实现、前端入口、规格书（S0002 / S0007）与测试已提交到 `main`（`ab430ab feat(steam): 完成 ADR 0018 Steam 收尾接线`）。
 - 验证：`cargo check --workspace --all-targets`、`cargo test -p rimsort-server`（139 e2e + 3 bootstrap）、`cargo test -p rimsort-integrations --lib`（132）、`cargo check -p rimsort-integrations --features steamworks --all-targets`、`cargo clippy -p rimsort-integrations -p rimsort-server --all-targets -- -D warnings`、`cargo fmt --all -- --check`、`npm run check`、`npm test`（119）、`npm run build`、`check-adr` / `check-docs` / `check-constraints` / `check-deps` 全部通过。
-- 下一步：后续如做 SteamCMD 安装或验证文件入口按 D8 另开 ADR；并评估「unsubscribe 即时生效」修复（见下方真实验证发现的行为差异）。
-- 真实验证（2026-12-17，Windows + 在线 Steam 客户端 + RimWorld 294100）：
-  - 构建：server / cli 透传 `steamworks` 特性（`cargo build -p rimsort-cli --features steamworks`），并把 `steam_api64.dll` 放到 exe 旁；`GET /api/steam/status` 在集成开启时为 `unavailable`，`POST /api/steam/ensure` 后为 `steamworks="ready"`、`steam_running=true`。
-  - 订阅下载：对已订阅条目 761219125 调 `POST /api/steam/unsubscribe`（任务 `succeeded`、`results[0].ok=true`，Steam 日志 `Unsubscribed from item`）；再调 `POST /api/steam/resubscribe` 任务 `succeeded`、`downloads[0].queued=true`，Steam 日志 `Download item 761219125 result : OK`，内容从取消后的 11 个残留文件恢复为 77 个，ACF 条目恢复、`SizeOnDisk` 回升。
-  - `steam_appid.txt`：真实 RimWorld 目录（原内容 `294100`、2022 年 mtime）调 `sync_steam_appid_txt`：开启且内容一致返回 `None` 不改 mtime；改成 `000000` 后开启重写为 `294100`；关闭删除；再次开启重建；无临时文件残留；测试后内容 / mtime / ctime 恢复原值。假游戏目录 + 临时 home 走 `POST /api/launch` 验证：`protocol=true && integration=false` 返回 `400 invalid_request` 且不写文件；直启 `integration=true` 依次 `detail.steam_appid.status = created` / `unchanged`；`integration=false` 依次 `removed` / `unchanged`（假 exe 启动失败不影响该字段）。
-  - 发现的行为差异：server 进程内缓存 `Steamworks` 客户端会让 Steam 认为 App 294100 仍在运行；`unsubscribe` 已被 Steam 接受（日志 `removing unsubscribed item`），但 ACF 条目与内容清理要等进程退出释放 SteamAPI 后才提交（实测停止服务 5 秒内 ACF 移除条目、内容从 77 个文件降到 11 个残留文件）；`resubscribe` 的下载任务则在运行中立即执行（日志 `Workshop update job started while app is running, commit : yes`）。后续可评估在 unsubscribe（或全部订阅任务）完成后释放缓存句柄并在下次操作前自动重新初始化，以对齐 Python 版每次子进程退出的即时生效语义。
-- 已知坑：`steam_apikey` 不进 `SettingsSummary`，前端只通过 `GET /api/steam/status.metadata` 判断；`steam_mods_update_check` 自动触发放在 `mods.loadAll / refreshAll` 成功后（冷却 30 秒防任务完成刷新回环）；`steamworks` feature 未编译时 `ensure` 仍可拉起 Steam 但状态保持 `disabled`，订阅接口按 400 门控；`steamcmd_auto_clear_depot_cache` 是当前实例字段（默认 `true`），`steam_mods_update_check` 是全局设置字段。
+- 下一步：后续如做 SteamCMD 安装或验证文件入口按 D8 另开 ADR；「unsubscribe 即时生效」已按下方修订改为一次性子进程并完成真实验证。
+- 真实验证（2026-12-17，Windows + 在线 Steam + RimWorld 294100）：
+  - 构建与状态：`cargo build -p rimsort-cli --features steamworks` + exe 旁 `steam_api64.dll`；集成开启后 `GET /api/steam/status` 为 `unavailable`，`POST /api/steam/ensure` 后 `steamworks="ready"`。子进程探测退出约 2 秒后 `content_log` 记录 `Fully Installed,`（App Running 解除）。
+  - 订阅：`unsubscribe` 任务 `succeeded`、Steam 日志 `Unsubscribed from item`；重构后 server 保持存活时 3.2 秒内 ACF 移除条目、内容 77 → 11 个残留，`status` 仍为 `ready`；`resubscribe` 的 `downloads[0].queued=true`，日志 `Download item ... result : OK`，恢复 77 文件与 ACF；`app-dependencies` worker 返回 `{"dependencies":{}}` 并退出。
+  - `steam_appid.txt`：真实目录原值 `294100` 且 mtime 不变；篡改为 `000000` 后开启重写、关闭删除、再开启重建、无 `.tmp` 残留，测后恢复原值与原时间戳；假目录走 `POST /api/launch` 验证协议+关集成 400 且不写文件，直启 `detail.steam_appid.status` 依次 `created` / `unchanged` / `removed` / `unchanged`。
+  - 其他端点：`depotcache/clear` 首次 `{cleared:true}`、再次 `{cleared:false}`；`acf/import` 改条目 `applied=true` 且生成 `.backup`、重复 `applied=false`、非法内容 422 `parse_error`、目标缺失 / 未知字段 400；`workshop/check-updates` 无 key 400；`steam/download` 未配 SteamCMD 400、假 SteamCMD 任务失败消息可读。
+  - 行为差异与修复：重构前 server 进程内缓存 `Steamworks` 会让 Steam 认为 App 运行，`unsubscribe` 清理推迟到进程退出（5 分钟后仍未清理；`release_steamworks()` 无效）；已按「修订」节改为一次性子进程并完成上述验证。
+- 已知坑：`steam_apikey` 不进 `SettingsSummary`，前端只通过 `GET /api/steam/status.metadata` 判断；`steam_mods_update_check` 自动触发放在 `mods.loadAll / refreshAll` 成功后（冷却 30 秒防回环）；feature 未编译时 `ensure` 仍可拉起 Steam 但状态保持 `disabled`，订阅接口按 400 门控；`steamcmd_auto_clear_depot_cache` 是当前实例字段（默认 `true`），`steam_mods_update_check` 是全局字段；Steamworks 原生调用只能在一次性 `steamworks-worker` 子进程里做，server / CLI 主进程内不要调用 `Steamworks::init`（否则 App Running 持续到主进程退出）；非 CLI 宿主需用 `RIMSORT_STEAMWORKS_WORKER` 指向 CLI exe。

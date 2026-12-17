@@ -12,10 +12,10 @@ use rimsort_core::db::{
     pfids_needing_dlc_deps, skeleton_steam_db,
 };
 use rimsort_integrations::steam::ApiKey;
-use rimsort_integrations::steam::client::{SteamClient, SteamClientConfig};
 use rimsort_integrations::steam::webapi::{
     DEFAULT_BASE_URL, PublishedFileDetails, SteamWebApi, WebApiConfig,
 };
+use rimsort_integrations::steam::worker;
 use rimsort_integrations::{CancelToken, Error};
 
 /// 建库进度（0–100 与给 CLI / 任务消息用的一句话）。
@@ -212,42 +212,34 @@ pub async fn build_steam_db_with_cancel(
             return Err("操作已取消".to_string());
         }
         on_progress(BuildProgress::new(90, "尝试读取 DLC 依赖（Steamworks）"));
-        let client = SteamClient::new(
-            SteamClientConfig {
-                enable_steamworks: true,
-                ..SteamClientConfig::default()
-            },
-            cancel.clone(),
-        )
-        .map_err(|error| format!("初始化 Steam 客户端失败：{error}"))?;
-        if client.capabilities().steamworks {
-            let mut all_pfids = selected;
-            for child in &missing_children {
-                if !all_pfids.contains(child) {
-                    all_pfids.push(child.clone());
+        let mut all_pfids = selected;
+        for child in &missing_children {
+            if !all_pfids.contains(child) {
+                all_pfids.push(child.clone());
+            }
+        }
+        let needing = pfids_needing_dlc_deps(&db, &all_pfids);
+        if !needing.is_empty() {
+            let queried =
+                tokio::task::spawn_blocking(move || worker::app_dependencies(&needing)).await;
+            match queried {
+                Ok(Ok(deps)) => {
+                    let count = deps.len();
+                    merge_app_dependencies(&mut db, &deps);
+                    on_progress(BuildProgress::new(
+                        94,
+                        format!("已合并 DLC 依赖：{count} 条"),
+                    ));
+                }
+                Ok(Err(error)) => {
+                    warnings.push(format!("Steamworks 不可用（{error}），已跳过 DLC 依赖"));
+                    on_progress(BuildProgress::new(94, "Steamworks 不可用，已跳过 DLC 依赖"));
+                }
+                Err(error) => {
+                    warnings.push(format!("DLC 依赖查询失败，已跳过：{error}"));
+                    on_progress(BuildProgress::new(94, "DLC 依赖查询失败，已跳过"));
                 }
             }
-            let needing = pfids_needing_dlc_deps(&db, &all_pfids);
-            if !needing.is_empty() {
-                match client.app_dependencies(&needing).await {
-                    Ok(deps) => {
-                        let count = deps.len();
-                        merge_app_dependencies(&mut db, &deps);
-                        on_progress(BuildProgress::new(
-                            94,
-                            format!("已合并 DLC 依赖：{count} 条"),
-                        ));
-                    }
-                    Err(Error::Cancelled) => return Err("操作已取消".to_string()),
-                    Err(error) => warnings.push(format!("DLC 依赖查询失败，已跳过：{error}")),
-                }
-            }
-        } else {
-            warnings.push(
-                "Steamworks 不可用（默认构建未编译该特性或 Steam 未运行），已跳过 DLC 依赖"
-                    .to_string(),
-            );
-            on_progress(BuildProgress::new(94, "Steamworks 不可用，已跳过 DLC 依赖"));
         }
     }
 

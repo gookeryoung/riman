@@ -26,8 +26,9 @@ use rimsort_integrations::steam::client::{SteamClient, SteamClientConfig};
 use rimsort_integrations::steam::cmd::{DownloadEvent, SteamCmd, SteamCmdConfig};
 use rimsort_integrations::steam::collection::{CollectionExpansion, extract_collection_id};
 use rimsort_integrations::steam::public_api::SteamPublicApi;
-use rimsort_integrations::steam::steamworks::{DownloadOutcome, Steamworks, SubscriptionOutcome};
+use rimsort_integrations::steam::steamworks::{DownloadOutcome, SubscriptionOutcome};
 use rimsort_integrations::steam::validate_published_file_id;
+use rimsort_integrations::steam::worker;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -736,6 +737,15 @@ impl SubscriptionAction {
             Self::Resubscribe => "重新订阅",
         }
     }
+
+    /// 传给 `steamworks-worker` 子进程的动作名。
+    fn worker_name(self) -> &'static str {
+        match self {
+            Self::Subscribe => "subscribe",
+            Self::Unsubscribe => "unsubscribe",
+            Self::Resubscribe => "resubscribe",
+        }
+    }
 }
 
 async fn start_subscription(
@@ -744,7 +754,7 @@ async fn start_subscription(
     action: SubscriptionAction,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     let pfids = parse_pfids_body(&body).map_err(ApiError::invalid_request)?;
-    let handle = state
+    state
         .require_steamworks()
         .map_err(ApiError::invalid_request)?;
     let ignored = blacklisted_pfids(&state, &pfids);
@@ -756,9 +766,9 @@ async fn start_subscription(
         .try_create_task("steamworks")
         .ok_or_else(|| ApiError::conflict("已有订阅类任务进行中"))?;
     let task_id = task.id.clone();
-    let worker = state.clone();
+    let worker_state = state.clone();
     tokio::spawn(async move {
-        run_subscription(worker, task_id, handle, action, targets, ignored).await;
+        run_subscription(worker_state, task_id, action, targets, ignored).await;
     });
     Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
 }
@@ -794,7 +804,6 @@ fn outcome_failures<T>(outcomes: &[T], failed: impl Fn(&T) -> bool) -> usize {
 async fn run_subscription(
     state: AppState,
     task_id: String,
-    handle: Steamworks,
     action: SubscriptionAction,
     pfids: Vec<String>,
     ignored: Vec<String>,
@@ -829,29 +838,18 @@ async fn run_subscription(
         return;
     }
 
+    // 在短命子进程里执行原生调用并等待其退出：Steam 按进程追踪 App Running，子进程退出后
+    // 才会立即提交取消订阅的 ACF 条目移除与内容清理（ADR 0018 真实验证）。
     let result = tokio::task::spawn_blocking(move || -> Result<Value, String> {
-        match action {
-            SubscriptionAction::Subscribe => handle
-                .subscribe_items(&pfids)
-                .map(|outcomes| json!({ "ignored": ignored, "results": outcomes })),
-            SubscriptionAction::Unsubscribe => handle
-                .unsubscribe_items(&pfids)
-                .map(|outcomes| json!({ "ignored": ignored, "results": outcomes })),
-            SubscriptionAction::Resubscribe => handle.resubscribe_items(&pfids).map(|report| {
-                json!({
-                    "ignored": ignored,
-                    "unsubscribed": report.unsubscribed,
-                    "subscribed": report.subscribed,
-                    "downloads": report.downloads,
-                })
-            }),
-        }
-        .map_err(|error| error.to_string())
+        worker::run_subscription(action.worker_name(), &pfids)
     })
     .await;
 
     match result {
-        Ok(Ok(detail)) => {
+        Ok(Ok(mut detail)) => {
+            if let Some(map) = detail.as_object_mut() {
+                map.insert("ignored".to_string(), json!(ignored));
+            }
             let (success, failures) = outcome_counts(action, &detail);
             let message = if failures == 0 {
                 format!("{verb}完成：{success} 个条目")

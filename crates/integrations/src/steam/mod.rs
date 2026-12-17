@@ -15,6 +15,7 @@ pub mod launch;
 pub mod public_api;
 pub mod steamworks;
 pub mod webapi;
+pub mod worker;
 
 pub use steamworks::{
     DownloadOutcome, ResubscribeReport, Steamworks, SteamworksStatus, SubscriptionOutcome,

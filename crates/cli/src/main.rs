@@ -64,6 +64,14 @@ enum Command {
     Sort(cmd::sort::SortArgs),
     /// 数据根状态与旧目录迁移
     Data(cmd::data::DataArgs),
+    /// 内部：一次性 Steamworks 子进程（不面向用户）
+    #[command(name = "steamworks-worker", hide = true)]
+    SteamworksWorker {
+        /// 动作：probe / subscribe / unsubscribe / resubscribe / app-dependencies
+        action: String,
+        /// Workshop id 列表
+        pfids: Vec<String>,
+    },
 }
 
 #[tokio::main]
@@ -118,6 +126,9 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             }
             cmd::db::run(args)
         }
+        Command::SteamworksWorker { action, pfids } => Ok(ExitCode::from(
+            rimsort_integrations::steam::worker::run_worker_command(&action, &pfids),
+        )),
         Command::BuildDb(args) => {
             if !args.explicit_data_dir()
                 && let Some(code) = migration_gate(&Paths::resolve()?)

@@ -19,8 +19,8 @@ use rimsort_integrations::autodetect::{self, DetectedPaths};
 use rimsort_integrations::github::DEFAULT_BASE_URL as GITHUB_BASE_URL;
 use rimsort_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
 use rimsort_integrations::steam::availability;
-use rimsort_integrations::steam::steamworks::{Steamworks, SteamworksStatus};
 use rimsort_integrations::steam::webapi::DEFAULT_BASE_URL;
+use rimsort_integrations::steam::worker;
 use serde::Serialize;
 use tokio::sync::{broadcast, watch};
 
@@ -35,6 +35,23 @@ const EVENT_BUFFER: usize = 64;
 #[derive(Clone)]
 pub struct AppState {
     inner: Arc<Inner>,
+}
+
+/// Steamworks 就绪状态。
+///
+/// 不持有原生客户端：Steam 客户端按进程追踪 App Running，长期驻留的 server 一旦初始化
+/// Steamworks，取消订阅清理会被推迟到进程退出。实际原生调用都放在一次性子进程里执行。
+#[derive(Debug, Clone, Default)]
+enum SteamworksState {
+    /// 尚未调用 `POST /api/steam/ensure`。
+    #[default]
+    Uninitialized,
+    /// feature 未编译或当前实例未启用集成。
+    Disabled,
+    /// 已尝试探测但初始化失败（原因供门控提示）。
+    Unavailable(String),
+    /// 最近一次探测初始化成功。
+    Ready,
 }
 
 /// `/api/settings/health` 的载荷：只报状态与路径，不回传设置值（H12）。
@@ -110,9 +127,6 @@ pub type SteamLauncher = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 /// 用系统程序打开文件 / 目录（默认走 `integrations::shell::open_path`；测试注入，H14）。
 pub type OpenPathHandler = Arc<dyn Fn(&Path, bool) -> Result<(), String> + Send + Sync>;
-
-/// RimWorld 的 Steam AppID（ACF / Steamworks 统一口径）。
-pub const RIMWORLD_APP_ID: u32 = 294_100;
 
 impl SettingsHealth {
     fn from_loaded(loaded: rimsort_core::LoadedSettings) -> Self {
@@ -307,8 +321,8 @@ struct Inner {
     next_file_token: AtomicU64,
     /// 用系统程序打开文件 / 目录；默认走 integrations，测试注入（H14）。
     open_path_handler: RwLock<OpenPathHandler>,
-    /// 进程内共享的 Steamworks 句柄；首次 ensure / 订阅前初始化并缓存。
-    steamworks: RwLock<Option<Steamworks>>,
+    /// 最近一次 Steamworks 探测结果；原生调用走一次性子进程，不在 server 进程内初始化。
+    steamworks: RwLock<SteamworksState>,
     /// TODDS 可执行文件；`None` 表示未配置（纹理优化入口关闭，H19）。
     todds: RwLock<Option<PathBuf>>,
     /// 启动游戏的可注入实现；`None` 时走真实 Steam 协议 / 直启。
@@ -368,7 +382,7 @@ impl AppState {
                     rimsort_integrations::shell::open_path(path, reveal)
                         .map_err(|error| error.to_string())
                 })),
-                steamworks: RwLock::new(None),
+                steamworks: RwLock::new(SteamworksState::Uninitialized),
                 todds: RwLock::new(None),
                 launch_handler: RwLock::new(None),
                 static_dir: RwLock::new(None),
@@ -489,26 +503,32 @@ impl AppState {
         handler(path, reveal)
     }
 
-    /// 已缓存的 Steamworks 句柄（尚未初始化或未编译时为 `None`）。
-    pub fn steamworks_handle(&self) -> Option<Steamworks> {
-        read_lock(&self.inner.steamworks).clone()
-    }
-
-    /// 尝试初始化并缓存 Steamworks 句柄；已就绪直接复用，失败时缓存原因供状态查询。
-    pub fn init_steamworks(&self) -> Result<Steamworks, String> {
-        if let Some(handle) = read_lock(&self.inner.steamworks).as_ref()
-            && handle.is_available()
-        {
-            return Ok(handle.clone());
+    /// 尝试探测并记录 Steamworks 是否可用；已就绪直接复用，失败时缓存原因供状态查询。
+    ///
+    /// 探测在一次性子进程里初始化 Steamworks 后立即退出，避免 server 进程被 Steam 当成
+    /// 仍在运行 App 294100。
+    pub fn init_steamworks(&self) -> Result<(), String> {
+        if !self.settings_summary().steam_client_integration {
+            *write_lock(&self.inner.steamworks) = SteamworksState::Disabled;
+            return Err(
+                "当前实例未启用 Steam 客户端集成（设置项 steam_client_integration）".to_string(),
+            );
         }
-        let handle = Steamworks::init(RIMWORLD_APP_ID);
-        let status = handle.status();
-        *write_lock(&self.inner.steamworks) = Some(handle.clone());
-        match status {
-            SteamworksStatus::Ready => Ok(handle),
-            SteamworksStatus::Unavailable(reason) => Err(reason),
-            SteamworksStatus::Disabled => {
-                Err("Steamworks 支持未编译（需要用 --features steamworks 构建）".to_string())
+        if !worker::feature_compiled() {
+            *write_lock(&self.inner.steamworks) = SteamworksState::Disabled;
+            return Err("Steamworks 支持未编译（需要用 --features steamworks 构建）".to_string());
+        }
+        if matches!(*read_lock(&self.inner.steamworks), SteamworksState::Ready) {
+            return Ok(());
+        }
+        match worker::probe() {
+            Ok(()) => {
+                *write_lock(&self.inner.steamworks) = SteamworksState::Ready;
+                Ok(())
+            }
+            Err(reason) => {
+                *write_lock(&self.inner.steamworks) = SteamworksState::Unavailable(reason.clone());
+                Err(reason)
             }
         }
     }
@@ -518,34 +538,29 @@ impl AppState {
         if !self.settings_summary().steam_client_integration {
             return "disabled";
         }
-        match read_lock(&self.inner.steamworks).as_ref() {
-            Some(handle) => match handle.status() {
-                SteamworksStatus::Ready => "ready",
-                SteamworksStatus::Unavailable(_) => "unavailable",
-                SteamworksStatus::Disabled => "disabled",
-            },
-            None => "unavailable",
+        match &*read_lock(&self.inner.steamworks) {
+            SteamworksState::Uninitialized | SteamworksState::Unavailable(_) => "unavailable",
+            SteamworksState::Disabled => "disabled",
+            SteamworksState::Ready => "ready",
         }
     }
 
     /// 订阅类端点门控：未启用、未初始化、未编译或初始化失败都返回可读原因（400）。
-    pub fn require_steamworks(&self) -> Result<Steamworks, String> {
+    pub fn require_steamworks(&self) -> Result<(), String> {
         if !self.settings_summary().steam_client_integration {
             return Err(
                 "当前实例未启用 Steam 客户端集成（设置项 steam_client_integration）".to_string(),
             );
         }
-        let Some(handle) = self.steamworks_handle() else {
-            return Err(
-                "Steamworks 未就绪：请先启动 Steam 客户端并调用 POST /api/steam/ensure".to_string(),
-            );
-        };
-        match handle.status() {
-            SteamworksStatus::Ready => Ok(handle),
-            SteamworksStatus::Unavailable(reason) => Err(format!("Steamworks 未就绪：{reason}")),
-            SteamworksStatus::Disabled => {
+        match &*read_lock(&self.inner.steamworks) {
+            SteamworksState::Ready => Ok(()),
+            SteamworksState::Unavailable(reason) => Err(format!("Steamworks 未就绪：{reason}")),
+            SteamworksState::Disabled => {
                 Err("Steamworks 支持未编译（需要用 --features steamworks 构建）".to_string())
             }
+            SteamworksState::Uninitialized => Err(
+                "Steamworks 未就绪：请先启动 Steam 客户端并调用 POST /api/steam/ensure".to_string(),
+            ),
         }
     }
 

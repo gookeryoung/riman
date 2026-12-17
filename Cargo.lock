@@ -1333,6 +1333,7 @@ dependencies = [
  "anyhow",
  "clap",
  "rimsort-core",
+ "rimsort-integrations",
  "rimsort-server",
  "serde_json",
  "tokio",
