@@ -1,6 +1,6 @@
 # ADR 0033: 项目更名为 riman
 
-Status: Proposed
+Status: Implemented
 Date: 2026-12-18
 Related: ADR 0014（用户数据根）、ADR 0006（GitHub 凭据）、ADR 0024（TODDS 托管安装）、ADR 0027（应用更新）、ADR 0030（实例归档）、ADR 0008（数据兼容）；S0001、S0002、S0011、S0013、S0015
 相关约束：H14（仅变量名随更名更新，口径不变）
@@ -98,12 +98,12 @@ Related: ADR 0014（用户数据根）、ADR 0006（GitHub 凭据）、ADR 0024�
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/paths.rs`、`crates/integrations/src/todds_install.rs`、`crates/integrations/src/secret.rs`、`crates/server/src/instance_lifecycle.rs` | `crates/core/src/paths.rs`、`crates/integrations/src/todds_install.rs`、`crates/server/src/instance_lifecycle.rs` | — |
-| P1 | 未开始 | `docs/adr/0033-rename-to-riman.md`、`docs/specs/0002-data-layout-and-settings.md`、`README.md`、`AGENTS.md` | `make doc-lint` | — |
+| P0 | 已落地 | `crates/core/src/paths.rs`、`crates/integrations/src/todds_install.rs`、`crates/integrations/src/secret.rs`、`crates/server/src/instance_lifecycle.rs` | `crates/core/src/paths.rs`、`crates/integrations/src/todds_install.rs`、`crates/server/src/instance_lifecycle.rs` | 88d80d9 |
+| P1 | 已落地 | `docs/adr/0033-rename-to-riman.md`、`docs/specs/0002-data-layout-and-settings.md`、`README.md`、`AGENTS.md` | `make doc-lint` | 88d80d9 |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：ADR 已起草（Proposed），待实现与评审
-- 已完成：决策记录、不变量、兼容边界与分期
-- 下一步：实现 P0 / P1 并跑门禁
-- 已知坑：应用更新源仍为外部仓库 `RimSort/RimSort`；历史 ADR 0001–0032 与 v0.1.x 发布 / 冒烟记录保留旧名
+- 当前阶段：Implemented，P0 / P1 均已落地并通过门禁
+- 已完成：全仓代码 / 配置 / 脚本 / 打包 / CI 更名；默认数据根切换与旧根迁移候选、TODDS 版本标记、keyring、实例归档清单的只读兼容；现行文档、规格书与 AGENTS / CONSTRAINTS 更新；`make check`、`make ui`、`cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml`、`make dist DRY=1` 均通过（2026-12-18）
+- 下一步：决定是否更新 git remote 为 `cnb.cool/gkzhou/riman.git`、是否将应用更新源切到自有仓库、是否把 Rentry 外链图片迁到自有地址
+- 已知坑：应用更新源仍为外部仓库 `RimSort/RimSort`；历史 ADR 0001–0032 与 v0.1.x 发布 / 冒烟记录保留旧名；旧 `RIMSORT_*` 环境变量不再识别（数据迁移走向导 / `riman data migrate`）
