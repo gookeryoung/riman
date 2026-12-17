@@ -80,14 +80,14 @@ ADR 0012 P4 把「Workshop 更新检查与更新面板、Steam 其余（浏览�
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/mods/updates.rs`、`crates/server/src/steam.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/WorkshopUpdatesDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte` | `crates/core/src/mods/updates.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | — |
+| P0 | 已落地 | `crates/core/src/mods/updates.rs`、`crates/server/src/steam.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/WorkshopUpdatesDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/workshopUpdates.ts` | `crates/core/src/mods/updates.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/workshopUpdates.test.ts` | `f582ca8` |
 | P1 | 未开始 | `apps/desktop/src/lib/steamUrl.ts`、`apps/desktop/src/components/tools/SteamBrowserDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte` | `apps/desktop/src/lib/steamUrl.test.ts` | — |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted，等待按 P0 → P1 实施；P0、P1 未开始。
-- 已完成：范围拆分与契约草案（P4 子 ADR 之一）。
-- 下一步：按 P0 → P1 逐步实现并逐项提交；P4 其余项另起草子 ADR（Git / GitHub 生命周期与 zip 安装、TODDS 首选项与应用更新）。
+- 当前阶段：P0 已落地（`f582ca8`）；P1 未开始。
+- 已完成：范围拆分与契约草案；P0 可更新判定纯函数、`GET /api/steam/workshop/updates`、更新面板与既有下载 / 重新订阅 / 删除接线、类型 / mock / i18n 与规格书。
+- 下一步：实施 P1（`steamUrl` 解析、Steam 最小浏览器弹窗与 ModsPage 入口），完成后回填本 ADR 为 Implemented；P4 其余项另起草子 ADR（Git / GitHub 生命周期与 zip 安装、TODDS 首选项与应用更新）。
 - 已知坑：内部时间需取目录 mtime 与 ACF `acf_time_updated` 较大值，外部时间优先 aux `external_time_updated` 再回退 ACF；`ModSummary.updated_at` 只是 aux 字段，不能单独用于判定；只读端点读设置须用 `SettingsStore::load_read_only()`；既有下载 / 重新订阅任务运行中会返回 409，面板需提示并允许重试；最小浏览器不要新增加载 Steam 网页的后端请求。
