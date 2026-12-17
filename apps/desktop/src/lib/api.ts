@@ -232,6 +232,10 @@ export interface ApiClient {
   createGithubPullRequest(request: GitHubPullRequestRequest): Promise<GitHubPullRequestResult>;
   /** 提交 Git 模组安装任务（返回 202 + task_id）。 */
   installGit(request: GitInstallRequest): Promise<TaskRef>;
+  /** 检查 Git 模组远端更新（缺省 / 空数组 = 全部；返回 202 + task_id，kind = git-check）。 */
+  checkGitMods(ids?: string[]): Promise<TaskRef>;
+  /** 对指定 Git 模组执行 fast-forward 更新（返回 202 + task_id，kind = git-update）。 */
+  updateGitMods(ids: string[]): Promise<TaskRef>;
   /** TODDS 可执行文件是否可用。 */
   getToddsStatus(): Promise<ToddsStatus>;
   /** 提交 TODDS 优化 / 清理任务（返回 202 + task_id）。 */
@@ -432,6 +436,16 @@ export function createApi(options: ApiOptions): ApiClient {
       request<TaskRef>("/api/git/install", {
         method: "POST",
         body: JSON.stringify(requestBody),
+      }),
+    checkGitMods: (ids) =>
+      request<TaskRef>("/api/git/check", {
+        method: "POST",
+        body: JSON.stringify(ids && ids.length > 0 ? { ids } : {}),
+      }),
+    updateGitMods: (ids) =>
+      request<TaskRef>("/api/git/update", {
+        method: "POST",
+        body: JSON.stringify({ ids }),
       }),
     getToddsStatus: () => request<ToddsStatus>("/api/todds/status"),
     runTodds: (action = "optimize") =>

@@ -842,6 +842,26 @@ impl AppState {
         Some(task)
     }
 
+    /// 同 [`AppState::try_create_task`]，但只要任一 `exclusive_kinds` 中的任务未终态就拒绝。
+    ///
+    /// Git 安装 / 检查 / 更新互斥时用：三类任务操作同一批仓库，不能并行。
+    pub fn try_create_exclusive_task(&self, kind: &str, exclusive_kinds: &[&str]) -> Option<Task> {
+        let task = {
+            let mut tasks = write_lock(&self.inner.tasks);
+            if tasks.values().any(|task| {
+                !task.status.is_terminal() && exclusive_kinds.contains(&task.kind.as_str())
+            }) {
+                return None;
+            }
+            let seq = self.inner.next_task.fetch_add(1, Ordering::Relaxed) + 1;
+            let task = Task::new(format!("task-{seq:06}"), kind);
+            tasks.insert(task.id.clone(), task.clone());
+            task
+        };
+        self.emit(ServerEvent::Task { task: task.clone() });
+        Some(task)
+    }
+
     pub fn task(&self, id: &str) -> Option<Task> {
         read_lock(&self.inner.tasks).get(id).cloned()
     }

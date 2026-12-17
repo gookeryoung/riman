@@ -3,7 +3,7 @@
 规格编号：S0006
 来源代码：`crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/launch.rs`、`crates/server/src/mods_io.rs`、`crates/server/src/sort_detail.rs`、`crates/server/src/check_view.rs`、`crates/server/src/log_tools.rs`、`crates/server/src/task.rs`、`crates/server/src/state.rs`、`crates/server/src/settings.rs`、`crates/server/src/instance.rs`
 最后核对：2026-12-17
-相关 ADR：ADR 0001、ADR 0009、ADR 0011、ADR 0012、ADR 0013、ADR 0014、ADR 0019、ADR 0020、ADR 0021
+相关 ADR：ADR 0001、ADR 0009、ADR 0011、ADR 0012、ADR 0013、ADR 0014、ADR 0019、ADR 0020、ADR 0021、ADR 0022
 相关约束：H11、H12、H18、H19
 
 所有端点前缀 `/api`，除 `/api/health` 外都要求 `X-RimSort-Token`。
@@ -11,43 +11,45 @@
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | GET | `/api/health` | 存活与版本（无鉴权，仅回环） |
-| GET | `/api/bootstrap` | 设置摘要、实例、模组计数、库状态 |
-| GET | `/api/mods` | 模组列表（支持 `?filter=&sort=&limit=&offset=`） |
+| GET | `/api/bootstrap` | 启动摘要（设置/实例/计数/库） |
+| GET | `/api/mods` | 模组列表（支持过滤/排序/分页参数） |
 | GET | `/api/mods/{path_hash}` | 单个模组详情 |
-| PATCH | `/api/mods/{path_hash}/aux` | 编辑模组辅助元数据（颜色 / 标签 / 备注 / 忽略警告） |
+| PATCH | `/api/mods/{path_hash}/aux` | 编辑模组辅助元数据（颜色/标签/备注/忽略警告） |
 | POST | `/api/mods/delete` | 批量删除模组（S0009） |
-| POST | `/api/mods/active` | 启用 / 禁用 / 重排（批量） |
-| POST | `/api/mods/import` | 从 ModsConfig / `.rws` 文本替换内存激活列表 |
+| POST | `/api/mods/active` | 启用/禁用/重排（批量） |
+| POST | `/api/mods/import` | 从 ModsConfig/`.rws` 替换内存激活列表 |
 | GET | `/api/mods/export` | 生成当前激活顺序的 ModsConfig.xml 文本 |
-| POST | `/api/launch` | 启动游戏任务（Steam 协议 / 直启，可选备份与 TODDS） |
+| POST | `/api/launch` | 启动游戏（协议/直启，可选备份/TODDS） |
 | POST | `/api/sort` | 触发排序（返回任务 id） |
 | POST | `/api/sort/apply` | 写回 `ModsConfig.xml` |
-| GET | `/api/check` | 检查模组问题：版本 / 依赖 / 冲突 / 顺序 / 配置（只读） |
-| GET | `/api/dbs` | 数据库状态（版本、条目数、更新时间、备份文件名） |
+| GET | `/api/check` | 检查模组问题（版本/依赖/冲突/顺序/配置，只读） |
+| GET | `/api/dbs` | 数据库状态（版本/条目/更新时间/备份） |
 | POST | `/api/dbs/update` | 更新指定库（任务） |
 | POST | `/api/dbs/build` | 构建 Steam 库（覆盖或合并，任务，ADR 0016） |
 | POST | `/api/dbs/compare` | 比较当前 Steam 库与备份（只读） |
-| POST | `/api/dbs/merge` | 合并两份 Steam 库并写回当前库（自动备份） |
+| POST | `/api/dbs/merge` | 合并 Steam 库并写回（自动备份） |
 | GET | `/api/rules/{source}` | 读取社区 / 用户规则库 |
 | PUT | `/api/rules/{source}` | 整份写回规则库 |
 | GET | `/api/logs/player` | 读取 Player.log 尾部并分类 |
 | GET | `/api/logs/acf` | 合并 SteamCMD / Steam 客户端 ACF 条目并关联模组（只读） |
 | POST | `/api/search/files` | 在模组 / 配置目录中搜索文本（只读，ADR 0019 D3） |
-| POST | `/api/files/open` | 按 server 签发的 token 打开文件 / 目录（ADR 0019 D5） |
+| POST | `/api/files/open` | 按 token 打开文件/目录（ADR 0019 D5） |
 | GET | `/api/troubleshoot/audit` | 只读排查审计（ADR 0019 D7） |
-| POST | `/api/troubleshoot/apply` | 确认并备份后执行排查动作（ADR 0019 D7） |
+| POST | `/api/troubleshoot/apply` | 确认备份后执行排查动作（ADR 0019 D7） |
 | GET | `/api/steam/status` | Steam 能力探测（`metadata` / `download`） |
 | GET | `/api/steam/workshop/updates` | Workshop 可更新列表（只读，ADR 0021） |
 | POST | `/api/steam/download` | SteamCMD 下载 Workshop 条目（任务） |
-| POST | `/api/steam/collections/import` | 展开合集并把已装成员追加到激活列表 |
-| GET | `/api/github/status` | GitHub 凭据 / 更新检查能力探测（只回掩码） |
+| POST | `/api/steam/collections/import` | 展开合集并追加已装成员 |
+| GET | `/api/github/status` | GitHub 凭据/更新探测（只回掩码） |
 | POST | `/api/github/update/check` | 检查 RimSort 最新 release |
 | POST | `/api/github/pull-request` | 建分支并创建 PR（需要 token） |
 | POST | `/api/git/install` | 从 Git 仓库安装模组到本地模组目录（任务） |
+| POST | `/api/git/check` | 检查 Git 模组远端更新（任务，ADR 0022） |
+| POST | `/api/git/update` | fast-forward 更新所选 Git 模组（任务，ADR 0022） |
 | POST | `/api/rentry/import` | 按 Rentry 内容替换激活列表 |
 | POST | `/api/rentry/upload` | 生成当前激活列表报告并上传 Rentry.co |
 | GET | `/api/todds/status` | TODDS 可用性探测 |
-| POST | `/api/todds/run` | 运行 TODDS 纹理优化 / 清理（任务） |
+| POST | `/api/todds/run` | 运行 TODDS 优化/清理（任务） |
 | GET | `/api/settings` | 读取设置（凭据掩码） |
 | PATCH | `/api/settings` | 修改设置（白名单字段） |
 | GET | `/api/settings/health` | 设置健康与迁移状态（ADR 0014） |

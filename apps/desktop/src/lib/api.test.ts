@@ -296,6 +296,9 @@ describe("外部集成端点", () => {
     await api.checkGithubUpdate();
     await api.createGithubPullRequest(pull);
     await api.installGit({ url: "https://github.com/o/r", branch: "main" });
+    await api.checkGitMods();
+    await api.checkGitMods(["id-1", "id-2"]);
+    await api.updateGitMods(["id-1"]);
     await api.getToddsStatus();
     await api.runTodds("clean");
 
@@ -325,6 +328,9 @@ describe("外部集成端点", () => {
       ["/api/github/update/check", "POST", {}],
       ["/api/github/pull-request", "POST", pull],
       ["/api/git/install", "POST", { url: "https://github.com/o/r", branch: "main" }],
+      ["/api/git/check", "POST", {}],
+      ["/api/git/check", "POST", { ids: ["id-1", "id-2"] }],
+      ["/api/git/update", "POST", { ids: ["id-1"] }],
       ["/api/todds/status", "GET", null],
       ["/api/todds/run", "POST", { action: "clean" }],
     ]);

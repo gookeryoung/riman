@@ -4791,6 +4791,220 @@ async fn git_install_failure_marks_task_failed_and_leaves_no_target() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+#[tokio::test]
+async fn git_check_and_update_reports_changes_and_refreshes() {
+    let root = unique_root("git-update");
+    let local = root.join("game").join("Mods");
+    std::fs::create_dir_all(&local).expect("建本地模组目录");
+    write_github_settings(&root, None, true, Some(&local));
+    let source = root.join("source-mod");
+    create_git_repo(&source, "Test.GitMod", "Git Mod", true);
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    let mut events = state.subscribe();
+    let app = router(state.clone());
+
+    let body = serde_json::json!({"url": file_url(&source)}).to_string();
+    let (status, response) =
+        call(app.clone(), post_json_with_token("/api/git/install", &body)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+
+    let (status, mods) = call(app.clone(), get_with_token("/api/mods")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{mods}");
+    let id = mods["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["package_id"] == "Test.GitMod")
+        .and_then(|item| item["id"].as_str())
+        .expect("Git 模组应在列表里")
+        .to_string();
+    let installed_readme = local.join("source-mod").join("README.md");
+
+    // 首次检查：已是最新。
+    let (status, response) =
+        call(app.clone(), post_json_with_token("/api/git/check", r#"{}"#)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["kind"], "git-check", "实际：{task}");
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["items"][0]["id"], id);
+    assert_eq!(task["detail"]["items"][0]["status"], "up_to_date");
+
+    // 上游有新提交：检查报告可更新且不改本地内容。
+    std::fs::write(source.join("README.md"), b"upstream-v2").expect("改上游文件");
+    commit_git_repo(&source, "upstream v2");
+    let (status, response) =
+        call(app.clone(), post_json_with_token("/api/git/check", r#"{}"#)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["items"][0]["status"], "update_available");
+    assert_eq!(task["detail"]["items"][0]["behind"], 1);
+    assert_eq!(
+        std::fs::read_to_string(&installed_readme).expect("读本地 README"),
+        "fixture",
+        "检查不得改工作区"
+    );
+
+    // 更新：fast-forward 并刷新模组列表。
+    while events.try_recv().is_ok() {}
+    let update_body = serde_json::json!({"ids": [id]}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/git/update", &update_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["kind"], "git-update", "实际：{task}");
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["updated"], 1, "实际：{task}");
+    assert_eq!(task["detail"]["failed"], 0, "实际：{task}");
+    let item = &task["detail"]["items"][0];
+    assert_eq!(item["outcome"], "updated");
+    assert_eq!(item["from"].as_str().expect("from").len(), 7);
+    assert_eq!(item["to"].as_str().expect("to").len(), 7);
+    assert_eq!(
+        std::fs::read_to_string(&installed_readme).expect("读本地 README"),
+        "upstream-v2"
+    );
+    assert!(
+        !task.to_string().contains(&root.display().to_string()),
+        "任务 detail 不能泄露绝对路径：{task}"
+    );
+    let mut saw_mods_changed = false;
+    while let Ok(event) = events.try_recv() {
+        if let ServerEvent::ModsChanged { .. } = event {
+            saw_mods_changed = true;
+        }
+    }
+    assert!(saw_mods_changed, "更新完成后应推送 mods_changed");
+
+    // 脏工作区：更新拒绝且保留本地内容。
+    std::fs::write(&installed_readme, b"local-dirty").expect("本地改动");
+    std::fs::write(source.join("README.md"), b"upstream-v3").expect("改上游文件");
+    commit_git_repo(&source, "upstream v3");
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/git/update", &update_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "实际：{task}");
+    assert_eq!(task["detail"]["failed"], 1, "实际：{task}");
+    assert_eq!(task["detail"]["items"][0]["outcome"], "dirty");
+    assert_eq!(
+        std::fs::read_to_string(&installed_readme).expect("读本地 README"),
+        "local-dirty",
+        "拒绝后本地内容必须保留"
+    );
+
+    // 任一 Git 任务未终态时互斥。
+    let blocker = state.create_task("git-install");
+    let (status, response) =
+        call(app.clone(), post_json_with_token("/api/git/check", r#"{}"#)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{response}");
+    assert_eq!(response["code"], "conflict");
+    state.cancel_task(&blocker.id);
+
+    // 检查为只读操作，不改工作区；重新检查仍报告可更新（脏工作区不影响判定）。
+    let (status, response) =
+        call(app.clone(), post_json_with_token("/api/git/check", r#"{}"#)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["detail"]["items"][0]["status"], "update_available");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn git_check_and_update_validate_and_respect_read_only() {
+    let root = unique_root("git-update-validate");
+    write_github_settings(&root, None, true, None);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    let app = router(state.clone());
+
+    let (status, response) =
+        call(app.clone(), post_json_with_token("/api/git/check", r#"{}"#)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("没有 Git 模组"),
+        "实际：{response}"
+    );
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/git/update", r#"{"ids":[]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+    assert_eq!(response["code"], "invalid_request");
+
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/git/update", r#"{"ids":["missing"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("不存在"),
+        "实际：{response}"
+    );
+
+    let plain = listed("C:/mods/Plain", "Plain.Mod", "Plain", true);
+    let plain_id = plain.path_hash.clone();
+    state.set_mods(vec![plain]);
+    let body = serde_json::json!({"ids": [plain_id]}).to_string();
+    let (status, response) =
+        call(app.clone(), post_json_with_token("/api/git/update", &body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("仅支持 Git 模组"),
+        "实际：{response}"
+    );
+
+    let readonly_root = unique_root("git-update-readonly");
+    std::fs::write(
+        readonly_root.join("settings.json"),
+        r#"{"schema_version": 99}"#,
+    )
+    .expect("未来版本设置");
+    let readonly = AppState::with_token(Paths::from_root(readonly_root.clone()), Token::new(TOKEN));
+    readonly.set_github_env_token(None);
+    let readonly_app = router(readonly);
+    let (status, response) = call(
+        readonly_app.clone(),
+        post_json_with_token("/api/git/check", r#"{}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{response}");
+    assert_eq!(response["code"], "conflict");
+    let (status, response) = call(
+        readonly_app,
+        post_json_with_token("/api/git/update", r#"{"ids":["x"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{response}");
+    assert_eq!(response["code"], "conflict");
+
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&readonly_root).ok();
+}
+
 // ---------------------------------------------------------------------------
 // TODDS 纹理优化 / 清理（ADR 0001 P3）
 // ---------------------------------------------------------------------------

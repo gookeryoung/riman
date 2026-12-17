@@ -7,6 +7,7 @@
   import FilterCard from "../FilterCard.svelte";
   import ModListIoDialog from "../ModListIoDialog.svelte";
   import RentryDialog from "../RentryDialog.svelte";
+  import GitUpdateDialog from "../tools/GitUpdateDialog.svelte";
   import SteamBrowserDialog from "../tools/SteamBrowserDialog.svelte";
   import WorkshopUpdatesDialog from "../tools/WorkshopUpdatesDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
@@ -52,6 +53,7 @@
   let rentryOpen = $state(false);
   let workshopUpdatesOpen = $state(false);
   let steamBrowserOpen = $state(false);
+  let gitUpdateOpen = $state(false);
   let ioMode = $state<"import" | "export" | null>(null);
   let checkOpen = $state(false);
   let narrowList = $state<ListId>("active");
@@ -166,6 +168,7 @@
     else if (rentryOpen) rentryOpen = false;
     else if (workshopUpdatesOpen) workshopUpdatesOpen = false;
     else if (steamBrowserOpen) steamBrowserOpen = false;
+    else if (gitUpdateOpen) gitUpdateOpen = false;
     else if (checkOpen) checkOpen = false;
     else if (detailOpen) closeDetail();
   }
@@ -226,6 +229,15 @@
       </button>
       <button
         class="btn ghost"
+        title={t("mods.git_update.action")}
+        aria-label={t("mods.git_update.action")}
+        onclick={() => (gitUpdateOpen = true)}
+      >
+        <Icon name="layers" size={15} />
+        <span class="label">{t("mods.git_update.action")}</span>
+      </button>
+      <button
+        class="btn ghost"
         title={t("modio.menu.import")}
         aria-label={t("modio.menu.import")}
         onclick={() => (ioMode = "import")}
@@ -241,8 +253,7 @@
       >
         <Icon name="upload" size={15} />
         <span class="label">{t("modio.menu.export")}</span>
-      </button>
-      <div class="delete-menu-wrap" bind:this={deleteMenuWrap}>
+      </button>      <div class="delete-menu-wrap" bind:this={deleteMenuWrap}>
         <button
           class="btn ghost danger"
           title={deleteHint}
@@ -413,6 +424,10 @@
 
 {#if steamBrowserOpen}
   <SteamBrowserDialog onclose={() => (steamBrowserOpen = false)} />
+{/if}
+
+{#if gitUpdateOpen}
+  <GitUpdateDialog onclose={() => (gitUpdateOpen = false)} />
 {/if}
 
 {#if pendingDelete}

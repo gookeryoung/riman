@@ -41,6 +41,76 @@ pub enum SyncOutcome {
     Ahead { commit: String },
 }
 
+/// 只读检查结果：只 fetch 并比较引用，不修改工作区（ADR 0022 D2）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckOutcome {
+    UpToDate {
+        commit: String,
+    },
+    UpdateAvailable {
+        local: String,
+        remote: String,
+        behind: usize,
+    },
+    Ahead {
+        commit: String,
+    },
+    Diverged {
+        ahead: usize,
+        behind: usize,
+    },
+}
+
+/// 检查一个仓库是否有远端更新（只 fetch，不写工作区）。
+pub fn check_repository(path: &Path, options: &SyncOptions) -> Result<CheckOutcome, GitError> {
+    let repo = open(path)?;
+    let branch = options
+        .branch
+        .clone()
+        .or_else(|| current_branch(&repo))
+        .ok_or_else(|| {
+            GitError::with_detail(GitErrorKind::RefNotFound, "当前处于 detached HEAD")
+        })?;
+
+    fetch(
+        &repo,
+        &options.remote,
+        options.credentials.as_ref(),
+        &options.git,
+    )?;
+
+    let local = repo
+        .head()
+        .ok()
+        .and_then(|head| head.target())
+        .ok_or_else(|| GitError::with_detail(GitErrorKind::RefNotFound, "仓库还没有提交"))?;
+    let remote_oid = remote_branch_oid(&repo, &options.remote, &branch)?;
+
+    if local == remote_oid {
+        return Ok(CheckOutcome::UpToDate {
+            commit: local.to_string(),
+        });
+    }
+
+    let divergence = divergence(&repo, local, remote_oid)?;
+    if divergence.behind == 0 {
+        return Ok(CheckOutcome::Ahead {
+            commit: local.to_string(),
+        });
+    }
+    if divergence.ahead > 0 {
+        return Ok(CheckOutcome::Diverged {
+            ahead: divergence.ahead,
+            behind: divergence.behind,
+        });
+    }
+    Ok(CheckOutcome::UpdateAvailable {
+        local: local.to_string(),
+        remote: remote_oid.to_string(),
+        behind: divergence.behind,
+    })
+}
+
 /// 同步一个数据库仓库目录。
 pub fn sync_repository(path: &Path, options: &SyncOptions) -> Result<SyncOutcome, GitError> {
     let repo = open(path)?;

@@ -165,4 +165,29 @@ describe("mockApi ADR 0016", () => {
     const resub = await api.steamSubscription("resubscribe", [pfid]);
     expect(resub.task_id).toBeTruthy();
   });
+
+  it("Git 更新 mock 支持检查、更新与参数校验", async () => {
+    const api = createMockApi();
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const page = await api.listMods({ ...defaultQuery("inactive"), sources: ["git"] });
+    const gitMod = page.items[0];
+    expect(gitMod).toBeTruthy();
+    if (!gitMod) return;
+
+    const checkRef = await api.checkGitMods();
+    const checkTask = (await api.listTasks()).items.find((item) => item.id === checkRef.task_id);
+    expect(checkTask?.kind).toBe("git-check");
+    expect(checkTask?.detail).toBeTruthy();
+    const checkItems = (checkTask?.detail as { items: { id: string; status: string }[] }).items;
+    expect(checkItems.length).toBeGreaterThan(0);
+    expect(checkItems.some((item) => item.status === "update_available")).toBe(true);
+
+    const updateRef = await api.updateGitMods([gitMod.id]);
+    const updateTask = (await api.listTasks()).items.find((item) => item.id === updateRef.task_id);
+    expect(updateTask?.kind).toBe("git-update");
+    expect(updateTask?.detail).toMatchObject({ updated: 1, failed: 0 });
+
+    await expect(api.updateGitMods([])).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(api.checkGitMods(["missing"])).rejects.toMatchObject({ code: "invalid_request" });
+  });
 });

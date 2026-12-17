@@ -7,7 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use git2::{IndexAddOption, Repository, Signature};
-use rimsort_integrations::git::sync::{SyncOptions, SyncOutcome, sync_repository};
+use rimsort_integrations::git::sync::{
+    CheckOutcome, SyncOptions, SyncOutcome, check_repository, sync_repository,
+};
 use rimsort_integrations::git::{
     CloneOptions, CommitOutcome, GitErrorKind, PushOptions, clone_repo, push, stage_and_commit,
 };
@@ -152,6 +154,84 @@ fn sync_reports_diverged_without_merging() {
         .expect("oid");
     assert_eq!(head_now, local_head, "分叉时不能移动本地 HEAD");
     assert!(a.join("local.txt").is_file());
+}
+
+#[test]
+fn check_reports_up_to_date_and_update_available_without_writing() {
+    let (_temp, _origin, a, b) = setup();
+    let before = Repository::open(&a)
+        .expect("打开 a")
+        .head()
+        .expect("head")
+        .target()
+        .expect("oid");
+
+    let outcome = check_repository(&a, &SyncOptions::new()).expect("检查");
+    assert!(
+        matches!(outcome, CheckOutcome::UpToDate { .. }),
+        "{outcome:?}"
+    );
+
+    commit_and_push(&b, "data.json", "{\"v\":2}");
+    let outcome = check_repository(&a, &SyncOptions::new()).expect("再检查");
+    match outcome {
+        CheckOutcome::UpdateAvailable { behind, .. } => assert_eq!(behind, 1),
+        other => panic!("应为可更新：{other:?}"),
+    }
+    assert_eq!(
+        fs::read_to_string(a.join("data.json")).expect("读文件"),
+        "{\"v\":1}",
+        "检查不能改工作区内容"
+    );
+    let after = Repository::open(&a)
+        .expect("重新打开")
+        .head()
+        .expect("head")
+        .target()
+        .expect("oid");
+    assert_eq!(after, before, "检查不能移动本地 HEAD");
+
+    // 脏工作区不影响只读检查的「远端领先」判断。
+    fs::write(a.join("data.json"), "{\"local\":true}").expect("本地改动");
+    let outcome = check_repository(&a, &SyncOptions::new()).expect("脏工作区检查");
+    assert!(matches!(
+        outcome,
+        CheckOutcome::UpdateAvailable { behind: 1, .. }
+    ));
+}
+
+#[test]
+fn check_reports_ahead_and_diverged() {
+    let (_temp, _origin, a, _b) = setup();
+    let repo = Repository::open(&a).expect("打开 a");
+    fs::write(a.join("local.txt"), "local").expect("写文件");
+    stage_and_commit(
+        &repo,
+        "local only",
+        Some(("RimSort Test", "test@example.com")),
+    )
+    .expect("提交");
+    let outcome = check_repository(&a, &SyncOptions::new()).expect("检查");
+    assert!(matches!(outcome, CheckOutcome::Ahead { .. }), "{outcome:?}");
+
+    let (_temp2, _origin2, a2, b2) = setup();
+    let repo2 = Repository::open(&a2).expect("打开 a2");
+    fs::write(a2.join("local.txt"), "local").expect("写文件");
+    stage_and_commit(
+        &repo2,
+        "local only",
+        Some(("RimSort Test", "test@example.com")),
+    )
+    .expect("提交");
+    commit_and_push(&b2, "data.json", "{\"v\":2}");
+    let outcome = check_repository(&a2, &SyncOptions::new()).expect("分叉检查");
+    match outcome {
+        CheckOutcome::Diverged { ahead, behind } => {
+            assert_eq!(ahead, 1);
+            assert_eq!(behind, 1);
+        }
+        other => panic!("应为分叉：{other:?}"),
+    }
 }
 
 #[test]

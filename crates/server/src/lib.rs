@@ -129,6 +129,8 @@ pub fn router(state: AppState) -> Router {
             post(github::create_pull_request),
         )
         .route("/api/git/install", post(git::install))
+        .route("/api/git/check", post(git::check))
+        .route("/api/git/update", post(git::update))
         .route("/api/todds/status", get(todds::status))
         .route("/api/todds/run", post(todds::run))
         .route("/api/sort", post(api::start_sort))

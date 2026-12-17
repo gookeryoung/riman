@@ -299,7 +299,12 @@ export interface Task {
   finished_at: number | null;
 }
 
-export type TaskDetail = SortWarningsDetail | LaunchTaskDetail | SteamWorkshopUpdateDetail;
+export type TaskDetail =
+  | SortWarningsDetail
+  | LaunchTaskDetail
+  | SteamWorkshopUpdateDetail
+  | GitCheckDetail
+  | GitUpdateDetail;
 
 export function isSortWarningsDetail(
   detail: TaskDetail | null | undefined,
@@ -921,6 +926,65 @@ export interface GitInstallRequest {
   branch?: string;
 }
 
+/** `POST /api/git/check` 请求体；缺省 / 空数组 = 全部 Git 模组（ADR 0022）。 */
+export interface GitCheckRequest {
+  ids?: string[];
+}
+
+/** 单个 Git 模组的检查状态。 */
+export type GitCheckStatus =
+  | "up_to_date"
+  | "update_available"
+  | "ahead"
+  | "diverged"
+  | "error";
+
+/** `git-check` 任务 `detail.items` 条目（不含真实路径）。 */
+export interface GitCheckItem {
+  id: string;
+  name: string;
+  status: GitCheckStatus;
+  ahead?: number;
+  behind?: number;
+  message?: string;
+}
+
+/** `git-check` 任务终态 `detail`。 */
+export interface GitCheckDetail {
+  items: GitCheckItem[];
+}
+
+/** `POST /api/git/update` 请求体（ids 非空，202 返回 `{ task_id }`，kind = `git-update`）。 */
+export interface GitUpdateRequest {
+  ids: string[];
+}
+
+/** 单个 Git 模组的更新结果。 */
+export type GitUpdateOutcome =
+  | "updated"
+  | "up_to_date"
+  | "ahead"
+  | "dirty"
+  | "diverged"
+  | "error";
+
+/** `git-update` 任务 `detail.items` 条目。 */
+export interface GitUpdateItem {
+  id: string;
+  name: string;
+  outcome: GitUpdateOutcome;
+  from?: string;
+  to?: string;
+  message?: string;
+}
+
+/** `git-update` 任务终态 `detail`。 */
+export interface GitUpdateDetail {
+  items: GitUpdateItem[];
+  updated: number;
+  failed: number;
+}
+
 /** `GET /api/todds/status`：TODDS 可执行文件是否可用。 */
 export interface ToddsStatus {
   available: boolean;
@@ -934,6 +998,7 @@ export interface ToddsRunRequest {
   /** 缺省为 optimize。 */
   action?: ToddsAction;
 }
+
 
 /** `POST /api/github/pull-request` 里的一个待写入文件（UTF-8 文本）。 */
 export interface GitHubPullRequestFile {

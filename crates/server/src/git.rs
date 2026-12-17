@@ -4,19 +4,23 @@
 //! 失败不改目标目录。安装由 `git-install` 任务执行，完成后重新扫描并推送 `mods_changed`。
 //! token 只以内存凭据交给 libgit2（仅 `https://github.com`），不拼进 URL、不落盘（D4 / H12）。
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rimsort_core::{Paths, SettingsStore};
+use rimsort_core::{ModType, Paths, SettingsStore};
 use rimsort_integrations::CancelToken;
 use rimsort_integrations::git::install::{InstallOptions, install_from_git};
-use rimsort_integrations::git::{
-    BasicCredentials, GitError, GitErrorKind, GitOptions, parse_repo_url,
+use rimsort_integrations::git::sync::{
+    CheckOutcome, SyncOptions, SyncOutcome, check_repository, sync_repository,
 };
-use serde::Deserialize;
+use rimsort_integrations::git::{
+    BasicCredentials, GitError, GitErrorKind, GitOptions, open as open_repo, parse_repo_url,
+};
+use serde::{Deserialize, Serialize};
 
 use crate::api::TaskRef;
 use crate::error::ApiError;
@@ -26,7 +30,10 @@ use crate::state::AppState;
 use crate::task::TaskStatus;
 
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
+const GIT_UPDATE_TIMEOUT: Duration = Duration::from_secs(300);
+const GIT_TASK_KINDS: &[&str] = &["git-install", "git-check", "git-update"];
 
+#[derive(Clone)]
 struct GitInstallSettings {
     local_folder: PathBuf,
     username: String,
@@ -157,8 +164,8 @@ pub async fn install(
     }
 
     let task = state
-        .try_create_task("git-install")
-        .ok_or_else(|| ApiError::conflict("已有 Git 安装任务进行中"))?;
+        .try_create_exclusive_task("git-install", GIT_TASK_KINDS)
+        .ok_or_else(|| ApiError::conflict("已有 Git 任务进行中"))?;
     let worker = state.clone();
     let task_id = task.id.clone();
     let name = parsed.repo_name.clone();
@@ -292,6 +299,523 @@ async fn run_install(
             );
         }
     }
+}
+
+/// `POST /api/git/check` 请求体：缺省 / 空数组表示当前实例全部 Git 模组（ADR 0022 D3）。
+#[derive(Debug, Default, Deserialize)]
+pub struct GitCheckBody {
+    #[serde(default)]
+    pub ids: Option<Vec<String>>,
+}
+
+/// `POST /api/git/update` 请求体：非空，只接受当前实例的 Git 模组 `path_hash`。
+#[derive(Debug, Default, Deserialize)]
+pub struct GitUpdateBody {
+    #[serde(default)]
+    pub ids: Vec<String>,
+}
+
+#[derive(Clone)]
+struct GitTarget {
+    id: String,
+    name: String,
+    path: PathBuf,
+}
+
+#[derive(Debug, Serialize)]
+struct GitCheckItem {
+    id: String,
+    name: String,
+    status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ahead: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    behind: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct GitCheckDetail {
+    items: Vec<GitCheckItem>,
+}
+
+#[derive(Debug, Serialize)]
+struct GitUpdateItem {
+    id: String,
+    name: String,
+    outcome: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    to: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+struct GitUpdateDetail {
+    items: Vec<GitUpdateItem>,
+    updated: usize,
+    failed: usize,
+}
+
+fn ensure_writable(state: &AppState) -> Result<(), ApiError> {
+    let health = state.settings_health();
+    if health.read_only {
+        let reason = health.reason.unwrap_or_default();
+        return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
+    }
+    Ok(())
+}
+
+fn select_git_targets(
+    state: &AppState,
+    ids: Option<&[String]>,
+) -> Result<Vec<GitTarget>, ApiError> {
+    let explicit = ids.filter(|ids| !ids.is_empty());
+    let mut seen = HashSet::new();
+    let mut targets = Vec::new();
+    if let Some(ids) = explicit {
+        for raw in ids {
+            let id = raw.trim();
+            if id.is_empty() {
+                return Err(ApiError::invalid_request("模组 id 不能为空"));
+            }
+            if !seen.insert(id.to_string()) {
+                continue;
+            }
+            let Some(item) = state.find_mod(id) else {
+                return Err(ApiError::invalid_request(
+                    "所选模组不存在或已变化，请刷新后重试",
+                ));
+            };
+            if item.mod_type != ModType::Git {
+                return Err(ApiError::invalid_request("仅支持 Git 模组"));
+            }
+            targets.push(GitTarget {
+                id: item.path_hash.clone(),
+                name: item.name().to_string(),
+                path: item.path,
+            });
+        }
+    } else {
+        for item in state.mods() {
+            if item.mod_type == ModType::Git {
+                targets.push(GitTarget {
+                    id: item.path_hash.clone(),
+                    name: item.name().to_string(),
+                    path: item.path,
+                });
+            }
+        }
+    }
+    if targets.is_empty() {
+        return Err(ApiError::invalid_request("当前实例没有 Git 模组"));
+    }
+    Ok(targets)
+}
+
+async fn load_task_git_settings(state: &AppState) -> Result<GitInstallSettings, ApiError> {
+    let paths = state.paths().clone();
+    tokio::task::spawn_blocking(move || {
+        load_git_settings(&paths).map_err(ApiError::invalid_request)
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("读取 Git 设置失败：{error}")))?
+}
+
+fn spawn_cancel_watcher(
+    state: &AppState,
+    task_id: &str,
+    cancel: CancelToken,
+) -> tokio::task::JoinHandle<()> {
+    let state = state.clone();
+    let task_id = task_id.to_string();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            if !state.task_is_active(&task_id) {
+                cancel.cancel();
+                break;
+            }
+        }
+    })
+}
+
+fn repo_credentials(
+    path: &Path,
+    settings: &GitInstallSettings,
+    env_token: Option<&str>,
+) -> Option<BasicCredentials> {
+    let repo = open_repo(path).ok()?;
+    let remote = repo.find_remote("origin").ok()?;
+    let url = remote.url().ok()?.to_string();
+    clone_credentials(&url, settings, env_token)
+}
+
+fn short_hash(hash: &str) -> String {
+    hash.chars().take(7).collect()
+}
+
+fn check_item(target: &GitTarget, outcome: CheckOutcome) -> GitCheckItem {
+    match outcome {
+        CheckOutcome::UpToDate { .. } => GitCheckItem {
+            id: target.id.clone(),
+            name: target.name.clone(),
+            status: "up_to_date",
+            ahead: None,
+            behind: None,
+            message: None,
+        },
+        CheckOutcome::UpdateAvailable { behind, .. } => GitCheckItem {
+            id: target.id.clone(),
+            name: target.name.clone(),
+            status: "update_available",
+            ahead: None,
+            behind: Some(behind),
+            message: None,
+        },
+        CheckOutcome::Ahead { .. } => GitCheckItem {
+            id: target.id.clone(),
+            name: target.name.clone(),
+            status: "ahead",
+            ahead: None,
+            behind: None,
+            message: None,
+        },
+        CheckOutcome::Diverged { ahead, behind } => GitCheckItem {
+            id: target.id.clone(),
+            name: target.name.clone(),
+            status: "diverged",
+            ahead: Some(ahead),
+            behind: Some(behind),
+            message: None,
+        },
+    }
+}
+
+/// `POST /api/git/check`：检查当前实例 Git 模组的远端更新（只 fetch，不改工作区）。
+pub async fn check(
+    State(state): State<AppState>,
+    Json(body): Json<GitCheckBody>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    ensure_writable(&state)?;
+    let targets = select_git_targets(&state, body.ids.as_deref())?;
+    let settings = load_task_git_settings(&state).await?;
+    let env_token = state.github_env_token();
+    let task = state
+        .try_create_exclusive_task("git-check", GIT_TASK_KINDS)
+        .ok_or_else(|| ApiError::conflict("已有 Git 任务进行中"))?;
+    let worker = state.clone();
+    let task_id = task.id.clone();
+    tokio::spawn(async move {
+        run_check(worker, task_id, targets, settings, env_token).await;
+    });
+    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+}
+
+async fn run_check(
+    state: AppState,
+    task_id: String,
+    targets: Vec<GitTarget>,
+    settings: GitInstallSettings,
+    env_token: Option<String>,
+) {
+    let total = targets.len();
+    if state
+        .update_task(
+            &task_id,
+            TaskStatus::Running,
+            Some(5),
+            format!("正在检查 {total} 个 Git 模组"),
+        )
+        .is_none()
+    {
+        return;
+    }
+    let cancel = CancelToken::new();
+    let watcher = spawn_cancel_watcher(&state, &task_id, cancel.clone());
+    let mut items = Vec::with_capacity(total);
+    for (index, target) in targets.iter().enumerate() {
+        if !state.task_is_active(&task_id) {
+            watcher.abort();
+            return;
+        }
+        let progress = (10 + (index as u32 * 80 / total.max(1) as u32)) as u8;
+        if state
+            .update_task(
+                &task_id,
+                TaskStatus::Running,
+                Some(progress),
+                format!("正在检查 {}", target.name),
+            )
+            .is_none()
+        {
+            watcher.abort();
+            return;
+        }
+        let path = target.path.clone();
+        let settings_for = settings.clone();
+        let token_for = env_token.clone();
+        let cancel_for = cancel.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let credentials = repo_credentials(&path, &settings_for, token_for.as_deref());
+            let options = SyncOptions {
+                credentials,
+                git: GitOptions::default()
+                    .with_cancel(cancel_for)
+                    .with_timeout(GIT_UPDATE_TIMEOUT),
+                ..SyncOptions::new()
+            };
+            check_repository(&path, &options)
+        })
+        .await;
+        if !state.task_is_active(&task_id) {
+            watcher.abort();
+            return;
+        }
+        match result {
+            Ok(Ok(outcome)) => items.push(check_item(target, outcome)),
+            Ok(Err(error)) if error.kind() == GitErrorKind::Cancelled => {
+                watcher.abort();
+                state.update_task(&task_id, TaskStatus::Cancelled, None, "已取消");
+                return;
+            }
+            Ok(Err(error)) => items.push(GitCheckItem {
+                id: target.id.clone(),
+                name: target.name.clone(),
+                status: "error",
+                ahead: None,
+                behind: None,
+                message: Some(error.kind().message().to_string()),
+            }),
+            Err(_) => items.push(GitCheckItem {
+                id: target.id.clone(),
+                name: target.name.clone(),
+                status: "error",
+                ahead: None,
+                behind: None,
+                message: Some("后台任务异常".to_string()),
+            }),
+        }
+    }
+    watcher.abort();
+    let available = items
+        .iter()
+        .filter(|item| item.status == "update_available")
+        .count();
+    let errors = items.iter().filter(|item| item.status == "error").count();
+    let detail = GitCheckDetail { items };
+    let message = format!("检查完成：{available} 个可更新，{errors} 个失败");
+    state.update_task_with_detail(
+        &task_id,
+        TaskStatus::Succeeded,
+        Some(100),
+        message,
+        serde_json::to_value(detail).ok(),
+    );
+}
+
+/// `POST /api/git/update`：对所选 Git 模组执行 fast-forward 更新。
+pub async fn update(
+    State(state): State<AppState>,
+    Json(body): Json<GitUpdateBody>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    ensure_writable(&state)?;
+    if body.ids.is_empty() {
+        return Err(ApiError::invalid_request("ids 不能为空"));
+    }
+    let targets = select_git_targets(&state, Some(&body.ids))?;
+    let settings = load_task_git_settings(&state).await?;
+    let env_token = state.github_env_token();
+    let task = state
+        .try_create_exclusive_task("git-update", GIT_TASK_KINDS)
+        .ok_or_else(|| ApiError::conflict("已有 Git 任务进行中"))?;
+    let worker = state.clone();
+    let task_id = task.id.clone();
+    tokio::spawn(async move {
+        run_update(worker, task_id, targets, settings, env_token).await;
+    });
+    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+}
+
+async fn refresh_mods_after_update(state: &AppState) -> bool {
+    let paths = state.paths().clone();
+    let rescan =
+        tokio::task::spawn_blocking(move || crate::instance::bootstrap_with(&paths, || None)).await;
+    match rescan {
+        Ok(boot) => {
+            state.replace_mods_keep_active(boot.mods);
+            if let Some(instance) = boot.instance {
+                state.set_instance(instance);
+            }
+            state.emit(ServerEvent::ModsChanged {
+                lists: vec!["active".to_string(), "inactive".to_string()],
+            });
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+async fn run_update(
+    state: AppState,
+    task_id: String,
+    targets: Vec<GitTarget>,
+    settings: GitInstallSettings,
+    env_token: Option<String>,
+) {
+    let total = targets.len();
+    if state
+        .update_task(
+            &task_id,
+            TaskStatus::Running,
+            Some(5),
+            format!("正在更新 {total} 个 Git 模组"),
+        )
+        .is_none()
+    {
+        return;
+    }
+    let cancel = CancelToken::new();
+    let watcher = spawn_cancel_watcher(&state, &task_id, cancel.clone());
+    let mut items = Vec::with_capacity(total);
+    let mut updated = 0usize;
+    let mut failed = 0usize;
+    for (index, target) in targets.iter().enumerate() {
+        if !state.task_is_active(&task_id) {
+            watcher.abort();
+            return;
+        }
+        let progress = (10 + (index as u32 * 80 / total.max(1) as u32)) as u8;
+        if state
+            .update_task(
+                &task_id,
+                TaskStatus::Running,
+                Some(progress),
+                format!("正在更新 {}", target.name),
+            )
+            .is_none()
+        {
+            watcher.abort();
+            return;
+        }
+        let path = target.path.clone();
+        let settings_for = settings.clone();
+        let token_for = env_token.clone();
+        let cancel_for = cancel.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            let credentials = repo_credentials(&path, &settings_for, token_for.as_deref());
+            let options = SyncOptions {
+                credentials,
+                git: GitOptions::default()
+                    .with_cancel(cancel_for)
+                    .with_timeout(GIT_UPDATE_TIMEOUT),
+                ..SyncOptions::new()
+            };
+            sync_repository(&path, &options)
+        })
+        .await;
+        if !state.task_is_active(&task_id) {
+            watcher.abort();
+            return;
+        }
+        match result {
+            Ok(Ok(SyncOutcome::Updated { from, to })) => {
+                updated += 1;
+                items.push(GitUpdateItem {
+                    id: target.id.clone(),
+                    name: target.name.clone(),
+                    outcome: "updated",
+                    from: Some(short_hash(&from)),
+                    to: Some(short_hash(&to)),
+                    message: None,
+                });
+            }
+            Ok(Ok(SyncOutcome::UpToDate { .. })) => items.push(GitUpdateItem {
+                id: target.id.clone(),
+                name: target.name.clone(),
+                outcome: "up_to_date",
+                from: None,
+                to: None,
+                message: None,
+            }),
+            Ok(Ok(SyncOutcome::Ahead { .. })) => items.push(GitUpdateItem {
+                id: target.id.clone(),
+                name: target.name.clone(),
+                outcome: "ahead",
+                from: None,
+                to: None,
+                message: None,
+            }),
+            Ok(Err(error)) if error.kind() == GitErrorKind::Cancelled => {
+                watcher.abort();
+                state.update_task(&task_id, TaskStatus::Cancelled, None, "已取消");
+                return;
+            }
+            Ok(Err(error)) => {
+                failed += 1;
+                let outcome = match error.kind() {
+                    GitErrorKind::DirtyWorkTree => "dirty",
+                    GitErrorKind::Diverged => "diverged",
+                    _ => "error",
+                };
+                items.push(GitUpdateItem {
+                    id: target.id.clone(),
+                    name: target.name.clone(),
+                    outcome,
+                    from: None,
+                    to: None,
+                    message: Some(error.kind().message().to_string()),
+                });
+            }
+            Err(_) => {
+                failed += 1;
+                items.push(GitUpdateItem {
+                    id: target.id.clone(),
+                    name: target.name.clone(),
+                    outcome: "error",
+                    from: None,
+                    to: None,
+                    message: Some("后台任务异常".to_string()),
+                });
+            }
+        }
+    }
+    watcher.abort();
+
+    let mut refresh_failed = false;
+    if updated > 0 {
+        refresh_failed = !refresh_mods_after_update(&state).await;
+    }
+    let status = if failed > 0 {
+        TaskStatus::Failed
+    } else {
+        TaskStatus::Succeeded
+    };
+    let mut message = if failed > 0 {
+        format!("Git 更新完成：更新 {updated} 个，失败 {failed} 个")
+    } else if updated > 0 {
+        format!("已更新 {updated} 个 Git 模组")
+    } else {
+        "所选 Git 模组无需更新".to_string()
+    };
+    if refresh_failed {
+        message.push_str("（刷新模组列表失败）");
+    }
+    let detail = GitUpdateDetail {
+        items,
+        updated,
+        failed,
+    };
+    state.update_task_with_detail(
+        &task_id,
+        status,
+        Some(100),
+        message,
+        serde_json::to_value(detail).ok(),
+    );
 }
 
 /// 面向用户的错误文案：类别消息 + 详情（详情已由集成层脱敏）。

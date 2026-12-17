@@ -1297,6 +1297,72 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       return demoTask("git-install", "Demo git install finished");
     },
 
+    async checkGitMods(ids = []) {
+      await wait(DELAY_MS);
+      const chosen =
+        ids.length === 0
+          ? mods.filter((mod) => mod.source === "git")
+          : ids.map((id) => {
+              const mod = byId.get(id);
+              if (!mod) {
+                throw new ApiError("invalid_request", "所选模组不存在或已变化，请刷新后重试", 400);
+              }
+              if (mod.source !== "git") {
+                throw new ApiError("invalid_request", "仅支持 Git 模组", 400);
+              }
+              return mod;
+            });
+      if (chosen.length === 0) {
+        throw new ApiError("invalid_request", "当前实例没有 Git 模组", 400);
+      }
+      const result = demoTask("git-check", `Demo git check finished (${chosen.length})`);
+      const stored = tasks.find((item) => item.id === result.task_id);
+      if (stored) {
+        stored.detail = {
+          items: chosen.slice(0, 6).map((mod, index) => ({
+            id: mod.id,
+            name: mod.name,
+            status: index % 2 === 0 ? "update_available" : "up_to_date",
+            ...(index % 2 === 0 ? { behind: 1 } : {}),
+          })),
+        };
+      }
+      return result;
+    },
+
+    async updateGitMods(ids) {
+      await wait(DELAY_MS);
+      if (ids.length === 0) {
+        throw new ApiError("invalid_request", "ids 不能为空", 400);
+      }
+      const chosen = [...new Set(ids)].map((id) => {
+        const mod = byId.get(id);
+        if (!mod) {
+          throw new ApiError("invalid_request", "所选模组不存在或已变化，请刷新后重试", 400);
+        }
+        if (mod.source !== "git") {
+          throw new ApiError("invalid_request", "仅支持 Git 模组", 400);
+        }
+        return mod;
+      });
+      const result = demoTask("git-update", `Demo git update finished (${chosen.length})`);
+      const stored = tasks.find((item) => item.id === result.task_id);
+      if (stored) {
+        stored.detail = {
+          items: chosen.map((mod) => ({
+            id: mod.id,
+            name: mod.name,
+            outcome: "updated" as const,
+            from: "aaa1111",
+            to: "bbb2222",
+          })),
+          updated: chosen.length,
+          failed: 0,
+        };
+      }
+      return result;
+    },
+
     async getToddsStatus() {
       await wait(DELAY_MS / 3);
       return { available: true };
