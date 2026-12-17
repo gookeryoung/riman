@@ -20,6 +20,7 @@ import type {
   MigrationMode,
   MigrationReport,
   ModDetail,
+  ModDeleteResult,
   ModSummary,
   PlayerLogReport,
   RulesDocument,
@@ -396,6 +397,65 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       if (patch.notes !== undefined) detail.notes = patch.notes;
       if (patch.ignore_warnings !== undefined) detail.ignore_warnings = patch.ignore_warnings;
       return clone({ ...detail, active: activeOrder.includes(id) });
+    },
+
+    async deleteMods(action, ids) {
+      await wait(DELAY_MS);
+      const unique = [...new Set(ids)];
+      if (unique.length === 0) throw new ApiError("invalid_request", "ids 不能为空", 400);
+      for (const id of unique) {
+        if (!byId.has(id)) throw new ApiError("not_found", "模组不存在或已被删除", 404);
+      }
+      const steamAction = action === "delete_unsubscribe" || action === "delete_resubscribe";
+      if (steamAction) {
+        const hasPfid = unique.some((id) => {
+          const source = byId.get(id)?.source;
+          return source === "workshop" || source === "steamcmd";
+        });
+        if (!hasPfid) {
+          throw new ApiError(
+            "invalid_request",
+            "所选模组都没有有效的 Workshop 编号，无法联动取消 / 重新订阅",
+            400,
+          );
+        }
+        if (!settings.steam_client_integration) {
+          throw new ApiError("invalid_request", "需启用 Steam 客户端集成并保持 Steam 运行", 400);
+        }
+      }
+      const deleted: string[] = [];
+      const failed: ModDeleteResult["failed"] = [];
+      const skipped: ModDeleteResult["skipped"] = [];
+      let subscriptionTaskId: string | null = null;
+      for (const id of unique) {
+        const mod = byId.get(id);
+        if (!mod) continue;
+        if (mod.source === "expansion") {
+          skipped.push({ id, reason: "official_expansion" });
+          continue;
+        }
+        if (action !== "delete_keep_dds" && action !== "delete_dds_only") {
+          const index = mods.indexOf(mod);
+          if (index >= 0) mods.splice(index, 1);
+          byId.delete(id);
+          activeOrder = activeOrder.filter((value) => value !== id);
+        }
+        deleted.push(id);
+      }
+      if (steamAction && deleted.length > 0) {
+        const task = demoTask(
+          "steamworks",
+          action === "delete_unsubscribe" ? "取消订阅模组" : "重新订阅模组",
+        );
+        subscriptionTaskId = task.task_id;
+      }
+      return {
+        deleted,
+        failed,
+        skipped,
+        subscription_task_id: subscriptionTaskId,
+        warning: null,
+      };
     },
 
     async setActive(active) {
@@ -1006,6 +1066,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       }
       return { opened: true };
     },
+
     async getTroubleshootAudit(): Promise<TroubleshootReport> {
       await wait(DELAY_MS);
       return {
@@ -1040,7 +1101,6 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         detail: action === "verify_game_files" ? undefined : "已创建排查备份",
       };
     },
-
 
     async importRentry(link) {
       await wait(DELAY_MS * 2);

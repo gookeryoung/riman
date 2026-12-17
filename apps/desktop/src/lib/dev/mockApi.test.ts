@@ -122,4 +122,30 @@ describe("mockApi ADR 0016", () => {
       api.compareDb({ kind: "current" }, { kind: "backup", name: "steamDB-404.json" }),
     ).rejects.toMatchObject({ code: "not_found", status: 404 });
   });
+
+  it("删除模组在 mock 上跳过官方内容、保留 dds 动作条目并联动 Steam 任务", async () => {
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const api = createMockApi();
+    const page = await api.listMods(defaultQuery("inactive"));
+    const expansion = page.items.find((item) => item.source === "expansion");
+    const work = page.items.find((item) => item.source === "workshop");
+    const keep = page.items.find((item) => item.source === "local");
+    expect(expansion).toBeTruthy();
+    expect(work).toBeTruthy();
+    expect(keep).toBeTruthy();
+    if (!expansion || !work || !keep) return;
+
+    const skipped = await api.deleteMods("delete", [expansion.id]);
+    expect(skipped.deleted).toEqual([]);
+    expect(skipped.skipped).toEqual([{ id: expansion.id, reason: "official_expansion" }]);
+
+    const keepResult = await api.deleteMods("delete_keep_dds", [keep.id]);
+    expect(keepResult.deleted).toEqual([keep.id]);
+    expect((await api.listMods(defaultQuery("inactive"))).items.some((item) => item.id === keep.id)).toBe(true);
+
+    const steam = await api.deleteMods("delete_unsubscribe", [work.id]);
+    expect(steam.deleted).toEqual([work.id]);
+    expect(steam.subscription_task_id).toBeTruthy();
+    expect((await api.listMods(defaultQuery("inactive"))).items.some((item) => item.id === work.id)).toBe(false);
+  });
 });

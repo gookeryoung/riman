@@ -240,6 +240,29 @@ impl AuxStore {
             .ok_or_else(|| DbError::schema(&self.path, "刚插入的行读不回来"))
     }
 
+    /// 删除模组的 aux 记录、标签关联与不再被引用的标签（对齐 Python 版
+    /// `metadata_db_controller.delete`）。返回是否确实删除了 `auxiliary_metadata` 行。
+    pub fn delete(&self, mod_path: &str) -> DbResult<bool> {
+        let conn = self.conn()?;
+        conn.execute(
+            "DELETE FROM tags_table WHERE left_id = ?1",
+            params![mod_path],
+        )
+        .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let removed = conn
+            .execute(
+                "DELETE FROM auxiliary_metadata WHERE path = ?1",
+                params![mod_path],
+            )
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        conn.execute(
+            "DELETE FROM mod_tags WHERE id NOT IN (SELECT right_id FROM tags_table)",
+            [],
+        )
+        .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        Ok(removed > 0)
+    }
+
     pub fn upsert(&self, entry: &AuxEntry) -> DbResult<()> {
         let conn = self.conn()?;
         conn.execute(

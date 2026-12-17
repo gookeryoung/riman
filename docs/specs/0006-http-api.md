@@ -2,8 +2,8 @@
 
 规格编号：S0006
 来源代码：`crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/launch.rs`、`crates/server/src/mods_io.rs`、`crates/server/src/sort_detail.rs`、`crates/server/src/check_view.rs`、`crates/server/src/log_tools.rs`、`crates/server/src/task.rs`、`crates/server/src/state.rs`、`crates/server/src/settings.rs`、`crates/server/src/instance.rs`
-最后核对：2026-12-17（含 ADR 0012 P3 P0 / ADR 0019 日志工具端点）
-相关 ADR：ADR 0001、ADR 0009、ADR 0011、ADR 0012、ADR 0013、ADR 0014、ADR 0019
+最后核对：2026-12-17
+相关 ADR：ADR 0001、ADR 0009、ADR 0011、ADR 0012、ADR 0013、ADR 0014、ADR 0019、ADR 0020
 相关约束：H11、H12、H18、H19
 
 所有端点前缀 `/api`，除 `/api/health` 外都要求 `X-RimSort-Token`。
@@ -15,6 +15,7 @@
 | GET | `/api/mods` | 模组列表（支持 `?filter=&sort=&limit=&offset=`） |
 | GET | `/api/mods/{path_hash}` | 单个模组详情 |
 | PATCH | `/api/mods/{path_hash}/aux` | 编辑模组辅助元数据（颜色 / 标签 / 备注 / 忽略警告） |
+| POST | `/api/mods/delete` | 批量删除模组（S0009） |
 | POST | `/api/mods/active` | 启用 / 禁用 / 重排（批量） |
 | POST | `/api/mods/import` | 从 ModsConfig / `.rws` 文本替换内存激活列表 |
 | GET | `/api/mods/export` | 生成当前激活顺序的 ModsConfig.xml 文本 |

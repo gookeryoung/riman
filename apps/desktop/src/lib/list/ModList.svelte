@@ -24,7 +24,6 @@
     type ModQuery,
     type SearchField,
     type SortKey,
-    type SteamSubscriptionAction,
   } from "$lib/types";
 
   interface Props {
@@ -72,7 +71,7 @@
     return listState.items.find((item) => item.id === id) ?? null;
   });
   let confirmSub = $state<{
-    action: SteamSubscriptionAction;
+    action: "unsubscribe" | "resubscribe";
     pfids: string[];
     count: number;
   } | null>(null);
@@ -208,7 +207,7 @@
     void mods.select(mod.id);
     onfocuslist?.();
     const width = 196;
-    const height = 292;
+    const height = 264;
     menu = {
       x: Math.max(4, Math.min(event.clientX, window.innerWidth - width)),
       y: Math.max(4, Math.min(event.clientY, window.innerHeight - height)),
@@ -262,7 +261,7 @@
     }
   }
 
-  async function menuSteamAction(action: SteamSubscriptionAction): Promise<void> {
+  async function menuSteamAction(action: "unsubscribe" | "resubscribe"): Promise<void> {
     const mod = menuMod;
     if (!mod) return;
     if (!steamStatus.canSubscribe) {
@@ -537,15 +536,6 @@
       {t("context.copy_package_id")}
     </button>
     <div class="context-sep"></div>
-    <button
-      class="context-item"
-      role="menuitem"
-      disabled={!menuCanSubscribe}
-      title={menuCanSubscribe ? undefined : subscriptionDisabledHint}
-      onclick={() => void menuSteamAction("subscribe")}
-    >
-      {t("integrations.steam.subscribe")}
-    </button>
     <button
       class="context-item"
       role="menuitem"

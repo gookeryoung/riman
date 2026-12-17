@@ -9586,3 +9586,367 @@ async fn troubleshoot_apply_is_rejected_in_read_only_mode() {
     );
     std::fs::remove_dir_all(&root).ok();
 }
+
+/// 写一份当前实例带本地 / 工坊 / SteamCMD 目录的设置（`POST /api/mods/delete` 用例）。
+fn write_delete_settings(
+    root: &std::path::Path,
+    local: &std::path::Path,
+    workshop: &std::path::Path,
+    steamcmd: &std::path::Path,
+    aux_limit: i64,
+    steam_client_integration: bool,
+) {
+    let document = serde_json::json!({
+        "schema_version": 1,
+        "current_instance": "Default",
+        "aux_db_time_limit": aux_limit,
+        "instances": {
+            "Default": {
+                "name": "Default",
+                "local_folder": local.display().to_string(),
+                "workshop_folder": workshop.display().to_string(),
+                "steamcmd_install_path": steamcmd.display().to_string(),
+                "steamcmd_auto_clear_depot_cache": true,
+                "steam_client_integration": steam_client_integration
+            }
+        }
+    });
+    std::fs::write(root.join("settings.json"), document.to_string()).expect("写设置");
+}
+
+fn write_test_mod(dir: &std::path::Path, package_id: &str, pfid: Option<&str>) {
+    std::fs::create_dir_all(dir.join("About")).expect("建 About");
+    std::fs::write(
+        dir.join("About").join("About.xml"),
+        format!(
+            "<ModMetaData><packageId>{package_id}</packageId><name>{package_id}</name></ModMetaData>"
+        ),
+    )
+    .expect("写 About.xml");
+    if let Some(pfid) = pfid {
+        std::fs::write(dir.join("About").join("PublishedFileId.txt"), pfid).expect("写 pfid");
+    }
+}
+
+fn boot_delete_state(root: &std::path::Path) -> (AppState, Vec<ListedMod>) {
+    let paths = Paths::from_root(root.to_path_buf());
+    let boot = rimsort_server::instance::bootstrap_with(&paths, || None);
+    let state = AppState::with_token(paths, Token::new(TOKEN));
+    state.set_mods(boot.mods.clone());
+    state.set_active_order(boot.active);
+    if let Some(runtime) = boot.instance {
+        state.set_instance(runtime);
+    }
+    (state, boot.mods)
+}
+
+fn id_by_package<'a>(mods: &'a [ListedMod], package_id: &str) -> &'a str {
+    mods.iter()
+        .find(|item| {
+            item.package_id()
+                .is_some_and(|id| id.as_str().eq_ignore_ascii_case(package_id))
+        })
+        .map(|item| item.path_hash.as_str())
+        .unwrap_or_else(|| panic!("找不到模组 {package_id}"))
+}
+
+#[tokio::test]
+async fn mods_delete_validates_gates_and_protects_official_content() {
+    let root = unique_root("mods-delete-guard");
+    let local = root.join("local");
+    let workshop = root.join("workshop");
+    let steamcmd = root.join("steamcmd");
+    write_test_mod(&local.join("KeepA"), "Test.KeepA", None);
+    write_test_mod(&local.join("LudeonFake"), "Ludeon.RimWorld.Fake", None);
+    write_test_mod(&workshop.join("222"), "Test.Work222", Some("222"));
+    write_test_mod(&root.join("outside").join("Outside"), "Test.Outside", None);
+    write_delete_settings(&root, &local, &workshop, &steamcmd, -1, false);
+    let (state, mut mods) = boot_delete_state(&root);
+    let outside = root.join("outside").join("Outside");
+    mods.push(ListedMod {
+        path: outside.clone(),
+        path_hash: rimsort_core::hash::path_hash(&outside),
+        mod_type: ModType::Local,
+        published_file_id: None,
+        about: Some(AboutXml {
+            package_id: PackageId::new("Test.Outside"),
+            name: "Outside".to_string(),
+            authors: Vec::new(),
+            mod_version: None,
+            supported_versions: Vec::new(),
+            url: None,
+            description: None,
+            mod_icon_path: None,
+            rules: Rules::default(),
+        }),
+        valid: true,
+        invalid_reason: None,
+    });
+    let outside_id = mods.last().expect("outside").path_hash.clone();
+    state.set_mods(mods.clone());
+    let app = router(state.clone());
+    let keep_id = id_by_package(&mods, "Test.KeepA").to_string();
+    let official_id = id_by_package(&mods, "Ludeon.RimWorld.Fake").to_string();
+    let work_id = id_by_package(&mods, "Test.Work222").to_string();
+
+    // 请求体校验：全部在删文件之前拒绝。
+    for body in [
+        serde_json::json!({"action": "delete", "ids": []}).to_string(),
+        serde_json::json!({"action": "explode", "ids": [keep_id]}).to_string(),
+        serde_json::json!({"action": "delete", "ids": [123]}).to_string(),
+        serde_json::json!({"action": "delete", "ids": [keep_id], "extra": true}).to_string(),
+        serde_json::json!({"ids": [keep_id]}).to_string(),
+        serde_json::json!({"action": "delete"}).to_string(),
+        "[]".to_string(),
+    ] {
+        let (status, error) =
+            call(app.clone(), post_json_with_token("/api/mods/delete", &body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body} -> {error}");
+        assert_eq!(error["code"], "invalid_request");
+    }
+    let (status, error) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/delete", r#"{"action":"delete","ids":["nope"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{error}");
+    assert!(local.join("KeepA").is_dir(), "未知 id 不应删除任何模组");
+
+    // 官方内容跳过，不删目录。
+    let body = serde_json::json!({"action": "delete", "ids": [official_id]}).to_string();
+    let (status, reply) = call(app.clone(), post_json_with_token("/api/mods/delete", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["deleted"], serde_json::json!([]));
+    assert_eq!(reply["skipped"][0]["id"], official_id);
+    assert_eq!(reply["skipped"][0]["reason"], "official_expansion");
+    assert!(
+        local
+            .join("LudeonFake")
+            .join("About")
+            .join("About.xml")
+            .is_file()
+    );
+
+    // 不在允许根目录直接子目录的路径：not_allowed，外部文件保留。
+    let body = serde_json::json!({"action": "delete", "ids": [outside_id]}).to_string();
+    let (status, reply) = call(app.clone(), post_json_with_token("/api/mods/delete", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["deleted"], serde_json::json!([]));
+    assert_eq!(reply["failed"][0]["id"], outside_id);
+    assert_eq!(reply["failed"][0]["reason"], "not_allowed");
+    assert!(outside.join("About").join("About.xml").is_file());
+
+    // Steam 联动但所选模组没有 Workshop 编号 → 400，不删文件。
+    let body = serde_json::json!({"action": "delete_unsubscribe", "ids": [keep_id]}).to_string();
+    let (status, error) = call(app.clone(), post_json_with_token("/api/mods/delete", &body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Workshop 编号"),
+        "{error}"
+    );
+    assert!(local.join("KeepA").is_dir());
+
+    // 有 Workshop 编号但未开启 Steam 客户端集成 → 400，不删文件、不建任务。
+    let body = serde_json::json!({"action": "delete_unsubscribe", "ids": [work_id]}).to_string();
+    let (status, error) = call(app.clone(), post_json_with_token("/api/mods/delete", &body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
+    assert!(
+        error["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("steam_client_integration"),
+        "{error}"
+    );
+    assert!(workshop.join("222").is_dir());
+    assert!(state.tasks().is_empty());
+
+    // 响应不回显绝对路径。
+    assert!(!error.to_string().contains(root.to_string_lossy().as_ref()));
+
+    // 设置只读 → 409。
+    let readonly_root = unique_root("mods-delete-readonly");
+    std::fs::write(
+        readonly_root.join("settings.json"),
+        r#"{"schema_version": 99}"#,
+    )
+    .expect("未来版本设置");
+    let readonly = AppState::with_token(Paths::from_root(readonly_root.clone()), Token::new(TOKEN));
+    let (status, error) = call(
+        router(readonly),
+        post_json_with_token("/api/mods/delete", r#"{"action":"delete","ids":["x"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{error}");
+    assert_eq!(error["code"], "conflict");
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&readonly_root).ok();
+}
+
+#[tokio::test]
+async fn mods_delete_actions_remove_files_update_aux_purge_and_broadcast() {
+    let root = unique_root("mods-delete-actions");
+    let local = root.join("local");
+    let workshop = root.join("workshop");
+    let steamcmd = root.join("steamcmd");
+    let paths = Paths::from_root(root.clone());
+
+    // ModAll：整目录删除 + aux 行删除（aux_db_time_limit = 0）。
+    let mod_all = local.join("ModAll");
+    write_test_mod(&mod_all, "Test.All", None);
+    std::fs::create_dir_all(mod_all.join("Textures")).expect("建 Textures");
+    std::fs::write(mod_all.join("Textures").join("A.dds"), b"dds").expect("写 dds");
+    std::fs::write(mod_all.join("Textures").join("B.png"), b"png").expect("写 png");
+    // ModSteamCmd：本地目录带 PublishedFileId → 扫描为 SteamCmd，触发 ACF purge。
+    let mod_steamcmd = local.join("ModSteamCmd");
+    write_test_mod(&mod_steamcmd, "Test.SteamCmd", Some("111"));
+    let acf_dir = steamcmd.join("steamapps").join("workshop");
+    std::fs::create_dir_all(&acf_dir).expect("建 ACF 目录");
+    let acf_path = acf_dir.join("appworkshop_294100.acf");
+    std::fs::write(
+        &acf_path,
+        "\"AppWorkshop\"\n{\n\t\"appid\"\t\t\"294100\"\n\t\"WorkshopItemsInstalled\"\n\t{\n\t\t\"111\"\n\t\t{\n\t\t\t\"manifestid\"\t\t\"111\"\n\t\t\t\"timeupdated\"\t\t\"1\"\n\t\t}\n\t}\n\t\"WorkshopItemDetails\"\n\t{\n\t\t\"111\"\n\t\t{\n\t\t\t\"manifest\"\t\t\"111\"\n\t\t\t\"timeupdated\"\t\t\"1\"\n\t\t}\n\t}\n}\n",
+    )
+    .expect("写 ACF");
+    let depotcache = steamcmd.join("depotcache");
+    std::fs::create_dir_all(&depotcache).expect("建 depotcache");
+    let manifest = depotcache.join("294100_111.manifest");
+    std::fs::write(&manifest, b"manifest").expect("写 manifest");
+    // ModKeepDds / ModDdsOnly / Work333。
+    let mod_keep = local.join("ModKeepDds");
+    write_test_mod(&mod_keep, "Test.KeepDds", None);
+    std::fs::write(mod_keep.join("A.dds"), b"dds").expect("写 dds");
+    std::fs::write(mod_keep.join("B.txt"), b"txt").expect("写 txt");
+    let mod_dds = local.join("ModDdsOnly");
+    write_test_mod(&mod_dds, "Test.DdsOnly", None);
+    std::fs::write(mod_dds.join("A.dds"), b"dds").expect("写 dds");
+    std::fs::write(mod_dds.join("B.txt"), b"txt").expect("写 txt");
+    write_test_mod(&workshop.join("333"), "Test.Work333", Some("333"));
+
+    write_delete_settings(&root, &local, &workshop, &steamcmd, 0, false);
+    let (state, mods) = boot_delete_state(&root);
+    let app = router(state.clone());
+    let all_id = id_by_package(&mods, "Test.All").to_string();
+    let steamcmd_id = id_by_package(&mods, "Test.SteamCmd").to_string();
+    let keep_id = id_by_package(&mods, "Test.KeepDds").to_string();
+    let dds_id = id_by_package(&mods, "Test.DdsOnly").to_string();
+    let work_id = id_by_package(&mods, "Test.Work333").to_string();
+
+    // 预置 aux 记录与标签。
+    let aux_store = rimsort_core::AuxStore::open(paths.dbs_dir().join("aux.db")).expect("开 aux");
+    aux_store
+        .set_notes(&mod_all.to_string_lossy(), "keep me")
+        .expect("写备注");
+    aux_store
+        .replace_tags(&mod_all.to_string_lossy(), &["tag-a".to_string()])
+        .expect("写标签");
+    aux_store
+        .set_notes(&mod_dds.to_string_lossy(), "dds only")
+        .expect("写备注");
+
+    let mut events = state.subscribe();
+
+    // delete：整目录删除 + aux 行删除 + 事件。
+    let body = serde_json::json!({"action": "delete", "ids": [all_id]}).to_string();
+    let (status, reply) = call(app.clone(), post_json_with_token("/api/mods/delete", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["deleted"], serde_json::json!([all_id]));
+    assert_eq!(reply["failed"], serde_json::json!([]));
+    assert_eq!(reply["skipped"], serde_json::json!([]));
+    assert!(reply["subscription_task_id"].is_null());
+    assert!(reply["warning"].is_null());
+    assert!(!mod_all.exists(), "delete 应移除整个目录");
+    assert!(
+        aux_store
+            .get(&mod_all.to_string_lossy())
+            .expect("读 aux")
+            .is_none(),
+        "aux_db_time_limit=0 时应删除 aux 行"
+    );
+    let event = events.try_recv().expect("应广播 mods_changed");
+    assert!(
+        matches!(event, ServerEvent::ModsChanged { .. }),
+        "事件应为 mods_changed：{event:?}"
+    );
+
+    // delete_keep_dds：保留 .dds，其余删除。
+    let body = serde_json::json!({"action": "delete_keep_dds", "ids": [keep_id]}).to_string();
+    let (status, reply) = call(app.clone(), post_json_with_token("/api/mods/delete", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["deleted"], serde_json::json!([keep_id]));
+    assert!(mod_keep.join("A.dds").is_file());
+    assert!(!mod_keep.join("B.txt").exists());
+    assert!(!mod_keep.join("About").exists());
+
+    // delete_dds_only：只删 .dds，不更新 aux 记录。
+    let body = serde_json::json!({"action": "delete_dds_only", "ids": [dds_id]}).to_string();
+    let (status, reply) = call(app.clone(), post_json_with_token("/api/mods/delete", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["deleted"], serde_json::json!([dds_id]));
+    assert!(!mod_dds.join("A.dds").exists());
+    assert!(mod_dds.join("B.txt").is_file());
+    assert!(
+        aux_store
+            .get(&mod_dds.to_string_lossy())
+            .expect("读 aux")
+            .is_some(),
+        "delete_dds_only 不应改动 aux 记录"
+    );
+
+    // delete SteamCmd 模组：目录删除 + ACF / depotcache 清理。
+    let body = serde_json::json!({"action": "delete", "ids": [steamcmd_id]}).to_string();
+    let (status, reply) = call(app.clone(), post_json_with_token("/api/mods/delete", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["deleted"], serde_json::json!([steamcmd_id]));
+    assert!(reply["warning"].is_null(), "{reply}");
+    assert!(!mod_steamcmd.exists());
+    let acf_after = std::fs::read_to_string(&acf_path).expect("读 ACF");
+    assert!(
+        !acf_after.contains("\"111\""),
+        "ACF 条目应被清理：{acf_after}"
+    );
+    assert!(!manifest.exists(), "depotcache manifest 应被清理");
+
+    // 列表已按磁盘重扫：剩余工坊模组还在，被删模组消失。
+    let (status, list) = call(app.clone(), get_with_token("/api/mods?list=inactive")).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let ids: Vec<&str> = list["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["id"].as_str())
+        .collect();
+    assert!(ids.contains(&work_id.as_str()), "{list}");
+    // 整目录删除的模组从列表消失；keep_dds / dds_only 留下的目录仍会被扫描到。
+    for removed in [&all_id, &steamcmd_id] {
+        assert!(!ids.contains(&removed.as_str()), "{list}");
+    }
+
+    // aux_db_time_limit > 0：删除后把已有 aux 行标记为 outdated。
+    let mut settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("settings.json")).expect("读设置"))
+            .expect("解析设置");
+    settings["aux_db_time_limit"] = Value::from(5);
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+    let mod_outdated = local.join("ModOutdated");
+    write_test_mod(&mod_outdated, "Test.Outdated", None);
+    let (state2, mods2) = boot_delete_state(&root);
+    let outdated_id = id_by_package(&mods2, "Test.Outdated").to_string();
+    aux_store
+        .set_notes(&mod_outdated.to_string_lossy(), "mark me")
+        .expect("写备注");
+    let app2 = router(state2);
+    let body = serde_json::json!({"action": "delete", "ids": [outdated_id]}).to_string();
+    let (status, reply) = call(app2, post_json_with_token("/api/mods/delete", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert!(!mod_outdated.exists());
+    let entry = aux_store
+        .get(&mod_outdated.to_string_lossy())
+        .expect("读 aux")
+        .expect("aux 行应保留");
+    assert!(entry.outdated, "aux_db_time_limit>0 时应标记 outdated");
+
+    std::fs::remove_dir_all(&root).ok();
+}

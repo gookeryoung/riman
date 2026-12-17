@@ -9,11 +9,24 @@
   import RentryDialog from "../RentryDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
   import ModList from "$lib/list/ModList.svelte";
+  import {
+    countSteamMods,
+    DELETE_ACTIONS,
+    deleteActionLabelKey,
+    deleteConfirmKey,
+    deleteMessageKey,
+    deleteTitleKey,
+    isSteamDeleteAction,
+    runModDelete,
+  } from "$lib/modDelete";
   import { app } from "$lib/stores/app.svelte";
   import { mods } from "$lib/stores/mods.svelte";
+  import { selection } from "$lib/stores/selection.svelte";
   import { settings } from "$lib/stores/settings.svelte";
+  import { steamStatus } from "$lib/stores/steam.svelte";
   import { tasks } from "$lib/stores/tasks.svelte";
-  import type { ListId } from "$lib/types";
+  import { toasts } from "$lib/stores/toast.svelte";
+  import type { ListId, ModDeleteAction } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
 
   interface Props {
@@ -39,11 +52,26 @@
   let checkOpen = $state(false);
   let narrowList = $state<ListId>("active");
   let isNarrow = $state(false);
+  let deleteMenuOpen = $state(false);
+  let deleteMenuWrap = $state<HTMLDivElement | null>(null);
+  let pendingDelete = $state<{ action: ModDeleteAction; ids: string[]; steamCount: number } | null>(
+    null,
+  );
+  let deleting = $state(false);
 
   const busy = $derived(tasks.running.length > 0);
   const counts = $derived(app.bootstrap?.counts ?? null);
+  const deleteDisabled = $derived(selection.count === 0 || settings.readOnly || busy || deleting);
+  const deleteHint = $derived(
+    settings.readOnly
+      ? t("mods.delete.readonly")
+      : selection.count === 0
+        ? t("mods.delete.no_selection")
+        : undefined,
+  );
 
   onMount(() => {
+    void steamStatus.load();
     const query = window.matchMedia("(max-width: 820px)");
     const update = () => {
       isNarrow = query.matches;
@@ -79,9 +107,57 @@
     void mods.select(null);
   }
 
+  function toggleDeleteMenu(): void {
+    if (deleteDisabled) return;
+    deleteMenuOpen = !deleteMenuOpen;
+  }
+
+  function chooseDeleteAction(action: ModDeleteAction): void {
+    deleteMenuOpen = false;
+    const ids = [...selection.ids];
+    if (ids.length === 0) {
+      toasts.push(t("mods.delete.no_selection"), "info", 2000);
+      return;
+    }
+    const steamCount = countSteamMods(ids);
+    if (isSteamDeleteAction(action)) {
+      if (!steamStatus.canSubscribe) {
+        toasts.push(t("integrations.steam.subscribe.unavailable"), "error", 2600);
+        return;
+      }
+      if (steamCount === 0) {
+        toasts.push(t("integrations.steam.subscribe.no_pfid"), "error", 2600);
+        return;
+      }
+    }
+    pendingDelete = { action, ids, steamCount };
+  }
+
+  async function confirmDelete(): Promise<void> {
+    const request = pendingDelete;
+    pendingDelete = null;
+    if (!request) return;
+    deleting = true;
+    try {
+      await runModDelete(request.action, request.ids);
+    } finally {
+      deleting = false;
+    }
+  }
+
+  function onWindowPointerDown(event: PointerEvent): void {
+    if (!deleteMenuOpen) return;
+    if (deleteMenuWrap && event.target instanceof Node && deleteMenuWrap.contains(event.target)) {
+      return;
+    }
+    deleteMenuOpen = false;
+  }
+
   function onWindowKeydown(event: KeyboardEvent): void {
     if (event.defaultPrevented || event.key !== "Escape") return;
-    if (confirmClear) confirmClear = false;
+    if (deleteMenuOpen) deleteMenuOpen = false;
+    else if (pendingDelete) pendingDelete = null;
+    else if (confirmClear) confirmClear = false;
     else if (ioMode) ioMode = null;
     else if (rentryOpen) rentryOpen = false;
     else if (checkOpen) checkOpen = false;
@@ -89,7 +165,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onWindowKeydown} />
+<svelte:window onkeydown={onWindowKeydown} onpointerdown={onWindowPointerDown} />
 
 <div class="page page-mods">
   <div class="page-header">
@@ -142,6 +218,37 @@
         <Icon name="upload" size={15} />
         <span class="label">{t("modio.menu.export")}</span>
       </button>
+      <div class="delete-menu-wrap" bind:this={deleteMenuWrap}>
+        <button
+          class="btn ghost danger"
+          title={deleteHint}
+          aria-label={t("mods.delete.action")}
+          aria-haspopup="menu"
+          aria-expanded={deleteMenuOpen}
+          disabled={deleteDisabled}
+          onclick={toggleDeleteMenu}
+        >
+          <Icon name="trash" size={15} />
+          <span class="label">{t("mods.delete.action")}</span>
+          <Icon name="chevron-down" size={12} />
+        </button>
+        {#if deleteMenuOpen}
+          <div class="delete-menu" role="menu" aria-label={t("mods.delete.menu_aria")}>
+            {#each DELETE_ACTIONS as action (action)}
+              {#if action === "delete_unsubscribe"}
+                <div class="delete-menu-sep" role="separator"></div>
+              {/if}
+              <button
+                class="delete-menu-item"
+                role="menuitem"
+                onclick={() => chooseDeleteAction(action)}
+              >
+                {t(deleteActionLabelKey(action))}
+              </button>
+            {/each}
+          </div>
+        {/if}
+      </div>
       <button
         class="btn ghost danger"
         title={t("action.clear")}
@@ -276,6 +383,20 @@
   <CheckDialog onclose={() => (checkOpen = false)} />
 {/if}
 
+{#if pendingDelete}
+  <ConfirmDialog
+    title={t(deleteTitleKey(pendingDelete.action))}
+    message={t(deleteMessageKey(pendingDelete.action), {
+      count: pendingDelete.ids.length,
+      steamCount: pendingDelete.steamCount,
+    })}
+    confirmLabel={t(deleteConfirmKey(pendingDelete.action))}
+    danger
+    onconfirm={() => void confirmDelete()}
+    oncancel={() => (pendingDelete = null)}
+  />
+{/if}
+
 {#if confirmClear}
   <ConfirmDialog
     title={t("confirm.clear.title")}
@@ -303,5 +424,51 @@
 
   .page-actions :global(.btn.ghost.danger:hover:not(:disabled)) {
     border-color: var(--danger);
+  }
+
+  .delete-menu-wrap {
+    position: relative;
+  }
+
+  .delete-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 50;
+    min-width: 230px;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    background: var(--elevated);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+  }
+
+  .delete-menu-item {
+    display: flex;
+    align-items: center;
+    height: 30px;
+    padding: 0 10px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .delete-menu-item:hover,
+  .delete-menu-item:focus-visible {
+    background: var(--accent-soft);
+    color: var(--accent);
+    outline: none;
+  }
+
+  .delete-menu-sep {
+    height: 1px;
+    margin: 4px 2px;
+    background: var(--border);
   }
 </style>

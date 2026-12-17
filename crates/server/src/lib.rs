@@ -18,6 +18,7 @@ pub mod instance;
 mod instance_paths;
 mod launch;
 mod log_tools;
+mod mods_delete;
 mod mods_io;
 mod mods_view;
 pub mod player_log;
@@ -80,6 +81,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/instances/switch", post(api::switch_instance))
         .route("/api/mods", get(api::list_mods))
         .route("/api/mods/active", post(api::set_active_mods))
+        .route("/api/mods/delete", post(mods_delete::delete_mods))
         .route("/api/mods/import", post(mods_io::import_mods))
         .route("/api/mods/export", get(mods_io::export_mods))
         .route("/api/launch", post(launch::start))

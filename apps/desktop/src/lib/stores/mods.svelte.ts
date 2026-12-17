@@ -9,6 +9,8 @@ import {
   ALL_SOURCES,
   type ListId,
   type ModAuxPatch,
+  type ModDeleteAction,
+  type ModDeleteResult,
   type ModDetail,
   type ModQuery,
   type ModSummary,
@@ -317,6 +319,27 @@ export class ModsStore {
   /** 保存颜色 / 标签 / 备注 / 忽略警告；同步详情缓存与两个列表里的摘要字段。 */
   async patchAux(id: string, patch: ModAuxPatch): Promise<void> {
     await this.patchAuxMany([id], patch);
+  }
+
+  /** 批量删除模组（ADR 0020）；成功后剔除详情缓存、重载列表并通知外层刷新计数。 */
+  async deleteMods(action: ModDeleteAction, ids: readonly string[]): Promise<ModDeleteResult> {
+    const unique = [...new Set(ids)];
+    const result = await getApi().deleteMods(action, unique);
+    if (result.deleted.length > 0) {
+      const removed = new Set(result.deleted);
+      const nextDetails = { ...this.details };
+      for (const id of removed) delete nextDetails[id];
+      this.details = nextDetails;
+      if (this.selectedId && removed.has(this.selectedId)) {
+        this.selectedId = null;
+        this.detailError = null;
+        this.detailLoading = false;
+      }
+      await this.refreshAll();
+      this.onChanged?.();
+    }
+    if (result.subscription_task_id) await tasks.load();
+    return result;
   }
 
   async toggleActive(id: string): Promise<void> {

@@ -4,6 +4,7 @@
 //! 保真口径见 [`mods_config`]（ADR 0002 D4 / H8）。
 
 mod about;
+mod delete;
 mod import;
 mod kind;
 mod model;
@@ -13,6 +14,7 @@ mod save_list;
 mod scan;
 
 pub use about::{AboutOptions, ParsedAbout, parse as parse_about};
+pub use delete::{DeleteAction, DeleteError, DeleteOutcome, remove_mod as delete_mod_dir};
 pub use import::{ModImportPlan, ModImportSummary, resolve_import};
 pub use kind::is_csharp_mod;
 pub use model::{AboutXml, InvalidReason, ListedMod, ModDependency, ModSummary, ModType, Rules};

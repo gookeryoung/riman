@@ -32,10 +32,10 @@ pub use error::{CoreError, CoreResult};
 pub use instances::{Instance, has_rimworld_executable, rimworld_executable};
 pub use logs::{LogLevel, LogLine, LogStats, PlayerLogReport, analyze_player_log};
 pub use mods::{
-    AboutOptions, AboutXml, InvalidReason, ListedMod, ModDependency, ModEntry, ModImportPlan,
-    ModImportSummary, ModScanner, ModSummary, ModType, ModsConfig, PackageId, Rules, ScanOptions,
-    detect_mod_type, find_preview, is_csharp_mod, parse_save_mod_ids, resolve_import, scan_mod_dir,
-    scan_root,
+    AboutOptions, AboutXml, DeleteAction, DeleteError, DeleteOutcome, InvalidReason, ListedMod,
+    ModDependency, ModEntry, ModImportPlan, ModImportSummary, ModScanner, ModSummary, ModType,
+    ModsConfig, PackageId, Rules, ScanOptions, delete_mod_dir, detect_mod_type, find_preview,
+    is_csharp_mod, parse_save_mod_ids, resolve_import, scan_mod_dir, scan_root,
 };
 pub use paths::{InstanceLock, Paths, RootSource};
 pub use settings::{LoadStatus, LoadedSettings, Settings, SettingsStore};

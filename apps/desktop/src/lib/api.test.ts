@@ -461,6 +461,33 @@ describe("模组 aux 端点", () => {
   });
 });
 
+describe("模组删除端点", () => {
+  it("POST /api/mods/delete 提交 action 与 ids", async () => {
+    const result = {
+      deleted: ["a"],
+      failed: [],
+      skipped: [],
+      subscription_task_id: null,
+      warning: null,
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse(result)) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    await expect(api.deleteMods("delete_keep_dds", ["a"])).resolves.toEqual(result);
+
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("http://x/api/mods/delete");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      action: "delete_keep_dds",
+      ids: ["a"],
+    });
+  });
+});
+
 describe("启动与模组列表导入导出端点", () => {
   it("launch / import / export 使用约定的方法、路径与请求体", async () => {
     const responses = [
@@ -750,6 +777,7 @@ describe("数据根迁移端点（ADR 0014）", () => {
     });
     expect(JSON.parse(String(calls[2]?.[1].body))).toEqual({ token: "f1", reveal: true });
   });
+
   it("问题排查 API 读取审计并携带 confirm 执行动作", async () => {
     const fetchImpl = vi.fn(async (url: string) => {
       if (url.endsWith("/api/troubleshoot/audit")) {
@@ -782,7 +810,6 @@ describe("数据根迁移端点（ADR 0014）", () => {
       confirm: true,
     });
   });
-
 
   it("SSE 解析 migration_progress（含失败 error 字段）", () => {
     const parser = new SseParser();

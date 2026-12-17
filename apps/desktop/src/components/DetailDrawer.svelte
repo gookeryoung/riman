@@ -21,7 +21,7 @@
     subscriptionMessageKey,
     subscriptionTitleKey,
   } from "$lib/steamSubscriptions";
-  import type { ModAuxPatch, SteamSubscriptionAction } from "$lib/types";
+  import type { ModAuxPatch } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
 
   interface Props {
@@ -52,7 +52,7 @@
       ? t("integrations.steam.subscribe.no_pfid")
       : t("integrations.steam.subscribe.unavailable"),
   );
-  let confirmSub = $state<SteamSubscriptionAction | null>(null);
+  let confirmSub = $state<"unsubscribe" | "resubscribe" | null>(null);
   let previewFailed = $state(false);
   let savingAux = $state(false);
   let colorEnabled = $state(false);
@@ -152,7 +152,7 @@
     void steamStatus.load();
   });
 
-  function requestSteamAction(action: SteamSubscriptionAction): void {
+  function requestSteamAction(action: "unsubscribe" | "resubscribe"): void {
     if (!detail) return;
     if (!steamStatus.canSubscribe) {
       toasts.push(t("integrations.steam.subscribe.unavailable"), "error", 2600);
@@ -241,14 +241,6 @@
       <button class="btn sm" onclick={() => moveTo("bottom")}>
         <Icon name="chevron-down" size={13} />
         {t("detail.move_bottom")}
-      </button>
-      <button
-        class="btn sm"
-        disabled={!canSteamAction}
-        title={canSteamAction ? undefined : steamActionHint}
-        onclick={() => requestSteamAction("subscribe")}
-      >
-        {t("integrations.steam.subscribe")}
       </button>
       <button
         class="btn sm"

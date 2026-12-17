@@ -24,6 +24,9 @@ import type {
   MigrationMode,
   MigrationReport,
   ModAuxPatch,
+  ModDeleteAction,
+  ModDeleteRequest,
+  ModDeleteResult,
   ModDetail,
   ModListFormat,
   ModListImportRequest,
@@ -145,6 +148,8 @@ export interface ApiClient {
   getMod(id: string): Promise<ModDetail>;
   /** 编辑颜色 / 标签 / 备注 / 忽略警告，返回更新后的详情。 */
   patchModAux(id: string, patch: ModAuxPatch): Promise<ModDetail>;
+  /** 批量删除模组（五个删除动作，含 Steam 订阅联动 / DDS 子集删除；ADR 0020）。 */
+  deleteMods(action: ModDeleteAction, ids: string[]): Promise<ModDeleteResult>;
   /** 用完整的活动列表顺序替换服务端活动列表（拖拽 / 启用禁用后调用）。 */
   setActive(active: string[]): Promise<void>;
   startSort(): Promise<TaskRef>;
@@ -288,6 +293,11 @@ export function createApi(options: ApiOptions): ApiClient {
       request<ModDetail>(`/api/mods/${encodeURIComponent(id)}/aux`, {
         method: "PATCH",
         body: JSON.stringify(patch),
+      }),
+    deleteMods: (action, ids) =>
+      request<ModDeleteResult>("/api/mods/delete", {
+        method: "POST",
+        body: JSON.stringify({ action, ids } satisfies ModDeleteRequest),
       }),
     setActive: (active) =>
       request<void>("/api/mods/active", { method: "POST", body: JSON.stringify({ active }) }),

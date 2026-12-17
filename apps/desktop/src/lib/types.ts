@@ -806,6 +806,39 @@ export interface SteamAcfImportResult {
 
 export type SteamSubscriptionAction = "subscribe" | "unsubscribe" | "resubscribe";
 
+/** `POST /api/mods/delete` 的 action（对齐 Python 版 ModDeletionMenu 五个动作，ADR 0020）。 */
+export type ModDeleteAction =
+  | "delete"
+  | "delete_keep_dds"
+  | "delete_dds_only"
+  | "delete_unsubscribe"
+  | "delete_resubscribe";
+
+/** `POST /api/mods/delete` 请求体。 */
+export interface ModDeleteRequest {
+  action: ModDeleteAction;
+  ids: string[];
+}
+
+/** 删除失败 / 跳过条目的原因（`reason` 是稳定机器码）。 */
+export interface ModDeleteFailure {
+  id: string;
+  reason: string;
+}
+
+/** `POST /api/mods/delete` 响应。 */
+export interface ModDeleteResult {
+  /** 删除成功的 `path_hash`（保持请求顺序）。 */
+  deleted: string[];
+  failed: ModDeleteFailure[];
+  /** 按规则不参与删除的条目（如官方内容 `official_expansion`）。 */
+  skipped: ModDeleteFailure[];
+  /** 删除后提交的 `steamworks` 任务 id；未提交时为 `null`。 */
+  subscription_task_id: string | null;
+  /** 非致命告警（ACF 清理 / 订阅任务提交失败等）。 */
+  warning: string | null;
+}
+
 /** `POST /api/steam/workshop/check-updates` 任务的 `detail`。 */
 export interface SteamWorkshopUpdateDetail {
   checked: number;
@@ -942,6 +975,7 @@ export interface RentryUploadResult {
   mod_count: number;
   truncated: boolean;
 }
+
 /** `GET /api/troubleshoot/audit` 的检查项状态。 */
 export type TroubleshootCheckStatus = "ok" | "warning" | "error" | "skipped";
 
