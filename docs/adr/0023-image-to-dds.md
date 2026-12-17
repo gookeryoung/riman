@@ -97,14 +97,14 @@ RimSort 已集成外部 `todds` 做整批纹理优化 / 清理（`crates/integra
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `crates/core/src/textures/mod.rs`、`crates/integrations/src/todds.rs`、`crates/server/src/textures.rs`、`apps/desktop/src/components/tools/TextureConvertDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte` | `crates/core/src/textures/mod.rs`、`crates/integrations/src/todds.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | — |
+| P0 | 已落地 | `crates/core/src/textures/mod.rs`、`crates/integrations/src/todds.rs`、`crates/server/src/textures.rs`、`apps/desktop/src/components/tools/TextureConvertDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte` | `crates/core/src/textures/mod.rs`、`crates/integrations/src/todds.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | `a009e59` |
 | P1 | 未开始 | 待评估 | 待评估 | — |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0
-- 已完成：ADR 定为 Accepted；core / integrations / server / 前端 / 测试代码落盘，待提交后回填落地状态。
-- 下一步：运行 `make check`、`make ui` 与文档门禁，提交代码后把 P0 状态改为「已落地」并回填 commit sha。
-- 已知坑：TODDS 无 BC3、`-fs` 是 4 的倍数不是 2 的幂；Windows `rename` 不能覆盖已存在目标，覆盖模式先移除旧目标；未配置 TODDS 的环境只验证门控与 mock，不运行真实二进制。
+- 当前阶段：P1（未开始）
+- 已完成：P0 已落地（`a009e59`）：core 规划、TODDS 参数与执行适配、`POST /api/textures/convert` 与 `texture_convert` 任务、前端入口与转换对话框、S0010 契约与测试；`make check`、`make ui` 与文档门禁通过。
+- 下一步：P1 任意本地图片 / 单张转换 / 浏览器上传（见分期与后果）；需要时按现行规则另开 ADR 或继续本 ADR 的 P1。
+- 已知坑：TODDS 无 BC3、`-fs` 是 4 的倍数不是 2 的幂；Windows `rename` 不能覆盖已存在目标，覆盖模式先移除旧目标；未配置 TODDS 的环境只验证门控与 mock，不运行真实二进制；S0006 / S0007 已接近 32 KB 上限，图片转 DDS 详细契约放在 S0010。
