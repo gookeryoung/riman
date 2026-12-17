@@ -246,25 +246,27 @@
 
     <div class="page-actions">
       <button
-        class="btn ghost icon-action"
+        class="btn ghost"
         title={t("action.restore")}
         aria-label={t("action.restore")}
         disabled={settings.readOnly}
         onclick={onrestore}
       >
         <Icon name="undo" size={15} />
+        <span class="label">{t("action.restore")}</span>
       </button>
       <button
-        class="btn ghost icon-action"
+        class="btn ghost"
         title={t("action.check")}
         aria-label={t("action.check")}
         onclick={() => (checkOpen = true)}
       >
         <Icon name="search" size={15} />
+        <span class="label">{t("action.check")}</span>
       </button>
       <div class="menu-wrap" bind:this={deleteMenuWrap}>
         <button
-          class="btn ghost danger icon-action menu-trigger"
+          class="btn ghost danger"
           title={deleteHint ?? t("mods.delete.action")}
           aria-label={t("mods.delete.action")}
           aria-haspopup="menu"
@@ -273,6 +275,7 @@
           onclick={toggleDeleteMenu}
         >
           <Icon name="trash" size={15} />
+          <span class="label">{t("mods.delete.action")}</span>
           <Icon name="chevron-down" size={12} />
         </button>
         {#if deleteMenuOpen}
@@ -294,7 +297,7 @@
       </div>
       <div class="menu-wrap" bind:this={toolsMenuWrap}>
         <button
-          class="btn ghost icon-action menu-trigger"
+          class="btn ghost"
           title={t("mods.tools.action")}
           aria-label={t("mods.tools.action")}
           aria-haspopup="menu"
@@ -302,6 +305,7 @@
           onclick={toggleToolsMenu}
         >
           <Icon name="wrench" size={15} />
+          <span class="label">{t("mods.tools.action")}</span>
           <Icon name="chevron-down" size={12} />
         </button>
         {#if toolsMenuOpen}
@@ -556,17 +560,6 @@
 
   .page-actions :global(.btn.ghost.danger:hover:not(:disabled)) {
     border-color: var(--danger);
-  }
-
-  .icon-action {
-    width: 30px;
-    padding: 0;
-  }
-
-  .menu-trigger {
-    width: auto;
-    padding: 0 5px;
-    gap: 2px;
   }
 
   .menu-wrap {
