@@ -1771,7 +1771,8 @@ select.settings-input {
   color: var(--faint);
 }
 
-.mod-row.invalid .mod-name {
+.mod-row.invalid .mod-name,
+.mod-row.version-mismatch .mod-name {
   color: var(--danger);
 }
 
@@ -1799,6 +1800,11 @@ select.settings-input {
 .badge.warn {
   background: var(--warning-soft);
   color: var(--warning);
+}
+
+.badge.mismatch {
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 
 .badge.error {

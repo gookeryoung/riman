@@ -4,6 +4,7 @@
   import { formatVersionTag, safeCssColor } from "$lib/format";
   import type { ModSource, ModSummary } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
+  import { hasVersionMismatch } from "./issues";
 
   interface Props {
     mod: ModSummary;
@@ -26,6 +27,8 @@
 
   const color = $derived(safeCssColor(mod.color));
   const versionTag = $derived(formatVersionTag(mod.version));
+  // 支持的版本与当前游戏版本不一致：模组名与警告徽标统一用红色提醒。
+  const versionMismatch = $derived(hasVersionMismatch(mod.warnings));
   // 官方本体 / DLC（来自 `<game_folder>/Data`）在列表里单独标记；DLC 可从活动列表移出以不载入。
   const isOfficial = $derived(mod.source === "expansion");
   const isBaseGame = $derived(
@@ -60,6 +63,7 @@
 <div
   class="mod-row {selected ? 'selected' : ''} {mod.valid ? '' : 'invalid'}"
   class:official={isOfficial}
+  class:version-mismatch={versionMismatch}
   role="option"
   aria-selected={selected}
   data-id={mod.id}
@@ -97,7 +101,7 @@
       </span>
     {/if}
     {#if mod.warnings.length > 0}
-      <span class="badge warn" title={warningTitle}>
+      <span class="badge {versionMismatch ? 'mismatch' : 'warn'}" title={warningTitle}>
         <Icon name="warning" size={11} />
         {mod.warnings.length}
       </span>

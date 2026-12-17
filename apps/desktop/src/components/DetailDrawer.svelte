@@ -7,6 +7,7 @@
   import { errorMessage } from "$lib/errors";
   import { formatBytes, formatUnix, formatVersionTag } from "$lib/format";
   import { t } from "$lib/i18n/index.svelte";
+  import { hasVersionMismatch, VERSION_MISMATCH_WARNING } from "$lib/list/issues";
   import {
     COLOR_PRESETS,
     formatTagsInput,
@@ -43,6 +44,8 @@
   const hasIssues = $derived(
     Boolean(detail && (detail.errors.length > 0 || detail.warnings.length > 0)),
   );
+  // 支持的版本与当前游戏版本不一致：警告区与对应 chip 用红色提醒。
+  const versionMismatch = $derived(detail ? hasVersionMismatch(detail.warnings) : false);
   const isOfficial = $derived(detail?.source === "expansion");
   const officialBadge = $derived(
     isOfficial ? (detail?.package_id.toLowerCase() === BASE_GAME_PACKAGE_ID ? "CORE" : "DLC") : null,
@@ -305,7 +308,12 @@
       </div>
 
       {#if hasIssues}
-        <div class="detail-alert" class:error={!detail.valid} class:warning={detail.valid} role="status">
+        <div
+          class="detail-alert"
+          class:error={!detail.valid}
+          class:warning={detail.valid && !versionMismatch}
+          role="status"
+        >
           <Icon name={detail.valid ? "warning" : "error"} size={14} />
           <div class="detail-alert-body">
             <div class="detail-alert-title">
@@ -316,7 +324,12 @@
                 <span class="tag-chip danger" title={code}>{reasonLabel(code)}</span>
               {/each}
               {#each detail.warnings as warning (warning)}
-                <span class="tag-chip warning" title={warning}>{warningLabel(warning)}</span>
+                <span
+                  class="tag-chip {warning === VERSION_MISMATCH_WARNING ? 'danger' : 'warning'}"
+                  title={warning}
+                >
+                  {warningLabel(warning)}
+                </span>
               {/each}
             </div>
           </div>

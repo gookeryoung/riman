@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { ModSummary } from "../types";
-import { countSelectedIssues } from "./issues";
+import { countSelectedIssues, hasVersionMismatch } from "./issues";
 
 function mod(id: string, warnings: number, errors: number): ModSummary {
   return {
@@ -45,5 +45,17 @@ describe("countSelectedIssues", () => {
 
   it("重复 id 只计一次", () => {
     expect(countSelectedIssues(items, ["a", "a"])).toEqual({ warnings: 2, errors: 1 });
+  });
+});
+
+describe("hasVersionMismatch", () => {
+  it("含 version_mismatch 时为 true（含与其它警告并存）", () => {
+    expect(hasVersionMismatch(["version_mismatch"])).toBe(true);
+    expect(hasVersionMismatch(["use_this_instead", "version_mismatch"])).toBe(true);
+  });
+
+  it("无警告或只有其它警告时为 false", () => {
+    expect(hasVersionMismatch([])).toBe(false);
+    expect(hasVersionMismatch(["use_this_instead"])).toBe(false);
   });
 });
