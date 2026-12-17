@@ -47,7 +47,7 @@ pub use mods::{
 pub use paths::{InstanceLock, Paths, RootSource};
 pub use settings::{LoadStatus, LoadedSettings, Settings, SettingsStore};
 pub use textures::state::{
-    TODDS_CONVERTED_SCHEMA_VERSION, ToddsConvertedEntry, ToddsConvertedState,
+    TODDS_CONVERTED_SCHEMA_VERSION, ToddsConvertedEntry, ToddsConvertedSource, ToddsConvertedState,
     load_todds_converted_file, mod_fingerprint, save_todds_converted_file,
 };
 pub use textures::{

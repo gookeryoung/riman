@@ -137,6 +137,7 @@ export function encodeModQuery(query: ModQuery): URLSearchParams {
   if (query.tags.length > 0) params.set("tags", query.tags.join(","));
   params.set("tag_mode", query.tag_mode);
   params.set("include_no_tags", String(query.include_no_tags));
+  params.set("todds", query.todds);
   if (query.sort) params.set("sort", query.sort);
   params.set("desc", String(query.desc));
   params.set("offset", String(query.offset));

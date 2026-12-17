@@ -21,6 +21,8 @@ function mod(id: string, warnings: number, errors: number): ModSummary {
     errors: Array.from({ length: errors }, (_, index) => `e${index}`),
     updated_at: null,
     todds_converted: false,
+    todds_converted_at: null,
+    todds_converted_source: null,
   };
 }
 

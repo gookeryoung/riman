@@ -21,6 +21,7 @@ const query: ModQuery = {
   tags: ["QoL", "UI"],
   tag_mode: "all",
   include_no_tags: true,
+  todds: "converted",
   sort: "modified_time",
   desc: true,
   offset: 40,
@@ -58,6 +59,7 @@ describe("encodeModQuery", () => {
     expect(params.get("tags")).toBe("QoL,UI");
     expect(params.get("tag_mode")).toBe("all");
     expect(params.get("include_no_tags")).toBe("true");
+    expect(params.get("todds")).toBe("converted");
     expect(params.get("sort")).toBe("modified_time");
     expect(params.get("desc")).toBe("true");
     expect(params.get("offset")).toBe("40");

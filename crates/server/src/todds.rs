@@ -468,7 +468,10 @@ async fn run_todds(
                 match action {
                     ToddsAction::Optimize => {
                         let hit = target_hit_mods(&state, &targets, true);
-                        state.mark_todds_converted(&hit);
+                        state.mark_todds_converted(
+                            &hit,
+                            rimsort_core::ToddsConvertedSource::ToddsOptimize,
+                        );
                     }
                     ToddsAction::Clean => {
                         let ids: Vec<String> = target_hit_mods(&state, &targets, false)
@@ -594,7 +597,7 @@ pub(crate) async fn run_for_launch(state: &AppState) -> LaunchToddsOutcome {
         Ok(_) => {
             if !dry_run {
                 let hit = target_hit_mods(state, &targets, true);
-                state.mark_todds_converted(&hit);
+                state.mark_todds_converted(&hit, rimsort_core::ToddsConvertedSource::LaunchHook);
             }
             LaunchToddsOutcome::succeeded()
         }

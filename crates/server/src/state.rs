@@ -14,7 +14,10 @@ use std::time::{Duration, Instant};
 
 use rimsort_core::migration::{self, LegacyStats, MigrationStatus};
 use rimsort_core::settings::{UiPrefs, UiPrefsStore};
-use rimsort_core::{ListedMod, LoadStatus, ModSummary, Paths, SettingsStore, ToddsConvertedState};
+use rimsort_core::{
+    ListedMod, LoadStatus, ModSummary, Paths, SettingsStore, ToddsConvertedEntry,
+    ToddsConvertedSource, ToddsConvertedState,
+};
 use rimsort_integrations::autodetect::{self, DetectedPaths};
 use rimsort_integrations::github::DEFAULT_BASE_URL as GITHUB_BASE_URL;
 use rimsort_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
@@ -1037,8 +1040,15 @@ impl AppState {
         read_lock(&self.inner.todds_converted_state).is_converted(item)
     }
 
+    /// 单个模组当前有效的已转换记录（详情接口用）。
+    pub fn todds_converted_entry(&self, item: &ListedMod) -> Option<ToddsConvertedEntry> {
+        read_lock(&self.inner.todds_converted_state)
+            .converted_entry(item)
+            .cloned()
+    }
+
     /// 标记一批模组为已转换（官方内容自动跳过），并原子落盘。
-    pub fn mark_todds_converted(&self, items: &[ListedMod]) {
+    pub fn mark_todds_converted(&self, items: &[ListedMod], source: ToddsConvertedSource) {
         if items.is_empty() {
             return;
         }
@@ -1049,7 +1059,7 @@ impl AppState {
                 if rimsort_core::is_official_mod(item) {
                     continue;
                 }
-                changed |= state.mark(item, now);
+                changed |= state.mark(item, now, source);
             }
             changed
         });

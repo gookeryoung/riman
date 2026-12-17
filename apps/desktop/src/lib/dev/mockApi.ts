@@ -573,10 +573,13 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       await wait(DELAY_MS / 2);
       const detail: ModDetail | null = fixture.detail(id);
       if (!detail) throw new Error(`unknown mod ${id}`);
+      const current = byId.get(id);
       return {
         ...detail,
         active: activeOrder.includes(id),
-        todds_converted: byId.get(id)?.todds_converted ?? detail.todds_converted,
+        todds_converted: current?.todds_converted ?? detail.todds_converted,
+        todds_converted_at: current?.todds_converted_at ?? detail.todds_converted_at,
+        todds_converted_source: current?.todds_converted_source ?? detail.todds_converted_source,
       };
     },
 
@@ -644,6 +647,8 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
           activeOrder = activeOrder.filter((value) => value !== id);
         } else {
           mod.todds_converted = false;
+          mod.todds_converted_at = null;
+          mod.todds_converted_source = null;
         }
         deleted.push(id);
       }
@@ -1566,7 +1571,11 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         return mod;
       });
       const result = demoTask("git-update", `Demo git update finished (${chosen.length})`);
-      for (const mod of chosen) mod.todds_converted = false;
+      for (const mod of chosen) {
+        mod.todds_converted = false;
+        mod.todds_converted_at = null;
+        mod.todds_converted_source = null;
+      }
       const stored = tasks.find((item) => item.id === result.task_id);
       if (stored) {
         stored.detail = {
@@ -1623,11 +1632,14 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       if (action !== "optimize" && action !== "clean") {
         throw new ApiError("invalid_request", "未知的 TODDS 操作", 400);
       }
+      const now = Math.floor(Date.now() / 1000);
       for (const mod of mods) {
         if (mod.source === "expansion" || mod.package_id.toLowerCase().startsWith("ludeon.rimworld")) {
           continue;
         }
         mod.todds_converted = action === "optimize";
+        mod.todds_converted_at = action === "optimize" ? now : null;
+        mod.todds_converted_source = action === "optimize" ? "todds_optimize" : null;
       }
       return demoTask("todds", `Demo TODDS ${action} finished`);
     },
@@ -1693,9 +1705,14 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       ) {
         throw new ApiError("invalid_request", "options.overwrite 只接受 skip / overwrite / rename", 400);
       }
+      const now = Math.floor(Date.now() / 1000);
       for (const id of targets) {
         const mod = byId.get(id);
-        if (mod) mod.todds_converted = true;
+        if (mod) {
+          mod.todds_converted = true;
+          mod.todds_converted_at = now;
+          mod.todds_converted_source = "texture_convert";
+        }
       }
       const message =
         targets.length === 0

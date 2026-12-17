@@ -25,6 +25,7 @@ use crate::event::ServerEvent;
 use crate::instance_paths::{DetectedSuggestions, InstancePaths, InstancePathsPatch};
 use crate::mods_view::{
     self, KindFilter, ListQuery, ModDetail, ModListResponse, SearchField, SortKey, TagMatchMode,
+    ToddsFilter,
 };
 use crate::settings::{SettingsPatch, SettingsSummary};
 use crate::sort_detail::SortWarningsDetail;
@@ -379,6 +380,8 @@ pub struct ModListQuery {
     pub tags: Option<String>,
     pub tag_mode: Option<String>,
     pub include_no_tags: Option<bool>,
+    /// `all` / `converted` / `unconverted`（ADR 0025 P1）。
+    pub todds: Option<String>,
     pub sort: Option<String>,
     pub desc: Option<bool>,
     pub limit: Option<usize>,
@@ -432,6 +435,10 @@ pub async fn list_mods(
         Some(value) => TagMatchMode::parse(value)?,
         None => TagMatchMode::Any,
     };
+    let todds = match query.todds.as_deref() {
+        Some(value) => ToddsFilter::parse(value)?,
+        None => ToddsFilter::All,
+    };
     let sort = match query.sort.as_deref() {
         Some(value) => Some(SortKey::parse(value)?),
         None => None,
@@ -447,6 +454,7 @@ pub async fn list_mods(
         tags,
         tag_mode,
         include_no_tags: query.include_no_tags.unwrap_or(false),
+        todds,
         sort: if active_only { None } else { sort },
         desc: !active_only && query.desc.unwrap_or(false),
     };
@@ -507,7 +515,7 @@ pub async fn get_mod(
     let active = state.is_active(&item.path);
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
     let hint_options = hint_options_for(&state);
-    let todds_converted = state.is_todds_converted(&item);
+    let todds_converted = state.todds_converted_entry(&item);
     let detail = tokio::task::spawn_blocking(move || {
         mods_view::detail(
             &item,
@@ -614,7 +622,7 @@ pub async fn patch_mod_aux(
     let active = state.is_active(&item.path);
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
     let hint_options = hint_options_for(&state);
-    let todds_converted = state.is_todds_converted(&item);
+    let todds_converted = state.todds_converted_entry(&item);
     let detail = tokio::task::spawn_blocking(move || {
         let write_error = |error: rimsort_core::DbError| {
             tracing::warn!(%error, "写入 aux 元数据失败");

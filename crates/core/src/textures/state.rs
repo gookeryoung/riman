@@ -19,6 +19,25 @@ use crate::mods::{ListedMod, find_about};
 
 pub const TODDS_CONVERTED_SCHEMA_VERSION: u32 = 1;
 
+/// 转换来源（ADR 0025 P1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToddsConvertedSource {
+    TextureConvert,
+    ToddsOptimize,
+    LaunchHook,
+}
+
+impl ToddsConvertedSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TextureConvert => "texture_convert",
+            Self::ToddsOptimize => "todds_optimize",
+            Self::LaunchHook => "launch_hook",
+        }
+    }
+}
+
 /// 单条已转换记录。`published_file_id` 与服务端 `steam.rs` 的 pfid 对齐，
 /// 用于 SteamCMD 下载完成 / 订阅变更后按 pfid 清除（ADR 0025 D6）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +48,8 @@ pub struct ToddsConvertedEntry {
     pub fingerprint: String,
     #[serde(default)]
     pub converted_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<ToddsConvertedSource>,
 }
 
 /// 状态文件整体结构。`mods` 以 `path_hash` 为键，不落绝对路径（H12）。
@@ -54,12 +75,18 @@ impl ToddsConvertedState {
     }
 
     /// 记录（或刷新）一个模组的已转换状态；内容有变化时返回 `true`。
-    pub fn mark(&mut self, item: &ListedMod, converted_at: i64) -> bool {
+    pub fn mark(
+        &mut self,
+        item: &ListedMod,
+        converted_at: i64,
+        source: ToddsConvertedSource,
+    ) -> bool {
         let entry = ToddsConvertedEntry {
             package_id: mod_package_id(item),
             published_file_id: normalized_pfid(item),
             fingerprint: mod_fingerprint(item),
             converted_at,
+            source: Some(source),
         };
         if self.mods.get(&item.path_hash) == Some(&entry) {
             return false;
@@ -100,12 +127,16 @@ impl ToddsConvertedState {
         self.mods.len() != before
     }
 
+    /// 模组当前仍有效的已转换记录：`path_hash` 命中，且 packageId 与指纹都一致。
+    pub fn converted_entry(&self, item: &ListedMod) -> Option<&ToddsConvertedEntry> {
+        let entry = self.mods.get(&item.path_hash)?;
+        (entry.package_id == mod_package_id(item) && entry.fingerprint == mod_fingerprint(item))
+            .then_some(entry)
+    }
+
     /// 模组当前是否仍算「已转换」：`path_hash` 命中，且 packageId 与指纹都一致。
     pub fn is_converted(&self, item: &ListedMod) -> bool {
-        let Some(entry) = self.mods.get(&item.path_hash) else {
-            return false;
-        };
-        entry.package_id == mod_package_id(item) && entry.fingerprint == mod_fingerprint(item)
+        self.converted_entry(item).is_some()
     }
 }
 
@@ -263,10 +294,14 @@ mod tests {
         item.published_file_id = Some("  1234567890 ".to_string());
 
         let mut state = ToddsConvertedState::new();
-        assert!(state.mark(&item, 1_700_000_000));
+        assert!(state.mark(&item, 1_700_000_000, ToddsConvertedSource::TextureConvert));
         assert!(state.is_converted(&item));
+        let entry = state.converted_entry(&item).expect("entry");
+        assert_eq!(entry.converted_at, 1_700_000_000);
+        assert_eq!(entry.source, Some(ToddsConvertedSource::TextureConvert));
         // 重复标记但时间不同会刷新记录；完全相同则不动。
-        assert!(!state.mark(&item, 1_700_000_000));
+        assert!(!state.mark(&item, 1_700_000_000, ToddsConvertedSource::TextureConvert));
+        assert!(state.mark(&item, 1_800_000_000, ToddsConvertedSource::ToddsOptimize));
         save_todds_converted_file(&path, &state).expect("save state");
 
         let loaded = load_todds_converted_file(&path)
@@ -276,6 +311,8 @@ mod tests {
         let entry = loaded.mods.get(&item.path_hash).expect("entry");
         assert_eq!(entry.package_id, "author.testmod");
         assert_eq!(entry.published_file_id.as_deref(), Some("1234567890"));
+        assert_eq!(entry.converted_at, 1_800_000_000);
+        assert_eq!(entry.source, Some(ToddsConvertedSource::ToddsOptimize));
 
         // 文件里不落绝对路径。
         let raw = fs::read_to_string(&path).expect("read raw");
@@ -324,6 +361,7 @@ mod tests {
             .expect("some");
         assert_eq!(loaded.mods.len(), 1);
         assert!(loaded.mods.contains_key("good"));
+        assert_eq!(loaded.mods["good"].source, None);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -389,9 +427,9 @@ mod tests {
         let mod_c = listed_mod(&dir.join("c"), "Author.C", ModType::Local);
 
         let mut state = ToddsConvertedState::new();
-        state.mark(&mod_a, 1);
-        state.mark(&mod_b, 2);
-        state.mark(&mod_c, 3);
+        state.mark(&mod_a, 1, ToddsConvertedSource::TextureConvert);
+        state.mark(&mod_b, 2, ToddsConvertedSource::ToddsOptimize);
+        state.mark(&mod_c, 3, ToddsConvertedSource::LaunchHook);
 
         assert!(state.remove(&mod_a.path_hash));
         assert!(!state.remove(&mod_a.path_hash));

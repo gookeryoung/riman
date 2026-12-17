@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use rimsort_core::db::Replacements;
-use rimsort_core::{AuxStore, ListedMod, ModType, ModsConfig, PackageId, ToddsConvertedState};
+use rimsort_core::{
+    AuxStore, ListedMod, ModType, ModsConfig, PackageId, ToddsConvertedEntry, ToddsConvertedState,
+};
 use serde::Serialize;
 
 use crate::error::ApiError;
@@ -37,6 +39,10 @@ pub struct ModSummary {
     pub updated_at: Option<i64>,
     /// TODDS 已转换且指纹仍匹配（ADR 0025）。
     pub todds_converted: bool,
+    /// 已转换记录的转换时间（Unix 秒）；未转换或旧记录为 `null`。
+    pub todds_converted_at: Option<i64>,
+    /// 转换来源（`texture_convert` / `todds_optimize` / `launch_hook`）；未转换或旧记录为 `null`。
+    pub todds_converted_source: Option<&'static str>,
 }
 
 /// 依赖 / 被依赖条目。
@@ -255,6 +261,35 @@ impl TagMatchMode {
     }
 }
 
+/// TODDS 转换状态筛选（`query.todds`，ADR 0025 P1）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToddsFilter {
+    All,
+    Converted,
+    Unconverted,
+}
+
+impl ToddsFilter {
+    pub fn parse(value: &str) -> Result<Self, ApiError> {
+        match value {
+            "all" => Ok(Self::All),
+            "converted" => Ok(Self::Converted),
+            "unconverted" => Ok(Self::Unconverted),
+            other => Err(ApiError::invalid_request(format!(
+                "todds 只接受 all / converted / unconverted，收到 {other}"
+            ))),
+        }
+    }
+
+    fn matches(self, converted: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Converted => converted,
+            Self::Unconverted => !converted,
+        }
+    }
+}
+
 /// 列表排序键（`query.sort`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortKey {
@@ -267,6 +302,7 @@ pub enum SortKey {
     Color,
     Tags,
     Updated,
+    ToddsConverted,
 }
 
 impl SortKey {
@@ -281,8 +317,9 @@ impl SortKey {
             "color" => Ok(Self::Color),
             "tags" => Ok(Self::Tags),
             "updated" => Ok(Self::Updated),
+            "todds_converted" => Ok(Self::ToddsConverted),
             other => Err(ApiError::invalid_request(format!(
-                "sort 只接受 name / author / modified_time / folder_size / version / package_id / color / tags / updated，收到 {other}"
+                "sort 只接受 name / author / modified_time / folder_size / version / package_id / color / tags / updated / todds_converted，收到 {other}"
             ))),
         }
     }
@@ -299,6 +336,7 @@ pub struct ListQuery {
     pub tags: Vec<String>,
     pub tag_mode: TagMatchMode,
     pub include_no_tags: bool,
+    pub todds: ToddsFilter,
     /// `None` = 保持传入顺序（active 列表即加载顺序）。
     pub sort: Option<SortKey>,
     pub desc: bool,
@@ -314,6 +352,7 @@ impl Default for ListQuery {
             tags: Vec::new(),
             tag_mode: TagMatchMode::Any,
             include_no_tags: false,
+            todds: ToddsFilter::All,
             sort: None,
             desc: false,
         }
@@ -417,7 +456,7 @@ fn summarize(
     kind: &'static str,
     aux: &AuxFacts,
     hints: &HintView,
-    todds_converted: bool,
+    todds: Option<&ToddsConvertedEntry>,
 ) -> ModSummary {
     let about = item.about.as_ref();
     ModSummary {
@@ -444,7 +483,9 @@ fn summarize(
             .map(|reason| reason.code().to_string())
             .collect(),
         updated_at: aux.workshop_updated,
-        todds_converted,
+        todds_converted: todds.is_some(),
+        todds_converted_at: todds.map(|entry| entry.converted_at),
+        todds_converted_source: todds.and_then(|entry| entry.source.map(|source| source.as_str())),
     }
 }
 
@@ -488,6 +529,10 @@ pub fn list(
         {
             continue;
         }
+        let converted = todds_converted.converted_entry(item);
+        if !query.todds.matches(converted.is_some()) {
+            continue;
+        }
         let facts = aux_of(item);
         if !matches_tags(
             &facts.tags,
@@ -503,7 +548,7 @@ pub fn list(
             kind,
             &facts,
             &hints,
-            todds_converted.is_converted(item),
+            converted,
         );
         if let Some(needle) = &needle
             && !matches_needle(item, &summary, &facts, query.field, needle)
@@ -544,6 +589,11 @@ pub fn list(
                 SortKey::Color => SortValue::Text(summary.color.clone().unwrap_or_default()),
                 SortKey::Tags => SortValue::Text(summary.tags.join(",")),
                 SortKey::Updated => SortValue::Number(summary.updated_at.unwrap_or(0)),
+                SortKey::ToddsConverted => SortValue::Number(if summary.todds_converted {
+                    summary.todds_converted_at.unwrap_or(1)
+                } else {
+                    0
+                }),
             }
         };
         if query.desc {
@@ -666,7 +716,7 @@ pub fn detail(
     active: bool,
     dbs_dir: &Path,
     hint_options: &HintOptions,
-    todds_converted: bool,
+    todds_converted: Option<ToddsConvertedEntry>,
 ) -> ModDetail {
     let aux = AuxView::open(dbs_dir);
     let hints = HintView::load(dbs_dir, hint_options);
@@ -674,7 +724,14 @@ pub fn detail(
         .as_ref()
         .map(|view| view.facts(item))
         .unwrap_or_default();
-    let summary = summarize(item, active, kind_of(item), &facts, &hints, todds_converted);
+    let summary = summarize(
+        item,
+        active,
+        kind_of(item),
+        &facts,
+        &hints,
+        todds_converted.as_ref(),
+    );
     let replacement = if summary
         .warnings
         .iter()

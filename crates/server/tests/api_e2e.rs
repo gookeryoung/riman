@@ -12197,6 +12197,14 @@ async fn texture_convert_marks_todds_converted_and_persists_until_mod_changes() 
         .await;
         assert_eq!(status, StatusCode::OK, "实际：{detail}");
         assert_eq!(detail["todds_converted"], true, "实际：{detail}");
+        assert_eq!(
+            detail["todds_converted_source"], "texture_convert",
+            "实际：{detail}"
+        );
+        assert!(
+            detail["todds_converted_at"].as_i64().is_some(),
+            "应记录转换时间：{detail}"
+        );
     }
     let (_, detail_official) = call(
         app.clone(),
@@ -12212,6 +12220,50 @@ async fn texture_convert_marks_todds_converted_and_persists_until_mod_changes() 
         .find(|item| item["id"] == item_a.path_hash)
         .expect("列表应包含 ModA");
     assert_eq!(listed_a["todds_converted"], true, "实际：{list}");
+    assert_eq!(
+        listed_a["todds_converted_source"], "texture_convert",
+        "实际：{list}"
+    );
+    assert!(
+        listed_a["todds_converted_at"].as_i64().is_some(),
+        "列表应带转换时间：{list}"
+    );
+    let (_, converted_only) = call(
+        app.clone(),
+        get_with_token("/api/mods?todds=converted&limit=50"),
+    )
+    .await;
+    assert_eq!(converted_only["total"], 2, "实际：{converted_only}");
+    let (_, unconverted_only) = call(
+        app.clone(),
+        get_with_token("/api/mods?todds=unconverted&limit=50"),
+    )
+    .await;
+    assert_eq!(unconverted_only["total"], 1, "实际：{unconverted_only}");
+    assert_eq!(unconverted_only["items"][0]["id"], official.path_hash);
+    let (_, sorted_desc) = call(
+        app.clone(),
+        get_with_token("/api/mods?sort=todds_converted&desc=true&limit=50"),
+    )
+    .await;
+    let sorted_desc_items = sorted_desc["items"].as_array().expect("items");
+    assert_eq!(
+        sorted_desc_items.last().map(|item| item["id"].clone()),
+        Some(Value::from(official.path_hash.clone())),
+        "已转换排前：{sorted_desc}"
+    );
+    let (_, sorted_asc) = call(
+        app.clone(),
+        get_with_token("/api/mods?sort=todds_converted&desc=false&limit=50"),
+    )
+    .await;
+    assert_eq!(
+        sorted_asc["items"][0]["id"],
+        Value::from(official.path_hash.clone()),
+        "未转换排前：{sorted_asc}"
+    );
+    let (status, invalid) = call(app.clone(), get_with_token("/api/mods?todds=invalid")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{invalid}");
 
     let state_path = root.join("todds-converted.json");
     let raw = std::fs::read_to_string(&state_path).expect("状态文件应落盘");
@@ -12394,6 +12446,19 @@ async fn todds_optimize_and_clean_update_todds_converted_state() {
     let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
     assert_eq!(task["status"], "succeeded", "实际：{task}");
     assert_eq!(detail(item_a.path_hash.clone()).await, true);
+    let (_, optimized) = call(
+        app.clone(),
+        get_with_token(&format!("/api/mods/{}", item_a.path_hash)),
+    )
+    .await;
+    assert_eq!(
+        optimized["todds_converted_source"], "todds_optimize",
+        "实际：{optimized}"
+    );
+    assert!(
+        optimized["todds_converted_at"].as_i64().is_some(),
+        "实际：{optimized}"
+    );
     assert_eq!(detail(item_no.path_hash.clone()).await, false);
     assert_eq!(detail(official.path_hash.clone()).await, false);
 
@@ -12437,6 +12502,19 @@ async fn todds_optimize_and_clean_update_todds_converted_state() {
     let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
     assert_eq!(task["status"], "succeeded", "实际：{task}");
     assert_eq!(detail(item_a.path_hash.clone()).await, true);
+    let (_, optimized) = call(
+        app.clone(),
+        get_with_token(&format!("/api/mods/{}", item_a.path_hash)),
+    )
+    .await;
+    assert_eq!(
+        optimized["todds_converted_source"], "todds_optimize",
+        "实际：{optimized}"
+    );
+    assert!(
+        optimized["todds_converted_at"].as_i64().is_some(),
+        "实际：{optimized}"
+    );
     assert_eq!(detail(item_no.path_hash.clone()).await, false);
 
     std::fs::remove_dir_all(&root).ok();
@@ -12484,7 +12562,10 @@ async fn mods_delete_actions_clear_todds_converted_state() {
         })
         .cloned()
         .expect("ModDdsOnly");
-    state.mark_todds_converted(&[all.clone(), keep.clone(), dds.clone()]);
+    state.mark_todds_converted(
+        &[all.clone(), keep.clone(), dds.clone()],
+        rimsort_core::ToddsConvertedSource::ToddsOptimize,
+    );
     assert!(state.is_todds_converted(&all));
     assert!(state.is_todds_converted(&keep));
     assert!(state.is_todds_converted(&dds));
@@ -12535,7 +12616,10 @@ async fn zip_overwrite_clears_todds_converted_and_abort_keeps_it() {
         })
         .cloned()
         .expect("BareZip");
-    state.mark_todds_converted(std::slice::from_ref(&item));
+    state.mark_todds_converted(
+        std::slice::from_ref(&item),
+        rimsort_core::ToddsConvertedSource::ToddsOptimize,
+    );
     assert!(state.is_todds_converted(&item));
     let app = router(state.clone());
 
@@ -12599,7 +12683,10 @@ async fn git_update_clears_todds_converted_only_when_updated() {
                 .is_some_and(|id| id.as_str() == "Test.GitMod")
         })
         .expect("Git 模组应已扫描");
-    state.mark_todds_converted(std::slice::from_ref(&item));
+    state.mark_todds_converted(
+        std::slice::from_ref(&item),
+        rimsort_core::ToddsConvertedSource::ToddsOptimize,
+    );
     assert!(state.is_todds_converted(&item));
 
     std::fs::write(source.join("README.md"), b"upstream-v2").expect("改上游文件");
@@ -12621,7 +12708,10 @@ async fn git_update_clears_todds_converted_only_when_updated() {
     assert!(!state.is_todds_converted(&updated));
 
     // UpToDate 不清除：重新标记后再更新一次（无新提交）。
-    state.mark_todds_converted(std::slice::from_ref(&updated));
+    state.mark_todds_converted(
+        std::slice::from_ref(&updated),
+        rimsort_core::ToddsConvertedSource::ToddsOptimize,
+    );
     assert!(state.is_todds_converted(&updated));
     let (status, response) = call(
         app.clone(),
@@ -12652,7 +12742,10 @@ async fn steam_download_clears_todds_converted_by_completed_pfid() {
     let mut b = listed_with_pfid("C:/mods/WorkshopB", "Test.B", "B", true, "222");
     b.path_hash = rimsort_core::hash::path_hash(&b.path);
     state.set_mods(vec![a.clone(), b.clone()]);
-    state.mark_todds_converted(&[a.clone(), b.clone()]);
+    state.mark_todds_converted(
+        &[a.clone(), b.clone()],
+        rimsort_core::ToddsConvertedSource::ToddsOptimize,
+    );
     assert!(state.is_todds_converted(&a));
     state.set_steamcmd(Some(write_fake_steamcmd(&root, false)));
     let app = router(state.clone());
@@ -12702,6 +12795,12 @@ async fn launch_todds_hook_marks_target_mods_converted() {
     assert!(
         state.is_todds_converted(&item),
         "启动前 TODDS optimize 成功应写入已转换状态"
+    );
+    assert_eq!(
+        state
+            .todds_converted_entry(&item)
+            .and_then(|entry| entry.source),
+        Some(rimsort_core::ToddsConvertedSource::LaunchHook)
     );
 
     std::fs::remove_dir_all(&root).ok();

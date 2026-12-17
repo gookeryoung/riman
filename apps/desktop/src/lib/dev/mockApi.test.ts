@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createMockApi } from "./mockApi";
+import type { ModQuery } from "../types";
 
 describe("mockApi ADR 0016", () => {
   it("设置摘要暴露 20 个外部来源字段并可持久化修改", async () => {
@@ -59,6 +60,44 @@ describe("mockApi ADR 0016", () => {
     expect(rechecked.sources.steam.state).toBe("disabled");
   });
 
+  it("列表支持 TODDS 转换筛选与排序，并带转换时间 / 来源（ADR 0025 P1）", async () => {
+    const api = createMockApi();
+    const base: ModQuery = {
+      list: "inactive",
+      query: "",
+      field: "name",
+      sources: ["workshop", "local", "expansion", "steamcmd", "git", "unknown"],
+      type: "all",
+      tags: [],
+      tag_mode: "any",
+      include_no_tags: false,
+      todds: "all",
+      sort: "todds_converted",
+      desc: true,
+      offset: 0,
+      limit: 10_000,
+    };
+    const all = await api.listMods(base);
+    const converted = await api.listMods({ ...base, todds: "converted" });
+    expect(converted.total).toBeGreaterThan(0);
+    expect(converted.total).toBeLessThanOrEqual(all.total);
+    expect(converted.items.every((item) => item.todds_converted)).toBe(true);
+    const unconverted = await api.listMods({ ...base, todds: "unconverted" });
+    expect(unconverted.items.some((item) => item.todds_converted)).toBe(false);
+    const first = converted.items[0]!;
+    expect(first.todds_converted_at).toBeTypeOf("number");
+    expect(["texture_convert", "todds_optimize", "launch_hook"]).toContain(
+      first.todds_converted_source,
+    );
+    const sorted = await api.listMods(base);
+    const firstUnconverted = sorted.items.findIndex((item) => !item.todds_converted);
+    if (firstUnconverted >= 0) {
+      expect(sorted.items.slice(firstUnconverted).every((item) => !item.todds_converted)).toBe(
+        true,
+      );
+    }
+  });
+
   it("列表与详情带机器码警告和替代提示，规则数据含 incompatibleWith", async () => {
     const api = createMockApi();
     const bootstrap = await api.bootstrap();
@@ -74,6 +113,7 @@ describe("mockApi ADR 0016", () => {
       tags: [],
       tag_mode: "all",
       include_no_tags: false,
+      todds: "all",
       sort: null,
       desc: false,
       offset: 0,

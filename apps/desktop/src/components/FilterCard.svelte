@@ -8,6 +8,7 @@
     type ModSource,
     type ModTypeFilter,
     type TagMatchMode,
+    type ToddsFilter,
   } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
 
@@ -23,6 +24,7 @@
   const LISTS: readonly ListId[] = ["inactive", "active"];
   const TYPES: readonly ModTypeFilter[] = ["all", "csharp", "xml"];
   const TAG_MODES: readonly TagMatchMode[] = ["any", "all"];
+  const TODDS_FILTERS: readonly ToddsFilter[] = ["all", "converted", "unconverted"];
 
   const listState = $derived(list === "active" ? mods.active : mods.inactive);
   const counts = $derived(app.bootstrap?.counts ?? null);
@@ -62,6 +64,13 @@
         key: "type",
         label: `${t("filter.type")}: ${t(`filter.type.${query.type}`)}`,
         remove: () => listState.setQuery({ type: "all" }),
+      });
+    }
+    if (query.todds !== "all") {
+      out.push({
+        key: "todds",
+        label: `${t("filter.todds")}: ${t(`filter.todds.${query.todds}`)}`,
+        remove: () => listState.setQuery({ todds: "all" }),
       });
     }
     if (query.include_no_tags) {
@@ -199,6 +208,23 @@
               onclick={() => listState.setQuery({ type })}
             >
               {t(`filter.type.${type}`)}
+            </button>
+          {/each}
+        </div>
+      </div>
+
+      <div class="filter-row">
+        <span class="filter-label">{t("filter.todds")}</span>
+        <div class="segmented" role="radiogroup" aria-label={t("filter.todds")}>
+          {#each TODDS_FILTERS as todds (todds)}
+            <button
+              class="segmented-item"
+              class:active={listState.query.todds === todds}
+              role="radio"
+              aria-checked={listState.query.todds === todds}
+              onclick={() => listState.setQuery({ todds })}
+            >
+              {t(`filter.todds.${todds}`)}
             </button>
           {/each}
         </div>

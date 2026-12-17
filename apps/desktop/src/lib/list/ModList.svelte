@@ -56,6 +56,7 @@
     "color",
     "tags",
     "updated",
+    "todds_converted",
   ];
 
   const listState = $derived(list === "active" ? mods.active : mods.inactive);

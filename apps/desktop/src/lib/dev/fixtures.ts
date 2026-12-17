@@ -209,6 +209,9 @@ export function createFixture(count = 2000, seed = 20261215): Fixture {
       errors,
       updated_at: source === "workshop" ? 1_760_000_000 + i * 3600 : null,
       todds_converted: i % 7 === 0,
+      todds_converted_at: i % 7 === 0 ? 1_763_600_000 + i * 600 : null,
+      todds_converted_source:
+        i % 7 !== 0 ? null : i % 14 === 0 ? "texture_convert" : "todds_optimize",
     };
     mods.push(mod);
     byId.set(mod.id, mod);
@@ -340,6 +343,8 @@ export function filterAndSort(
     }
     if (!query.sources.includes(mod.source)) return false;
     if (query.type !== "all" && mod.kind !== query.type) return false;
+    if (query.todds === "converted" && !mod.todds_converted) return false;
+    if (query.todds === "unconverted" && mod.todds_converted) return false;
 
     const tagFilterActive = query.tags.length > 0 || query.include_no_tags;
     if (tagFilterActive) {
@@ -393,6 +398,8 @@ function compareBy(a: ModSummary, b: ModSummary, key: ModQuery["sort"]): number 
     case "modified_time":
     case "updated":
       return (a.updated_at ?? 0) - (b.updated_at ?? 0);
+    case "todds_converted":
+      return (a.todds_converted_at ?? 0) - (b.todds_converted_at ?? 0);
     case "version":
       return a.version.localeCompare(b.version, undefined, { numeric: true });
     case "package_id":

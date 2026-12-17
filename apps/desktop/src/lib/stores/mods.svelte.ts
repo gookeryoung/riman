@@ -38,6 +38,7 @@ export function defaultQuery(list: ListId): ModQuery {
     tags: [],
     tag_mode: "any",
     include_no_tags: false,
+    todds: "all",
     // 活动列表按服务端激活顺序展示，不发送排序参数；未活动列表默认按修改时间倒序浏览。
     sort: list === "inactive" ? "modified_time" : null,
     desc: list === "inactive",
@@ -52,7 +53,8 @@ export function hasActiveFilters(query: ModQuery): boolean {
     query.sources.length !== ALL_SOURCES.length ||
     query.type !== "all" ||
     query.tags.length > 0 ||
-    query.include_no_tags
+    query.include_no_tags ||
+    query.todds !== "all"
   );
 }
 
@@ -91,6 +93,7 @@ export class ModListState {
       tags: [],
       tag_mode: "any",
       include_no_tags: false,
+      todds: "all",
       offset: 0,
     };
     this.query.sort = base.sort;

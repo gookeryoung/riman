@@ -396,7 +396,8 @@ async fn run_conversion(
                         && !failed.iter().any(|entry| entry.id == item.path_hash)
                 })
                 .collect();
-            state.mark_todds_converted(&to_mark);
+            state
+                .mark_todds_converted(&to_mark, rimsort_core::ToddsConvertedSource::TextureConvert);
             let detail = detail_json(converted, &skipped, &failed);
             if failed.is_empty() {
                 let message = if skipped.is_empty() {

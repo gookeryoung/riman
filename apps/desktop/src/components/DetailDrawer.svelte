@@ -399,6 +399,15 @@
 
           <span class="info-label">{t("detail.workshop_updated")}</span>
           <span class="info-value">{formatUnix(detail.workshop_updated, locale)}</span>
+
+          {#if detail.todds_converted}
+            <span class="info-label">{t("detail.todds_converted_at")}</span>
+            <span class="info-value">{formatUnix(detail.todds_converted_at, locale)}</span>
+            {#if detail.todds_converted_source}
+              <span class="info-label">{t("detail.todds_converted_source")}</span>
+              <span class="info-value">{t(`mods.todds_source.${detail.todds_converted_source}`)}</span>
+            {/if}
+          {/if}
         </div>
       </div>
 

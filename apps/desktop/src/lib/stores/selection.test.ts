@@ -21,6 +21,8 @@ function mod(id: string): ModSummary {
     errors: [],
     updated_at: null,
     todds_converted: false,
+    todds_converted_at: null,
+    todds_converted_source: null,
   };
 }
 

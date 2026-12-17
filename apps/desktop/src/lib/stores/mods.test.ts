@@ -23,6 +23,8 @@ function summary(id: string): ModSummary {
     errors: [],
     updated_at: null,
     todds_converted: false,
+    todds_converted_at: null,
+    todds_converted_source: null,
   };
 }
 
@@ -36,6 +38,7 @@ describe("defaultQuery", () => {
     expect(defaultQuery("active").desc).toBe(false);
     expect(defaultQuery("inactive").sort).toBe("modified_time");
     expect(defaultQuery("inactive").desc).toBe(true);
+    expect(defaultQuery("active").todds).toBe("all");
   });
 });
 

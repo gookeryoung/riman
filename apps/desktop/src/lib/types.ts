@@ -15,6 +15,9 @@ export type PageId = "mods" | "rules" | "databases" | "log" | "settings";
 
 export type ModSource = "workshop" | "local" | "expansion" | "steamcmd" | "git" | "unknown";
 
+/** TODDS 转换来源（ADR 0025 P1）；旧记录为 null。 */
+export type ToddsConvertedSource = "texture_convert" | "todds_optimize" | "launch_hook";
+
 /** 模组形态：是否含 C# 程序集。筛选面板用 radio 二选一。 */
 export type ModKind = "csharp" | "xml";
 
@@ -36,11 +39,15 @@ export type SortKey =
   | "package_id"
   | "color"
   | "tags"
-  | "updated";
+  | "updated"
+  | "todds_converted";
 
 export type ModTypeFilter = "all" | "csharp" | "xml";
 
 export type TagMatchMode = "any" | "all";
+
+/** 按 TODDS 已转换状态筛选（ADR 0025 P1）。 */
+export type ToddsFilter = "all" | "converted" | "unconverted";
 
 export interface ModQuery {
   list: ListId;
@@ -53,6 +60,7 @@ export interface ModQuery {
   tags: string[];
   tag_mode: TagMatchMode;
   include_no_tags: boolean;
+  todds: ToddsFilter;
   /** null 表示不请求排序，保持服务端传入顺序（活动列表按激活顺序返回）。 */
   sort: SortKey | null;
   desc: boolean;
@@ -81,6 +89,10 @@ export interface ModSummary {
   updated_at: number | null;
   /** TODDS 已转换且指纹仍匹配（ADR 0025）；模组更新或重装后自动失效。 */
   todds_converted: boolean;
+  /** 已转换记录的转换时间（unix 秒）；未转换或旧记录为 null。 */
+  todds_converted_at: number | null;
+  /** 转换来源；未转换或旧记录为 null。 */
+  todds_converted_source: ToddsConvertedSource | null;
 }
 
 export interface DependencyRef {
