@@ -7,7 +7,13 @@
   import { errorMessage } from "$lib/errors";
   import { formatBytes, formatUnix, formatVersionTag } from "$lib/format";
   import { t } from "$lib/i18n/index.svelte";
-  import { formatTagsInput, isValidHexColor, parseTagsInput } from "$lib/modaux";
+  import {
+    COLOR_PRESETS,
+    formatTagsInput,
+    isPresetSelected,
+    isValidHexColor,
+    parseTagsInput,
+  } from "$lib/modaux";
   import { unityRichTextToHtml } from "$lib/richtext";
   import { app } from "$lib/stores/app.svelte";
   import { mods } from "$lib/stores/mods.svelte";
@@ -50,7 +56,7 @@
   const steamActionHint = $derived(
     steamReady
       ? t("integrations.steam.subscribe.no_pfid")
-      : t("integrations.steam.subscribe.unavailable"),
+      : t(steamStatus.subscriptionHint),
   );
   let confirmSub = $state<"unsubscribe" | "resubscribe" | null>(null);
   let previewFailed = $state(false);
@@ -61,6 +67,11 @@
   let tagsDraft = $state("");
   let notesDraft = $state("");
   let ignoreWarningsDraft = $state(false);
+
+  function pickPresetColor(preset: string): void {
+    colorDraft = preset;
+    colorTouched = true;
+  }
 
   $effect(() => {
     // 换一个模组时重置图片失败状态。
@@ -152,10 +163,19 @@
     void steamStatus.load();
   });
 
-  function requestSteamAction(action: "unsubscribe" | "resubscribe"): void {
+  let lastSteamCheckedId: string | null = null;
+  $effect(() => {
+    const id = detail?.id ?? null;
+    const pfid = detail?.published_file_id ?? null;
+    if (!id || !pfid || id === lastSteamCheckedId) return;
+    lastSteamCheckedId = id;
+    void steamStatus.refreshIfNeeded();
+  });
+
+  async function requestSteamAction(action: "unsubscribe" | "resubscribe"): Promise<void> {
     if (!detail) return;
-    if (!steamStatus.canSubscribe) {
-      toasts.push(t("integrations.steam.subscribe.unavailable"), "error", 2600);
+    if (!(await steamStatus.refreshIfNeeded())) {
+      toasts.push(t(steamStatus.subscriptionHint), "error", 2600);
       return;
     }
     if (!detail.published_file_id) {
@@ -217,6 +237,11 @@
           <span class="tag-chip {detail.active ? 'ok' : 'muted'}">
             {t(detail.active ? "detail.status.active" : "detail.status.inactive")}
           </span>
+          {#if detail.todds_converted}
+            <span class="tag-chip todds" title={t("mods.todds_converted_hint")}>
+              {t("mods.todds_converted")}
+            </span>
+          {/if}
         </div>
       </div>
       <button
@@ -246,7 +271,7 @@
         class="btn sm"
         disabled={!canSteamAction}
         title={canSteamAction ? undefined : steamActionHint}
-        onclick={() => requestSteamAction("unsubscribe")}
+        onclick={() => void requestSteamAction("unsubscribe")}
       >
         {t("integrations.steam.unsubscribe")}
       </button>
@@ -254,13 +279,13 @@
         class="btn sm"
         disabled={!canSteamAction}
         title={canSteamAction ? undefined : steamActionHint}
-        onclick={() => requestSteamAction("resubscribe")}
+        onclick={() => void requestSteamAction("resubscribe")}
       >
         {t("integrations.steam.resubscribe")}
       </button>
     </div>
     {#if !steamReady}
-      <p class="field-hint detail-steam-hint">{t("integrations.steam.subscribe.unavailable")}</p>
+      <p class="field-hint detail-steam-hint">{t(steamStatus.subscriptionHint)}</p>
     {/if}
 
     <div class="detail-scroll">
@@ -419,6 +444,27 @@
               </button>
             {/if}
           </div>
+          {#if colorEnabled}
+            <div
+              class="aux-color-presets"
+              role="group"
+              aria-label={t("detail.aux.color_presets")}
+            >
+              {#each COLOR_PRESETS as preset (preset)}
+                <button
+                  type="button"
+                  class="color-swatch"
+                  class:selected={isPresetSelected(colorDraft, preset)}
+                  style:--swatch-color={preset}
+                  title={preset}
+                  aria-label={preset}
+                  aria-pressed={isPresetSelected(colorDraft, preset)}
+                  onclick={() => pickPresetColor(preset)}
+                  disabled={settings.readOnly || savingAux}
+                ></button>
+              {/each}
+            </div>
+          {/if}
           <div class="field">
             <label for="aux-tags">{t("detail.aux.tags")}</label>
             <input
@@ -551,6 +597,13 @@
     color: var(--accent);
     border-color: color-mix(in srgb, var(--accent) 40%, transparent);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+  :global(.tag-chip.todds) {
+    color: var(--ok);
+    border-color: color-mix(in srgb, var(--ok) 36%, transparent);
+    background: var(--ok-soft);
     font-weight: 600;
     letter-spacing: 0.02em;
   }

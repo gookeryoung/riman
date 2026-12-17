@@ -79,6 +79,8 @@ export interface ModSummary {
   errors: string[];
   /** 最近一次 Workshop 更新时间（unix 秒），无则 null。 */
   updated_at: number | null;
+  /** TODDS 已转换且指纹仍匹配（ADR 0025）；模组更新或重装后自动失效。 */
+  todds_converted: boolean;
 }
 
 export interface DependencyRef {
@@ -206,9 +208,9 @@ export interface SettingsSummary {
   external_steam_metadata_url: string;
   external_steam_metadata_repo: string;
   external_community_rules_metadata_source: string;
-  external_community_rules_metadata_file_path: string;
-  external_community_rules_metadata_url: string;
-  external_community_rules_metadata_repo: string;
+  external_community_rules_file_path: string;
+  external_community_rules_url: string;
+  external_community_rules_repo: string;
   external_no_version_warning_metadata_source: string;
   external_no_version_warning_file_path: string;
   external_no_version_warning_url: string;
@@ -227,9 +229,24 @@ export interface SettingsSummary {
   steam_client_integration: boolean;
   /** P3（ADR 0018）：列表刷新后自动检查 Workshop 更新（全局设置）。 */
   steam_mods_update_check: boolean;
+  /** ADR 0024：SteamCMD 外部集成（全局设置）。 */
+  steamcmd_path: string;
+  steamcmd_validate_downloads: boolean;
+  steamcmd_delete_before_update: boolean;
+  /** ADR 0024：TODDS 外部集成（全局设置）。 */
+  todds_path: string;
+  todds_preset: string;
+  todds_custom_command: string;
+  todds_active_mods_target: boolean;
+  todds_dry_run: boolean;
+  todds_overwrite: boolean;
+  auto_delete_orphaned_dds: boolean;
 }
 
-export type SettingsPatch = Partial<SettingsSummary>;
+export type SettingsPatch = Partial<SettingsSummary> & {
+  /** 只写：写入 `settings.json` 的 `steam_apikey`，摘要与响应不回显（H12）。 */
+  steam_apikey?: string;
+};
 
 /** 当前实例的路径字段（`GET|PATCH /api/instance`）；与 `settings.json` 的 `instances[名字]` 同名。 */
 export interface InstancePaths {
@@ -265,6 +282,37 @@ export interface DetectedPaths {
   config_folder: string | null;
   local_folder: string | null;
   workshop_folder: string | null;
+}
+
+/** 设置页路径 / 数据库来源标签状态（ADR 0026）。 */
+export type AvailabilityState = "available" | "unavailable" | "disabled" | "unset" | "unknown";
+
+export type PathAvailabilityKey = "game_folder" | "config_folder" | "local_folder" | "workshop_folder";
+
+export type MetadataSourceId =
+  | "steam"
+  | "community_rules"
+  | "no_version_warning"
+  | "use_this_instead"
+  | "rimworld_versions";
+
+/** 单个路径字段 / 数据库来源的可用性标签。 */
+export interface AvailabilityItem {
+  /** `available` = 可用/可访问，`unavailable` = 不可用/不可访问。 */
+  state: AvailabilityState;
+  /** 稳定原因码（如 `no_executable` / `missing_file` / `not_found`）；无原因时为 null。 */
+  reason: string | null;
+  /** Unix 秒；未检测时为 null。 */
+  checked_at: number | null;
+}
+
+/** `GET /api/settings/availability` 与 `POST /api/settings/availability/check` 响应。 */
+export interface SettingsAvailability {
+  checked_at: number | null;
+  /** 有条目未检测、配置已变更或超过 TTL。 */
+  stale: boolean;
+  paths: Record<PathAvailabilityKey, AvailabilityItem>;
+  sources: Record<MetadataSourceId, AvailabilityItem>;
 }
 
 export interface Bootstrap {
@@ -357,6 +405,8 @@ export interface ModListImportResult {
   inactive: string[];
   missing: string[];
   skipped: string[];
+  /** 导入后的激活顺序与导入前不同；为 false 时不标未保存。 */
+  changed: boolean;
 }
 
 /** `GET /api/mods/export` 响应。 */
@@ -373,6 +423,8 @@ export interface SortWarningsDetail {
   ignored_inferred_edges: number;
   /** 已剔除被设置抑制的缺失依赖后的警告总数；> 0 时前端弹警告面板。 */
   total: number;
+  /** 排序后的激活顺序与排序前不同；为 false 时不标未保存。 */
+  order_changed: boolean;
 }
 
 export interface MissingDependencyWarning {
@@ -791,6 +843,12 @@ export interface SteamStatus {
   steam_running: boolean;
 }
 
+/** `POST /api/steam/apikey/import-legacy` 响应。 */
+export interface ImportLegacySteamKeyResult {
+  /** 旧版配置中存在合法 `steam_apikey` 且已写入当前设置。 */
+  imported: boolean;
+}
+
 /** `POST /api/steam/ensure` 响应。 */
 export interface SteamEnsureResult {
   /** 本次是否由 server 拉起了 Steam。 */
@@ -1013,9 +1071,55 @@ export interface ZipConflictDetail {
   conflict_count: number;
 }
 
-/** `GET /api/todds/status`：TODDS 可执行文件是否可用。 */
+/** `GET /api/todds/status`：TODDS 是否可用、是否托管安装与已安装版本（ADR 0024）。 */
 export interface ToddsStatus {
   available: boolean;
+  /** 托管目录 `<root>/todds/` 中存在可执行文件。 */
+  managed: boolean;
+  /** 托管安装记录的版本号；没有版本标记时为 null。 */
+  installed_version: string | null;
+}
+
+/** `POST /api/todds/open-folder` 响应：已交给系统文件管理器打开 TODDS 文件夹。 */
+export interface ToddsOpenFolderResult {
+  opened: boolean;
+}
+
+/** `POST /api/todds/install` 请求体（202 返回 `{ task_id }`，kind = `todds_install`）。 */
+export interface ToddsInstallRequest {
+  /** 托管目录已安装时是否整目录替换（更新 / 重装）。 */
+  reinstall?: boolean;
+}
+
+/** `POST /api/todds/update/check` 响应：最新官方版本与托管安装版本比较（不含路径）。 */
+export interface ToddsUpdateCheck {
+  managed: boolean;
+  installed_version: string | null;
+  latest_version: string;
+  update_available: boolean;
+}
+
+/** `GET /api/tools/status`：底部状态栏的 Steam / SteamCMD / TODDS 可用性（ADR 0024）。 */
+export interface ToolsStatus {
+  steam: {
+    running: boolean;
+    integration_enabled: boolean;
+    steamworks: "disabled" | "unavailable" | "ready";
+  };
+  steamcmd: {
+    available: boolean;
+    /** 托管目录 `<root>/steamcmd/` 里已有可执行文件。 */
+    managed: boolean;
+  };
+  todds: {
+    available: boolean;
+  };
+}
+
+/** `POST /api/steamcmd/install` 请求体（202 返回 `{ task_id }`，kind = `steamcmd_install`）。 */
+export interface SteamCmdInstallRequest {
+  /** 托管目录已安装时是否整目录替换。 */
+  reinstall?: boolean;
 }
 
 /** TODDS 操作：optimize 按设置预设优化，clean 强制清理。 */
@@ -1110,6 +1214,8 @@ export interface RentryImportResult {
   not_installed: string[];
   /** 已安装但扫描无效的 packageId（跳过，不启用）。 */
   skipped_invalid: string[];
+  /** 导入后的激活顺序与导入前不同；为 false 时不标未保存。 */
+  changed: boolean;
 }
 
 /** `POST /api/rentry/upload` 请求体。 */

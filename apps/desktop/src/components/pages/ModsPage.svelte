@@ -160,7 +160,7 @@
     textureConvertIds = ids;
   }
 
-  function chooseDeleteAction(action: ModDeleteAction): void {
+  async function chooseDeleteAction(action: ModDeleteAction): Promise<void> {
     deleteMenuOpen = false;
     const ids = [...selection.ids];
     if (ids.length === 0) {
@@ -169,8 +169,9 @@
     }
     const steamCount = countSteamMods(ids);
     if (isSteamDeleteAction(action)) {
-      if (!steamStatus.canSubscribe) {
-        toasts.push(t("integrations.steam.subscribe.unavailable"), "error", 2600);
+      // Steam 客户端已启动但状态缓存尚未就绪时，先兜底刷新一次（server 会自动探测 Steamworks）。
+      if (!(await steamStatus.refreshIfNeeded())) {
+        toasts.push(t(steamStatus.subscriptionHint), "error", 2600);
         return;
       }
       if (steamCount === 0) {
@@ -287,7 +288,7 @@
               <button
                 class="action-menu-item"
                 role="menuitem"
-                onclick={() => chooseDeleteAction(action)}
+                onclick={() => void chooseDeleteAction(action)}
               >
                 {t(deleteActionLabelKey(action))}
               </button>
@@ -409,7 +410,7 @@
           class="btn primary dirty"
           title={t("mods.unsaved_hint")}
           aria-label={t("action.save_changes")}
-          disabled={settings.readOnly || busy}
+          disabled={settings.readOnly || busy || !mods.dirty}
           onclick={onsave}
         >
           <Icon name="check" size={15} />
@@ -419,9 +420,9 @@
       {:else}
         <button
           class="btn primary"
-          title={`${t("action.save")} · ${t("shortcut.save")}`}
+          title={t("mods.save_disabled_hint")}
           aria-label={t("action.save")}
-          disabled={settings.readOnly || busy}
+          disabled={settings.readOnly || busy || !mods.dirty}
           onclick={onsave}
         >
           <Icon name="check" size={15} />

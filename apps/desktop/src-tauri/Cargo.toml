@@ -24,6 +24,10 @@ rimsort-server = { path = "../../../crates/server" }
 tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
 
+# ADR 0024：Windows 桌面构建默认编译 Steamworks（Steam 订阅 / DLC 依赖可用）；
+# Linux 仍保持可选，避免引入 libsteam_api.so 的发行依赖（ADR 0005 D4）。
+[target.'cfg(target_os = "windows")'.dependencies]
+rimsort-server = { path = "../../../crates/server", features = ["steamworks"] }
 
 [lints.rust]
 unsafe_code = "forbid"

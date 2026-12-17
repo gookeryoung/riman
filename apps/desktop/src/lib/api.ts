@@ -17,6 +17,7 @@ import type {
   GitHubStatus,
   GitInstallRequest,
   Health,
+  ImportLegacySteamKeyResult,
   InstanceList,
   InstancePaths,
   InstancePathsPatch,
@@ -43,6 +44,7 @@ import type {
   RulesSource,
   ServerEvent,
   SettingsHealth,
+  SettingsAvailability,
   SettingsPatch,
   SettingsSummary,
   SteamCollectionImportResult,
@@ -55,7 +57,10 @@ import type {
   TaskRef,
   TextureConvertRequest,
   ToddsAction,
+  ToddsOpenFolderResult,
   ToddsStatus,
+  ToddsUpdateCheck,
+  ToolsStatus,
   TroubleshootAction,
   TroubleshootApplyResult,
   TroubleshootReport,
@@ -164,6 +169,8 @@ export interface ApiClient {
   launchGame(): Promise<TaskRef>;
   /** 导入 ModsConfig.xml / `.rws` 存档里的模组列表（只替换内存激活顺序）。 */
   importModList(format: ModListFormat, content: string): Promise<ModListImportResult>;
+  /** 以上传原始文件字节的方式导入模组列表（大 `.rws` 存档不读进页面 / JSON）。 */
+  importModListUpload(format: ModListFormat, content: Blob): Promise<ModListImportResult>;
   /** 按当前激活顺序导出 ModsConfig.xml 文本（不改写实例文件）。 */
   exportModList(): Promise<ModListExportResult>;
   getSettings(): Promise<SettingsSummary>;
@@ -174,6 +181,10 @@ export interface ApiClient {
   patchInstancePaths(patch: InstancePathsPatch): Promise<InstancePaths>;
   /** 按平台探测 RimWorld 候选路径（只读探测，不落盘）。 */
   detectInstancePaths(): Promise<DetectedPaths>;
+  /** 读取持久化的路径可用性 / 来源可访问性快照（不联网，ADR 0026）。 */
+  getSettingsAvailability(): Promise<SettingsAvailability>;
+  /** 重新检测路径与来源并持久化快照（联网探测 URL / Git 仓库，ADR 0026）。 */
+  checkSettingsAvailability(): Promise<SettingsAvailability>;
   /** 列出 settings.json 里的全部实例与当前实例。 */
   listInstances(): Promise<InstanceList>;
   /** 切换当前实例：server 写回 settings.json 并按目标实例重扫模组。 */
@@ -211,6 +222,7 @@ export interface ApiClient {
   uploadRentry(options?: RentryUploadRequest): Promise<RentryUploadResult>;
   /** Steam 能力探测（只回布尔值）。 */
   getSteamStatus(): Promise<SteamStatus>;
+  importLegacySteamApiKey(): Promise<ImportLegacySteamKeyResult>;
   /** 提交 SteamCMD 下载任务（返回 202 + task_id）。 */
   downloadSteam(pfids: string[]): Promise<TaskRef>;
   /** 展开 Steam 合集并把已装有效成员追加到活动列表末尾。 */
@@ -247,8 +259,18 @@ export interface ApiClient {
     bytes: Uint8Array,
     conflict?: ZipConflictPolicy,
   ): Promise<TaskRef>;
-  /** TODDS 可执行文件是否可用。 */
+  /** TODDS 可执行文件是否可用、托管状态与版本。 */
   getToddsStatus(): Promise<ToddsStatus>;
+  /** 打开当前解析到的 TODDS 文件夹（目录由服务端解析，不接受任意路径）。 */
+  openToddsFolder(): Promise<ToddsOpenFolderResult>;
+  /** 安装 / 更新托管 TODDS（返回 202 + task_id，kind = todds_install）。 */
+  installTodds(reinstall?: boolean): Promise<TaskRef>;
+  /** 检查 TODDS 最新官方版本与托管安装版本。 */
+  checkToddsUpdate(): Promise<ToddsUpdateCheck>;
+  /** 底部状态栏工具可用性：Steam / SteamCMD / TODDS（ADR 0024）。 */
+  getToolsStatus(): Promise<ToolsStatus>;
+  /** 安装 / 重装托管 SteamCMD（返回 202 + task_id，kind = steamcmd_install）。 */
+  installSteamCmd(reinstall?: boolean): Promise<TaskRef>;
   /** 提交 TODDS 优化 / 清理任务（返回 202 + task_id）。 */
   runTodds(action?: ToddsAction): Promise<TaskRef>;
   /** 选中模组内的 PNG 纹理批量转 DDS（返回 202 + task_id，kind = texture_convert）。 */
@@ -332,6 +354,15 @@ export function createApi(options: ApiOptions): ApiClient {
         method: "POST",
         body: JSON.stringify({ format, content } satisfies ModListImportRequest),
       }),
+    importModListUpload: (format, content) =>
+      request<ModListImportResult>(
+        `/api/mods/import/upload?${new URLSearchParams({ format }).toString()}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: content,
+        },
+      ),
     exportModList: () => request<ModListExportResult>("/api/mods/export"),
     getSettings: () => request<SettingsSummary>("/api/settings"),
     patchSettings: (patch) =>
@@ -341,6 +372,13 @@ export function createApi(options: ApiOptions): ApiClient {
       request<InstancePaths>("/api/instance", { method: "PATCH", body: JSON.stringify(patch) }),
     detectInstancePaths: () =>
       request<DetectedPaths>("/api/instance/autodetect", { method: "POST", body: "{}" }),
+    getSettingsAvailability: () =>
+      request<SettingsAvailability>("/api/settings/availability"),
+    checkSettingsAvailability: () =>
+      request<SettingsAvailability>("/api/settings/availability/check", {
+        method: "POST",
+        body: "{}",
+      }),
     listInstances: () => request<InstanceList>("/api/instances"),
     switchInstance: (name) =>
       request<InstanceList>("/api/instances/switch", {
@@ -406,6 +444,11 @@ export function createApi(options: ApiOptions): ApiClient {
         body: JSON.stringify({ truncate: options.truncate ?? false }),
       }),
     getSteamStatus: () => request<SteamStatus>("/api/steam/status"),
+    importLegacySteamApiKey: () =>
+      request<ImportLegacySteamKeyResult>("/api/steam/apikey/import-legacy", {
+        method: "POST",
+        body: "{}",
+      }),
     downloadSteam: (pfids) =>
       request<TaskRef>("/api/steam/download", {
         method: "POST",
@@ -477,6 +520,21 @@ export function createApi(options: ApiOptions): ApiClient {
         },
       ),
     getToddsStatus: () => request<ToddsStatus>("/api/todds/status"),
+    openToddsFolder: () =>
+      request<ToddsOpenFolderResult>("/api/todds/open-folder", { method: "POST", body: "{}" }),
+    installTodds: (reinstall = false) =>
+      request<TaskRef>("/api/todds/install", {
+        method: "POST",
+        body: JSON.stringify({ reinstall }),
+      }),
+    checkToddsUpdate: () =>
+      request<ToddsUpdateCheck>("/api/todds/update/check", { method: "POST", body: "{}" }),
+    getToolsStatus: () => request<ToolsStatus>("/api/tools/status"),
+    installSteamCmd: (reinstall = false) =>
+      request<TaskRef>("/api/steamcmd/install", {
+        method: "POST",
+        body: JSON.stringify({ reinstall }),
+      }),
     runTodds: (action = "optimize") =>
       request<TaskRef>("/api/todds/run", {
         method: "POST",

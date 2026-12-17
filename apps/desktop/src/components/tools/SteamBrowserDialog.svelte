@@ -73,7 +73,7 @@
     readonly
       ? t("steam.browser.readonly")
       : !canSubscribe
-        ? t("steam.browser.resubscribe.unavailable")
+        ? t(steamStatus.subscriptionHint)
         : parsed.pfids.length === 0 || hasRejected
           ? t("steam.browser.resubscribe.no_input")
           : t("steam.browser.resubscribe.action"),
@@ -347,7 +347,7 @@
         <p class="field-hint">{t("steam.browser.download.unavailable")}</p>
       {/if}
       {#if !canSubscribe}
-        <p class="field-hint">{t("steam.browser.resubscribe.unavailable")}</p>
+        <p class="field-hint">{t(steamStatus.subscriptionHint)}</p>
       {/if}
     </div>
   {/if}

@@ -22,6 +22,7 @@ function summary(id: string): ModSummary {
     warnings: [],
     errors: [],
     updated_at: null,
+    todds_converted: false,
   };
 }
 
@@ -86,6 +87,88 @@ describe("mods 全局搜索作用域", () => {
     expect(mods.active.query.tags).toEqual([]);
     expect(mods.active.query.query).toBe("");
     expect(mods.inactive.query.query).toBe("");
+  });
+});
+
+describe("mods.dirty 只在活动列表实际变化时置位", () => {
+  beforeEach(() => {
+    mods.active.items = [];
+    mods.inactive.items = [];
+    mods.details = {};
+    mods.active.query = defaultQuery("active");
+    mods.inactive.query = defaultQuery("inactive");
+    mods.dirty = false;
+  });
+
+  afterEach(() => {
+    mods.dirty = false;
+  });
+
+  function installStub(activeItems: ModSummary[], inactiveItems: ModSummary[] = []) {
+    const setCalls: string[][] = [];
+    let active = [...activeItems];
+    setApiClient({
+      listMods: async (query: { list?: string }) => {
+        const items = query.list === "active" ? active : inactiveItems;
+        return { total: items.length, offset: 0, limit: 10_000, items };
+      },
+      setActive: async (ids: string[]) => {
+        setCalls.push([...ids]);
+        active = ids.map((id) => activeItems.find((item) => item.id === id) ?? summary(id));
+      },
+    } as unknown as ApiClient);
+    return { setCalls };
+  }
+
+  function expansion(id: string, packageId: string): ModSummary {
+    return { ...summary(id), package_id: packageId, source: "expansion" };
+  }
+
+  it("拖到同位置不调用 setActive，不标未保存", async () => {
+    const first = summary("a");
+    const second = summary("b");
+    const stub = installStub([first, second]);
+    mods.active.items = [first, second];
+
+    await mods.move({ ids: ["b"], source: "active", target: { list: "active", index: 1 } });
+
+    expect(stub.setCalls).toEqual([]);
+    expect(mods.dirty).toBe(false);
+  });
+
+  it("活动列表实际重排时调用 setActive 并标未保存", async () => {
+    const first = summary("a");
+    const second = summary("b");
+    const stub = installStub([first, second]);
+    mods.active.items = [first, second];
+
+    await mods.move({ ids: ["b"], source: "active", target: { list: "active", index: 0 } });
+
+    expect(stub.setCalls).toEqual([["b", "a"]]);
+    expect(mods.dirty).toBe(true);
+  });
+
+  it("清除时只剩保留项不标未保存", async () => {
+    const base = expansion("base", "ludeon.rimworld");
+    const stub = installStub([base]);
+    mods.active.items = [base];
+
+    await mods.clearActive(false);
+
+    expect(stub.setCalls).toEqual([]);
+    expect(mods.dirty).toBe(false);
+  });
+
+  it("清除移除活动模组时标未保存", async () => {
+    const base = expansion("base", "ludeon.rimworld");
+    const extra = summary("extra");
+    const stub = installStub([base, extra]);
+    mods.active.items = [base, extra];
+
+    await mods.clearActive(false);
+
+    expect(stub.setCalls).toEqual([["base"]]);
+    expect(mods.dirty).toBe(true);
   });
 });
 

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "../../../packaging/windows/steam_api64.dll": "steam_api64.dll"
+    }
+  }
+}

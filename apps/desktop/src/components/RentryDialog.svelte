@@ -42,7 +42,7 @@
     try {
       const result = await getApi().importRentry(value);
       importResult = result;
-      mods.dirty = true;
+      if (result.changed) mods.dirty = true;
       await Promise.all([mods.refreshAll(), app.refreshBootstrap()]);
       status.set(t("rentry.import.done", { active: result.active.length }), "success", 4000);
       toasts.push(t("rentry.import.done", { active: result.active.length }), "success");

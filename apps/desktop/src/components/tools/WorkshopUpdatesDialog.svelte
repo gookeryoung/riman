@@ -89,7 +89,7 @@
     readonly
       ? t("workshop.updates.readonly")
       : !canSubscribe
-        ? t("workshop.updates.resubscribe.unavailable")
+        ? t(steamStatus.subscriptionHint)
         : workshopPfids.length === 0
           ? t("workshop.updates.resubscribe.no_selection")
           : t("workshop.updates.resubscribe.action"),
@@ -344,7 +344,7 @@
         <p class="field-hint">{t("workshop.updates.download.unavailable")}</p>
       {/if}
       {#if !canSubscribe}
-        <p class="field-hint">{t("workshop.updates.resubscribe.unavailable")}</p>
+        <p class="field-hint">{t(steamStatus.subscriptionHint)}</p>
       {/if}
     </div>
   {/if}

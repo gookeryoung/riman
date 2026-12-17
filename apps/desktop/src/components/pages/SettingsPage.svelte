@@ -7,7 +7,15 @@
   import { settings } from "$lib/stores/settings.svelte";
   import { status } from "$lib/stores/status.svelte";
   import { INSTANCE_PATH_KEYS, mergeDetectedPaths, type PathKey } from "$lib/paths";
-  import type { InstancePaths, InstancePathsPatch, SettingsSummary } from "$lib/types";
+  import type {
+    AvailabilityItem,
+    InstancePaths,
+    InstancePathsPatch,
+    MetadataSourceId,
+    PathAvailabilityKey,
+    SettingsAvailability,
+    SettingsSummary,
+  } from "$lib/types";
   import Icon, { type IconName } from "$lib/ui/Icon.svelte";
 
   type SectionId = "general" | "sorting" | "launch" | "backup" | "paths" | "integrations" | "sources";
@@ -112,7 +120,7 @@
   }[keyof SettingsSummary];
 
   interface MetadataSourceDef {
-    id: string;
+    id: MetadataSourceId;
     labelKey: string;
     sourceKey: StringSettingKey;
     fileKey: StringSettingKey;
@@ -140,9 +148,9 @@
       id: "community_rules",
       labelKey: "settings.sources.community_rules",
       sourceKey: "external_community_rules_metadata_source",
-      fileKey: "external_community_rules_metadata_file_path",
-      urlKey: "external_community_rules_metadata_url",
-      repoKey: "external_community_rules_metadata_repo",
+      fileKey: "external_community_rules_file_path",
+      urlKey: "external_community_rules_url",
+      repoKey: "external_community_rules_repo",
     },
     {
       id: "no_version_warning",
@@ -189,12 +197,129 @@
   let detecting = $state(false);
   let loadedInstance = $state<string | null>(null);
 
+  let availability = $state<SettingsAvailability | null>(null);
+  let availabilityChecking = $state(false);
+  let availabilityError = $state<string | null>(null);
+  let availabilityRequest: Promise<void> | null = null;
+
+  const AVAILABILITY_REASONS = new Set([
+    "not_absolute",
+    "dir_missing",
+    "no_executable",
+    "no_mods_config",
+    "not_mods_subdir",
+    "missing_file",
+    "unreadable_file",
+    "invalid_url",
+    "invalid_repo",
+    "invalid_source",
+    "not_found",
+    "forbidden",
+    "rate_limited",
+    "http_error",
+    "timeout",
+    "unreachable",
+  ]);
+
+  async function fetchAvailability(force: boolean): Promise<void> {
+    availabilityChecking = true;
+    availabilityError = null;
+    try {
+      const api = getApi();
+      let snapshot = force ? null : await api.getSettingsAvailability();
+      if (!snapshot || snapshot.stale) {
+        snapshot = await api.checkSettingsAvailability();
+      }
+      availability = snapshot;
+    } catch (error) {
+      availabilityError = errorMessage(error);
+    } finally {
+      availabilityChecking = false;
+    }
+  }
+
+  function refreshAvailability(force = false): Promise<void> {
+    if (availabilityRequest) {
+      if (!force) return availabilityRequest;
+      return availabilityRequest.then(() => refreshAvailability(true));
+    }
+    const request = fetchAvailability(force).finally(() => {
+      if (availabilityRequest === request) availabilityRequest = null;
+    });
+    availabilityRequest = request;
+    return request;
+  }
+
+  function availabilityClass(item: AvailabilityItem | undefined): string {
+    if (!item || item.state === "unknown") return availabilityChecking ? "pending" : "muted";
+    switch (item.state) {
+      case "available":
+        return "ok";
+      case "unavailable":
+        return "bad";
+      default:
+        return "muted";
+    }
+  }
+
+  function availabilityLabel(item: AvailabilityItem | undefined, kind: "path" | "source"): string {
+    if (!item || item.state === "unknown") {
+      return availabilityChecking
+        ? t("settings.availability.state.checking")
+        : t("settings.availability.state.unknown");
+    }
+    switch (item.state) {
+      case "available":
+        return kind === "path"
+          ? t("settings.paths.tag.available")
+          : t("settings.sources.tag.available");
+      case "unavailable":
+        return kind === "path"
+          ? t("settings.paths.tag.unavailable")
+          : t("settings.sources.tag.unavailable");
+      case "disabled":
+        return t("settings.availability.state.disabled");
+      case "unset":
+        return t("settings.availability.state.unset");
+      default:
+        return t("settings.availability.state.unknown");
+    }
+  }
+
+  function availabilityReasonText(item: AvailabilityItem | undefined): string {
+    const code = item?.reason ?? "";
+    return code && AVAILABILITY_REASONS.has(code)
+      ? t(`settings.availability.reason.${code}`)
+      : t("settings.availability.reason.generic");
+  }
+
+  function availabilityTitle(item: AvailabilityItem | undefined): string | undefined {
+    if (!item || item.state === "unknown") {
+      return availabilityChecking
+        ? t("settings.availability.rechecking_title")
+        : t("settings.availability.unknown_title");
+    }
+    if (item.state === "unavailable") return availabilityReasonText(item);
+    return undefined;
+  }
+
+  // 打开路径 / 数据库来源分组或切换实例时读取快照；过期或配置变动会自动重新检测。
+  $effect(() => {
+    const active = section === "paths" || section === "sources";
+    const ready = app.connection === "ready";
+    const name = app.bootstrap?.instance.name ?? "";
+    if (!active || !ready || !name) return;
+    void refreshAvailability(false);
+  });
+
   // 页头切换实例后，路径表单跟着读新实例的 4 个字段。
   $effect(() => {
     const name = app.bootstrap?.instance.name ?? "";
     if (!name || name === loadedInstance) return;
     loadedInstance = name;
+    availability = null;
     void loadPaths();
+    if (section === "paths" || section === "sources") void refreshAvailability(false);
   });
 
   async function loadPaths(): Promise<void> {
@@ -265,6 +390,7 @@
         await app.refreshBootstrap();
         status.set(t("settings.saved"), "success");
       }
+      if (section === "paths" || section === "sources") void refreshAvailability(true);
     } catch (error) {
       status.set(t("status.failed", { message: errorMessage(error) }), "error");
     } finally {
@@ -274,6 +400,31 @@
 </script>
 
 <div class="page">
+  {#snippet pathRow(key: PathAvailabilityKey, id: string, labelKey: string)}
+    {@const item = availability?.paths[key]}
+    <div class="settings-row settings-row-stack">
+      <div class="settings-label-row">
+        <label class="settings-label" for={id}>{t(labelKey)}</label>
+        <span
+          class={`availability-tag ${availabilityClass(item)}`}
+          title={availabilityTitle(item)}
+        >{availabilityLabel(item, "path")}</span>
+      </div>
+      <input
+        id={id}
+        class="settings-input"
+        type="text"
+        spellcheck="false"
+        autocomplete="off"
+        bind:value={pathDraft[key]}
+        disabled={saving || settings.readOnly}
+      />
+      {#if item?.state === "unavailable"}
+        <p class="settings-hint availability-reason">{availabilityReasonText(item)}</p>
+      {/if}
+    </div>
+  {/snippet}
+
   <div class="page-header">
     <div class="page-heading">
       <h1 class="page-title">{t("settings.title")}</h1>
@@ -687,82 +838,75 @@
             <section class="settings-card">
               <div class="settings-card-head">
                 <h3 class="settings-card-title">{t("settings.card.paths")}</h3>
-                <button
-                  type="button"
-                  class="btn sm"
-                  onclick={() => void autodetect()}
-                  disabled={loadingPaths || saving || detecting || settings.readOnly}
-                >
-                  <Icon name="refresh" size={13} />
-                  {t("settings.paths.autodetect")}
-                </button>
+                <div class="settings-card-actions">
+                  <button
+                    type="button"
+                    class="btn sm"
+                    onclick={() => void refreshAvailability(true)}
+                    disabled={loadingPaths || saving || availabilityChecking}
+                    title={t("settings.availability.recheck")}
+                  >
+                    <Icon name="refresh" size={13} />
+                    {availabilityChecking
+                      ? t("settings.availability.checking")
+                      : t("settings.availability.recheck")}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn sm"
+                    onclick={() => void autodetect()}
+                    disabled={loadingPaths || saving || detecting || settings.readOnly}
+                  >
+                    <Icon name="refresh" size={13} />
+                    {t("settings.paths.autodetect")}
+                  </button>
+                </div>
               </div>
+              {#if availabilityError}
+                <p class="settings-hint settings-warning availability-error">{availabilityError}</p>
+              {/if}
               {#if loadingPaths}
                 <p class="settings-card-note">{t("settings.paths.loading")}</p>
               {:else}
-                <div class="settings-row settings-row-stack">
-                  <label class="settings-label" for="settings-game-folder">
-                    {t("settings.paths.game")}
-                  </label>
-                  <input
-                    id="settings-game-folder"
-                    class="settings-input"
-                    type="text"
-                    spellcheck="false"
-                    autocomplete="off"
-                    bind:value={pathDraft.game_folder}
-                    disabled={saving || settings.readOnly}
-                  />
-                </div>
-                <div class="settings-row settings-row-stack">
-                  <label class="settings-label" for="settings-config-folder">
-                    {t("settings.paths.config")}
-                  </label>
-                  <input
-                    id="settings-config-folder"
-                    class="settings-input"
-                    type="text"
-                    spellcheck="false"
-                    autocomplete="off"
-                    bind:value={pathDraft.config_folder}
-                    disabled={saving || settings.readOnly}
-                  />
-                </div>
-                <div class="settings-row settings-row-stack">
-                  <label class="settings-label" for="settings-local-folder">
-                    {t("settings.paths.local")}
-                  </label>
-                  <input
-                    id="settings-local-folder"
-                    class="settings-input"
-                    type="text"
-                    spellcheck="false"
-                    autocomplete="off"
-                    bind:value={pathDraft.local_folder}
-                    disabled={saving || settings.readOnly}
-                  />
-                </div>
-                <div class="settings-row settings-row-stack">
-                  <label class="settings-label" for="settings-workshop-folder">
-                    {t("settings.paths.workshop")}
-                  </label>
-                  <input
-                    id="settings-workshop-folder"
-                    class="settings-input"
-                    type="text"
-                    spellcheck="false"
-                    autocomplete="off"
-                    bind:value={pathDraft.workshop_folder}
-                    disabled={saving || settings.readOnly}
-                  />
-                </div>
+                {@render pathRow("game_folder", "settings-game-folder", "settings.paths.game")}
+                {@render pathRow("config_folder", "settings-config-folder", "settings.paths.config")}
+                {@render pathRow("local_folder", "settings-local-folder", "settings.paths.local")}
+                {@render pathRow("workshop_folder", "settings-workshop-folder", "settings.paths.workshop")}
               {/if}
             </section>
           {:else if section === "sources"}
+            <div class="settings-availability-bar">
+              <p class="settings-hint">{t("settings.availability.hint")}</p>
+              <button
+                type="button"
+                class="btn sm"
+                onclick={() => void refreshAvailability(true)}
+                disabled={saving || availabilityChecking}
+              >
+                <Icon name="refresh" size={13} />
+                {availabilityChecking
+                  ? t("settings.availability.checking")
+                  : t("settings.availability.recheck")}
+              </button>
+            </div>
+            {#if availabilityError}
+              <p class="settings-hint settings-warning availability-error">{availabilityError}</p>
+            {/if}
             {#each METADATA_SOURCES as card (card.id)}
               {@const sourceValue = getString(card.sourceKey)}
               <section class="settings-card">
-                <h3 class="settings-card-title">{t(card.labelKey)}</h3>
+                <div class="settings-card-head">
+                  <h3 class="settings-card-title">{t(card.labelKey)}</h3>
+                  <span
+                    class={`availability-tag ${availabilityClass(availability?.sources[card.id])}`}
+                    title={availabilityTitle(availability?.sources[card.id])}
+                  >{availabilityLabel(availability?.sources[card.id], "source")}</span>
+                </div>
+                {#if availability?.sources[card.id]?.state === "unavailable"}
+                  <p class="settings-hint availability-reason">
+                    {availabilityReasonText(availability?.sources[card.id])}
+                  </p>
+                {/if}
                 <div class="settings-row">
                   <label class="settings-label" for={`settings-source-${card.id}`}>
                     {t("settings.sources.source")}

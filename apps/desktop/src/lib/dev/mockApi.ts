@@ -2,6 +2,8 @@ import { ApiError, type ApiClient } from "../api";
 import type {
   AcfEntry,
   AcfLogReport,
+  AvailabilityItem,
+  AvailabilityState,
   Bootstrap,
   CheckDependencyIssue,
   CheckDuplicatePackageIssue,
@@ -21,13 +23,18 @@ import type {
   MigrationReport,
   ModDetail,
   ModDeleteResult,
+  ModListFormat,
+  ModListImportResult,
   ModSummary,
   PlayerLogReport,
+  PathAvailabilityKey,
   RulesDocument,
   RulesSource,
+  SettingsAvailability,
   SettingsHealth,
   SettingsSummary,
   Task,
+  TextureConvertDetail,
   TroubleshootAction,
   TroubleshootApplyResult,
   TroubleshootReport,
@@ -106,10 +113,10 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       "https://github.com/RimSort/Steam-Workshop-Database/archive/refs/heads/main.zip",
     external_steam_metadata_repo: "https://github.com/RimSort/Steam-Workshop-Database",
     external_community_rules_metadata_source: "Configured URL",
-    external_community_rules_metadata_file_path: "",
-    external_community_rules_metadata_url:
+    external_community_rules_file_path: "",
+    external_community_rules_url:
       "https://github.com/RimSort/Community-Rules-Database/archive/refs/heads/main.zip",
-    external_community_rules_metadata_repo: "https://github.com/RimSort/Community-Rules-Database",
+    external_community_rules_repo: "https://github.com/RimSort/Community-Rules-Database",
     external_no_version_warning_metadata_source: "Configured URL",
     external_no_version_warning_file_path: "",
     external_no_version_warning_url:
@@ -128,7 +135,21 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     steamcmd_auto_clear_depot_cache: true,
     steam_client_integration: true,
     steam_mods_update_check: false,
+    steamcmd_path: "",
+    steamcmd_validate_downloads: true,
+    steamcmd_delete_before_update: false,
+    todds_path: "",
+    todds_preset: "optimized",
+    todds_custom_command: "",
+    todds_active_mods_target: true,
+    todds_dry_run: false,
+    todds_overwrite: false,
+    auto_delete_orphaned_dds: false,
   };
+  let steamcmdManaged = false;
+  let toddsManaged = false;
+  let toddsInstalledVersion: string | null = null;
+  const toddsLatestVersion = "0.4.1";
   const tasks: Task[] = [];
   const dbs = fixture.dbs.map((db) => ({ ...db }));
   const rules: Record<RulesSource, RulesDocument> = createRulesDocuments(mods);
@@ -148,6 +169,106 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     local_folder: instancePaths.local_folder,
     workshop_folder: instancePaths.workshop_folder,
   };
+  let availabilitySnapshot: SettingsAvailability | null = null;
+
+  function availabilityItem(
+    state: AvailabilityState,
+    reason: string | null = null,
+    checkedAt: number | null = null,
+  ): AvailabilityItem {
+    return { state, reason, checked_at: checkedAt };
+  }
+
+  function unknownAvailability(): SettingsAvailability {
+    const item = () => availabilityItem("unknown");
+    return {
+      checked_at: null,
+      stale: true,
+      paths: {
+        game_folder: item(),
+        config_folder: item(),
+        local_folder: item(),
+        workshop_folder: item(),
+      },
+      sources: {
+        steam: item(),
+        community_rules: item(),
+        no_version_warning: item(),
+        use_this_instead: item(),
+        rimworld_versions: item(),
+      },
+    };
+  }
+
+  function buildMockAvailability(checkedAt: number): SettingsAvailability {
+    const pathItem = (key: PathAvailabilityKey) =>
+      instancePaths[key].trim()
+        ? availabilityItem("available", null, checkedAt)
+        : availabilityItem("unset", null, checkedAt);
+    const sourceItem = (source: string, file: string, url: string, repo: string) => {
+      const kind = source.trim();
+      if (!kind) return availabilityItem("unset", null, checkedAt);
+      if (kind === "Disabled") return availabilityItem("disabled", null, checkedAt);
+      if (kind === "Configured file path") {
+        return file.trim()
+          ? availabilityItem("available", null, checkedAt)
+          : availabilityItem("unavailable", "missing_file", checkedAt);
+      }
+      if (kind === "Configured URL") {
+        return /^https?:\/\/\S+/i.test(url.trim())
+          ? availabilityItem("available", null, checkedAt)
+          : availabilityItem("unavailable", "invalid_url", checkedAt);
+      }
+      if (kind === "Configured git repository") {
+        return repo.trim()
+          ? availabilityItem("available", null, checkedAt)
+          : availabilityItem("unavailable", "invalid_repo", checkedAt);
+      }
+      return availabilityItem("unavailable", "invalid_source", checkedAt);
+    };
+    return {
+      checked_at: checkedAt,
+      stale: false,
+      paths: {
+        game_folder: pathItem("game_folder"),
+        config_folder: pathItem("config_folder"),
+        local_folder: pathItem("local_folder"),
+        workshop_folder: pathItem("workshop_folder"),
+      },
+      sources: {
+        steam: sourceItem(
+          settings.external_steam_metadata_source,
+          settings.external_steam_metadata_file_path,
+          settings.external_steam_metadata_url,
+          settings.external_steam_metadata_repo,
+        ),
+        community_rules: sourceItem(
+          settings.external_community_rules_metadata_source,
+          settings.external_community_rules_file_path,
+          settings.external_community_rules_url,
+          settings.external_community_rules_repo,
+        ),
+        no_version_warning: sourceItem(
+          settings.external_no_version_warning_metadata_source,
+          settings.external_no_version_warning_file_path,
+          settings.external_no_version_warning_url,
+          settings.external_no_version_warning_repo_path,
+        ),
+        use_this_instead: sourceItem(
+          settings.external_use_this_instead_metadata_source,
+          settings.external_use_this_instead_file_path,
+          settings.external_use_this_instead_url,
+          settings.external_use_this_instead_repo_path,
+        ),
+        rimworld_versions: sourceItem(
+          settings.external_rimworld_versions_metadata_source,
+          settings.external_rimworld_versions_file_path,
+          settings.external_rimworld_versions_url,
+          settings.external_rimworld_versions_repo_path,
+        ),
+      },
+    };
+  }
 
   type MockDbEntry = {
     packageId?: string;
@@ -333,6 +454,55 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     };
   }
 
+  async function runImportList(
+    format: ModListFormat,
+    content: string,
+  ): Promise<ModListImportResult> {
+    await wait(DELAY_MS);
+    if (format !== "modsconfig" && format !== "save") {
+      throw new ApiError("invalid_request", "format 只接受 modsconfig / save", 400);
+    }
+    const ids: string[] = [];
+    const sectionPattern =
+      format === "modsconfig"
+        ? /<activeMods>([\s\S]*?)<\/activeMods>/
+        : /<modIds>([\s\S]*?)<\/modIds>/;
+    const section = sectionPattern.exec(content)?.[1] ?? "";
+    const pattern = /<li>\s*([^<]+?)\s*<\/li>/g;
+    for (const match of section.matchAll(pattern)) {
+      const value = match[1];
+      if (value) ids.push(value);
+    }
+    const active: string[] = [];
+    const missing: string[] = [];
+    const skipped: string[] = [];
+    for (const raw of ids) {
+      const lower = raw.toLowerCase();
+      const candidates = mods.filter((mod) => mod.package_id.toLowerCase() === lower);
+      if (candidates.length === 0) {
+        if (!missing.some((item) => item.toLowerCase() === lower)) missing.push(raw);
+        continue;
+      }
+      const valid = candidates.find((mod) => mod.valid);
+      if (!valid) {
+        if (!skipped.some((item) => item.toLowerCase() === lower)) skipped.push(raw);
+        continue;
+      }
+      if (!active.includes(valid.id)) active.push(valid.id);
+    }
+    const previous = [...activeOrder];
+    activeOrder = active;
+    return {
+      active,
+      inactive: mods.filter((mod) => !active.includes(mod.id)).map((mod) => mod.id),
+      missing,
+      skipped,
+      changed:
+        active.length !== previous.length ||
+        active.some((id, index) => id !== previous[index]),
+    };
+  }
+
   return {
     async health() {
       await wait(DELAY_MS / 3);
@@ -403,7 +573,11 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       await wait(DELAY_MS / 2);
       const detail: ModDetail | null = fixture.detail(id);
       if (!detail) throw new Error(`unknown mod ${id}`);
-      return { ...detail, active: activeOrder.includes(id) };
+      return {
+        ...detail,
+        active: activeOrder.includes(id),
+        todds_converted: byId.get(id)?.todds_converted ?? detail.todds_converted,
+      };
     },
 
     async patchModAux(id, patch) {
@@ -468,6 +642,8 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
           if (index >= 0) mods.splice(index, 1);
           byId.delete(id);
           activeOrder = activeOrder.filter((value) => value !== id);
+        } else {
+          mod.todds_converted = false;
         }
         deleted.push(id);
       }
@@ -495,20 +671,24 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     async startSort() {
       await wait(DELAY_MS * 2);
+      const previous = [...activeOrder];
       activeOrder = [...activeOrder].sort((a, b) =>
         (byId.get(a)?.name ?? "").localeCompare(byId.get(b)?.name ?? ""),
       );
-      const task: Task = {
-        id: "demo-sort",
-        kind: "sort",
-        status: "succeeded",
-        progress: 100,
-        message: "Demo sort finished",
-        started_at: Math.floor(Date.now() / 1000),
-        finished_at: Math.floor(Date.now() / 1000),
-      };
-      tasks.unshift(task);
-      return { task_id: task.id };
+      const orderChanged =
+        activeOrder.length !== previous.length ||
+        activeOrder.some((id, index) => id !== previous[index]);
+      return demoTask("sort", "Demo sort finished", {
+        detail: {
+          missing_dependencies: [],
+          incompatibilities: [],
+          invalid_mods: [],
+          unknown_active_paths: 0,
+          ignored_inferred_edges: 0,
+          total: 0,
+          order_changed: orderChanged,
+        },
+      });
     },
 
     async applySort() {
@@ -767,45 +947,11 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     },
 
     async importModList(format, content) {
-      await wait(DELAY_MS);
-      if (format !== "modsconfig" && format !== "save") {
-        throw new ApiError("invalid_request", "format 只接受 modsconfig / save", 400);
-      }
-      const ids: string[] = [];
-      const sectionPattern =
-        format === "modsconfig"
-          ? /<activeMods>([\s\S]*?)<\/activeMods>/
-          : /<modIds>([\s\S]*?)<\/modIds>/;
-      const section = sectionPattern.exec(content)?.[1] ?? "";
-      const pattern = /<li>\s*([^<]+?)\s*<\/li>/g;
-      for (const match of section.matchAll(pattern)) {
-        const value = match[1];
-        if (value) ids.push(value);
-      }
-      const active: string[] = [];
-      const missing: string[] = [];
-      const skipped: string[] = [];
-      for (const raw of ids) {
-        const lower = raw.toLowerCase();
-        const candidates = mods.filter((mod) => mod.package_id.toLowerCase() === lower);
-        if (candidates.length === 0) {
-          if (!missing.some((item) => item.toLowerCase() === lower)) missing.push(raw);
-          continue;
-        }
-        const valid = candidates.find((mod) => mod.valid);
-        if (!valid) {
-          if (!skipped.some((item) => item.toLowerCase() === lower)) skipped.push(raw);
-          continue;
-        }
-        if (!active.includes(valid.id)) active.push(valid.id);
-      }
-      activeOrder = active;
-      return {
-        active,
-        inactive: mods.filter((mod) => !active.includes(mod.id)).map((mod) => mod.id),
-        missing,
-        skipped,
-      };
+      return runImportList(format, content);
+    },
+
+    async importModListUpload(format, content) {
+      return runImportList(format, await content.text());
     },
 
     async exportModList() {
@@ -825,7 +971,10 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     async patchSettings(patch) {
       await wait(DELAY_MS / 3);
-      settings = { ...settings, ...patch };
+      const { steam_apikey: _apiKey, ...summary } = patch;
+      void _apiKey;
+      settings = { ...settings, ...summary };
+      availabilitySnapshot = null;
       return { ...settings };
     },
 
@@ -849,6 +998,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       }
       currentInstance = name;
       instancePaths = { ...instancePaths, name };
+      availabilitySnapshot = null;
       return {
         current: currentInstance,
         items: instanceNames.map((item) => ({ name: item, current: item === currentInstance })),
@@ -858,12 +1008,24 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     async patchInstancePaths(patch) {
       await wait(DELAY_MS / 3);
       instancePaths = { ...instancePaths, ...patch };
+      availabilitySnapshot = null;
       return { ...instancePaths };
     },
 
     async detectInstancePaths() {
       await wait(DELAY_MS / 3);
       return { ...detectedPaths };
+    },
+
+    async getSettingsAvailability() {
+      await wait(DELAY_MS / 4);
+      return clone(availabilitySnapshot ?? unknownAvailability());
+    },
+
+    async checkSettingsAvailability() {
+      await wait(DELAY_MS * 2);
+      availabilitySnapshot = buildMockAvailability(Math.floor(Date.now() / 1000));
+      return clone(availabilitySnapshot);
     },
 
     async listTasks() {
@@ -1145,6 +1307,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         missing: [],
         not_installed: [],
         skipped_invalid: [],
+        changed: false,
       };
     },
 
@@ -1160,6 +1323,11 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       };
     },
 
+    async importLegacySteamApiKey() {
+      await wait(DELAY_MS / 3);
+      return { imported: false };
+    },
+
     async getSteamStatus() {
       await wait(DELAY_MS / 3);
       return {
@@ -1173,6 +1341,31 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     async ensureSteam() {
       await wait(DELAY_MS);
       return { started: false, steam_running: true };
+    },
+
+    async getToolsStatus() {
+      await wait(DELAY_MS / 3);
+      return {
+        steam: {
+          running: true,
+          integration_enabled: settings.steam_client_integration,
+          steamworks: settings.steam_client_integration ? "ready" : "disabled",
+        },
+        steamcmd: {
+          available: true,
+          managed: steamcmdManaged,
+        },
+        todds: { available: true },
+      } as const;
+    },
+
+    async installSteamCmd(reinstall = false) {
+      await wait(DELAY_MS);
+      if (steamcmdManaged && !reinstall) {
+        throw new ApiError("invalid_request", "SteamCMD 已安装在托管目录；如需替换请传 reinstall=true", 400);
+      }
+      steamcmdManaged = true;
+      return demoTask("steamcmd_install", "SteamCMD 安装完成");
     },
 
     async clearSteamDepotCache() {
@@ -1373,6 +1566,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         return mod;
       });
       const result = demoTask("git-update", `Demo git update finished (${chosen.length})`);
+      for (const mod of chosen) mod.todds_converted = false;
       const stored = tasks.find((item) => item.id === result.task_id);
       if (stored) {
         stored.detail = {
@@ -1392,13 +1586,48 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     async getToddsStatus() {
       await wait(DELAY_MS / 3);
-      return { available: true };
+      return {
+        available: true,
+        managed: toddsManaged,
+        installed_version: toddsInstalledVersion,
+      };
+    },
+
+    async openToddsFolder() {
+      await wait(DELAY_MS / 3);
+      return { opened: true };
+    },
+
+    async installTodds(reinstall = false) {
+      await wait(DELAY_MS);
+      if (toddsManaged && !reinstall) {
+        throw new ApiError("invalid_request", "TODDS 已安装在托管目录；如需更新或重装请传 reinstall=true", 400);
+      }
+      toddsManaged = true;
+      toddsInstalledVersion = toddsLatestVersion;
+      return demoTask("todds_install", `TODDS 安装完成（${toddsLatestVersion}）`);
+    },
+
+    async checkToddsUpdate() {
+      await wait(DELAY_MS / 2);
+      return {
+        managed: toddsManaged,
+        installed_version: toddsInstalledVersion,
+        latest_version: toddsLatestVersion,
+        update_available: toddsManaged && toddsInstalledVersion !== toddsLatestVersion,
+      };
     },
 
     async runTodds(action = "optimize") {
       await wait(DELAY_MS);
       if (action !== "optimize" && action !== "clean") {
         throw new ApiError("invalid_request", "未知的 TODDS 操作", 400);
+      }
+      for (const mod of mods) {
+        if (mod.source === "expansion" || mod.package_id.toLowerCase().startsWith("ludeon.rimworld")) {
+          continue;
+        }
+        mod.todds_converted = action === "optimize";
       }
       return demoTask("todds", `Demo TODDS ${action} finished`);
     },
@@ -1440,15 +1669,19 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       await wait(DELAY_MS);
       const unique = [...new Set(request.ids)];
       if (unique.length === 0) throw new ApiError("invalid_request", "ids 不能为空", 400);
+      const skipped: TextureConvertDetail["skipped"] = [];
+      const targets: string[] = [];
       for (const id of unique) {
-        if (!byId.has(id)) throw new ApiError("not_found", "模组不存在或已被删除", 404);
-        if (byId.get(id)?.source === "expansion") {
-          throw new ApiError(
-            "invalid_request",
-            "官方内容不支持转换为 DDS，请只选择已订阅的模组",
-            400,
-          );
+        const mod = byId.get(id);
+        if (!mod) throw new ApiError("not_found", "模组不存在或已被删除", 404);
+        if (
+          mod.source === "expansion" ||
+          mod.package_id.toLowerCase().startsWith("ludeon.rimworld")
+        ) {
+          skipped.push({ id, file: "", reason: "official_expansion" });
+          continue;
         }
+        targets.push(id);
       }
       const options = request.options ?? {};
       if (options.format && !["auto", "bc1", "bc7"].includes(options.format)) {
@@ -1460,7 +1693,21 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       ) {
         throw new ApiError("invalid_request", "options.overwrite 只接受 skip / overwrite / rename", 400);
       }
-      return demoTask("texture_convert", "Demo texture conversion finished");
+      for (const id of targets) {
+        const mod = byId.get(id);
+        if (mod) mod.todds_converted = true;
+      }
+      const message =
+        targets.length === 0
+          ? skipped.length > 0
+            ? `图片转 DDS 完成：0 个文件（跳过 ${skipped.length} 个）`
+            : "所选模组没有可转换的 PNG 纹理（仅处理 Textures/ 目录下的 PNG）"
+          : skipped.length > 0
+            ? `Demo texture conversion finished (skipped ${skipped.length})`
+            : "Demo texture conversion finished";
+      return demoTask("texture_convert", message, {
+        detail: { converted: 0, skipped, failed: [] },
+      });
     },
 
     subscribeEvents(_onEvent, signal) {

@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
 
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
   import { t } from "$lib/i18n/index.svelte";
+  import { runModDelete } from "$lib/modDelete";
   import { mods } from "$lib/stores/mods.svelte";
+  import { settings } from "$lib/stores/settings.svelte";
   import type { CheckReport, CheckSeverity } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
   import Modal from "$lib/ui/Modal.svelte";
@@ -18,16 +21,22 @@
   let loading = $state(true);
   let error = $state<string | null>(null);
   let report = $state<CheckReport | null>(null);
+  let selectedInvalid = $state<string[]>([]);
+  let pendingCleanup = $state(false);
+  let cleaning = $state(false);
 
-  async function run(): Promise<void> {
-    loading = true;
+  async function run(showLoading = true): Promise<void> {
+    if (showLoading) loading = true;
     error = null;
     try {
-      report = await getApi().checkMods();
+      const next = await getApi().checkMods();
+      report = next;
+      const remaining = new Set(next.invalid_mods.map((item) => item.id));
+      selectedInvalid = selectedInvalid.filter((id) => remaining.has(id));
     } catch (caught) {
       error = errorMessage(caught);
     } finally {
-      loading = false;
+      if (showLoading) loading = false;
     }
   }
 
@@ -39,6 +48,41 @@
     if (!id) return;
     onclose();
     void mods.select(id);
+  }
+
+  function toggleInvalid(id: string, checked: boolean): void {
+    if (checked) {
+      if (!selectedInvalid.includes(id)) selectedInvalid = [...selectedInvalid, id];
+    } else {
+      selectedInvalid = selectedInvalid.filter((value) => value !== id);
+    }
+  }
+
+  function toggleAllInvalid(): void {
+    selectedInvalid = allInvalidSelected ? [] : [...invalidIds];
+  }
+
+  function requestCleanup(): void {
+    if (cleanupDisabled) return;
+    pendingCleanup = true;
+  }
+
+  async function confirmCleanup(): Promise<void> {
+    const ids = [...selectedInvalidIds];
+    pendingCleanup = false;
+    if (ids.length === 0) return;
+    cleaning = true;
+    try {
+      const ok = await runModDelete("delete", ids);
+      if (ok) await run(false);
+    } finally {
+      cleaning = false;
+    }
+  }
+
+  function closeDialog(): void {
+    if (pendingCleanup) return;
+    onclose();
   }
 
   function codeTitle(code: string): string {
@@ -99,6 +143,23 @@
   const dependencyCount = $derived(
     (report?.missing_dependencies.length ?? 0) + (report?.cycles.length ?? 0),
   );
+  const invalidIds = $derived(
+    report ? [...new Set(report.invalid_mods.map((item) => item.id))] : [],
+  );
+  const selectedInvalidIds = $derived(invalidIds.filter((id) => selectedInvalid.includes(id)));
+  const allInvalidSelected = $derived(
+    invalidIds.length > 0 && selectedInvalidIds.length === invalidIds.length,
+  );
+  const cleanupDisabled = $derived(
+    settings.readOnly || cleaning || selectedInvalidIds.length === 0,
+  );
+  const cleanupTitle = $derived(
+    settings.readOnly
+      ? t("mods.delete.readonly")
+      : selectedInvalidIds.length === 0
+        ? t("check.integrity.no_selection")
+        : t("check.integrity.cleanup", { count: selectedInvalidIds.length }),
+  );
 </script>
 
 {#snippet footer()}
@@ -112,7 +173,7 @@
 <Modal
   title={report ? t("check.title", { count: report.total_issues }) : t("action.check")}
   description={report ? t("check.subtitle") : undefined}
-  onclose={onclose}
+  onclose={closeDialog}
   wide
   footer={footer}
 >
@@ -396,11 +457,43 @@
             <span class="check-section-icon danger"><Icon name="warning" size={14} /></span>
             <span class="sort-warning-section-title">{t("check.category.integrity")}</span>
             <span class="check-section-count">{report.invalid_mods.length}</span>
+            <div class="check-section-actions">
+              <button
+                class="btn ghost"
+                type="button"
+                disabled={cleaning || invalidIds.length === 0}
+                onclick={toggleAllInvalid}
+              >
+                {allInvalidSelected
+                  ? t("check.integrity.clear_selection")
+                  : t("check.integrity.select_all")}
+              </button>
+              <button
+                class="btn ghost danger"
+                type="button"
+                title={cleanupTitle}
+                disabled={cleanupDisabled}
+                onclick={requestCleanup}
+              >
+                {cleaning
+                  ? t("check.integrity.cleaning")
+                  : t("check.integrity.cleanup", { count: selectedInvalidIds.length })}
+              </button>
+            </div>
           </div>
+          <p class="field-hint check-integrity-hint">{t("check.integrity.note")}</p>
           <ul class="check-list">
             {#each report.invalid_mods as item, index (`${item.id}-${index}`)}
               <li class="check-item">
                 <div class="check-row-main">
+                  <input
+                    type="checkbox"
+                    checked={selectedInvalidIds.includes(item.id)}
+                    disabled={cleaning || settings.readOnly}
+                    aria-label={t("check.integrity.select_item", { name: item.name })}
+                    onchange={(event) =>
+                      toggleInvalid(item.id, (event.currentTarget as HTMLInputElement).checked)}
+                  />
                   <span class="tag-chip danger">{severityLabel("error")}</span>
                   <button class="link check-mod-link" onclick={() => openMod(item.id)}>
                     {item.name}
@@ -536,3 +629,14 @@
     {/if}
   {/if}
 </Modal>
+
+{#if pendingCleanup}
+  <ConfirmDialog
+    title={t("confirm.clean_invalid.title")}
+    message={t("confirm.clean_invalid.body", { count: selectedInvalidIds.length })}
+    confirmLabel={t("confirm.clean_invalid.confirm")}
+    danger
+    onconfirm={() => void confirmCleanup()}
+    oncancel={() => (pendingCleanup = false)}
+  />
+{/if}

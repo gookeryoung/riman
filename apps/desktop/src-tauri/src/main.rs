@@ -59,6 +59,11 @@ fn take<T>(slot: &Mutex<Option<T>>) -> Option<T> {
 }
 
 fn main() {
+    // Steamworks 一次性子进程（ADR 0024）：桌面壳默认编译 steamworks，
+    // worker 以当前 exe 的隐藏子命令启动，必须在初始化 Tauri / 窗口前分流。
+    if let Some(code) = steamworks_worker_exit_code() {
+        std::process::exit(code);
+    }
     let app = match tauri::Builder::default()
         .setup(setup)
         .build(tauri::generate_context!())
@@ -72,6 +77,20 @@ fn main() {
 
     // 收尾已经在 CloseRequested 里做完；进程退出即释放文件锁。
     app.run(|_app, _event| {});
+}
+
+/// 匹配隐藏子命令 `RimSort.exe steamworks-worker <action> [pfid...]`；
+/// 不是 worker 调用时返回 `None`，正常启动桌面壳。
+fn steamworks_worker_exit_code() -> Option<i32> {
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() != Some("steamworks-worker") {
+        return None;
+    }
+    let action = args.next().unwrap_or_default();
+    let pfids: Vec<String> = args.collect();
+    Some(i32::from(rimsort_server::run_steamworks_worker(
+        &action, &pfids,
+    )))
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {

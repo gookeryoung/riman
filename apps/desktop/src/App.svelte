@@ -122,9 +122,10 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
       mods.dirty = false;
       status.set(t("status.saved"), "success");
     } else if (kind.includes("sort")) {
-      mods.dirty = true;
+      const detail = isSortWarningsDetail(task.detail) ? task.detail : null;
+      if (detail?.order_changed) mods.dirty = true;
       status.set(t("status.sorted"), "success");
-      if (isSortWarningsDetail(task.detail) && task.detail.total > 0) warningTask = task;
+      if (detail && detail.total > 0) warningTask = task;
     } else if (kind === "workshop_update") {
       const detail = task.detail as unknown as SteamWorkshopUpdateDetail | null | undefined;
       if (detail && typeof detail.checked === "number") {
@@ -171,12 +172,16 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
     if (settings.readOnly) return;
     try {
       status.set(t("status.sorting"), "info", 0);
-      await getApi().startSort();
+      const ref = await getApi().startSort();
       if (app.demo) {
+        await tasks.load();
+        const task = tasks.items.find((item) => item.id === ref.task_id) ?? null;
+        const detail = task && isSortWarningsDetail(task.detail) ? task.detail : null;
         await mods.refreshAll();
         await app.refreshBootstrap();
-        mods.dirty = true;
+        if (detail?.order_changed) mods.dirty = true;
         status.set(t("status.sorted"), "success");
+        if (task && detail && detail.total > 0) warningTask = task;
       }
     } catch (error) {
       const message = errorMessage(error);
@@ -186,6 +191,7 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
   }
 
   async function save(): Promise<void> {
+    if (!mods.dirty) return;
     if (settings.readOnly) {
       toasts.push(t("settings.read_only", { reason: settings.readOnlyReason ?? "" }), "error");
       return;

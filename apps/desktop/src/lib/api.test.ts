@@ -192,6 +192,7 @@ it("Rentry 导入与上传端点使用 POST JSON 契约", async () => {
         missing: [],
         not_installed: [],
         skipped_invalid: [],
+        changed: true,
       }),
       jsonResponse({ url: "https://rentry.co/demo", mod_count: 1, truncated: true }),
     ];
@@ -285,6 +286,7 @@ describe("外部集成端点", () => {
     };
 
     await api.getSteamStatus();
+    await api.importLegacySteamApiKey();
     await api.downloadSteam(["294100", "818773962"]);
     await api.importSteamCollection("https://steamcommunity.com/sharedfiles/filedetails/?id=42");
     await api.ensureSteam();
@@ -300,6 +302,9 @@ describe("外部集成端点", () => {
     await api.checkGitMods(["id-1", "id-2"]);
     await api.updateGitMods(["id-1"]);
     await api.getToddsStatus();
+    await api.openToddsFolder();
+    await api.installTodds(true);
+    await api.checkToddsUpdate();
     await api.runTodds("clean");
     await api.runTextureConvert({
       ids: ["a"],
@@ -317,6 +322,7 @@ describe("外部集成端点", () => {
     ]);
     expect(summary).toEqual([
       ["/api/steam/status", "GET", null],
+      ["/api/steam/apikey/import-legacy", "POST", {}],
       ["/api/steam/download", "POST", { pfids: ["294100", "818773962"] }],
       [
         "/api/steam/collections/import",
@@ -336,6 +342,9 @@ describe("外部集成端点", () => {
       ["/api/git/check", "POST", { ids: ["id-1", "id-2"] }],
       ["/api/git/update", "POST", { ids: ["id-1"] }],
       ["/api/todds/status", "GET", null],
+      ["/api/todds/open-folder", "POST", {}],
+      ["/api/todds/install", "POST", { reinstall: true }],
+      ["/api/todds/update/check", "POST", {}],
       ["/api/todds/run", "POST", { action: "clean" }],
       [
         "/api/textures/convert",
@@ -478,6 +487,34 @@ describe("实例路径端点", () => {
   });
 });
 
+describe("可用性端点", () => {
+  it("GET 读取快照，POST 触发重新检测", async () => {
+    const snapshot = {
+      checked_at: 1700000000,
+      stale: false,
+      paths: {},
+      sources: {},
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse(snapshot)) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    await expect(api.getSettingsAvailability()).resolves.toEqual(snapshot);
+    await expect(api.checkSettingsAvailability()).resolves.toEqual(snapshot);
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    const [getUrl, getInit] = calls[0]!;
+    const [postUrl, postInit] = calls[1]!;
+    expect(getUrl).toBe("http://x/api/settings/availability");
+    expect(getInit.method).toBeUndefined();
+    expect(postUrl).toBe("http://x/api/settings/availability/check");
+    expect(postInit.method).toBe("POST");
+    expect(postInit.body).toBe("{}");
+  });
+});
+
 describe("模组 aux 端点", () => {
   it("PATCH /api/mods/{id}/aux 编码 path_hash 并提交 JSON 体", async () => {
     const detail = {
@@ -546,7 +583,8 @@ describe("启动与模组列表导入导出端点", () => {
   it("launch / import / export 使用约定的方法、路径与请求体", async () => {
     const responses = [
       jsonResponse({ task_id: "launch-1" }, 202),
-      jsonResponse({ active: ["h1"], inactive: [], missing: [], skipped: [] }),
+      jsonResponse({ active: ["h1"], inactive: [], missing: [], skipped: [], changed: true }),
+      jsonResponse({ active: ["h2"], inactive: [], missing: [], skipped: [], changed: true }),
       jsonResponse({ content: "<ModsConfigData />" }),
     ];
     const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
@@ -558,6 +596,15 @@ describe("启动与模组列表导入导出端点", () => {
       inactive: [],
       missing: [],
       skipped: [],
+      changed: true,
+    });
+    const saveBlob = new Blob(["<savegame />"]);
+    await expect(api.importModListUpload("save", saveBlob)).resolves.toEqual({
+      active: ["h2"],
+      inactive: [],
+      missing: [],
+      skipped: [],
+      changed: true,
     });
     await expect(api.exportModList()).resolves.toEqual({ content: "<ModsConfigData />" });
 
@@ -568,6 +615,7 @@ describe("启动与模组列表导入导出端点", () => {
     expect(calls.map(([url]) => url)).toEqual([
       "http://x/api/launch",
       "http://x/api/mods/import",
+      "http://x/api/mods/import/upload?format=save",
       "http://x/api/mods/export",
     ]);
     expect(calls[0]?.[1].method).toBe("POST");
@@ -577,7 +625,12 @@ describe("启动与模组列表导入导出端点", () => {
       format: "save",
       content: "<savegame />",
     });
-    expect(calls[2]?.[1].method).toBeUndefined();
+    expect(calls[2]?.[1].method).toBe("POST");
+    expect((calls[2]?.[1].headers as Headers).get("Content-Type")).toBe(
+      "application/octet-stream",
+    );
+    expect(calls[2]?.[1].body).toBe(saveBlob);
+    expect(calls[3]?.[1].method).toBeUndefined();
   });
 });
 

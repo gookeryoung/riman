@@ -4,7 +4,8 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
-  import { t } from "$lib/i18n/index.svelte";
+  import { formatBytes } from "$lib/format";
+  import { i18n, t } from "$lib/i18n/index.svelte";
   import { app } from "$lib/stores/app.svelte";
   import { mods } from "$lib/stores/mods.svelte";
   import { settings } from "$lib/stores/settings.svelte";
@@ -40,6 +41,7 @@
 
   let importFormat = $state<ModListFormat>("modsconfig");
   let importContent = $state("");
+  let importFile = $state<File | null>(null);
   let importing = $state(false);
   let importError = $state<string | null>(null);
   let importResult = $state<ModListImportResult | null>(null);
@@ -61,15 +63,19 @@
   } | null>(null);
 
   const canImportCollection = $derived(Boolean(steam?.metadata));
+  const locale = $derived(i18n.locale === "zh" ? "zh-CN" : "en-US");
+  const canImport = $derived(
+    (importFormat === "save" && importFile !== null) || importContent.trim().length > 0,
+  );
 
   onMount(() => {
     void loadSteamStatus();
     void steamStatus.load();
   });
 
-  function requestSubscribe(pfids: string[]): void {
-    if (!steamStatus.canSubscribe) {
-      toasts.push(t("integrations.steam.subscribe.unavailable"), "error", 2600);
+  async function requestSubscribe(pfids: string[]): Promise<void> {
+    if (!(await steamStatus.refreshIfNeeded())) {
+      toasts.push(t(steamStatus.subscriptionHint), "error", 2600);
       return;
     }
     if (pfids.length === 0) return;
@@ -93,15 +99,38 @@
     }
   }
 
+  function resetImportFeedback(): void {
+    importError = null;
+    importResult = null;
+  }
+
+  function onFormatChanged(): void {
+    importFile = null;
+    resetImportFeedback();
+  }
+
+  function clearSelectedFile(): void {
+    importFile = null;
+    resetImportFeedback();
+  }
+
   async function onFileSelected(event: Event): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
     if (!file) return;
-    importError = null;
-    if (file.name.toLowerCase().endsWith(".rws")) importFormat = "save";
-    else if (file.name.toLowerCase().endsWith(".xml")) importFormat = "modsconfig";
+    resetImportFeedback();
+    const name = file.name.toLowerCase();
     try {
-      importContent = await file.text();
+      if (name.endsWith(".rws")) {
+        // 存档可能数百 MB：不读进页面 / textarea，导入时直接上传字节交给服务端流式解析。
+        importFormat = "save";
+        importFile = file;
+        importContent = "";
+      } else {
+        if (name.endsWith(".xml")) importFormat = "modsconfig";
+        importFile = null;
+        importContent = await file.text();
+      }
     } catch (error) {
       importError = t("modio.import.file_failed", { message: errorMessage(error) });
     } finally {
@@ -110,17 +139,19 @@
   }
 
   async function importList(): Promise<void> {
-    const content = importContent.trim();
-    if (!content) {
+    const saveFile = importFormat === "save" ? importFile : null;
+    if (!saveFile && !importContent.trim()) {
       importError = t("modio.import.empty");
       return;
     }
     importing = true;
     importError = null;
     try {
-      const result = await getApi().importModList(importFormat, content);
+      const result = saveFile
+        ? await getApi().importModListUpload("save", saveFile)
+        : await getApi().importModList(importFormat, importContent.trim());
       importResult = result;
-      mods.dirty = true;
+      if (result.changed) mods.dirty = true;
       await Promise.all([mods.refreshAll(), app.refreshBootstrap()]);
       const message = t("modio.import.done", { active: result.active.length });
       status.set(message, "success", 4000);
@@ -222,7 +253,7 @@
       class="btn primary"
       type="button"
       onclick={() => void importList()}
-      disabled={importing || settings.readOnly || !importContent.trim()}
+      disabled={importing || settings.readOnly || !canImport}
     >
       <Icon name="download" size={14} />
       {importing ? t("modio.import.importing") : t("modio.import.action")}
@@ -306,11 +337,11 @@
           <span>{t("modio.import.format_label")}</span>
           <div class="modio-formats" role="group" aria-label={t("modio.import.format_label")}>
             <label class="modio-radio">
-              <input type="radio" value="modsconfig" bind:group={importFormat} />
+              <input type="radio" value="modsconfig" bind:group={importFormat} onchange={onFormatChanged} />
               <span>{t("modio.import.format.modsconfig")}</span>
             </label>
             <label class="modio-radio">
-              <input type="radio" value="save" bind:group={importFormat} />
+              <input type="radio" value="save" bind:group={importFormat} onchange={onFormatChanged} />
               <span>{t("modio.import.format.save")}</span>
             </label>
           </div>
@@ -326,15 +357,39 @@
           />
         </label>
       </div>
-      <textarea
-        class="dlg-textarea modio-textarea"
-        rows="7"
-        spellcheck="false"
-        aria-label={t("modio.import.placeholder")}
-        placeholder={t("modio.import.placeholder")}
-        bind:value={importContent}
-        disabled={importing || settings.readOnly}
-      ></textarea>
+      {#if importFormat === "save" && importFile}
+        <div class="modio-save-file" role="status">
+          <div class="modio-placeholder">
+            <span class="modio-placeholder-icon"><Icon name="file-text" size={18} /></span>
+            <div class="modio-placeholder-copy">
+              <strong>{importFile.name}</strong>
+              <p class="dlg-hint">
+                {t("modio.import.file_ready", {
+                  size: formatBytes(importFile.size, locale),
+                })}
+              </p>
+            </div>
+          </div>
+          <button
+            class="btn sm"
+            type="button"
+            onclick={clearSelectedFile}
+            disabled={importing}
+          >
+            {t("modio.import.file_clear")}
+          </button>
+        </div>
+      {:else}
+        <textarea
+          class="dlg-textarea modio-textarea"
+          rows="7"
+          spellcheck="false"
+          aria-label={t("modio.import.placeholder")}
+          placeholder={t("modio.import.placeholder")}
+          bind:value={importContent}
+          disabled={importing || settings.readOnly}
+        ></textarea>
+      {/if}
     </div>
     {#if settings.readOnly}
       <p class="dlg-notice warning">
@@ -483,8 +538,8 @@
                     disabled={!steamStatus.canSubscribe}
                     title={steamStatus.canSubscribe
                       ? undefined
-                      : t("integrations.steam.subscribe.unavailable")}
-                    onclick={() => requestSubscribe([pfid])}
+                      : t(steamStatus.subscriptionHint)}
+                    onclick={() => void requestSubscribe([pfid])}
                   >
                     {t("integrations.steam.subscribe")}
                   </button>
@@ -498,8 +553,8 @@
                 disabled={!steamStatus.canSubscribe}
                 title={steamStatus.canSubscribe
                   ? undefined
-                  : t("integrations.steam.subscribe.unavailable")}
-                onclick={() => requestSubscribe([...(steamResult?.not_installed ?? [])])}
+                  : t(steamStatus.subscriptionHint)}
+                onclick={() => void requestSubscribe([...(steamResult?.not_installed ?? [])])}
               >
                 {t("integrations.steam.subscribe")} ({steamResult.not_installed.length})
               </button>
@@ -622,6 +677,13 @@
     display: flex;
     align-items: center;
     gap: 6px;
+  }
+
+  .modio-save-file {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
   }
 
   .modio-placeholder {

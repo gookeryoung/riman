@@ -83,6 +83,9 @@
     {#if versionTag}
       <span class="badge version" title={t("detail.version")}>{versionTag}</span>
     {/if}
+    {#if mod.todds_converted}
+      <span class="badge todds" title={t("mods.todds_converted_hint")}>TODDS</span>
+    {/if}
     {#if showTags}
       {#each mod.tags.slice(0, 2) as tag (tag)}
         <span class="badge tag" title={tag}>{tag}</span>
@@ -133,6 +136,14 @@
     background: color-mix(in srgb, var(--accent) 18%, transparent);
     border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
     color: var(--accent);
+    font-weight: 600;
+    letter-spacing: 0.03em;
+  }
+
+  :global(.badge.todds) {
+    background: var(--ok-soft);
+    border: 1px solid color-mix(in srgb, var(--ok) 36%, transparent);
+    color: var(--ok);
     font-weight: 600;
     letter-spacing: 0.03em;
   }

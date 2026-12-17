@@ -84,7 +84,7 @@
   const subscriptionDisabledHint = $derived(
     steamStatus.canSubscribe
       ? t("integrations.steam.subscribe.no_pfid")
-      : t("integrations.steam.subscribe.unavailable"),
+      : t(steamStatus.subscriptionHint),
   );
 
   onMount(() => {
@@ -208,6 +208,9 @@
     onfocuslist?.();
     const width = 196;
     const height = 264;
+    if (mod.source === "workshop" || mod.source === "steamcmd") {
+      void steamStatus.refreshIfNeeded();
+    }
     menu = {
       x: Math.max(4, Math.min(event.clientX, window.innerWidth - width)),
       y: Math.max(4, Math.min(event.clientY, window.innerHeight - height)),
@@ -264,9 +267,9 @@
   async function menuSteamAction(action: "unsubscribe" | "resubscribe"): Promise<void> {
     const mod = menuMod;
     if (!mod) return;
-    if (!steamStatus.canSubscribe) {
+    if (!(await steamStatus.refreshIfNeeded())) {
       menu = null;
-      toasts.push(t("integrations.steam.subscribe.unavailable"), "error", 2600);
+      toasts.push(t(steamStatus.subscriptionHint), "error", 2600);
       return;
     }
     menu = null;

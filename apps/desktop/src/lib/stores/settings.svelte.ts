@@ -28,10 +28,10 @@ const DEFAULTS: SettingsSummary = {
     "https://github.com/RimSort/Steam-Workshop-Database/archive/refs/heads/main.zip",
   external_steam_metadata_repo: "https://github.com/RimSort/Steam-Workshop-Database",
   external_community_rules_metadata_source: "Configured URL",
-  external_community_rules_metadata_file_path: "",
-  external_community_rules_metadata_url:
+  external_community_rules_file_path: "",
+  external_community_rules_url:
     "https://github.com/RimSort/Community-Rules-Database/archive/refs/heads/main.zip",
-  external_community_rules_metadata_repo: "https://github.com/RimSort/Community-Rules-Database",
+  external_community_rules_repo: "https://github.com/RimSort/Community-Rules-Database",
   external_no_version_warning_metadata_source: "Configured URL",
   external_no_version_warning_file_path: "",
   external_no_version_warning_url:
@@ -50,6 +50,16 @@ const DEFAULTS: SettingsSummary = {
   steamcmd_auto_clear_depot_cache: true,
   steam_client_integration: false,
   steam_mods_update_check: false,
+  steamcmd_path: "",
+  steamcmd_validate_downloads: true,
+  steamcmd_delete_before_update: false,
+  todds_path: "",
+  todds_preset: "optimized",
+  todds_custom_command: "",
+  todds_active_mods_target: true,
+  todds_dry_run: false,
+  todds_overwrite: false,
+  auto_delete_orphaned_dds: false,
 };
 
 class SettingsStore {

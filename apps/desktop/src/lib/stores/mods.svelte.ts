@@ -24,6 +24,10 @@ import { tasks } from "./tasks.svelte";
 const PAGE_LIMIT = 10_000;
 const SEARCH_DEBOUNCE_MS = 160;
 
+function sameOrder(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
 export function defaultQuery(list: ListId): ModQuery {
   return {
     list,
@@ -367,8 +371,11 @@ export class ModsStore {
       const activeAll = await this.collectAll("active", activePage);
       const inactiveAll = await this.collectAll("inactive", inactivePage);
       const keep = clearKeepModIds([...activeAll, ...inactiveAll], clearMovesDlc);
-      await getApi().setActive(keep);
-      this.dirty = true;
+      const changed = !sameOrder(activeAll.map((item) => item.id), keep);
+      if (changed) {
+        await getApi().setActive(keep);
+        this.dirty = true;
+      }
       await this.refreshAll();
       this.onChanged?.();
       status.set(t("status.cleared"), "success");
@@ -433,8 +440,12 @@ export class ModsStore {
     }
 
     try {
-      const nextOrder = await orderPromise;
-      await getApi().setActive(nextOrder);
+      const next = await orderPromise;
+      if (!next.changed) {
+        await this.refreshAll();
+        return;
+      }
+      await getApi().setActive(next.order);
       this.dirty = true;
       await this.refreshAll();
       this.onChanged?.();
@@ -447,13 +458,19 @@ export class ModsStore {
     }
   }
 
-  private async computeActiveOrder(payload: DropPayload, anchorId: string | null): Promise<string[]> {
+  private async computeActiveOrder(
+    payload: DropPayload,
+    anchorId: string | null,
+  ): Promise<{ order: string[]; changed: boolean }> {
     const all = await getApi().listMods({
       ...defaultQuery("active"),
       limit: PAGE_LIMIT,
     });
-    const base = all.items.map((item) => item.id).filter((id) => !payload.ids.includes(id));
-    if (payload.target.list !== "active") return base;
+    const previous = all.items.map((item) => item.id);
+    const base = previous.filter((id) => !payload.ids.includes(id));
+    if (payload.target.list !== "active") {
+      return { order: base, changed: !sameOrder(previous, base) };
+    }
 
     let index = payload.target.index;
     if (hasActiveFilters(this.active.query)) {
@@ -469,7 +486,8 @@ export class ModsStore {
         index = base.length;
       }
     }
-    return insertAt(base, index, payload.ids);
+    const order = insertAt(base, index, payload.ids);
+    return { order, changed: !sameOrder(previous, order) };
   }
 }
 

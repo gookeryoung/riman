@@ -12,6 +12,9 @@ describe("mockApi ADR 0016", () => {
       "external_steam_metadata_url",
       "external_steam_metadata_repo",
       "external_community_rules_metadata_source",
+      "external_community_rules_file_path",
+      "external_community_rules_url",
+      "external_community_rules_repo",
       "external_no_version_warning_repo_path",
       "external_use_this_instead_file_path",
       "external_rimworld_versions_url",
@@ -22,12 +25,38 @@ describe("mockApi ADR 0016", () => {
     expect(settings.external_steam_metadata_source).toBe("Configured URL");
     const patched = await api.patchSettings({
       external_use_this_instead_metadata_source: "Disabled",
-      external_community_rules_metadata_file_path: "/tmp/rules.json",
+      external_community_rules_file_path: "/tmp/rules.json",
     });
     expect(patched.external_use_this_instead_metadata_source).toBe("Disabled");
-    expect((await api.getSettings()).external_community_rules_metadata_file_path).toBe(
+    expect((await api.getSettings()).external_community_rules_file_path).toBe(
       "/tmp/rules.json",
     );
+  });
+
+  it("可用性快照默认未检测，检测后返回结果并在配置变动后失效", async () => {
+    const api = createMockApi();
+    const before = await api.getSettingsAvailability();
+    expect(before.stale).toBe(true);
+    expect(before.checked_at).toBeNull();
+    expect(before.paths.game_folder.state).toBe("unknown");
+
+    const checked = await api.checkSettingsAvailability();
+    expect(checked.stale).toBe(false);
+    expect(checked.checked_at).toBeTypeOf("number");
+    expect(checked.paths.game_folder.state).toBe("available");
+    expect(checked.sources.steam.state).toBe("available");
+    expect(["available", "disabled", "unset", "unavailable"]).toContain(
+      checked.sources.rimworld_versions.state,
+    );
+    expect(await api.getSettingsAvailability()).toEqual(checked);
+
+    await api.patchSettings({ external_steam_metadata_source: "Disabled" });
+    const stale = await api.getSettingsAvailability();
+    expect(stale.stale).toBe(true);
+    expect(stale.paths.game_folder.state).toBe("unknown");
+
+    const rechecked = await api.checkSettingsAvailability();
+    expect(rechecked.sources.steam.state).toBe("disabled");
   });
 
   it("列表与详情带机器码警告和替代提示，规则数据含 incompatibleWith", async () => {
@@ -126,6 +155,7 @@ describe("mockApi ADR 0016", () => {
   it("删除模组在 mock 上跳过官方内容、保留 dds 动作条目并联动 Steam 任务", async () => {
     const { defaultQuery } = await import("../stores/mods.svelte");
     const api = createMockApi();
+    await api.runTodds("optimize");
     const page = await api.listMods(defaultQuery("inactive"));
     const expansion = page.items.find((item) => item.source === "expansion");
     const work = page.items.find((item) => item.source === "workshop");
@@ -134,6 +164,7 @@ describe("mockApi ADR 0016", () => {
     expect(work).toBeTruthy();
     expect(keep).toBeTruthy();
     if (!expansion || !work || !keep) return;
+    expect(keep.todds_converted).toBe(true);
 
     const skipped = await api.deleteMods("delete", [expansion.id]);
     expect(skipped.deleted).toEqual([]);
@@ -141,7 +172,12 @@ describe("mockApi ADR 0016", () => {
 
     const keepResult = await api.deleteMods("delete_keep_dds", [keep.id]);
     expect(keepResult.deleted).toEqual([keep.id]);
-    expect((await api.listMods(defaultQuery("inactive"))).items.some((item) => item.id === keep.id)).toBe(true);
+    const keptAfter = (await api.listMods(defaultQuery("inactive"))).items.find(
+      (item) => item.id === keep.id,
+    );
+    expect(keptAfter).toBeTruthy();
+    expect(keptAfter?.todds_converted).toBe(false);
+    expect((await api.getMod(keep.id)).todds_converted).toBe(false);
 
     const steam = await api.deleteMods("delete_unsubscribe", [work.id]);
     expect(steam.deleted).toEqual([work.id]);
@@ -168,10 +204,12 @@ describe("mockApi ADR 0016", () => {
 
   it("Git 更新 mock 支持检查、更新与参数校验", async () => {
     const api = createMockApi();
+    await api.runTodds("optimize");
     const { defaultQuery } = await import("../stores/mods.svelte");
     const page = await api.listMods({ ...defaultQuery("inactive"), sources: ["git"] });
     const gitMod = page.items[0];
     expect(gitMod).toBeTruthy();
+    expect(gitMod?.todds_converted).toBe(true);
     if (!gitMod) return;
 
     const checkRef = await api.checkGitMods();
@@ -186,6 +224,7 @@ describe("mockApi ADR 0016", () => {
     const updateTask = (await api.listTasks()).items.find((item) => item.id === updateRef.task_id);
     expect(updateTask?.kind).toBe("git-update");
     expect(updateTask?.detail).toMatchObject({ updated: 1, failed: 0 });
+    expect((await api.getMod(gitMod.id)).todds_converted).toBe(false);
 
     await expect(api.updateGitMods([])).rejects.toMatchObject({ code: "invalid_request" });
     await expect(api.checkGitMods(["missing"])).rejects.toMatchObject({ code: "invalid_request" });
@@ -201,22 +240,40 @@ describe("mockApi ADR 0016", () => {
     if (!local) return;
 
     const ref = await api.runTextureConvert({
-      ids: [local.id],
+      ids: expansion ? [local.id, expansion.id] : [local.id],
       options: { format: "bc7", mipmaps: false, fix_size: true, overwrite: "rename" },
     });
     const task = (await api.listTasks()).items.find((item) => item.id === ref.task_id);
     expect(task?.kind).toBe("texture_convert");
+    const converted = (await api.listMods(defaultQuery("inactive"))).items.find(
+      (item) => item.id === local.id,
+    );
+    expect(converted?.todds_converted).toBe(true);
+    if (expansion) {
+      const skippedAfter = (await api.listMods(defaultQuery("inactive"))).items.find(
+        (item) => item.id === expansion.id,
+      );
+      expect(skippedAfter?.todds_converted).not.toBe(true);
+      expect(task?.detail).toMatchObject({
+        skipped: [{ id: expansion.id, file: "", reason: "official_expansion" }],
+      });
+      const onlyOfficial = await api.runTextureConvert({ ids: [expansion.id] });
+      const officialTask = (await api.listTasks()).items.find(
+        (item) => item.id === onlyOfficial.task_id,
+      );
+      expect(officialTask?.status).toBe("succeeded");
+      expect(officialTask?.message).toContain("跳过 1 个");
+      expect(officialTask?.detail).toMatchObject({
+        converted: 0,
+        skipped: [{ id: expansion.id, file: "", reason: "official_expansion" }],
+      });
+    }
     await expect(api.runTextureConvert({ ids: [] })).rejects.toMatchObject({
       code: "invalid_request",
     });
     await expect(api.runTextureConvert({ ids: ["missing"] })).rejects.toMatchObject({
       code: "not_found",
     });
-    if (expansion) {
-      await expect(api.runTextureConvert({ ids: [expansion.id] })).rejects.toMatchObject({
-        code: "invalid_request",
-      });
-    }
   });
 
   it("ZIP 安装 mock 支持 URL / 上传、冲突 detail 与参数校验", async () => {
@@ -268,5 +325,38 @@ describe("mockApi ADR 0016", () => {
     await expect(api.installZipUpload("Bad.zip", new Uint8Array([1, 2, 3, 4]))).rejects.toMatchObject(
       { code: "invalid_request" },
     );
+  });
+
+  it("检查结果中的完整性异常模组可用 delete 动作直接清理，不要求 Workshop 编号", async () => {
+    const api = createMockApi();
+    const report = await api.checkMods();
+    expect(report.invalid_mods.length).toBeGreaterThan(0);
+    let cleanedId: string | null = null;
+    for (const item of report.invalid_mods) {
+      const result = await api.deleteMods("delete", [item.id]);
+      if (!result.deleted.includes(item.id)) continue;
+      expect(result.subscription_task_id).toBeNull();
+      cleanedId = item.id;
+      break;
+    }
+    expect(cleanedId).toBeTruthy();
+    const after = await api.checkMods();
+    expect(after.invalid_mods.some((item) => item.id === cleanedId)).toBe(false);
+  });
+
+  it("排序任务 detail 按顺序是否变化标记 order_changed", async () => {
+    const api = createMockApi();
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const active = await api.listMods(defaultQuery("active"));
+    const ids = active.items.map((item) => item.id).reverse();
+    await api.setActive(ids);
+
+    const first = await api.startSort();
+    const firstTask = (await api.listTasks()).items.find((item) => item.id === first.task_id);
+    expect(firstTask?.detail).toMatchObject({ order_changed: true });
+
+    const second = await api.startSort();
+    const secondTask = (await api.listTasks()).items.find((item) => item.id === second.task_id);
+    expect(secondTask?.detail).toMatchObject({ order_changed: false });
   });
 });

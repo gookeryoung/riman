@@ -1,18 +1,23 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
 
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
   import { t } from "$lib/i18n/index.svelte";
   import { settings } from "$lib/stores/settings.svelte";
   import { status } from "$lib/stores/status.svelte";
+  import { steamStatus } from "$lib/stores/steam.svelte";
+  import { toolsStatus } from "$lib/stores/tools.svelte";
   import type {
     GitHubPullRequestResult,
     GitHubStatus,
+    SettingsPatch,
     SteamAcfImportResult,
     SteamStatus,
     ToddsAction,
     ToddsStatus,
+    ToddsUpdateCheck,
     UpdateCheckResult,
   } from "$lib/types";
 
@@ -22,10 +27,19 @@
   let loadingStatus = $state(true);
 
   let steamError = $state<string | null>(null);
+  let steamcmdError = $state<string | null>(null);
   let gitError = $state<string | null>(null);
   let githubError = $state<string | null>(null);
   let toddsError = $state<string | null>(null);
   let busy = $state<string | null>(null);
+  let steamcmdPath = $state("");
+  let steamApiKey = $state("");
+  let toddsPath = $state("");
+  let toddsCustomCommand = $state("");
+  let pendingSteamcmdReinstall = $state(false);
+  let toddsUpdate = $state<ToddsUpdateCheck | null>(null);
+  let pendingToddsUpdate = $state(false);
+  let destroyed = false;
 
   let pfids = $state("");
   let gitUrl = $state("");
@@ -54,9 +68,20 @@
   const canCheckUpdate = $derived(Boolean(github?.update_check_enabled));
   const canCreatePr = $derived(Boolean(github?.token_configured));
   const canRunTodds = $derived(Boolean(todds?.available));
+  const toddsManaged = $derived(Boolean(todds?.managed));
+  const tools = $derived(toolsStatus.data);
+  const steamcmdAvailable = $derived(Boolean(tools?.steamcmd.available));
+  const steamcmdManaged = $derived(Boolean(tools?.steamcmd.managed));
 
   onMount(() => {
+    steamcmdPath = settings.data.steamcmd_path;
+    toddsPath = settings.data.todds_path;
+    toddsCustomCommand = settings.data.todds_custom_command;
     void loadStatuses();
+  });
+
+  onDestroy(() => {
+    destroyed = true;
   });
 
   async function loadStatuses(): Promise<void> {
@@ -65,6 +90,7 @@
       getApi().getSteamStatus(),
       getApi().getGithubStatus(),
       getApi().getToddsStatus(),
+      toolsStatus.load(),
     ]);
     if (steamResult.status === "fulfilled") steam = steamResult.value;
     else steamError = errorMessage(steamResult.reason);
@@ -104,6 +130,8 @@
     } catch {
       // 状态刷新失败保留旧值，错误已由动作本身提示。
     }
+    // 同步共享 store（模组页 / 列表 / 状态栏都读它），让订阅门控立即解除。
+    await Promise.allSettled([steamStatus.load(), toolsStatus.load()]);
   }
 
   async function ensureSteam(): Promise<void> {
@@ -112,7 +140,11 @@
     try {
       const result = await getApi().ensureSteam();
       const message = t(
-        result.started ? "integrations.steam.ensure.started" : "integrations.steam.ensure.running",
+        result.started
+          ? "integrations.steam.ensure.started"
+          : result.steam_running
+            ? "integrations.steam.ensure.rechecked"
+            : "integrations.steam.ensure.running",
       );
       status.set(message, "success", 4000);
     } catch (error) {
@@ -122,6 +154,184 @@
       busy = null;
     }
     await refreshSteamStatus();
+  }
+
+  async function saveSteamcmdPath(): Promise<void> {
+    steamcmdError = null;
+    const trimmed = steamcmdPath.trim();
+    if (trimmed.length > 2048 || /[\u0000\r\n]/.test(trimmed)) {
+      steamcmdError = t("integrations.steamcmd.path.invalid");
+      status.set(t("status.failed", { message: steamcmdError }), "error");
+      return;
+    }
+    busy = "steamcmd-path";
+    try {
+      await settings.save({ steamcmd_path: trimmed });
+      steamcmdPath = trimmed;
+      status.set(t("integrations.steamcmd.path.saved"), "success", 3000);
+      await Promise.allSettled([steamStatus.load(), toolsStatus.load()]);
+    } catch (error) {
+      steamcmdError = errorMessage(error);
+      status.set(t("status.failed", { message: steamcmdError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function saveSteamcmdOption(
+    patch: Partial<Pick<SettingsPatch, "steamcmd_validate_downloads" | "steamcmd_delete_before_update">>,
+  ): Promise<void> {
+    steamcmdError = null;
+    busy = "steamcmd-options";
+    try {
+      await settings.save(patch);
+    } catch (error) {
+      steamcmdError = errorMessage(error);
+      status.set(t("status.failed", { message: steamcmdError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function importLegacySteamApiKey(): Promise<void> {
+    steamError = null;
+    busy = "steam-apikey-import";
+    try {
+      const result = await getApi().importLegacySteamApiKey();
+      if (result.imported) {
+        status.set(t("integrations.steam.apikey.imported"), "success", 4000);
+        await refreshSteamStatus();
+      } else {
+        status.set(t("integrations.steam.apikey.import_none"), "info", 5000);
+      }
+    } catch (error) {
+      steamError = errorMessage(error);
+      status.set(t("status.failed", { message: steamError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function saveSteamApiKey(): Promise<void> {
+    steamError = null;
+    const trimmed = steamApiKey.trim();
+    const invalidLength = trimmed.length > 0 && trimmed.length !== 32;
+    if (trimmed.length > 256 || /[\u0000-\u001f\u007f]/.test(trimmed) || invalidLength) {
+      steamError = t("integrations.steam.apikey.invalid");
+      status.set(t("status.failed", { message: steamError }), "error");
+      return;
+    }
+    busy = "steam-apikey";
+    try {
+      await settings.save({ steam_apikey: trimmed });
+      steamApiKey = "";
+      status.set(t("integrations.steam.apikey.saved"), "success", 3000);
+      await refreshSteamStatus();
+    } catch (error) {
+      steamError = errorMessage(error);
+      status.set(t("status.failed", { message: steamError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function saveToddsPath(): Promise<void> {
+    toddsError = null;
+    const trimmed = toddsPath.trim();
+    if (trimmed.length > 2048 || /[\u0000\r\n]/.test(trimmed)) {
+      toddsError = t("integrations.todds.path.invalid");
+      status.set(t("status.failed", { message: toddsError }), "error");
+      return;
+    }
+    busy = "todds-path";
+    try {
+      await settings.save({ todds_path: trimmed });
+      toddsPath = trimmed;
+      toddsUpdate = null;
+      status.set(t("integrations.todds.path.saved"), "success", 3000);
+      await refreshToddsStatus();
+    } catch (error) {
+      toddsError = errorMessage(error);
+      status.set(t("status.failed", { message: toddsError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function refreshToddsStatus(): Promise<void> {
+    try {
+      todds = await getApi().getToddsStatus();
+    } catch {
+      // 状态刷新失败保留旧值。
+    }
+    await toolsStatus.load();
+  }
+
+  async function saveToddsCustomCommand(): Promise<void> {
+    toddsError = null;
+    const trimmed = toddsCustomCommand.trim();
+    if (trimmed.length > 2048 || /[\u0000\r\n]/.test(trimmed)) {
+      toddsError = t("integrations.todds.custom_command.invalid");
+      status.set(t("status.failed", { message: toddsError }), "error");
+      return;
+    }
+    busy = "todds-options";
+    try {
+      await settings.save({ todds_custom_command: trimmed });
+      toddsCustomCommand = trimmed;
+      status.set(t("integrations.todds.custom_command.saved"), "success", 3000);
+    } catch (error) {
+      toddsError = errorMessage(error);
+      status.set(t("status.failed", { message: toddsError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function saveToddsOption(
+    patch: Partial<
+      Pick<
+        SettingsPatch,
+        | "todds_preset"
+        | "todds_active_mods_target"
+        | "todds_dry_run"
+        | "todds_overwrite"
+        | "auto_delete_orphaned_dds"
+      >
+    >,
+  ): Promise<void> {
+    toddsError = null;
+    busy = "todds-options";
+    try {
+      await settings.save(patch);
+    } catch (error) {
+      toddsError = errorMessage(error);
+      status.set(t("status.failed", { message: toddsError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function installSteamcmd(reinstall: boolean): Promise<void> {
+    steamcmdError = null;
+    busy = "steamcmd-install";
+    try {
+      await getApi().installSteamCmd(reinstall);
+      status.set(t("integrations.steamcmd.install.queued"), "success", 4000);
+    } catch (error) {
+      steamcmdError = errorMessage(error);
+      status.set(t("status.failed", { message: steamcmdError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  function requestSteamcmdInstall(): void {
+    if (steamcmdManaged) {
+      pendingSteamcmdReinstall = true;
+      return;
+    }
+    void installSteamcmd(false);
   }
 
   async function clearDepotCache(): Promise<void> {
@@ -276,6 +486,90 @@
       busy = null;
     }
   }
+
+  async function openToddsFolder(): Promise<void> {
+    toddsError = null;
+    busy = "todds-open";
+    try {
+      await getApi().openToddsFolder();
+      status.set(t("integrations.todds.open.done"), "success", 3000);
+    } catch (error) {
+      toddsError = errorMessage(error);
+      status.set(t("status.failed", { message: toddsError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function checkToddsUpdate(): Promise<void> {
+    toddsError = null;
+    busy = "todds-update-check";
+    try {
+      const result = await getApi().checkToddsUpdate();
+      toddsUpdate = result;
+      const message = result.update_available
+        ? t("integrations.todds.update_check.available", {
+            latest: result.latest_version,
+            installed: result.installed_version ?? t("integrations.todds.version_unknown"),
+          })
+        : t("integrations.todds.update_check.up_to_date", {
+            version: result.latest_version,
+          });
+      status.set(message, "success", 4000);
+    } catch (error) {
+      toddsError = errorMessage(error);
+      status.set(t("status.failed", { message: toddsError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function installTodds(reinstall: boolean): Promise<void> {
+    toddsError = null;
+    busy = "todds-install";
+    try {
+      const task = await getApi().installTodds(reinstall);
+      status.set(t("integrations.todds.install.queued"), "success", 4000);
+      void watchToddsInstall(task.task_id);
+    } catch (error) {
+      toddsError = errorMessage(error);
+      status.set(t("status.failed", { message: toddsError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  async function watchToddsInstall(taskId: string): Promise<void> {
+    // 安装 / 更新是后台任务：轮询到终态后刷新 TODDS 状态（状态栏另有 10 秒轮询兜底）。
+    for (let attempt = 0; attempt < 120 && !destroyed; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      if (destroyed) return;
+      try {
+        const response = await getApi().listTasks();
+        const task = response.items.find((item) => item.id === taskId);
+        if (!task || task.status === "running" || task.status === "queued") continue;
+        await refreshToddsStatus();
+        if (task.status === "failed") {
+          toddsError = task.message;
+          status.set(t("status.failed", { message: task.message }), "error");
+        } else if (task.status === "succeeded") {
+          toddsUpdate = null;
+          status.set(task.message || t("integrations.todds.install.done"), "success", 4000);
+        }
+        return;
+      } catch {
+        return;
+      }
+    }
+  }
+
+  function requestToddsInstall(): void {
+    if (toddsManaged) {
+      pendingToddsUpdate = true;
+      return;
+    }
+    void installTodds(false);
+  }
 </script>
 
 {#if loadingStatus}
@@ -309,9 +603,11 @@
         <button
           class="btn"
           onclick={() => void ensureSteam()}
-          disabled={busy !== null || !canEnsureSteam || Boolean(steam?.steam_running)}
+          disabled={busy !== null || !canEnsureSteam}
         >
-          {t("integrations.steam.ensure.action")}
+          {steam?.steam_running && steam.steamworks !== "ready"
+            ? t("integrations.steam.ensure.recheck")
+            : t("integrations.steam.ensure.action")}
         </button>
         <button
           class="btn"
@@ -352,6 +648,53 @@
           <span class="field-hint">{t("integrations.steam.update_check.no_key")}</span>
         {/if}
       </div>
+      {#if steam && !steam.metadata}
+        <div class="result apikey-guide">
+          <p class="result-title">{t("integrations.steam.apikey.guide_title")}</p>
+          <ol class="guide-steps">
+            <li>{t("integrations.steam.apikey.guide_step1")}</li>
+            <li>{t("integrations.steam.apikey.guide_step2")}</li>
+            <li>{t("integrations.steam.apikey.guide_step3")}</li>
+          </ol>
+        </div>
+      {/if}
+      <div class="row">
+        <input
+          class="text-input grow"
+          type="password"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label={t("integrations.steam.apikey.placeholder")}
+          placeholder={t("integrations.steam.apikey.placeholder")}
+          bind:value={steamApiKey}
+          disabled={busy !== null || settings.readOnly}
+        />
+        <button
+          class="btn"
+          onclick={() => void saveSteamApiKey()}
+          disabled={busy !== null || settings.readOnly}
+        >
+          {t("integrations.steam.apikey.save")}
+        </button>
+      </div>
+      <div class="row">
+        <a
+          class="btn api-key-link"
+          href="https://steamcommunity.com/dev/apikey"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t("integrations.steam.apikey.get")}
+        </a>
+        <button
+          class="btn"
+          onclick={() => void importLegacySteamApiKey()}
+          disabled={busy !== null || settings.readOnly}
+        >
+          {t("integrations.steam.apikey.import_legacy")}
+        </button>
+      </div>
+      <p class="field-hint">{t("integrations.steam.apikey.hint")}</p>
       {#if acfResult}
         <p class="field-hint" role="status">
           {acfResult.applied
@@ -387,6 +730,79 @@
       {/if}
       {#if steamError}
         <p class="error" role="alert">{steamError}</p>
+      {/if}
+    </article>
+
+    <article class="integration">
+      <h3>{t("integrations.steamcmd.title")}</h3>
+      <p class="field-hint">{t("integrations.steamcmd.hint")}</p>
+      <div class="cap-row">
+        <span class="cap" class:ok={steamcmdAvailable}>
+          {t("integrations.steamcmd.title")}
+          {steamcmdAvailable
+            ? t("integrations.steamcmd.available")
+            : t("integrations.steamcmd.unavailable")}
+        </span>
+        <span class="cap" class:ok={steamcmdManaged}>{t("integrations.steamcmd.managed")}</span>
+      </div>
+      <div class="row">
+        <input
+          class="text-input grow"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label={t("integrations.steamcmd.path.label")}
+          placeholder={t("integrations.steamcmd.path.placeholder")}
+          bind:value={steamcmdPath}
+          disabled={busy !== null || settings.readOnly}
+        />
+        <button
+          class="btn"
+          onclick={() => void saveSteamcmdPath()}
+          disabled={busy !== null || settings.readOnly}
+        >
+          {t("integrations.steamcmd.path.save")}
+        </button>
+      </div>
+      <label class="toggle-row">
+        <input
+          class="settings-switch"
+          type="checkbox"
+          checked={settings.data.steamcmd_validate_downloads}
+          disabled={busy !== null || settings.readOnly}
+          onchange={(event) =>
+            void saveSteamcmdOption({
+              steamcmd_validate_downloads: (event.currentTarget as HTMLInputElement).checked,
+            })}
+        />
+        <span>{t("integrations.steamcmd.options.validate")}</span>
+      </label>
+      <label class="toggle-row">
+        <input
+          class="settings-switch"
+          type="checkbox"
+          checked={settings.data.steamcmd_delete_before_update}
+          disabled={busy !== null || settings.readOnly}
+          onchange={(event) =>
+            void saveSteamcmdOption({
+              steamcmd_delete_before_update: (event.currentTarget as HTMLInputElement).checked,
+            })}
+        />
+        <span>{t("integrations.steamcmd.options.delete_before_update")}</span>
+      </label>
+      <div class="row">
+        <button
+          class="btn"
+          onclick={requestSteamcmdInstall}
+          disabled={busy !== null || settings.readOnly}
+        >
+          {steamcmdManaged
+            ? t("integrations.steamcmd.reinstall")
+            : t("integrations.steamcmd.install")}
+        </button>
+      </div>
+      {#if steamcmdError}
+        <p class="error" role="alert">{steamcmdError}</p>
       {/if}
     </article>
 
@@ -597,12 +1013,161 @@
     <article class="integration">
       <h3>{t("integrations.todds.title")}</h3>
       <p class="field-hint">{t("integrations.todds.hint")}</p>
-      <div class="row">
+      <div class="cap-row">
         <span class="cap" class:ok={todds?.available}>
           TODDS
           {todds?.available ? t("integrations.status.available") : t("integrations.status.unavailable")}
         </span>
+        <span class="cap" class:ok={toddsManaged}>{t("integrations.todds.managed")}</span>
+        {#if todds?.installed_version}
+          <span class="cap ok">
+            {t("integrations.todds.version_cap", { version: todds.installed_version })}
+          </span>
+        {/if}
       </div>
+      <div class="row">
+        <input
+          class="text-input grow"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label={t("integrations.todds.path.label")}
+          placeholder={t("integrations.todds.path.placeholder")}
+          bind:value={toddsPath}
+          disabled={busy !== null || settings.readOnly}
+        />
+        <button
+          class="btn"
+          onclick={() => void saveToddsPath()}
+          disabled={busy !== null || settings.readOnly}
+        >
+          {t("integrations.todds.path.save")}
+        </button>
+        <button
+          class="btn"
+          onclick={() => void openToddsFolder()}
+          disabled={busy !== null}
+        >
+          {t("integrations.todds.open_folder")}
+        </button>
+      </div>
+      <div class="row">
+        <select
+          class="text-input"
+          aria-label={t("integrations.todds.preset.label")}
+          value={settings.data.todds_preset}
+          disabled={busy !== null || settings.readOnly}
+          onchange={(event) =>
+            void saveToddsOption({
+              todds_preset: (event.currentTarget as HTMLSelectElement).value,
+            })}
+        >
+          <option value="optimized">{t("integrations.todds.preset.optimized")}</option>
+          <option value="custom">{t("integrations.todds.preset.custom")}</option>
+        </select>
+        <span class="field-hint">{t("integrations.todds.preset.label")}</span>
+      </div>
+      {#if settings.data.todds_preset === "custom"}
+        <div class="row">
+          <input
+            class="text-input grow"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            aria-label={t("integrations.todds.custom_command.placeholder")}
+            placeholder={t("integrations.todds.custom_command.placeholder")}
+            bind:value={toddsCustomCommand}
+            disabled={busy !== null || settings.readOnly}
+          />
+          <button
+            class="btn"
+            onclick={() => void saveToddsCustomCommand()}
+            disabled={busy !== null || settings.readOnly}
+          >
+            {t("integrations.todds.custom_command.save")}
+          </button>
+        </div>
+      {/if}
+      <label class="toggle-row">
+        <input
+          class="settings-switch"
+          type="checkbox"
+          checked={settings.data.todds_active_mods_target}
+          disabled={busy !== null || settings.readOnly}
+          onchange={(event) =>
+            void saveToddsOption({
+              todds_active_mods_target: (event.currentTarget as HTMLInputElement).checked,
+            })}
+        />
+        <span>{t("integrations.todds.options.active_mods_target")}</span>
+      </label>
+      <label class="toggle-row">
+        <input
+          class="settings-switch"
+          type="checkbox"
+          checked={settings.data.todds_dry_run}
+          disabled={busy !== null || settings.readOnly}
+          onchange={(event) =>
+            void saveToddsOption({
+              todds_dry_run: (event.currentTarget as HTMLInputElement).checked,
+            })}
+        />
+        <span>{t("integrations.todds.options.dry_run")}</span>
+      </label>
+      <label class="toggle-row">
+        <input
+          class="settings-switch"
+          type="checkbox"
+          checked={settings.data.todds_overwrite}
+          disabled={busy !== null || settings.readOnly}
+          onchange={(event) =>
+            void saveToddsOption({
+              todds_overwrite: (event.currentTarget as HTMLInputElement).checked,
+            })}
+        />
+        <span>{t("integrations.todds.options.overwrite")}</span>
+      </label>
+      <label class="toggle-row">
+        <input
+          class="settings-switch"
+          type="checkbox"
+          checked={settings.data.auto_delete_orphaned_dds}
+          disabled={busy !== null || settings.readOnly}
+          onchange={(event) =>
+            void saveToddsOption({
+              auto_delete_orphaned_dds: (event.currentTarget as HTMLInputElement).checked,
+            })}
+        />
+        <span>{t("integrations.todds.options.delete_orphaned_dds")}</span>
+      </label>
+      <div class="row">
+        <button
+          class="btn"
+          onclick={requestToddsInstall}
+          disabled={busy !== null || settings.readOnly}
+        >
+          {toddsManaged ? t("integrations.todds.update") : t("integrations.todds.install")}
+        </button>
+        <button
+          class="btn"
+          onclick={() => void checkToddsUpdate()}
+          disabled={busy !== null}
+        >
+          {t("integrations.todds.update_check")}
+        </button>
+      </div>
+      {#if toddsUpdate}
+        <p class="field-hint" role="status">
+          {toddsUpdate.update_available
+            ? t("integrations.todds.update_check.available", {
+                latest: toddsUpdate.latest_version,
+                installed: toddsUpdate.installed_version ?? t("integrations.todds.version_unknown"),
+              })
+            : t("integrations.todds.update_check.up_to_date", {
+                version: toddsUpdate.latest_version,
+              })}
+        </p>
+      {/if}
       <div class="row">
         <button
           class="btn primary"
@@ -627,6 +1192,32 @@
       {/if}
     </article>
 </div>
+
+{#if pendingSteamcmdReinstall}
+  <ConfirmDialog
+    title={t("integrations.steamcmd.reinstall.confirm_title")}
+    message={t("integrations.steamcmd.reinstall.confirm_message")}
+    confirmLabel={t("integrations.steamcmd.reinstall")}
+    onconfirm={() => {
+      pendingSteamcmdReinstall = false;
+      void installSteamcmd(true);
+    }}
+    oncancel={() => (pendingSteamcmdReinstall = false)}
+  />
+{/if}
+
+{#if pendingToddsUpdate}
+  <ConfirmDialog
+    title={t("integrations.todds.update.confirm_title")}
+    message={t("integrations.todds.update.confirm_message")}
+    confirmLabel={t("integrations.todds.update")}
+    onconfirm={() => {
+      pendingToddsUpdate = false;
+      void installTodds(true);
+    }}
+    oncancel={() => (pendingToddsUpdate = false)}
+  />
+{/if}
 
 <style>
   .integrations-grid {
@@ -764,6 +1355,19 @@
   .result a {
     color: var(--accent);
     overflow-wrap: anywhere;
+  }
+
+  .api-key-link {
+    text-decoration: none;
+  }
+
+  .guide-steps {
+    margin: 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    color: var(--muted);
   }
 
   .error {

@@ -208,6 +208,7 @@ export function createFixture(count = 2000, seed = 20261215): Fixture {
       warnings,
       errors,
       updated_at: source === "workshop" ? 1_760_000_000 + i * 3600 : null,
+      todds_converted: i % 7 === 0,
     };
     mods.push(mod);
     byId.set(mod.id, mod);

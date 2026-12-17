@@ -6,8 +6,29 @@
 
 const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 
+/** 详情抽屉「启用颜色」里的预设色卡（全部为合法 #rrggbb，覆盖常见色相并含默认蓝）。 */
+export const COLOR_PRESETS = [
+  "#ef4444",
+  "#f97316",
+  "#eab308",
+  "#84cc16",
+  "#22c55e",
+  "#14b8a6",
+  "#06b6d4",
+  "#4c9aff",
+  "#6366f1",
+  "#a855f7",
+  "#ec4899",
+  "#64748b",
+] as const;
+
 export function isValidHexColor(value: string): boolean {
   return HEX_COLOR.test(value);
+}
+
+/** 预设色卡是否命中当前颜色（大小写不敏感）。 */
+export function isPresetSelected(current: string, preset: string): boolean {
+  return current.trim().toLowerCase() === preset;
 }
 
 export function normalizeTagList(tags: readonly string[]): string[] {

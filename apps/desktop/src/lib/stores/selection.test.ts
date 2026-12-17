@@ -20,6 +20,7 @@ function mod(id: string): ModSummary {
     warnings: [],
     errors: [],
     updated_at: null,
+    todds_converted: false,
   };
 }
 
