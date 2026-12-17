@@ -807,12 +807,12 @@ mod tests {
 
     #[test]
     fn path_helpers_mirror_python() {
-        assert!(is_rimworld_workshop_folder(Path::new(
-            "C:\\Steam\\steamapps\\workshop\\content\\294100"
-        )));
-        assert!(!is_rimworld_workshop_folder(Path::new(
-            "C:\\Steam\\steamapps\\workshop\\content\\1234"
-        )));
+        // 用平台原生分隔符构造路径：Windows 字面量在 Unix 上会被 Path 当成单个文件名。
+        let workshop_content = Path::new("steamapps").join("workshop").join("content");
+        assert!(is_rimworld_workshop_folder(
+            &workshop_content.join("294100")
+        ));
+        assert!(!is_rimworld_workshop_folder(&workshop_content.join("1234")));
 
         let dir = temp_dir("paths");
         let content = dir

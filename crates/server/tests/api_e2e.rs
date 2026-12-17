@@ -5753,7 +5753,7 @@ fn write_fake_todds(root: &std::path::Path, behavior: FakeTodds) -> PathBuf {
             FakeTodds::Fail => "echo \"todds failed\" >&2\nexit 7\n",
             FakeTodds::Slow => "exec sleep 5\n",
             FakeTodds::Convert => {
-                "if [ -n \"$last\" ] && [ -f \"$last\" ]; then\n  while IFS= read -r line; do\n    [ -z \"$line\" ] && continue\n    printf 'fake-dds' > \"${line%.*}.dds\"\n  done < \"$last\"\nfi\nexit 0\n"
+                "if [ -n \"$last\" ] && [ -f \"$last\" ]; then\n  while IFS= read -r line || [ -n \"$line\" ]; do\n    [ -z \"$line\" ] && continue\n    printf 'fake-dds' > \"${line%.*}.dds\"\n  done < \"$last\"\nfi\nexit 0\n"
             }
         };
         let script = format!(
