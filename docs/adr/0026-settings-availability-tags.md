@@ -121,13 +121,13 @@ Related: ADR 0015（外部库在线更新）、ADR 0016（规则与数据库工�
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `crates/core/src/availability.rs`、`crates/core/src/paths.rs`、`crates/core/src/lib.rs`、`crates/integrations/src/availability.rs`、`crates/integrations/src/lib.rs`、`crates/server/src/settings_availability.rs`、`crates/server/src/state.rs`、`crates/server/src/lib.rs`、`crates/server/src/instance_paths.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/app.css`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `crates/core/src/availability.rs`、`crates/integrations/src/availability.rs`、`crates/server/src/settings_availability.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | `0c1ed3e` / `303fa91` / `2ad2065` / `556dbc7` |
-| P1 | 未开始 | 待评估 | 待评估 | — |
+| P1 | 已落地 | `apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/app.css`、`apps/desktop/src/lib/format.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `apps/desktop/src/lib/format.test.ts`（`formatUnixSeconds`）、`npm test -- --run`（165 passed）、`make ui`、`make check` | `1f63676` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Implemented，P0 已落地；分层提交：`0c1ed3e`（core）→ `303fa91`（integrations）→ `2ad2065`（server/cli）→ `556dbc7`（desktop）→ `6e57aa7`（packaging/scripts）→ `ea10270`（docs）
-- 已完成：D1–D7 落地（core 快照 / 指纹 / 原子写，integrations ProbeClient，server GET / check 端点与可注入探测，前端标签 / 原因 / 重新检测 / mock / i18n，`select.settings-input` 内边距修复，S0002 / S0006 / S0007 / S0012 回填）
-- 下一步：P1 待评估（显示上次检测时间、保存后可选自动检测）；新契约继续维护在 S0012
+- 当前阶段：Implemented，P0（`0c1ed3e` / `303fa91` / `2ad2065` / `556dbc7`）与 P1（`1f63676`）已落地
+- 已完成：D1–D7 落地（core 快照 / 指纹 / 原子写，integrations ProbeClient，server GET / check 端点与可注入探测，前端标签 / 原因 / 重新检测 / mock / i18n，`select.settings-input` 内边距修复，S0002 / S0006 / S0007 / S0012 回填）；P1 在路径 / 来源分组显示上次检测时间（`AvailabilityReport.checked_at`，精确到秒，无记录显示「尚未检测」），保存后重检沿用设置页保存成功后的强制 check（不新增后端自动检测，避免 PATCH 隐式联网与新增设置字段）
+- 下一步：无未落地分期；新契约继续维护在 S0012
 - 已知坑：工作区存在并行会话在途改动，提交时只应 `git add` 本次路径；真实探测依赖网络（测试必须注入或走回环 stub，H14）；`checked_at` 为 `u64` Unix 秒
