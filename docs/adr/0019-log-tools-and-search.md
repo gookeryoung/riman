@@ -1,7 +1,7 @@
 # ADR 0019：日志工具——ACF 读取、文件搜索与排查（ADR 0012 P3 子 ADR）
 
 - 日期：2026-12-17
-Status: Accepted
+Status: Implemented（2026-12-17，P0–P2 已落地）
 - 父 ADR：ADR 0012（D2 / D3 / D5 / P3）、ADR 0010
 - 相关规格：S0006、S0007
 - 相关约束：H2、H4、H5、H11、H12、H14、H18
@@ -44,12 +44,12 @@ ADR 0012 把「日志 / 搜索 / 排查」列为 P3，并规定新增对外 HTTP
 |---|---|---|---|---|
 | P0 | 已落地 | `crates/core/src/search.rs`、`crates/integrations/src/shell.rs`、`crates/server/src/log_tools.rs`、`crates/server/src/state.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/pages/LogPage.svelte`、`apps/desktop/src/components/tools/AcfReaderTab.svelte`、`apps/desktop/src/components/tools/FileSearchTab.svelte` | `crates/core/src/search.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | `b2096b3` |
 | P1 | 已落地 | `apps/desktop/src/components/tools/LogTab.svelte`、`apps/desktop/src/lib/logs.ts`、`apps/desktop/src/lib/stores/logs.svelte.ts`、`apps/desktop/src/lib/ui/Icon.svelte` | `apps/desktop/src/lib/logs.test.ts` | `c4023d2` |
-| P2 | 未开始 | `crates/server/src/troubleshoot.rs`、`apps/desktop/src/components/tools/TroubleshootTab.svelte` | `crates/server/tests/api_e2e.rs` | — |
+| P2 | 已落地 | `crates/core/src/settings/mod.rs`、`crates/integrations/src/shell.rs`、`crates/server/src/troubleshoot.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/pages/LogPage.svelte`、`apps/desktop/src/components/tools/TroubleshootTab.svelte` | `crates/core/tests/settings_io.rs`、`crates/integrations/src/shell.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts` | `aa3953c` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted；P0 已落地（`b2096b3`），P1 已落地（`c4023d2`），P2 未开始。
-- 下一步：P2 按 D7 实现 `GET /api/troubleshoot/audit`、`POST /api/troubleshoot/apply` 与排查页，覆盖确认与备份。
-- 已知坑：ACF 来源路径取实例设置而不是 `AppState::steam_base()`（后者是 WebAPI 根地址）；Steam 客户端 ACF 位于 `workshop_folder` 上两级；文件搜索 token 映射需在扫描结果或实例变化时清空；正则匹配按行处理，预览截断前先脱敏。
+- 当前阶段：Implemented；P0 已落地（`b2096b3`），P1 已落地（`c4023d2`），P2 已落地（`aa3953c`）。
+- 下一步：ADR 0012 P3 全部收尾；后续按 ADR 0012 D2 为 P4 / P5 补子 ADR。
+- 已知坑：ACF 来源路径取实例设置而不是 `AppState::steam_base()`（后者是 WebAPI 根地址）；Steam 客户端 ACF 位于 `workshop_folder` 上两级；文件搜索 token 映射需在扫描结果或实例变化时清空；正则匹配按行处理，预览截断前先脱敏；排查审计读设置必须用 `SettingsStore::load_read_only()`，避免只读审计写 `settings.json` 或备份；`POST /api/troubleshoot/apply` 所有动作先写 `backups/troubleshoot/` 再执行，`verify_game_files` 经注入 opener 测试、E2E 不触发真实 Steam。
