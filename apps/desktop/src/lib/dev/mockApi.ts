@@ -31,6 +31,8 @@ import type {
   TroubleshootAction,
   TroubleshootApplyResult,
   TroubleshootReport,
+  WorkshopUpdateItem,
+  WorkshopUpdateState,
 } from "../types";
 import { createFixture, createPlayerLog, createRulesDocuments, filterAndSort } from "./fixtures";
 import { computeLogStats } from "../logs";
@@ -1187,6 +1189,35 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         stored.detail = { checked: 2, updated: 0, failed_pfids: [] };
       }
       return result;
+    },
+
+    async getWorkshopUpdates() {
+      await wait(DELAY_MS / 3);
+      const states: WorkshopUpdateState[] = [
+        "update_available",
+        "needs_download",
+        "needs_check",
+      ];
+      const candidates = mods
+        .filter((mod) => mod.source === "workshop" || mod.source === "steamcmd")
+        .slice(0, 3);
+      const items: WorkshopUpdateItem[] = candidates.map((mod, index) => {
+        const state = states[index % states.length] ?? "needs_check";
+        const external = state === "needs_check" ? 0 : 1_700_000_000 + index * 100;
+        const internal = state === "needs_download" ? 0 : 1_699_999_000;
+        const suffix = Number.parseInt(mod.id.replace(/\D/g, ""), 10);
+        return {
+          id: mod.id,
+          published_file_id: String(3_000_000_000 + (Number.isFinite(suffix) ? suffix : index)),
+          name: mod.name,
+          package_id: mod.package_id,
+          source: mod.source === "steamcmd" ? "steamcmd" : "workshop",
+          internal_time: internal,
+          external_time: external,
+          state,
+        };
+      });
+      return { items };
     },
 
     async downloadSteam(pfids) {

@@ -117,6 +117,7 @@ pub fn router(state: AppState) -> Router {
             "/api/steam/workshop/check-updates",
             post(steam::check_workshop_updates),
         )
+        .route("/api/steam/workshop/updates", get(steam::workshop_updates))
         .route(
             "/api/steam/collections/import",
             post(steam::import_collection),

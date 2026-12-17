@@ -7,6 +7,7 @@
   import FilterCard from "../FilterCard.svelte";
   import ModListIoDialog from "../ModListIoDialog.svelte";
   import RentryDialog from "../RentryDialog.svelte";
+  import WorkshopUpdatesDialog from "../tools/WorkshopUpdatesDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
   import ModList from "$lib/list/ModList.svelte";
   import {
@@ -48,6 +49,7 @@
   let detailOpen = $state(false);
   let confirmClear = $state(false);
   let rentryOpen = $state(false);
+  let workshopUpdatesOpen = $state(false);
   let ioMode = $state<"import" | "export" | null>(null);
   let checkOpen = $state(false);
   let narrowList = $state<ListId>("active");
@@ -160,6 +162,7 @@
     else if (confirmClear) confirmClear = false;
     else if (ioMode) ioMode = null;
     else if (rentryOpen) rentryOpen = false;
+    else if (workshopUpdatesOpen) workshopUpdatesOpen = false;
     else if (checkOpen) checkOpen = false;
     else if (detailOpen) closeDetail();
   }
@@ -199,6 +202,15 @@
       >
         <Icon name="download" size={15} />
         <span class="label">{t("rentry.action")}</span>
+      </button>
+      <button
+        class="btn ghost"
+        title={t("mods.workshop_updates.action")}
+        aria-label={t("mods.workshop_updates.action")}
+        onclick={() => (workshopUpdatesOpen = true)}
+      >
+        <Icon name="refresh" size={15} />
+        <span class="label">{t("mods.workshop_updates.action")}</span>
       </button>
       <button
         class="btn ghost"
@@ -381,6 +393,10 @@
 
 {#if checkOpen}
   <CheckDialog onclose={() => (checkOpen = false)} />
+{/if}
+
+{#if workshopUpdatesOpen}
+  <WorkshopUpdatesDialog onclose={() => (workshopUpdatesOpen = false)} />
 {/if}
 
 {#if pendingDelete}

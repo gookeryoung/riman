@@ -10,12 +10,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rimsort_core::{AuxStore, ModType, Paths, SettingsStore};
+use rimsort_core::{
+    AuxStore, ModType, Paths, SettingsStore, WorkshopUpdate, WorkshopUpdateInput,
+    classify_workshop_updates,
+};
 use rimsort_integrations::CancelToken;
 use rimsort_integrations::Error as IntegrationError;
 use rimsort_integrations::http::HttpClientConfig;
@@ -917,6 +920,138 @@ fn outcome_counts(action: SubscriptionAction, detail: &Value) -> (usize, usize) 
 
 /// `POST /api/steam/workshop/check-updates` 的响应（`detail` 里的计数口径）。
 pub const WORKSHOP_UPDATE_CHUNK: usize = 500;
+
+/// `GET /api/steam/workshop/updates` 的响应（ADR 0021 D3）。
+#[derive(Debug, Serialize)]
+pub struct WorkshopUpdateList {
+    pub items: Vec<WorkshopUpdate>,
+}
+
+/// `GET /api/steam/workshop/updates`：只读派生可更新列表（ADR 0021 D3）。
+///
+/// 不联网、不写盘、不建备份；无活动实例返回 `400 invalid_request`。
+pub async fn workshop_updates(
+    State(state): State<AppState>,
+) -> Result<Json<WorkshopUpdateList>, ApiError> {
+    let report = tokio::task::spawn_blocking(move || build_workshop_update_report(&state))
+        .await
+        .map_err(|error| ApiError::internal(format!("读取 Workshop 更新列表失败：{error}")))??;
+    Ok(Json(report))
+}
+
+fn build_workshop_update_report(state: &AppState) -> Result<WorkshopUpdateList, ApiError> {
+    let paths = state.paths();
+    let loaded = SettingsStore::new(paths.clone())
+        .load_read_only()
+        .map_err(|_| ApiError::invalid_request("读取设置失败"))?;
+    let mut settings = loaded;
+    settings.ensure_instance_defaults(paths.root());
+    let instance = settings
+        .active_instance()
+        .ok_or_else(|| ApiError::invalid_request("没有活动的 RimWorld 实例"))?;
+
+    let steamcmd_acf = {
+        let raw = instance.steamcmd_install_path.trim();
+        let install_dir = if raw.is_empty() {
+            instance.resolved_folder(paths.root())
+        } else {
+            PathBuf::from(raw)
+        };
+        install_dir
+            .is_absolute()
+            .then(|| steamcmd_acf_path(&install_dir))
+    };
+    let steam_acf = {
+        let raw = instance.workshop_folder.trim();
+        if raw.is_empty() {
+            None
+        } else {
+            let workshop = PathBuf::from(raw);
+            if workshop.is_absolute() {
+                workshop
+                    .parent()
+                    .and_then(Path::parent)
+                    .map(|directory| directory.join("appworkshop_294100.acf"))
+            } else {
+                None
+            }
+        }
+    };
+    let mut acf_times = read_acf_update_times(steamcmd_acf.as_deref());
+    for (pfid, time) in read_acf_update_times(steam_acf.as_deref()) {
+        let entry = acf_times.entry(pfid).or_insert(0);
+        *entry = (*entry).max(time);
+    }
+
+    let aux_path = paths.dbs_dir().join("aux.db");
+    let aux = aux_path
+        .is_file()
+        .then(|| AuxStore::open_read_only(&aux_path).ok())
+        .flatten();
+    let mods = state.mods();
+    let mut inputs = Vec::with_capacity(mods.len());
+    for item in &mods {
+        let key = item.path.to_string_lossy();
+        let entry = aux
+            .as_ref()
+            .and_then(|store| store.get(&key).ok().flatten());
+        let aux_acf = entry
+            .as_ref()
+            .map(|entry| entry.acf_time_updated)
+            .filter(|time| *time > 0);
+        let aux_external = entry
+            .as_ref()
+            .map(|entry| entry.external_time_updated)
+            .filter(|time| *time > 0);
+        let file_time = item
+            .published_file_id
+            .as_deref()
+            .and_then(|pfid| acf_times.get(pfid.trim()).copied())
+            .filter(|time| *time > 0);
+        let acf_time = match (aux_acf, file_time) {
+            (Some(left), Some(right)) => Some(left.max(right)),
+            (left, right) => left.or(right),
+        };
+        inputs.push(WorkshopUpdateInput {
+            id: &item.path_hash,
+            published_file_id: item.published_file_id.as_deref().unwrap_or(""),
+            name: item.name(),
+            package_id: item.package_id().map(|package_id| package_id.as_str()),
+            mod_type: item.mod_type,
+            valid: item.valid,
+            folder_modified_time: directory_mtime_secs(&item.path),
+            acf_time_updated: acf_time,
+            external_time_updated: aux_external,
+        });
+    }
+    Ok(WorkshopUpdateList {
+        items: classify_workshop_updates(&inputs),
+    })
+}
+
+fn read_acf_update_times(path: Option<&Path>) -> BTreeMap<String, i64> {
+    let mut times = BTreeMap::new();
+    let Some(path) = path.filter(|path| path.is_file()) else {
+        return times;
+    };
+    let Ok(acf) = AcfWorkshop::from_file(path) else {
+        return times;
+    };
+    for item in acf.workshop_items() {
+        let Some(time) = item.time_updated.filter(|time| *time > 0) else {
+            continue;
+        };
+        let entry = times.entry(item.published_file_id).or_insert(0);
+        *entry = (*entry).max(time);
+    }
+    times
+}
+
+fn directory_mtime_secs(path: &Path) -> Option<i64> {
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    let elapsed = modified.duration_since(UNIX_EPOCH).ok()?;
+    i64::try_from(elapsed.as_secs()).ok()
+}
 
 /// `POST /api/steam/workshop/check-updates`：起一个 Workshop 更新检查任务（ADR 0018 D7）。
 ///

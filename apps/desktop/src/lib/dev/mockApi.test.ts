@@ -148,4 +148,21 @@ describe("mockApi ADR 0016", () => {
     expect(steam.subscription_task_id).toBeTruthy();
     expect((await api.listMods(defaultQuery("inactive"))).items.some((item) => item.id === work.id)).toBe(false);
   });
+
+  it("Workshop 更新列表 mock 返回三种状态并复用下载 / 重新订阅动作", async () => {
+    const api = createMockApi();
+    const list = await api.getWorkshopUpdates();
+    expect(list.items.length).toBeGreaterThan(0);
+    expect(new Set(list.items.map((item) => item.state))).toEqual(
+      new Set(["update_available", "needs_download", "needs_check"]),
+    );
+    for (const item of list.items) {
+      expect(item.published_file_id).toMatch(/^\d+$/);
+      expect(["workshop", "steamcmd"]).toContain(item.source);
+    }
+    const pfid = list.items[0]!.published_file_id;
+    await expect(api.downloadSteam([pfid])).resolves.toHaveProperty("task_id");
+    const resub = await api.steamSubscription("resubscribe", [pfid]);
+    expect(resub.task_id).toBeTruthy();
+  });
 });

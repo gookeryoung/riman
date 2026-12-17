@@ -8828,6 +8828,20 @@ fn write_workshop_acf(path: &std::path::Path, body: &str) {
     std::fs::write(path, body).expect("写 ACF");
 }
 
+fn settings_backup_names(root: &std::path::Path) -> Vec<String> {
+    let dir = Paths::from_root(root.to_path_buf()).settings_backups_dir();
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
 #[tokio::test]
 async fn acf_log_merges_sources_matches_mods_and_hides_paths() {
     let root = unique_root("acf-log");
@@ -9949,4 +9963,213 @@ async fn mods_delete_actions_remove_files_update_aux_purge_and_broadcast() {
     assert!(entry.outdated, "aux_db_time_limit>0 时应标记 outdated");
 
     std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+#[allow(clippy::permissions_set_readonly_false)] // 测试结束需把临时设置文件恢复可写，便于清理
+async fn workshop_updates_lists_readonly_and_degrades() {
+    let root = unique_root("workshop-updates");
+    let steamcmd_dir = root.join("steamcmd");
+    let workshop_content = root
+        .join("steam")
+        .join("steamapps")
+        .join("workshop")
+        .join("content")
+        .join("294100");
+    let config_dir = root.join("Config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    write_log_tools_settings(&root, &steamcmd_dir, &workshop_content, &config_dir);
+
+    // ACF：111 与 555 有记录；555 无 aux，只有 ACF 时间时已最新应被排除。
+    write_workshop_acf(
+        &steamcmd_dir
+            .join("steamapps")
+            .join("workshop")
+            .join("appworkshop_294100.acf"),
+        r#"
+"AppWorkshop"
+{
+    "appid" "294100"
+    "WorkshopItemsInstalled"
+    {
+        "111" { "timeupdated" "1600000000" }
+        "555" { "timeupdated" "1700000555" }
+    }
+}
+"#,
+    );
+    write_workshop_acf(
+        &root
+            .join("steam")
+            .join("steamapps")
+            .join("workshop")
+            .join("appworkshop_294100.acf"),
+        r#"
+"AppWorkshop"
+{
+    "appid" "294100"
+    "WorkshopItemsInstalled"
+    {
+        "111" { "timeupdated" "1700000000" }
+    }
+}
+"#,
+    );
+
+    let a_dir = root.join("mods").join("Alpha");
+    std::fs::create_dir_all(&a_dir).expect("建 Alpha 目录");
+    let a_path = a_dir.to_string_lossy().into_owned();
+    let dbs = Paths::from_root(root.clone()).dbs_dir();
+    std::fs::create_dir_all(&dbs).expect("建 dbs");
+    {
+        let store = rimsort_core::AuxStore::open(dbs.join("aux.db")).expect("开 aux");
+        let mut alpha = rimsort_core::AuxEntry::new(&a_path);
+        alpha.acf_time_updated = 1_700_000_111;
+        alpha.external_time_updated = 2_000_000_000;
+        store.upsert(&alpha).expect("写 Alpha aux");
+        let mut beta = rimsort_core::AuxEntry::new("missing-b");
+        beta.external_time_updated = 1_900_000_000;
+        store.upsert(&beta).expect("写 Beta aux");
+    }
+
+    let mut alpha = listed_with_pfid(&a_path, "Alpha.Mod", "Alpha", true, "111");
+    alpha.mod_type = ModType::SteamWorkshop;
+    let mut beta = listed_with_pfid("missing-b", "Beta.Mod", "Beta", false, "222");
+    beta.valid = true;
+    beta.mod_type = ModType::SteamCmd;
+    let mut gamma = listed_with_pfid("missing-c", "Gamma.Mod", "Gamma", true, "333");
+    gamma.mod_type = ModType::SteamWorkshop;
+    let local = listed("missing-d", "Local.Mod", "Local", true);
+    let invalid = listed_with_pfid("missing-e", "Bad.Mod", "Bad", false, "444");
+    let non_numeric = listed_with_pfid("missing-f", "Text.Mod", "Text", true, "abc");
+    let acf_only = listed_with_pfid("missing-g", "Acf.Mod", "Acf", true, "555");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        alpha,
+        beta,
+        gamma,
+        local,
+        invalid,
+        non_numeric,
+        acf_only,
+    ]);
+    let app = router(state);
+
+    let settings_path = root.join("settings.json");
+    let settings_before = std::fs::read(&settings_path).expect("读设置");
+    let backups_before = settings_backup_names(&root);
+    let settings_files_before = std::fs::read_dir(&root)
+        .expect("读根目录")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+
+    let mut perms = std::fs::metadata(&settings_path)
+        .expect("设置元数据")
+        .permissions();
+    perms.set_readonly(true);
+    std::fs::set_permissions(&settings_path, perms).expect("设置只读");
+
+    let (status, body) = call(app.clone(), get_with_token("/api/steam/workshop/updates")).await;
+    let mut perms = std::fs::metadata(&settings_path)
+        .expect("设置元数据")
+        .permissions();
+    perms.set_readonly(false);
+    std::fs::set_permissions(&settings_path, perms).expect("恢复设置权限");
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let items = body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 3, "{body}");
+    assert_eq!(items[0]["id"], a_path.replace(['/', '\\'], "-"));
+    assert_eq!(items[0]["state"], "update_available");
+    assert_eq!(items[0]["source"], "workshop");
+    assert_eq!(items[0]["external_time"], 2_000_000_000i64);
+    assert!(items[0]["internal_time"].as_i64().unwrap_or(0) >= 1_700_000_111);
+    assert_eq!(items[0]["package_id"], "Alpha.Mod");
+    assert_eq!(items[1]["id"], "missing-b");
+    assert_eq!(items[1]["state"], "needs_download");
+    assert_eq!(items[1]["source"], "steamcmd");
+    assert_eq!(items[1]["internal_time"], 0);
+    assert_eq!(items[1]["external_time"], 1_900_000_000i64);
+    assert_eq!(items[2]["id"], "missing-c");
+    assert_eq!(items[2]["state"], "needs_check");
+    assert_eq!(items[2]["external_time"], 0);
+
+    let text = body.to_string();
+    assert!(!text.contains(&root.to_string_lossy().to_string()));
+    assert!(!text.contains("appworkshop"));
+    assert!(!text.contains("aux.db"));
+    assert_eq!(
+        std::fs::read(&settings_path).expect("再读设置"),
+        settings_before
+    );
+    assert_eq!(settings_backup_names(&root), backups_before);
+    let mut settings_files_after = std::fs::read_dir(&root)
+        .expect("再读根目录")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    settings_files_after.sort();
+    let mut expected_files = settings_files_before;
+    expected_files.sort();
+    assert_eq!(settings_files_after, expected_files);
+
+    let (status, _) = call(app, get("/api/steam/workshop/updates")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 缺失 aux / ACF / 目录时降级为 needs_check，仍返回 200。
+    let empty_root = unique_root("workshop-updates-empty");
+    let empty_config = empty_root.join("Config");
+    std::fs::create_dir_all(&empty_config).expect("建配置目录");
+    write_log_tools_settings(
+        &empty_root,
+        &empty_root.join("no-steamcmd"),
+        &empty_root.join("no-steam").join("content"),
+        &empty_config,
+    );
+    let mut lonely = listed_with_pfid("missing-x", "Lonely.Mod", "Lonely", true, "123");
+    lonely.mod_type = ModType::SteamWorkshop;
+    let empty_state = AppState::with_token(Paths::from_root(empty_root.clone()), Token::new(TOKEN));
+    empty_state.set_mods(vec![lonely]);
+    let empty_backups_before = settings_backup_names(&empty_root);
+    let (status, body) = call(
+        router(empty_state),
+        get_with_token("/api/steam/workshop/updates"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"][0]["state"], "needs_check");
+    assert_eq!(settings_backup_names(&empty_root), empty_backups_before);
+
+    // 当前实例不存在时返回 400。
+    let ghost_root = unique_root("workshop-updates-ghost");
+    let ghost_config = ghost_root.join("Config");
+    std::fs::create_dir_all(&ghost_config).expect("建配置目录");
+    write_log_tools_settings(
+        &ghost_root,
+        &ghost_root.join("steamcmd"),
+        &ghost_root.join("steam").join("content"),
+        &ghost_config,
+    );
+    let ghost_state = AppState::with_token(Paths::from_root(ghost_root.clone()), Token::new(TOKEN));
+    // 状态启动快照已固定，之后写入不支持 schema 的设置，模拟读取阶段无法确定活动实例。
+    let ghost_settings = serde_json::json!({
+        "schema_version": 99,
+        "current_instance": "Ghost",
+        "instances": {
+            "Default": { "name": "Default", "steamcmd_install_path": "", "workshop_folder": "", "config_folder": "", "local_folder": "" }
+        }
+    });
+    std::fs::write(ghost_root.join("settings.json"), ghost_settings.to_string()).expect("写设置");
+    let (status, body) = call(
+        router(ghost_state),
+        get_with_token("/api/steam/workshop/updates"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_request");
+
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&empty_root).ok();
+    std::fs::remove_dir_all(&ghost_root).ok();
 }

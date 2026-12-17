@@ -846,6 +846,29 @@ export interface SteamWorkshopUpdateDetail {
   failed_pfids: string[];
 }
 
+/** 可更新面板条目状态（ADR 0021 D2）。 */
+export type WorkshopUpdateState = "update_available" | "needs_check" | "needs_download";
+
+/** 可更新条目的来源。 */
+export type WorkshopUpdateSource = "workshop" | "steamcmd";
+
+/** `GET /api/steam/workshop/updates` 的条目。 */
+export interface WorkshopUpdateItem {
+  id: string;
+  published_file_id: string;
+  name: string;
+  package_id?: string;
+  source: WorkshopUpdateSource;
+  internal_time: number;
+  external_time: number;
+  state: WorkshopUpdateState;
+}
+
+/** `GET /api/steam/workshop/updates` 响应。 */
+export interface WorkshopUpdateList {
+  items: WorkshopUpdateItem[];
+}
+
 /** `POST /api/steam/download` 请求体（202 返回 `{ task_id }`，kind = `download`）。 */
 export interface SteamDownloadRequest {
   pfids: string[];

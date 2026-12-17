@@ -837,4 +837,33 @@ describe("数据根迁移端点（ADR 0014）", () => {
       },
     ] as ServerEvent[]);
   });
+
+  it("读取 Workshop 可更新列表（只读 GET，携带 token）", async () => {
+    const payload = {
+      items: [
+        {
+          id: "mod-1",
+          published_file_id: "111",
+          name: "Alpha",
+          package_id: "alpha.mod",
+          source: "workshop",
+          internal_time: 100,
+          external_time: 200,
+          state: "update_available",
+        },
+      ],
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse(payload)) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    await expect(api.getWorkshopUpdates()).resolves.toEqual(payload);
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls[0]?.[0]).toBe("http://x/api/steam/workshop/updates");
+    expect(calls[0]?.[1].method).toBeUndefined();
+    const headers = calls[0]?.[1].headers as Headers;
+    expect(headers.get("X-RimSort-Token")).toBe("secret");
+  });
 });

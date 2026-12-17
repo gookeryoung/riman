@@ -34,7 +34,8 @@ pub use logs::{LogLevel, LogLine, LogStats, PlayerLogReport, analyze_player_log}
 pub use mods::{
     AboutOptions, AboutXml, DeleteAction, DeleteError, DeleteOutcome, InvalidReason, ListedMod,
     ModDependency, ModEntry, ModImportPlan, ModImportSummary, ModScanner, ModSummary, ModType,
-    ModsConfig, PackageId, Rules, ScanOptions, delete_mod_dir, detect_mod_type, find_preview,
+    ModsConfig, PackageId, Rules, ScanOptions, WorkshopUpdate, WorkshopUpdateInput,
+    WorkshopUpdateState, classify_workshop_updates, delete_mod_dir, detect_mod_type, find_preview,
     is_csharp_mod, parse_save_mod_ids, resolve_import, scan_mod_dir, scan_root,
 };
 pub use paths::{InstanceLock, Paths, RootSource};

@@ -3,7 +3,7 @@
 规格编号：S0006
 来源代码：`crates/server/src/lib.rs`、`crates/server/src/api.rs`、`crates/server/src/launch.rs`、`crates/server/src/mods_io.rs`、`crates/server/src/sort_detail.rs`、`crates/server/src/check_view.rs`、`crates/server/src/log_tools.rs`、`crates/server/src/task.rs`、`crates/server/src/state.rs`、`crates/server/src/settings.rs`、`crates/server/src/instance.rs`
 最后核对：2026-12-17
-相关 ADR：ADR 0001、ADR 0009、ADR 0011、ADR 0012、ADR 0013、ADR 0014、ADR 0019、ADR 0020
+相关 ADR：ADR 0001、ADR 0009、ADR 0011、ADR 0012、ADR 0013、ADR 0014、ADR 0019、ADR 0020、ADR 0021
 相关约束：H11、H12、H18、H19
 
 所有端点前缀 `/api`，除 `/api/health` 外都要求 `X-RimSort-Token`。
@@ -22,7 +22,7 @@
 | POST | `/api/launch` | 启动游戏任务（Steam 协议 / 直启，可选备份与 TODDS） |
 | POST | `/api/sort` | 触发排序（返回任务 id） |
 | POST | `/api/sort/apply` | 写回 `ModsConfig.xml` |
-| GET | `/api/check` | 检查活动 + 未活动模组的分类问题：版本兼容、依赖、冲突、加载顺序、完整性、重复、配置与环境（只读） |
+| GET | `/api/check` | 检查模组问题：版本 / 依赖 / 冲突 / 顺序 / 配置（只读） |
 | GET | `/api/dbs` | 数据库状态（版本、条目数、更新时间、备份文件名） |
 | POST | `/api/dbs/update` | 更新指定库（任务） |
 | POST | `/api/dbs/build` | 构建 Steam 库（覆盖或合并，任务，ADR 0016） |
@@ -31,27 +31,28 @@
 | GET | `/api/rules/{source}` | 读取社区 / 用户规则库 |
 | PUT | `/api/rules/{source}` | 整份写回规则库 |
 | GET | `/api/logs/player` | 读取 Player.log 尾部并分类 |
-| GET | `/api/logs/acf` | 合并 SteamCMD / Steam 客户端 ACF 工坊条目并关联已扫模组（只读） |
+| GET | `/api/logs/acf` | 合并 SteamCMD / Steam 客户端 ACF 条目并关联模组（只读） |
 | POST | `/api/search/files` | 在模组 / 配置目录中搜索文本（只读，ADR 0019 D3） |
 | POST | `/api/files/open` | 按 server 签发的 token 打开文件 / 目录（ADR 0019 D5） |
 | GET | `/api/troubleshoot/audit` | 只读排查审计（ADR 0019 D7） |
 | POST | `/api/troubleshoot/apply` | 确认并备份后执行排查动作（ADR 0019 D7） |
 | GET | `/api/steam/status` | Steam 能力探测（`metadata` / `download`） |
+| GET | `/api/steam/workshop/updates` | Workshop 可更新列表（只读，ADR 0021） |
 | POST | `/api/steam/download` | SteamCMD 下载 Workshop 条目（任务） |
 | POST | `/api/steam/collections/import` | 展开合集并把已装成员追加到激活列表 |
 | GET | `/api/github/status` | GitHub 凭据 / 更新检查能力探测（只回掩码） |
 | POST | `/api/github/update/check` | 检查 RimSort 最新 release |
-| POST | `/api/github/pull-request` | 建分支、写文件并创建 PR（需要 token） |
+| POST | `/api/github/pull-request` | 建分支并创建 PR（需要 token） |
 | POST | `/api/git/install` | 从 Git 仓库安装模组到本地模组目录（任务） |
-| POST | `/api/rentry/import` | 按 Rentry 页面内容替换激活列表 |
+| POST | `/api/rentry/import` | 按 Rentry 内容替换激活列表 |
 | POST | `/api/rentry/upload` | 生成当前激活列表报告并上传 Rentry.co |
 | GET | `/api/todds/status` | TODDS 可用性探测 |
 | POST | `/api/todds/run` | 运行 TODDS 纹理优化 / 清理（任务） |
 | GET | `/api/settings` | 读取设置（凭据掩码） |
 | PATCH | `/api/settings` | 修改设置（白名单字段） |
-| GET | `/api/settings/health` | 设置健康与数据根 / 迁移状态（ADR 0014） |
-| POST | `/api/data/migrate` | 把旧数据目录只读迁移到当前数据根（迁移态） |
-| POST | `/api/data/initialize` | 迁移态下跳过旧数据新建空根（全新开始） |
+| GET | `/api/settings/health` | 设置健康与迁移状态（ADR 0014） |
+| POST | `/api/data/migrate` | 迁移旧数据目录到当前根（迁移态） |
+| POST | `/api/data/initialize` | 跳过旧数据新建空根（迁移态） |
 | GET | `/api/tasks` | 任务列表 |
 | POST | `/api/tasks/{id}/cancel` | 取消任务 |
 | GET | `/api/events` | SSE：任务进度、库变更、错误 |

@@ -59,6 +59,7 @@ import type {
   TroubleshootApplyResult,
   TroubleshootReport,
   UpdateCheckResult,
+  WorkshopUpdateList,
 } from "./types";
 
 export const TOKEN_HEADER = "X-RimSort-Token";
@@ -221,6 +222,8 @@ export interface ApiClient {
   steamSubscription(action: SteamSubscriptionAction, pfids: string[]): Promise<TaskRef>;
   /** 触发 Workshop 更新检查任务（202 返回 `{ task_id }`，kind = workshop_update）。 */
   checkWorkshopUpdates(): Promise<TaskRef>;
+  /** 只读读取可更新 Workshop / SteamCMD 列表（ADR 0021）。 */
+  getWorkshopUpdates(): Promise<WorkshopUpdateList>;
   /** GitHub 凭据与更新检查能力（token 只给掩码）。 */
   getGithubStatus(): Promise<GitHubStatus>;
   /** 检查 RimSort 新版本。 */
@@ -413,6 +416,7 @@ export function createApi(options: ApiOptions): ApiClient {
       }),
     checkWorkshopUpdates: () =>
       request<TaskRef>("/api/steam/workshop/check-updates", { method: "POST", body: "{}" }),
+    getWorkshopUpdates: () => request<WorkshopUpdateList>("/api/steam/workshop/updates"),
     getGithubStatus: () => request<GitHubStatus>("/api/github/status"),
     checkGithubUpdate: () =>
       request<UpdateCheckResult>("/api/github/update/check", {
