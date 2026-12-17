@@ -27,6 +27,8 @@ import type {
   ModDeleteResult,
   ModDivider,
   ModDividerList,
+  ModGroupItem,
+  ModLinkList,
   ModListFormat,
   ModListImportResult,
   ModSummary,
@@ -96,6 +98,25 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     { id: "divider-1", label: "框架与库", after: activeOrder[9] ?? null },
     { id: "divider-2", label: "玩法扩展", after: activeOrder[39] ?? null },
   ];
+  type MockGroup = Omit<ModGroupItem, "count">;
+  let groups: MockGroup[] = [
+    { id: 1, name: "核心框架", color: "#4c9aff", sort_order: 0 },
+    { id: 2, name: "界面与 QoL", color: "#22c55e", sort_order: 1 },
+  ];
+  let nextGroupId = 3;
+  // 演示用初始分组与一组联动（只改内存态摘要，模拟 aux.db 里的归属）。
+  {
+    const candidates = mods.filter((mod) => mod.source !== "expansion");
+    candidates.forEach((mod, index) => {
+      if (index < 3) mod.group_id = 1;
+      else if (index < 6) mod.group_id = 2;
+    });
+    const [first, second] = candidates.slice(3, 5);
+    if (first && second) {
+      first.link_id = 1;
+      second.link_id = 1;
+    }
+  }
   function normalizeDividers(items: ModDivider[]): ModDividerList {
     const seen = new Set<string>();
     for (const item of items) {
@@ -430,6 +451,62 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     return mods.filter((mod) => !activeOrder.includes(mod.id));
   }
 
+  function groupItems(): ModGroupItem[] {
+    return [...groups]
+      .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id)
+      .map((group) => ({
+        ...group,
+        count: mods.filter((mod) => mod.group_id === group.id).length,
+      }));
+  }
+
+  function linkItems(): ModLinkList {
+    const sets = new Map<number, string[]>();
+    for (const mod of mods) {
+      if (mod.link_id === null) continue;
+      const list = sets.get(mod.link_id) ?? [];
+      list.push(mod.id);
+      sets.set(mod.link_id, list);
+    }
+    return {
+      items: [...sets.entries()]
+        .filter(([, ids]) => ids.length >= 2)
+        .sort(([left], [right]) => left - right)
+        .map(([link_id, ids]) => ({ link_id, ids: [...ids].sort() })),
+    };
+  }
+
+  /** 联动集成员恒 ≥ 2：清理只剩 1 个成员（或更少）的集合。 */
+  function cleanupLinks(): void {
+    const counts = new Map<number, number>();
+    for (const mod of mods) {
+      if (mod.link_id !== null) counts.set(mod.link_id, (counts.get(mod.link_id) ?? 0) + 1);
+    }
+    for (const mod of mods) {
+      if (mod.link_id !== null && (counts.get(mod.link_id) ?? 0) < 2) mod.link_id = null;
+    }
+  }
+
+  /** 校验 `path_hash` 列表：去重保序；未知 id /（`forbidOfficial` 时）官方内容 → 400。 */
+  function resolveTargets(ids: string[], forbidOfficial: boolean): string[] {
+    const unique = [...new Set(ids)];
+    if (unique.length === 0) throw new ApiError("invalid_request", "ids 不能为空", 400);
+    for (const id of unique) {
+      const mod = byId.get(id);
+      if (!mod) throw new ApiError("invalid_request", `未知的模组 id：${id}`, 400);
+      if (forbidOfficial && mod.source === "expansion") {
+        throw new ApiError("invalid_request", `官方内容（本体与 DLC）不能加入分组或联动：${id}`, 400);
+      }
+    }
+    return unique;
+  }
+
+  function normalizedTag(raw: string): string {
+    const tag = raw.trim().toLowerCase();
+    if (!tag) throw new ApiError("invalid_request", "标签不能为空", 400);
+    return tag;
+  }
+
   function settingsHealth(): SettingsHealth {
     if (migrationRequired) {
       return {
@@ -627,6 +704,188 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       return { items: dividers.map((item) => ({ ...item })) };
     },
 
+    async listGroups() {
+      await wait(DELAY_MS / 3);
+      return { items: groupItems() };
+    },
+
+    async createGroup(body) {
+      await wait(DELAY_MS / 3);
+      const name = body.name.trim();
+      if (!name) throw new ApiError("invalid_request", "name 不能为空", 400);
+      if (name.length > 40) throw new ApiError("invalid_request", "name 不能超过 40 个字符", 400);
+      if (groups.some((group) => group.name === name)) {
+        throw new ApiError("invalid_request", `分组名称已存在：${name}`, 400);
+      }
+      if (body.color !== undefined && body.color !== null && !isValidHexColor(body.color)) {
+        throw new ApiError("invalid_request", "color 必须是 #rrggbb 或 null", 400);
+      }
+      const sort_order = groups.reduce((max, group) => Math.max(max, group.sort_order + 1), 0);
+      const created: MockGroup = {
+        id: nextGroupId,
+        name,
+        color: body.color ?? null,
+        sort_order,
+      };
+      nextGroupId += 1;
+      groups = [...groups, created];
+      return { ...created, count: 0 };
+    },
+
+    async updateGroup(id, patch) {
+      await wait(DELAY_MS / 3);
+      const group = groups.find((item) => item.id === id);
+      if (!group) throw new ApiError("not_found", `没有 id = ${id} 的分组`, 404);
+      if (patch.name === undefined && patch.color === undefined) {
+        throw new ApiError("invalid_request", "至少提供 name 或 color 之一", 400);
+      }
+      if (patch.name !== undefined) {
+        const name = patch.name.trim();
+        if (!name) throw new ApiError("invalid_request", "name 不能为空", 400);
+        if (name.length > 40) throw new ApiError("invalid_request", "name 不能超过 40 个字符", 400);
+        if (groups.some((item) => item.id !== id && item.name === name)) {
+          throw new ApiError("invalid_request", `分组名称已存在：${name}`, 400);
+        }
+        group.name = name;
+      }
+      if (patch.color !== undefined) {
+        if (patch.color !== null && !isValidHexColor(patch.color)) {
+          throw new ApiError("invalid_request", "color 必须是 #rrggbb 或 null", 400);
+        }
+        group.color = patch.color;
+      }
+      return groupItems().find((item) => item.id === id)!;
+    },
+
+    async deleteGroup(id) {
+      await wait(DELAY_MS / 3);
+      if (!groups.some((group) => group.id === id)) {
+        throw new ApiError("not_found", `没有 id = ${id} 的分组`, 404);
+      }
+      groups = groups.filter((group) => group.id !== id);
+      for (const mod of mods) {
+        if (mod.group_id === id) mod.group_id = null;
+      }
+      return { deleted: true };
+    },
+
+    async reorderGroups(ids) {
+      await wait(DELAY_MS / 3);
+      if (new Set(ids).size !== ids.length) {
+        throw new ApiError("invalid_request", "ids 含重复分组", 400);
+      }
+      for (const id of ids) {
+        if (!groups.some((group) => group.id === id)) {
+          throw new ApiError("not_found", `没有 id = ${id} 的分组`, 404);
+        }
+      }
+      const ordered: MockGroup[] = [];
+      for (const id of ids) {
+        const group = groups.find((item) => item.id === id);
+        if (group) ordered.push(group);
+      }
+      for (const group of [...groups].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id)) {
+        if (!ordered.includes(group)) ordered.push(group);
+      }
+      ordered.forEach((group, index) => {
+        group.sort_order = index;
+      });
+      groups = ordered;
+      return { items: groupItems() };
+    },
+
+    async setModGroup(ids, groupId) {
+      await wait(DELAY_MS / 3);
+      const unique = resolveTargets(ids, true);
+      if (groupId !== null && !groups.some((group) => group.id === groupId)) {
+        throw new ApiError("not_found", `没有 id = ${groupId} 的分组`, 404);
+      }
+      for (const id of unique) {
+        const mod = byId.get(id);
+        if (mod) mod.group_id = groupId;
+      }
+      return { updated: unique.length };
+    },
+
+    async getModLinks() {
+      await wait(DELAY_MS / 3);
+      return linkItems();
+    },
+
+    async linkMods(ids) {
+      await wait(DELAY_MS / 3);
+      const unique = resolveTargets(ids, true);
+      if (unique.length < 2) {
+        throw new ApiError("invalid_request", "联动至少需要 2 个不同的模组", 400);
+      }
+      const targets = unique.map((id) => byId.get(id)!);
+      const existing = targets
+        .map((mod) => mod.link_id)
+        .filter((value): value is number => value !== null);
+      let linkId: number;
+      if (existing.length > 0) {
+        linkId = Math.min(...existing);
+      } else {
+        linkId = mods.reduce((max, mod) => Math.max(max, mod.link_id ?? 0), 0) + 1;
+      }
+      for (const mod of targets) mod.link_id = linkId;
+      cleanupLinks();
+      return linkItems();
+    },
+
+    async unlinkMods(ids) {
+      await wait(DELAY_MS / 3);
+      const unique = resolveTargets(ids, false);
+      for (const id of unique) {
+        const mod = byId.get(id);
+        if (mod) mod.link_id = null;
+      }
+      cleanupLinks();
+      return linkItems();
+    },
+
+    async listTags() {
+      await wait(DELAY_MS / 3);
+      const counts = new Map<string, number>();
+      for (const mod of mods) {
+        for (const tag of mod.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
+      return {
+        items: [...counts.entries()]
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(([tag, count]) => ({ tag, count })),
+      };
+    },
+
+    async renameTag(from, to) {
+      await wait(DELAY_MS / 3);
+      const fromTag = normalizedTag(from);
+      const toTag = normalizedTag(to);
+      if (fromTag === toTag) return { renamed: 0 };
+      const exists = mods.some((mod) => mod.tags.includes(fromTag));
+      if (!exists) return { renamed: 0 };
+      let renamed = 0;
+      for (const mod of mods) {
+        if (!mod.tags.includes(fromTag)) continue;
+        renamed += 1;
+        const next = new Set(mod.tags.map((tag) => (tag === fromTag ? toTag : tag)));
+        mod.tags = [...next].sort();
+      }
+      return { renamed };
+    },
+
+    async deleteTag(tag) {
+      await wait(DELAY_MS / 3);
+      const target = normalizedTag(tag);
+      let deleted = 0;
+      for (const mod of mods) {
+        if (!mod.tags.includes(target)) continue;
+        deleted += 1;
+        mod.tags = mod.tags.filter((item) => item !== target);
+      }
+      return { deleted };
+    },
+
     async getMod(id) {
       await wait(DELAY_MS / 2);
       const detail: ModDetail | null = fixture.detail(id);
@@ -638,6 +897,8 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         todds_converted: current?.todds_converted ?? detail.todds_converted,
         todds_converted_at: current?.todds_converted_at ?? detail.todds_converted_at,
         todds_converted_source: current?.todds_converted_source ?? detail.todds_converted_source,
+        group_id: current?.group_id ?? null,
+        link_id: current?.link_id ?? null,
       };
     },
 
@@ -660,7 +921,12 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       }
       if (patch.notes !== undefined) detail.notes = patch.notes;
       if (patch.ignore_warnings !== undefined) detail.ignore_warnings = patch.ignore_warnings;
-      return clone({ ...detail, active: activeOrder.includes(id) });
+      return clone({
+        ...detail,
+        active: activeOrder.includes(id),
+        group_id: summary.group_id,
+        link_id: summary.link_id,
+      });
     },
 
     async deleteMods(action, ids) {
@@ -710,6 +976,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         }
         deleted.push(id);
       }
+      cleanupLinks();
       if (steamAction && deleted.length > 0) {
         const task = demoTask(
           "steamworks",

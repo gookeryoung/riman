@@ -36,12 +36,16 @@ import type {
   ModDeleteResult,
   ModDetail,
   ModDividerList,
+  ModGroupItem,
+  ModGroupList,
+  ModLinkList,
   ModListFormat,
   ModListImportRequest,
   ModListImportResult,
   ModListExportResult,
   ModListResponse,
   ModQuery,
+  ModTagList,
   OpenFileResponse,
   PlayerLogReport,
   RentryImportResult,
@@ -145,6 +149,7 @@ export function encodeModQuery(query: ModQuery): URLSearchParams {
   params.set("tag_mode", query.tag_mode);
   params.set("include_no_tags", String(query.include_no_tags));
   params.set("todds", query.todds);
+  if (query.group !== null) params.set("group", String(query.group));
   if (query.sort) params.set("sort", query.sort);
   params.set("desc", String(query.desc));
   params.set("offset", String(query.offset));
@@ -164,6 +169,25 @@ export interface ApiClient {
   listMods(query: ModQuery, signal?: AbortSignal): Promise<ModListResponse>;
   getModDividers(): Promise<ModDividerList>;
   putModDividers(body: ModDividerList): Promise<ModDividerList>;
+  /** 分组 CRUD 与排序（ADR 0031 D3 / S0016）。 */
+  listGroups(): Promise<ModGroupList>;
+  createGroup(body: { name: string; color?: string | null }): Promise<ModGroupItem>;
+  updateGroup(
+    id: number,
+    patch: { name?: string; color?: string | null },
+  ): Promise<ModGroupItem>;
+  deleteGroup(id: number): Promise<{ deleted: boolean }>;
+  reorderGroups(ids: number[]): Promise<ModGroupList>;
+  /** 批量设组；`groupId = null` 清除归属。返回去重后的有效 id 数。 */
+  setModGroup(ids: string[], groupId: number | null): Promise<{ updated: number }>;
+  /** 联动集列表 / 建立 / 解除（ADR 0031 D4）。 */
+  getModLinks(): Promise<ModLinkList>;
+  linkMods(ids: string[]): Promise<ModLinkList>;
+  unlinkMods(ids: string[]): Promise<ModLinkList>;
+  /** 标签管理（ADR 0032 D7）。 */
+  listTags(): Promise<ModTagList>;
+  renameTag(from: string, to: string): Promise<{ renamed: number }>;
+  deleteTag(tag: string): Promise<{ deleted: number }>;
   getMod(id: string): Promise<ModDetail>;
   /** 编辑颜色 / 标签 / 备注 / 忽略警告，返回更新后的详情。 */
   patchModAux(id: string, patch: ModAuxPatch): Promise<ModDetail>;
@@ -369,6 +393,48 @@ export function createApi(options: ApiOptions): ApiClient {
       request<ModDividerList>("/api/mods/dividers", {
         method: "PUT",
         body: JSON.stringify(body),
+      }),
+    listGroups: () => request<ModGroupList>("/api/groups"),
+    createGroup: (body) =>
+      request<ModGroupItem>("/api/groups", { method: "POST", body: JSON.stringify(body) }),
+    updateGroup: (id, patch) =>
+      request<ModGroupItem>(`/api/groups/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+    deleteGroup: (id) =>
+      request<{ deleted: boolean }>(`/api/groups/${id}`, { method: "DELETE" }),
+    reorderGroups: (ids) =>
+      request<ModGroupList>("/api/groups/order", {
+        method: "PUT",
+        body: JSON.stringify({ ids }),
+      }),
+    setModGroup: (ids, groupId) =>
+      request<{ updated: number }>("/api/mods/group", {
+        method: "POST",
+        body: JSON.stringify({ ids, group_id: groupId }),
+      }),
+    getModLinks: () => request<ModLinkList>("/api/mod-links"),
+    linkMods: (ids) =>
+      request<ModLinkList>("/api/mod-links", {
+        method: "POST",
+        body: JSON.stringify({ ids }),
+      }),
+    unlinkMods: (ids) =>
+      request<ModLinkList>("/api/mod-links/unlink", {
+        method: "POST",
+        body: JSON.stringify({ ids }),
+      }),
+    listTags: () => request<ModTagList>("/api/tags"),
+    renameTag: (from, to) =>
+      request<{ renamed: number }>("/api/tags/rename", {
+        method: "POST",
+        body: JSON.stringify({ from, to }),
+      }),
+    deleteTag: (tag) =>
+      request<{ deleted: number }>("/api/tags/delete", {
+        method: "POST",
+        body: JSON.stringify({ tag }),
       }),
     getMod: (id) => request<ModDetail>(`/api/mods/${encodeURIComponent(id)}`),
     patchModAux: (id, patch) =>

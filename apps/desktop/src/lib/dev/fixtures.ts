@@ -213,6 +213,8 @@ export function createFixture(count = 2000, seed = 20261215): Fixture {
       todds_converted_source:
         i % 7 !== 0 ? null : i % 14 === 0 ? "texture_convert" : "todds_optimize",
       translation_missing: source !== "expansion" && i % 5 === 4,
+      group_id: null,
+      link_id: null,
     };
     mods.push(mod);
     byId.set(mod.id, mod);
@@ -346,6 +348,8 @@ export function filterAndSort(
     if (query.type !== "all" && mod.kind !== query.type) return false;
     if (query.todds === "converted" && !mod.todds_converted) return false;
     if (query.todds === "unconverted" && mod.todds_converted) return false;
+    if (query.group === "ungrouped" && mod.group_id !== null) return false;
+    if (typeof query.group === "number" && mod.group_id !== query.group) return false;
 
     const tagFilterActive = query.tags.length > 0 || query.include_no_tags;
     if (tagFilterActive) {
@@ -409,6 +413,10 @@ function compareBy(a: ModSummary, b: ModSummary, key: ModQuery["sort"]): number 
       return (a.color ?? "").localeCompare(b.color ?? "");
     case "tags":
       return a.tags.join(",").localeCompare(b.tags.join(","));
+    case "group":
+      return (
+        (a.group_id ?? Number.MAX_SAFE_INTEGER) - (b.group_id ?? Number.MAX_SAFE_INTEGER)
+      );
     default:
       return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
   }

@@ -22,12 +22,43 @@ import { toasts } from "./toast.svelte";
 import { status } from "./status.svelte";
 import { settings } from "./settings.svelte";
 import { tasks } from "./tasks.svelte";
+import { groups } from "./groups.svelte";
 
 const PAGE_LIMIT = 10_000;
 const SEARCH_DEBOUNCE_MS = 160;
+/** 撤销 / 重做栈的深度上限（ADR 0032 D7）。 */
+const MAX_HISTORY = 50;
 
 function sameOrder(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
+/**
+ * 活动列表内拖动联动成员时，把 ids 扩展为所在联动集的全部成员（ADR 0032 D4）。
+ * `linkIdOf` 给出某 id 所属联动集（无则 null），`memberIds` 给出某联动集的成员；
+ * 结果保序去重：原有 ids 在前，新扩进来的成员按 `memberIds` 顺序追加。
+ */
+export function expandLinkIds(
+  ids: readonly string[],
+  linkIdOf: (id: string) => number | null,
+  memberIds: (linkId: number) => readonly string[],
+): string[] {
+  const out = [...ids];
+  const seen = new Set(out);
+  const linkIds = new Set<number>();
+  for (const id of ids) {
+    const linkId = linkIdOf(id);
+    if (linkId !== null) linkIds.add(linkId);
+  }
+  for (const linkId of linkIds) {
+    for (const member of memberIds(linkId)) {
+      if (!seen.has(member)) {
+        seen.add(member);
+        out.push(member);
+      }
+    }
+  }
+  return out;
 }
 
 export function defaultQuery(list: ListId): ModQuery {
@@ -41,6 +72,7 @@ export function defaultQuery(list: ListId): ModQuery {
     tag_mode: "any",
     include_no_tags: false,
     todds: "all",
+    group: null,
     // 活动列表按服务端激活顺序展示，不发送排序参数；未活动列表默认按修改时间倒序浏览。
     sort: list === "inactive" ? "modified_time" : null,
     desc: list === "inactive",
@@ -56,7 +88,8 @@ export function hasActiveFilters(query: ModQuery): boolean {
     query.type !== "all" ||
     query.tags.length > 0 ||
     query.include_no_tags ||
-    query.todds !== "all"
+    query.todds !== "all" ||
+    query.group !== null
   );
 }
 
@@ -71,6 +104,8 @@ export class ModListState {
   showTags = $state(false);
   /** 活动列表最近一次响应里的只读存档对比（其他列表为 null）。 */
   saveComparison = $state<SaveComparison | null>(null);
+  /** 未启用列表里被折叠的分组 id（仅未启用列表、仅内存态，ADR 0032 D6）。 */
+  collapsedGroups = $state<number[]>([]);
   onLoaded: ((items: ModSummary[]) => void) | null = null;
 
   private controller: AbortController | null = null;
@@ -98,11 +133,23 @@ export class ModListState {
       tag_mode: "any",
       include_no_tags: false,
       todds: "all",
+      group: null,
       offset: 0,
     };
     this.query.sort = base.sort;
     this.query.desc = base.desc;
+    this.collapsedGroups = [];
     this.schedule();
+  }
+
+  toggleGroupCollapsed(groupId: number): void {
+    this.collapsedGroups = this.collapsedGroups.includes(groupId)
+      ? this.collapsedGroups.filter((id) => id !== groupId)
+      : [...this.collapsedGroups, groupId];
+  }
+
+  expandAllGroups(): void {
+    this.collapsedGroups = [];
   }
 
   schedule(): void {
@@ -155,6 +202,9 @@ export class ModsStore {
   dividers = $state<ModDivider[]>([]);
   /** 移动后通知外层刷新 bootstrap 计数；由 App 注入，避免 store 之间循环依赖。 */
   onChanged: (() => void) | null = null;
+  /** 活动列表整表顺序快照（撤销 / 重做，ADR 0032 D7）；只记录会改变活动列表的操作。 */
+  undoStack = $state<string[][]>([]);
+  redoStack = $state<string[][]>([]);
 
   constructor() {
     this.active.onLoaded = (items) => this.rememberTags(items);
@@ -165,11 +215,42 @@ export class ModsStore {
     return this.selectedId ? (this.details[this.selectedId] ?? null) : null;
   }
 
+  get canUndo(): boolean {
+    return this.undoStack.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.redoStack.length > 0;
+  }
+
+  private pushUndo(previous: readonly string[]): void {
+    const next = [...this.undoStack, [...previous]];
+    this.undoStack = next.length > MAX_HISTORY ? next.slice(next.length - MAX_HISTORY) : next;
+    this.redoStack = [];
+  }
+
   rememberTags(items: readonly ModSummary[]): void {
     const merged = new Set(this.knownTags);
     for (const item of items) for (const tag of item.tags) merged.add(tag);
     const next = [...merged].sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
     if (next.length !== this.knownTags.length) this.knownTags = next;
+  }
+
+  /** 重算已知标签（标签重命名 / 删除后旧名要从候选里消失，ADR 0032 D5）。 */
+  async reloadKnownTags(): Promise<void> {
+    try {
+      const [activePage, inactivePage] = await Promise.all([
+        getApi().listMods(defaultQuery("active")),
+        getApi().listMods(defaultQuery("inactive")),
+      ]);
+      const activeAll = await this.collectAll("active", activePage);
+      const inactiveAll = await this.collectAll("inactive", inactivePage);
+      const merged = new Set<string>();
+      for (const item of [...activeAll, ...inactiveAll]) for (const tag of item.tags) merged.add(tag);
+      this.knownTags = [...merged].sort((a, b) => a.localeCompare(b, "zh-Hans-CN"));
+    } catch {
+      // 标签候选刷新失败不阻塞列表；下次刷新会再试。
+    }
   }
 
   /** 顶栏全局搜索：作用域为「全部」时同时写入两栏，否则只写对应列表。 */
@@ -219,7 +300,14 @@ export class ModsStore {
   }
 
   async loadAll(): Promise<void> {
-    await Promise.all([this.active.load(), this.inactive.load(), this.loadDividers()]);
+    await Promise.all([
+      this.active.load(),
+      this.inactive.load(),
+      this.loadDividers(),
+      groups.load(),
+    ]);
+    this.undoStack = [];
+    this.redoStack = [];
     this.maybeCheckWorkshopUpdates();
   }
 
@@ -228,6 +316,7 @@ export class ModsStore {
       this.active.load(true),
       this.inactive.load(true),
       this.loadDividers(),
+      groups.load(),
     ]);
     this.maybeCheckWorkshopUpdates();
   }
@@ -441,6 +530,7 @@ export class ModsStore {
       const keep = clearKeepModIds([...activeAll, ...inactiveAll], clearMovesDlc);
       const changed = !sameOrder(activeAll.map((item) => item.id), keep);
       if (changed) {
+        this.pushUndo(activeAll.map((item) => item.id));
         await getApi().setActive(keep);
         this.dirty = true;
       }
@@ -484,40 +574,77 @@ export class ModsStore {
     const moving = sourceState.items.filter((item) => payload.ids.includes(item.id));
     if (moving.length === 0) return;
 
-    const flagged = moving.map((item) => ({ ...item, active: payload.target.list === "active" }));
-
     const touchesActive = payload.source === "active" || payload.target.list === "active";
-    // 先取锚点与全量顺序，再做乐观更新：锚点必须来自更新前的列表。
+    // 锚点必须来自更新前的列表。
     const anchorId =
       payload.target.list === "active"
         ? (this.active.items[payload.target.index]?.id ?? null)
         : null;
-    const orderPromise = touchesActive ? this.computeActiveOrder(payload, anchorId) : null;
+
+    // 活动列表内的拖动：拖起联动成员时整集一起移动，含被筛选隐藏的成员（ADR 0032 D4）。
+    // 只扩展当前仍在活动列表里的成员；跨列表拖动不扩展。
+    const blockLinkIds = new Set<number>();
+    if (payload.source === "active" && payload.target.list === "active") {
+      for (const item of moving) {
+        if (item.link_id !== null) blockLinkIds.add(item.link_id);
+      }
+    }
+
+    let ids = [...payload.ids];
+    let previous: string[] | null = null;
+    if (touchesActive) {
+      try {
+        const all = await getApi().listMods({ ...defaultQuery("active"), limit: PAGE_LIMIT });
+        previous = all.items.map((item) => item.id);
+        if (blockLinkIds.size > 0) {
+          const linkIdByMod = new Map<string, number>();
+          for (const item of all.items) {
+            if (item.link_id !== null && blockLinkIds.has(item.link_id)) {
+              linkIdByMod.set(item.id, item.link_id);
+            }
+          }
+          ids = expandLinkIds(
+            payload.ids,
+            (id) => linkIdByMod.get(id) ?? null,
+            (linkId) => all.items.filter((item) => item.link_id === linkId).map((item) => item.id),
+          );
+        }
+      } catch (error) {
+        const message = errorMessage(error);
+        status.set(t("status.failed", { message }), "error");
+        toasts.push(message, "error");
+        await this.refreshAll();
+        return;
+      }
+    }
+
+    const flagged = moving.map((item) => ({ ...item, active: payload.target.list === "active" }));
 
     if (sourceState === targetState) {
-      sourceState.items = moveWithin(sourceState.items, payload.ids, payload.target.index);
+      sourceState.items = moveWithin(sourceState.items, ids, payload.target.index);
     } else {
       sourceState.items = removeIds(sourceState.items, payload.ids);
       targetState.items = insertAt(targetState.items, payload.target.index, flagged);
     }
     for (const id of payload.ids) delete this.details[id];
 
-    if (!orderPromise) {
+    if (!touchesActive || previous === null) {
       status.set(t("status.moved", { count: payload.ids.length }), "success");
       return;
     }
 
     try {
-      const next = await orderPromise;
+      const next = this.computeActiveOrder(payload, previous, ids, anchorId);
       if (!next.changed) {
         await this.refreshAll();
         return;
       }
+      this.pushUndo(previous);
       await getApi().setActive(next.order);
       this.dirty = true;
       await this.refreshAll();
       this.onChanged?.();
-      status.set(t("status.moved", { count: payload.ids.length }), "success");
+      status.set(t("status.moved", { count: ids.length }), "success");
     } catch (error) {
       const message = errorMessage(error);
       status.set(t("status.failed", { message }), "error");
@@ -526,16 +653,14 @@ export class ModsStore {
     }
   }
 
-  private async computeActiveOrder(
+  /** 由更新前的全量活动顺序算出新顺序；筛选生效时按锚点在完整顺序里的位置落点。 */
+  private computeActiveOrder(
     payload: DropPayload,
+    previous: readonly string[],
+    ids: readonly string[],
     anchorId: string | null,
-  ): Promise<{ order: string[]; changed: boolean }> {
-    const all = await getApi().listMods({
-      ...defaultQuery("active"),
-      limit: PAGE_LIMIT,
-    });
-    const previous = all.items.map((item) => item.id);
-    const base = previous.filter((id) => !payload.ids.includes(id));
+  ): { order: string[]; changed: boolean } {
+    const base = previous.filter((id) => !ids.includes(id));
     if (payload.target.list !== "active") {
       return { order: base, changed: !sameOrder(previous, base) };
     }
@@ -543,8 +668,8 @@ export class ModsStore {
     let index = payload.target.index;
     if (hasActiveFilters(this.active.query)) {
       let anchor = anchorId;
-      if (anchor && payload.ids.includes(anchor)) {
-        const visible = this.active.items.filter((item) => !payload.ids.includes(item.id));
+      if (anchor && ids.includes(anchor)) {
+        const visible = this.active.items.filter((item) => !ids.includes(item.id));
         anchor = visible[payload.target.index]?.id ?? null;
       }
       if (anchor) {
@@ -554,8 +679,107 @@ export class ModsStore {
         index = base.length;
       }
     }
-    const order = insertAt(base, index, payload.ids);
+    const order = insertAt(base, index, ids);
     return { order, changed: !sameOrder(previous, order) };
+  }
+
+  /** 全量活动顺序 + 当前仍存在的模组 id（撤销 / 重做过滤已删除项用）。 */
+  private async fetchSnapshot(): Promise<{ active: string[]; known: Set<string> }> {
+    const [activePage, inactivePage] = await Promise.all([
+      getApi().listMods(defaultQuery("active")),
+      getApi().listMods(defaultQuery("inactive")),
+    ]);
+    const activeAll = await this.collectAll("active", activePage);
+    const inactiveAll = await this.collectAll("inactive", inactivePage);
+    return {
+      active: activeAll.map((item) => item.id),
+      known: new Set([...activeAll, ...inactiveAll].map((item) => item.id)),
+    };
+  }
+
+  async undo(): Promise<void> {
+    await this.replayHistory(true);
+  }
+
+  async redo(): Promise<void> {
+    await this.replayHistory(false);
+  }
+
+  private async replayHistory(undo: boolean): Promise<void> {
+    const stack = undo ? this.undoStack : this.redoStack;
+    const snapshot = stack.at(-1);
+    if (!snapshot) return;
+    try {
+      const current = await this.fetchSnapshot();
+      // 快照里已被删除的模组不再提交，避免 setActive 因未知 path_hash 整体失败。
+      const target = snapshot.filter((id) => current.known.has(id));
+      const trimmed = stack.slice(0, -1);
+      if (undo) this.undoStack = trimmed;
+      else this.redoStack = trimmed;
+      if (sameOrder(current.active, target)) return;
+
+      const opposite = [...(undo ? this.redoStack : this.undoStack), current.active];
+      const bounded =
+        opposite.length > MAX_HISTORY ? opposite.slice(opposite.length - MAX_HISTORY) : opposite;
+      if (undo) this.redoStack = bounded;
+      else this.undoStack = bounded;
+
+      await getApi().setActive(target);
+      this.dirty = true;
+      this.details = {};
+      await this.refreshAll();
+      this.onChanged?.();
+      status.set(t(undo ? "status.undone" : "status.redone"), "success");
+    } catch (error) {
+      const message = errorMessage(error);
+      status.set(t("status.failed", { message }), "error");
+      toasts.push(message, "error");
+      await this.refreshAll();
+    }
+  }
+
+  /** 把某个联动集在活动列表里聚拢成连续的一块（放到该集首位成员原来的位置，ADR 0032 D4）。 */
+  async gatherLink(linkId: number): Promise<void> {
+    const members = new Set(groups.linkMemberIds(linkId));
+    if (members.size < 2) return;
+    try {
+      const all = await getApi().listMods({ ...defaultQuery("active"), limit: PAGE_LIMIT });
+      const previous = all.items.map((item) => item.id);
+      const firstIndex = previous.findIndex((id) => members.has(id));
+      if (firstIndex < 0) {
+        toasts.push(t("status.gather_noop"), "info", 1800);
+        return;
+      }
+      const present = previous.filter((id) => members.has(id));
+      if (present.length < 2) {
+        toasts.push(t("status.gather_noop"), "info", 1800);
+        return;
+      }
+      const contiguous =
+        firstIndex + present.length <= previous.length &&
+        previous
+          .slice(firstIndex, firstIndex + present.length)
+          .every((id) => members.has(id));
+      if (contiguous) {
+        toasts.push(t("status.gather_noop"), "info", 1800);
+        return;
+      }
+
+      const base = previous.filter((id) => !members.has(id));
+      const before = previous.slice(0, firstIndex).filter((id) => !members.has(id)).length;
+      const order = insertAt(base, before, present);
+      this.pushUndo(previous);
+      await getApi().setActive(order);
+      this.dirty = true;
+      await this.refreshAll();
+      this.onChanged?.();
+      status.set(t("status.gathered", { count: present.length }), "success");
+    } catch (error) {
+      const message = errorMessage(error);
+      status.set(t("status.failed", { message }), "error");
+      toasts.push(message, "error");
+      await this.refreshAll();
+    }
   }
 }
 

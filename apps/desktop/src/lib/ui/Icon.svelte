@@ -33,6 +33,7 @@
     | "play"
     | "archive"
     | "undo"
+    | "redo"
     | "bookmark";
 
   interface Props {
@@ -156,6 +157,9 @@
   {:else if name === "undo"}
     <path d="M9 14 4 9l5-5" />
     <path d="M4 9h10a6 6 0 0 1 0 12h-3" />
+  {:else if name === "redo"}
+    <path d="m15 14 5-5-5-5" />
+    <path d="M20 9H10a6 6 0 0 0 0 12h3" />
   {:else if name === "bookmark"}
     <path d="M6 3h12v18l-6-4-6 4z" />
   {:else}

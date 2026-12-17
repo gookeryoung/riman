@@ -2,6 +2,7 @@
   import { t } from "$lib/i18n/index.svelte";
   import { BASE_GAME_PACKAGE_ID } from "$lib/clear";
   import { formatVersionTag, safeCssColor } from "$lib/format";
+  import { groups } from "$lib/stores/groups.svelte";
   import type { ModSource, ModSummary } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
   import { hasVersionMismatch } from "./issues";
@@ -13,9 +14,11 @@
     showTags: boolean;
     showKind: boolean;
     colorBackground: boolean;
+    /** 联动成员在活动列表里不连续（松散联动，ADR 0032 D4）。 */
+    loose?: boolean;
   }
 
-  let { mod, index, selected, showTags, showKind, colorBackground }: Props = $props();
+  let { mod, index, selected, showTags, showKind, colorBackground, loose = false }: Props = $props();
 
   const SOURCE_SHORT: Record<ModSource, string> = {
     workshop: "WS",
@@ -26,7 +29,12 @@
     unknown: "?",
   };
 
-  const color = $derived(safeCssColor(mod.color));
+  const ownColor = $derived(safeCssColor(mod.color));
+  const group = $derived(groups.groupById(mod.group_id));
+  // 模组自己没有设色时，行回退到所属分组的颜色（ADR 0032 D3）。
+  const groupColor = $derived(ownColor ? null : safeCssColor(group?.color ?? null));
+  const color = $derived(ownColor ?? groupColor);
+  const linkCount = $derived(mod.link_id === null ? 0 : groups.linkMemberIds(mod.link_id).length);
   const versionTag = $derived(formatVersionTag(mod.version));
   // 支持的版本与当前游戏版本不一致：模组名与警告徽标统一用红色提醒。
   const versionMismatch = $derived(hasVersionMismatch(mod.warnings));
@@ -46,6 +54,7 @@
         ? `${t("detail.supported")}: ${mod.supported_versions.join(" / ")}`
         : null,
       mod.tags.length > 0 ? `${t("detail.tags")}: ${mod.tags.join(", ")}` : null,
+      group ? `${t("filter.group")}: ${group.name}` : null,
     ]
       .filter(Boolean)
       .join("\n"),
@@ -67,6 +76,7 @@
   class:version-mismatch={versionMismatch}
   class:color-bg={Boolean(color) && colorBackground}
   class:color-text={Boolean(color) && !colorBackground}
+  class:group-color={Boolean(groupColor)}
   style={color ? `--mod-color: ${color}` : undefined}
   role="option"
   aria-selected={selected}
@@ -90,6 +100,16 @@
   <div class="row-badges">
     {#if versionTag}
       <span class="badge version" title={t("detail.version")}>{versionTag}</span>
+    {/if}
+    {#if mod.link_id !== null}
+      <span
+        class="badge link-badge"
+        class:loose
+        title={t(loose ? "list.link_loose" : "list.link_badge", { count: linkCount })}
+        aria-label={t(loose ? "list.link_loose" : "list.link_badge", { count: linkCount })}
+      >
+        <Icon name="layers" size={11} />
+      </span>
     {/if}
     {#if mod.todds_converted}
       <span class="badge todds" title={t("mods.todds_converted_hint")}>TODDS</span>

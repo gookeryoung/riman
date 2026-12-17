@@ -72,6 +72,7 @@ describe("mockApi ADR 0016", () => {
       tag_mode: "any",
       include_no_tags: false,
       todds: "all",
+      group: null,
       sort: "todds_converted",
       desc: true,
       offset: 0,
@@ -114,6 +115,7 @@ describe("mockApi ADR 0016", () => {
       tag_mode: "all",
       include_no_tags: false,
       todds: "all",
+      group: null,
       sort: null,
       desc: false,
       offset: 0,
@@ -626,3 +628,137 @@ describe("mockApi ADR 0016", () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 ;
+
+describe("mockApi 分组、联动与标签（ADR 0031 / 0032）", () => {
+  it("分组 CRUD、排序、批量设组与 group 筛选 / 排序", async () => {
+    const api = createMockApi();
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const initial = await api.listGroups();
+    expect(initial.items.length).toBeGreaterThan(0);
+
+    const created = await api.createGroup({ name: "战斗", color: "#ff8800" });
+    expect(created).toMatchObject({ name: "战斗", color: "#ff8800", count: 0 });
+    expect(created.sort_order).toBeGreaterThan(0);
+    await expect(api.createGroup({ name: "战斗" })).rejects.toMatchObject({ status: 400 });
+    await expect(api.createGroup({ name: "   " })).rejects.toMatchObject({ status: 400 });
+    await expect(
+      api.createGroup({ name: "坏颜色", color: "red" as never }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    const inactive = await api.listMods(defaultQuery("inactive"));
+    const free = inactive.items.filter((item) => item.source !== "expansion").slice(-3);
+    expect(free.length).toBe(3);
+    const targetIds = free.map((item) => item.id);
+    const updated = await api.setModGroup(targetIds, created.id);
+    expect(updated).toEqual({ updated: 3 });
+
+    const grouped = await api.listMods({ ...defaultQuery("inactive"), group: created.id });
+    expect(grouped.items.map((item) => item.id).sort()).toEqual([...targetIds].sort());
+    const ungrouped = await api.listMods({ ...defaultQuery("inactive"), group: "ungrouped" });
+    expect(ungrouped.items.every((item) => item.group_id === null)).toBe(true);
+    expect((await api.listGroups()).items.find((g) => g.id === created.id)?.count).toBe(3);
+
+    const sorted = await api.listMods({ ...defaultQuery("inactive"), sort: "group", desc: false });
+    const firstGrouped = sorted.items.findIndex((item) => item.group_id !== null);
+    let lastUngrouped = -1;
+    sorted.items.forEach((item, index) => {
+      if (item.group_id === null) lastUngrouped = index;
+    });
+    if (firstGrouped >= 0 && lastUngrouped >= 0) {
+      expect(firstGrouped).toBeLessThan(lastUngrouped);
+    }
+
+    const renamed = await api.updateGroup(created.id, { name: "战斗模组", color: null });
+    expect(renamed).toMatchObject({ name: "战斗模组", color: null, count: 3 });
+    await expect(api.updateGroup(created.id, { name: "核心框架" })).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(api.updateGroup(created.id, {})).rejects.toMatchObject({ status: 400 });
+    await expect(api.updateGroup(9999, { name: "x" })).rejects.toMatchObject({ status: 404 });
+
+    const orderBefore = (await api.listGroups()).items.map((g) => g.id);
+    const reversed = [...orderBefore].reverse();
+    const reordered = await api.reorderGroups(reversed);
+    expect(reordered.items.map((g) => g.id)).toEqual(reversed);
+    await expect(api.reorderGroups([...orderBefore, orderBefore[0]!])).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(api.reorderGroups([9999])).rejects.toMatchObject({ status: 404 });
+
+    const expansion = inactive.items.find((item) => item.source === "expansion");
+    expect(expansion).toBeTruthy();
+    await expect(api.setModGroup([expansion!.id], created.id)).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(api.setModGroup([free[0]!.id], 9999)).rejects.toMatchObject({ status: 404 });
+    await expect(api.setModGroup(["missing"], created.id)).rejects.toMatchObject({ status: 400 });
+
+    expect(await api.setModGroup(targetIds, null)).toEqual({ updated: 3 });
+    expect((await api.listGroups()).items.find((g) => g.id === created.id)?.count).toBe(0);
+    await expect(api.deleteGroup(created.id)).resolves.toEqual({ deleted: true });
+    await expect(api.deleteGroup(created.id)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("联动集合建立、合并、取消与单成员清理", async () => {
+    const api = createMockApi();
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const inactive = (await api.listMods(defaultQuery("inactive"))).items;
+    const targets = inactive.filter((item) => item.source === "local").slice(0, 4);
+    expect(targets.length).toBe(4);
+    const ids = targets.map((item) => item.id);
+    expect(targets.every((item) => item.link_id === null)).toBe(true);
+
+    await expect(api.linkMods([ids[0]!])).rejects.toMatchObject({ status: 400 });
+    await expect(api.linkMods([ids[0]!, ids[0]!])).rejects.toMatchObject({ status: 400 });
+
+    const linked = await api.linkMods([ids[0]!, ids[1]!]);
+    const set = linked.items.find((s) => s.ids.includes(ids[0]!));
+    expect(set?.ids).toEqual([ids[0]!, ids[1]!].sort());
+
+    // 与既有联动集合成员再联动 → 合并到同一个集合。
+    const merged = await api.linkMods([ids[1]!, ids[2]!]);
+    const mergedSet = merged.items.find((s) => s.ids.includes(ids[0]!));
+    expect(mergedSet?.ids).toEqual([ids[0]!, ids[1]!, ids[2]!].sort());
+
+    const afterUnlink = await api.unlinkMods([ids[2]!]);
+    expect(afterUnlink.items.find((s) => s.ids.includes(ids[0]!))?.ids).toEqual(
+      [ids[0]!, ids[1]!].sort(),
+    );
+    // 集内只剩 1 个成员 → 自动清空，不再出现在列表里。
+    const afterMore = await api.unlinkMods([ids[1]!]);
+    expect(afterMore.items.some((s) => s.ids.includes(ids[0]!))).toBe(false);
+    const listed = await api.listMods(defaultQuery("inactive"));
+    expect(listed.items.find((item) => item.id === ids[0]!)?.link_id).toBeNull();
+
+    const expansion = inactive.find((item) => item.source === "expansion");
+    await expect(api.linkMods([ids[0]!, expansion!.id])).rejects.toMatchObject({ status: 400 });
+    await expect(api.unlinkMods([])).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("标签列表、重命名合并与删除", async () => {
+    const api = createMockApi();
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const before = await api.listTags();
+    expect(before.items.length).toBeGreaterThan(1);
+    const first = before.items[0]!;
+
+    await expect(api.renameTag("  ", "x")).rejects.toMatchObject({ status: 400 });
+
+    const renamed = await api.renameTag(first.tag, "Renamed-Tag");
+    expect(renamed).toEqual({ renamed: first.count });
+    const afterRename = await api.listTags();
+    expect(afterRename.items.some((item) => item.tag === first.tag)).toBe(false);
+    expect(afterRename.items.find((item) => item.tag === "renamed-tag")?.count).toBe(first.count);
+
+    const deleted = await api.deleteTag("renamed-tag");
+    expect(deleted).toEqual({ deleted: first.count });
+    const afterDelete = await api.listTags();
+    expect(afterDelete.items.some((item) => item.tag === "renamed-tag")).toBe(false);
+    expect(await api.renameTag("missing", "x")).toEqual({ renamed: 0 });
+    expect(await api.deleteTag("missing")).toEqual({ deleted: 0 });
+
+    const second = afterDelete.items[1]!;
+    const tagged = await api.listMods({ ...defaultQuery("inactive"), tags: [second.tag] });
+    expect(tagged.items.every((item) => item.tags.includes(second.tag))).toBe(true);
+  });
+});

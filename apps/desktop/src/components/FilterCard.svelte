@@ -1,6 +1,8 @@
 <script lang="ts">
   import { t } from "$lib/i18n/index.svelte";
+  import { safeCssColor } from "$lib/format";
   import { app } from "$lib/stores/app.svelte";
+  import { groups } from "$lib/stores/groups.svelte";
   import { hasActiveFilters, mods } from "$lib/stores/mods.svelte";
   import {
     ALL_SOURCES,
@@ -17,9 +19,11 @@
     expanded: boolean;
     ontoggle: () => void;
     onlistchange: (list: ListId) => void;
+    onopengroups?: () => void;
+    onopentags?: () => void;
   }
 
-  let { list, expanded, ontoggle, onlistchange }: Props = $props();
+  let { list, expanded, ontoggle, onlistchange, onopengroups, onopentags }: Props = $props();
 
   const LISTS: readonly ListId[] = ["inactive", "active"];
   const TYPES: readonly ModTypeFilter[] = ["all", "csharp", "xml"];
@@ -73,6 +77,17 @@
         remove: () => listState.setQuery({ todds: "all" }),
       });
     }
+    if (query.group !== null) {
+      const value =
+        query.group === "ungrouped"
+          ? t("filter.ungrouped")
+          : (groups.groupById(query.group)?.name ?? `#${query.group}`);
+      out.push({
+        key: "group",
+        label: `${t("filter.group")}: ${value}`,
+        remove: () => listState.setQuery({ group: null }),
+      });
+    }
     if (query.include_no_tags) {
       out.push({
         key: "no-tags",
@@ -108,6 +123,10 @@
     if (selected.has(tag)) selected.delete(tag);
     else selected.add(tag);
     listState.setQuery({ tags: [...selected] });
+  }
+
+  function setGroupFilter(group: number | "ungrouped" | null): void {
+    listState.setQuery({ group });
   }
 </script>
 
@@ -231,6 +250,72 @@
       </div>
 
       <div class="filter-row">
+        <span class="filter-label">{t("filter.group")}</span>
+        <div class="filter-tags-main">
+          <div class="chip-list">
+            <button
+              class="chip"
+              class:active={listState.query.group === null}
+              aria-pressed={listState.query.group === null}
+              onclick={() => setGroupFilter(null)}
+            >
+              {t("filter.all")}
+            </button>
+            <button
+              class="chip italic"
+              class:active={listState.query.group === "ungrouped"}
+              aria-pressed={listState.query.group === "ungrouped"}
+              onclick={() => setGroupFilter("ungrouped")}
+            >
+              {t("filter.ungrouped")}
+            </button>
+            {#each groups.items as group (group.id)}
+              {@const dot = safeCssColor(group.color)}
+              <button
+                class="chip group-chip"
+                class:active={listState.query.group === group.id}
+                aria-pressed={listState.query.group === group.id}
+                title={group.name}
+                onclick={() => setGroupFilter(group.id)}
+              >
+                {#if dot}
+                  <span class="group-dot" style:background={dot}></span>
+                {/if}
+                <span class="group-chip-name">{group.name}</span>
+                <span class="group-chip-count">{group.count}</span>
+              </button>
+            {/each}
+          </div>
+          <div class="filter-tag-links">
+            <button class="link-btn" onclick={() => onopengroups?.()}>
+              {t("groups.dialog.title")}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {#if list === "inactive" && groups.items.length > 0}
+        <div class="filter-row">
+          <span class="filter-label">{t("filter.collapse_groups")}</span>
+          <div class="chip-list">
+            {#each groups.items as group (group.id)}
+              {@const collapsed = listState.collapsedGroups.includes(group.id)}
+              <button
+                class="chip"
+                class:active={collapsed}
+                aria-pressed={collapsed}
+                title={t("filter.collapse_groups")}
+                onclick={() => listState.toggleGroupCollapsed(group.id)}
+              >
+                <Icon name={collapsed ? "chevron-right" : "chevron-down"} size={11} />
+                {group.name}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      <div class="filter-row">
         <span class="filter-label">{t("filter.tags")}</span>
         <div class="filter-tags-main">
           <div class="segmented small" role="radiogroup" aria-label={t("filter.tags")}>
@@ -273,6 +358,9 @@
             </button>
             <button class="link-btn" onclick={() => listState.setQuery({ tags: [] })}>
               {t("filter.select_none")}
+            </button>
+            <button class="link-btn" onclick={() => onopentags?.()}>
+              {t("tags.dialog.title")}
             </button>
           </div>
         </div>

@@ -40,7 +40,8 @@ export type SortKey =
   | "color"
   | "tags"
   | "updated"
-  | "todds_converted";
+  | "todds_converted"
+  | "group";
 
 export type ModTypeFilter = "all" | "csharp" | "xml";
 
@@ -61,6 +62,8 @@ export interface ModQuery {
   tag_mode: TagMatchMode;
   include_no_tags: boolean;
   todds: ToddsFilter;
+  /** 分组筛选（ADR 0031 D6）：null = 不过滤；"ungrouped" = 未分组；数字 = 分组 id。 */
+  group: number | "ungrouped" | null;
   /** null 表示不请求排序，保持服务端传入顺序（活动列表按激活顺序返回）。 */
   sort: SortKey | null;
   desc: boolean;
@@ -95,6 +98,10 @@ export interface ModSummary {
   todds_converted_source: ToddsConvertedSource | null;
   /** 当前界面语言缺少本模组翻译（只读判断，ADR 0030）。 */
   translation_missing?: boolean;
+  /** 所属分组 id（ADR 0031 D6）；未分组为 null。 */
+  group_id: number | null;
+  /** 所属联动集 id（ADR 0031 D6）；未联动为 null。 */
+  link_id: number | null;
 }
 
 export interface DependencyRef {
@@ -153,6 +160,42 @@ export interface ModDivider {
 
 export interface ModDividerList {
   items: ModDivider[];
+}
+
+/** `GET /api/groups` 单项（ADR 0031 D3）：单属分组，有序、可带颜色。 */
+export interface ModGroupItem {
+  id: number;
+  name: string;
+  /** `#rrggbb`；无颜色为 null。 */
+  color: string | null;
+  sort_order: number;
+  /** 当前扫描到的成员模组数。 */
+  count: number;
+}
+
+export interface ModGroupList {
+  items: ModGroupItem[];
+}
+
+/** `GET /api/mod-links` 单项（ADR 0031 D4）：整块拖动的原子单位。 */
+export interface ModLinkSet {
+  link_id: number;
+  /** 成员 `path_hash`（只含当前扫描到的模组）。 */
+  ids: string[];
+}
+
+export interface ModLinkList {
+  items: ModLinkSet[];
+}
+
+/** `GET /api/tags` 单项（ADR 0032 D7）。 */
+export interface ModTagCount {
+  tag: string;
+  count: number;
+}
+
+export interface ModTagList {
+  items: ModTagCount[];
 }
 
 /** 最新存档 vs 当前激活列表（只读，仅布尔与计数）。 */

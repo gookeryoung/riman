@@ -23,6 +23,9 @@ function mod(id: string, warnings: number, errors: number): ModSummary {
     todds_converted: false,
     todds_converted_at: null,
     todds_converted_source: null,
+    translation_missing: false,
+    group_id: null,
+    link_id: null,
   };
 }
 

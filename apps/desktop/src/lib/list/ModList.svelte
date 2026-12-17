@@ -9,6 +9,7 @@
   import ModRow from "./ModRow.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import { hasActiveFilters, mods } from "$lib/stores/mods.svelte";
+  import { groups } from "$lib/stores/groups.svelte";
   import { selection } from "$lib/stores/selection.svelte";
   import { drag } from "$lib/stores/drag.svelte";
   import { settings } from "$lib/stores/settings.svelte";
@@ -59,11 +60,51 @@
     "tags",
     "updated",
     "todds_converted",
+    "group",
   ];
 
   const listState = $derived(list === "active" ? mods.active : mods.inactive);
   const showKind = $derived(settings.data.mod_type_filter);
   const selectionInList = $derived(selection.list === list && selection.count > 0);
+  // 未启用列表的折叠分组（仅内存态，ADR 0032 D6）：被折叠分组的成员从展示、命中与键盘导航里剔除。
+  const collapsedIds = $derived(list === "inactive" ? listState.collapsedGroups : []);
+  const collapsedSet = $derived(new Set(collapsedIds));
+  const items = $derived(
+    collapsedSet.size === 0
+      ? listState.items
+      : listState.items.filter(
+          (item) => item.group_id === null || !collapsedSet.has(item.group_id),
+        ),
+  );
+  const collapsedGroups = $derived(
+    list === "inactive" && collapsedSet.size > 0
+      ? groups.items.filter((group) => collapsedSet.has(group.id))
+      : [],
+  );
+  const hiddenByCollapse = $derived(listState.items.length - items.length);
+  const selectedItems = $derived(
+    selectionInList ? items.filter((item) => selection.has(item.id)) : [],
+  );
+  // 联动集在活动列表里的成员不连续（且未开筛选）时显示为松散联动（ADR 0032 D4）。
+  const looseLinkIds = $derived.by<Set<number>>(() => {
+    const out = new Set<number>();
+    if (list !== "active" || hasActiveFilters(listState.query)) return out;
+    const spans = new Map<number, { count: number; first: number; last: number }>();
+    items.forEach((item, index) => {
+      if (item.link_id === null) return;
+      const span = spans.get(item.link_id);
+      if (span) {
+        span.count += 1;
+        span.last = index;
+      } else {
+        spans.set(item.link_id, { count: 1, first: index, last: index });
+      }
+    });
+    for (const [linkId, span] of spans) {
+      if (span.last - span.first + 1 !== span.count) out.add(linkId);
+    }
+    return out;
+  });
   const selectedIssues = $derived(
     selectionInList
       ? countSelectedIssues(listState.items, selection.ids)
@@ -78,7 +119,7 @@
   const menuMod = $derived.by(() => {
     if (!menu) return null;
     const id = menu.id;
-    return listState.items.find((item) => item.id === id) ?? null;
+    return items.find((item) => item.id === id) ?? null;
   });
   let draggingDividerId = $state<string | null>(null);
   let editingDividerId = $state<string | null>(null);
@@ -106,8 +147,8 @@
 
   const displayRows: ActiveDisplayRow[] = $derived(
     list === "active"
-      ? activeDisplayRows(listState.items, mods.dividers)
-      : listState.items.map((mod, index) => ({ kind: "mod", mod, index })),
+      ? activeDisplayRows(items, mods.dividers)
+      : items.map((mod, index) => ({ kind: "mod", mod, index })),
   );
   const win = $derived(
     computeWindow({
@@ -126,7 +167,7 @@
     if (list !== "active" || mods.dividers.length === 0) return dropIndex;
     const at = displayRows.findIndex((row) => row.kind === "mod" && row.index === dropIndex);
     if (at >= 0) return at;
-    return dropIndex >= listState.items.length ? displayRows.length : null;
+    return dropIndex >= items.length ? displayRows.length : null;
   });
   const filterCount = $derived(countFilters(listState.query));
 
@@ -136,6 +177,7 @@
     if (query.type !== "all") count += 1;
     count += query.tags.length;
     if (query.include_no_tags) count += 1;
+    if (query.group !== null) count += 1;
     return count;
   }
 
@@ -158,7 +200,7 @@
   });
 
   $effect(() => {
-    if (selection.list === list) selection.prune(listState.items);
+    if (selection.list === list) selection.prune(items);
   });
 
   $effect(() => {
@@ -187,13 +229,13 @@
     if (!hit) return;
     const target = event.target;
     if (target instanceof Element && target.closest("button, a, input, select, textarea")) return;
-    const mod = listState.items[hit.index];
+    const mod = items[hit.index];
     if (!mod) return;
 
     const additive = event.shiftKey || event.metaKey || event.ctrlKey;
     onfocuslist?.();
     if (!(selection.list === list && selection.has(mod.id)) || additive) {
-      selection.click(list, mod.id, listState.items, {
+      selection.click(list, mod.id, items, {
         shift: event.shiftKey,
         meta: event.metaKey || event.ctrlKey,
       });
@@ -203,10 +245,10 @@
     if (additive) return;
     const ids =
       selection.list === list
-        ? listState.items.filter((item) => selection.has(item.id)).map((item) => item.id)
+        ? items.filter((item) => selection.has(item.id)).map((item) => item.id)
         : [mod.id];
     const indices = ids
-      .map((id) => listState.items.findIndex((item) => item.id === id))
+      .map((id) => items.findIndex((item) => item.id === id))
       .filter((index) => index >= 0);
     drag.begin({
       pointerId: event.pointerId,
@@ -226,7 +268,7 @@
     event.preventDefault();
     const hit = hitFromEvent(event);
     if (!hit) return;
-    const mod = listState.items[hit.index];
+    const mod = items[hit.index];
     if (!mod) return;
     selection.selectOnly(list, mod.id);
     void mods.select(mod.id);
@@ -277,6 +319,80 @@
     onrequestdetail?.();
   }
 
+  function menuGatherLink(linkId: number): void {
+    menu = null;
+    void mods.gatherLink(linkId);
+  }
+
+  /** 批量设组 / 联动前剔除官方内容（本体与 DLC 不能入组 / 联动，ADR 0031 D2）。 */
+  async function batchAssign(value: string): Promise<void> {
+    if (settings.readOnly || value === "") return;
+    const ids: string[] = [];
+    let skipped = 0;
+    for (const item of selectedItems) {
+      if (item.source === "expansion") skipped += 1;
+      else ids.push(item.id);
+    }
+    if (ids.length === 0) {
+      toasts.push(t("batch.only_official"), "info", 2200);
+      return;
+    }
+    if (skipped > 0) toasts.push(t("batch.official_skipped", { count: skipped }), "info", 2200);
+    const groupId = value === "none" ? null : Number(value);
+    const ok = await groups.assign(ids, Number.isFinite(groupId) ? groupId : null);
+    if (!ok) return;
+    await mods.refreshAll();
+    toasts.push(
+      t(groupId === null ? "batch.group_cleared" : "batch.assigned", { count: ids.length }),
+      "success",
+      1800,
+    );
+  }
+
+  async function batchLink(): Promise<void> {
+    if (settings.readOnly) return;
+    const ids = selectedItems.filter((item) => item.source !== "expansion").map((item) => item.id);
+    const unique = [...new Set(ids)];
+    if (unique.length < 2) {
+      toasts.push(t("batch.need_two"), "info", 2200);
+      return;
+    }
+    const ok = await groups.link(unique);
+    if (!ok) return;
+    await mods.refreshAll();
+    toasts.push(t("batch.linked", { count: unique.length }), "success", 1800);
+  }
+
+  async function batchUnlink(): Promise<void> {
+    if (settings.readOnly) return;
+    const ids = [...new Set(selectedItems.map((item) => item.id))];
+    if (ids.length === 0) return;
+    const ok = await groups.unlink(ids);
+    if (!ok) return;
+    await mods.refreshAll();
+    toasts.push(t("batch.unlinked", { count: ids.length }), "success", 1800);
+  }
+
+  async function batchEnable(): Promise<void> {
+    if (settings.readOnly) return;
+    const ids = selectedItems.map((item) => item.id);
+    if (ids.length === 0) return;
+    // 启用的所选移到活动列表末尾。
+    await mods.move({
+      ids,
+      source: "inactive",
+      target: { list: "active", index: mods.active.total },
+    });
+  }
+
+  async function batchDisable(): Promise<void> {
+    if (settings.readOnly) return;
+    const ids = selectedItems.map((item) => item.id);
+    if (ids.length === 0) return;
+    // 停用的所选移到未启用列表顶部（官方 DLC 同样允许停用，不剔除）。
+    await mods.move({ ids, source: "active", target: { list: "inactive", index: 0 } });
+  }
+
   async function menuCopyPackageId(id: string): Promise<void> {
     const mod = listState.items.find((item) => item.id === id);
     menu = null;
@@ -325,7 +441,6 @@
 
   function handleKeyDown(event: KeyboardEvent): void {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
-    const items = listState.items;
     if (items.length === 0) return;
 
     const current =
@@ -484,6 +599,61 @@
             {selectedIssues.errors}
           </span>
         {/if}
+        <div class="batch-tools" role="toolbar" aria-label={t("batch.aria")}>
+          <select
+            class="batch-group"
+            aria-label={t("batch.set_group")}
+            title={t("batch.set_group")}
+            disabled={settings.readOnly}
+            value=""
+            onchange={(event) => {
+              const value = event.currentTarget.value;
+              event.currentTarget.value = "";
+              void batchAssign(value);
+            }}
+          >
+            <option value="">{t("batch.set_group")}</option>
+            <option value="none">{t("batch.group_none")}</option>
+            {#each groups.items as group (group.id)}
+              <option value={group.id}>{group.name}</option>
+            {/each}
+          </select>
+          <button
+            class="btn sm ghost"
+            type="button"
+            disabled={settings.readOnly}
+            onclick={() => void batchLink()}
+          >
+            {t("batch.link")}
+          </button>
+          <button
+            class="btn sm ghost"
+            type="button"
+            disabled={settings.readOnly}
+            onclick={() => void batchUnlink()}
+          >
+            {t("batch.unlink")}
+          </button>
+          {#if list === "inactive"}
+            <button
+              class="btn sm ghost"
+              type="button"
+              disabled={settings.readOnly}
+              onclick={() => void batchEnable()}
+            >
+              {t("batch.enable")}
+            </button>
+          {:else}
+            <button
+              class="btn sm ghost"
+              type="button"
+              disabled={settings.readOnly}
+              onclick={() => void batchDisable()}
+            >
+              {t("batch.disable")}
+            </button>
+          {/if}
+        </div>
       {/if}
     </div>
 
@@ -599,7 +769,7 @@
     bind:this={viewport}
     data-list-viewport
     data-list={list}
-    data-count={listState.items.length}
+    data-count={items.length}
     role="listbox"
     aria-multiselectable="true"
     aria-label={t(list === "active" ? "list.active" : "list.inactive", { count: listState.total })}
@@ -624,6 +794,7 @@
                 showTags={listState.showTags}
                 {showKind}
                 colorBackground={settings.data.color_background_instead_of_text_toggle}
+                loose={row.mod.link_id !== null && looseLinkIds.has(row.mod.link_id)}
               />
             {:else}
               <div
@@ -724,8 +895,21 @@
       <div class="list-state">
         {hasActiveFilters(listState.query) ? t("list.empty") : t("list.empty_plain")}
       </div>
+    {:else if items.length === 0 && hiddenByCollapse > 0}
+      <div class="list-state">{t("list.collapsed_all")}</div>
     {/if}
   </div>
+
+  {#if list === "inactive" && collapsedGroups.length > 0}
+    <div class="collapse-bar" role="status">
+      <span class="collapse-hint">
+        {t("list.collapsed_hint", { groups: collapsedGroups.length, count: hiddenByCollapse })}
+      </span>
+      <button class="link-btn" type="button" onclick={() => listState.expandAllGroups()}>
+        {t("list.expand_all_groups")}
+      </button>
+    </div>
+  {/if}
 </section>
 
 {#if menu && menuMod}
@@ -749,6 +933,16 @@
       <Icon name="chevron-down" size={13} />
       {t("detail.move_bottom")}
     </button>
+    {#if list === "active" && menuMod.link_id !== null}
+      <button
+        class="context-item"
+        role="menuitem"
+        onclick={() => menuGatherLink(menuMod.link_id!)}
+      >
+        <Icon name="layers" size={13} />
+        {t("context.gather_link")}
+      </button>
+    {/if}
     <div class="context-sep"></div>
     <button class="context-item" role="menuitem" onclick={() => menuOpenDetail(menuMod.id)}>
       <Icon name="eye" size={13} />

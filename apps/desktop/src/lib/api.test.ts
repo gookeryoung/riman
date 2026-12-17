@@ -22,6 +22,7 @@ const query: ModQuery = {
   tag_mode: "all",
   include_no_tags: true,
   todds: "converted",
+  group: 7,
   sort: "modified_time",
   desc: true,
   offset: 40,
@@ -60,6 +61,7 @@ describe("encodeModQuery", () => {
     expect(params.get("tag_mode")).toBe("all");
     expect(params.get("include_no_tags")).toBe("true");
     expect(params.get("todds")).toBe("converted");
+    expect(params.get("group")).toBe("7");
     expect(params.get("sort")).toBe("modified_time");
     expect(params.get("desc")).toBe("true");
     expect(params.get("offset")).toBe("40");
@@ -76,6 +78,11 @@ describe("encodeModQuery", () => {
     const params = encodeModQuery({ ...query, list: "active", sort: null, desc: false });
     expect(params.has("sort")).toBe(false);
     expect(params.get("list")).toBe("active");
+  });
+
+  it("group 为 null 时省略 group 参数，ungrouped 原样发送（ADR 0031 D6）", () => {
+    expect(encodeModQuery({ ...query, group: null }).has("group")).toBe(false);
+    expect(encodeModQuery({ ...query, group: "ungrouped" }).get("group")).toBe("ungrouped");
   });
 });
 
@@ -1061,4 +1068,63 @@ describe("数据根迁移端点（ADR 0014）", () => {
     expect(new Headers(calls[1]?.[1].headers).get(TOKEN_HEADER)).toBe("secret");
   });
 
+  it("分组 / 联动 / 标签端点走约定的方法、路径与请求体（ADR 0031 / 0032）", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({})) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    await api.listGroups();
+    await api.createGroup({ name: "战斗", color: "#ff8800" });
+    await api.updateGroup(3, { name: "新名字" });
+    await api.deleteGroup(3);
+    await api.reorderGroups([2, 1]);
+    await api.setModGroup(["a", "b"], 2);
+    await api.getModLinks();
+    await api.linkMods(["a", "b"]);
+    await api.unlinkMods(["a"]);
+    await api.listTags();
+    await api.renameTag("old", "new");
+    await api.deleteTag("old");
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/groups",
+      "http://x/api/groups",
+      "http://x/api/groups/3",
+      "http://x/api/groups/3",
+      "http://x/api/groups/order",
+      "http://x/api/mods/group",
+      "http://x/api/mod-links",
+      "http://x/api/mod-links",
+      "http://x/api/mod-links/unlink",
+      "http://x/api/tags",
+      "http://x/api/tags/rename",
+      "http://x/api/tags/delete",
+    ]);
+    expect(calls.map(([, init]) => init.method ?? "GET")).toEqual([
+      "GET",
+      "POST",
+      "PATCH",
+      "DELETE",
+      "PUT",
+      "POST",
+      "GET",
+      "POST",
+      "POST",
+      "GET",
+      "POST",
+      "POST",
+    ]);
+    expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({ name: "战斗", color: "#ff8800" });
+    expect(JSON.parse(String(calls[2]?.[1].body))).toEqual({ name: "新名字" });
+    expect(JSON.parse(String(calls[4]?.[1].body))).toEqual({ ids: [2, 1] });
+    expect(JSON.parse(String(calls[5]?.[1].body))).toEqual({ ids: ["a", "b"], group_id: 2 });
+    expect(JSON.parse(String(calls[7]?.[1].body))).toEqual({ ids: ["a", "b"] });
+    expect(JSON.parse(String(calls[8]?.[1].body))).toEqual({ ids: ["a"] });
+    expect(JSON.parse(String(calls[10]?.[1].body))).toEqual({ from: "old", to: "new" });
+    expect(JSON.parse(String(calls[11]?.[1].body))).toEqual({ tag: "old" });
+    expect(new Headers(calls[0]?.[1].headers).get(TOKEN_HEADER)).toBe("secret");
+  });
 });

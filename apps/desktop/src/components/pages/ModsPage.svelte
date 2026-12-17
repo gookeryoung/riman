@@ -5,8 +5,10 @@
   import ConfirmDialog from "../ConfirmDialog.svelte";
   import DetailDrawer from "../DetailDrawer.svelte";
   import FilterCard from "../FilterCard.svelte";
+  import GroupsDialog from "../GroupsDialog.svelte";
   import ModListIoDialog from "../ModListIoDialog.svelte";
   import RentryDialog from "../RentryDialog.svelte";
+  import TagsDialog from "../TagsDialog.svelte";
   import GitHubModsDialog from "../tools/GitHubModsDialog.svelte";
   import GitUpdateDialog from "../tools/GitUpdateDialog.svelte";
   import SteamBrowserDialog from "../tools/SteamBrowserDialog.svelte";
@@ -62,6 +64,8 @@
   let zipInstallOpen = $state(false);
   let ioMode = $state<"import" | "export" | null>(null);
   let checkOpen = $state(false);
+  let groupsOpen = $state(false);
+  let tagsOpen = $state(false);
   let narrowList = $state<ListId>("active");
   let isNarrow = $state(false);
   let deleteMenuOpen = $state(false);
@@ -205,8 +209,34 @@
     closeActionMenus();
   }
 
+  function isEditingTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    return (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      target.isContentEditable
+    );
+  }
+
   function onWindowKeydown(event: KeyboardEvent): void {
-    if (event.defaultPrevented || event.key !== "Escape") return;
+    if (event.defaultPrevented) return;
+    // 撤销 / 重做：Ctrl/Cmd+Z、Ctrl/Cmd+Shift+Z、Ctrl+Y；焦点在输入控件里时不拦截（ADR 0032 D6）。
+    const modifier = event.ctrlKey || event.metaKey;
+    if (modifier && !isEditingTarget(event.target) && !settings.readOnly && !busy) {
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        void mods.undo();
+        return;
+      }
+      if ((key === "z" && event.shiftKey) || (key === "y" && !event.shiftKey)) {
+        event.preventDefault();
+        void mods.redo();
+        return;
+      }
+    }
+    if (event.key !== "Escape") return;
     if (deleteMenuOpen || toolsMenuOpen) closeActionMenus();
     else if (pendingDelete) pendingDelete = null;
     else if (confirmClear) confirmClear = false;
@@ -219,6 +249,8 @@
     else if (githubModsOpen) githubModsOpen = false;
     else if (zipInstallOpen) zipInstallOpen = false;
     else if (checkOpen) checkOpen = false;
+    else if (groupsOpen) groupsOpen = false;
+    else if (tagsOpen) tagsOpen = false;
     else if (detailOpen) closeDetail();
   }
 </script>
@@ -249,6 +281,24 @@
     </div>
 
     <div class="page-actions">
+      <button
+        class="btn ghost"
+        title={t("action.undo")}
+        aria-label={t("action.undo")}
+        disabled={!mods.canUndo || settings.readOnly || busy}
+        onclick={() => void mods.undo()}
+      >
+        <Icon name="undo" size={15} />
+      </button>
+      <button
+        class="btn ghost"
+        title={t("action.redo")}
+        aria-label={t("action.redo")}
+        disabled={!mods.canRedo || settings.readOnly || busy}
+        onclick={() => void mods.redo()}
+      >
+        <Icon name="redo" size={15} />
+      </button>
       <button
         class="btn ghost"
         title={t("action.restore")}
@@ -338,6 +388,24 @@
             >
               <Icon name="download" size={14} />
               <span>{t("rentry.action")}</span>
+            </button>
+            <div class="action-menu-sep" role="separator"></div>
+            <div class="action-menu-heading">{t("mods.tools.section.organize")}</div>
+            <button
+              class="action-menu-item"
+              role="menuitem"
+              onclick={() => runToolAction(() => (groupsOpen = true))}
+            >
+              <Icon name="layers" size={14} />
+              <span>{t("groups.dialog.title")}</span>
+            </button>
+            <button
+              class="action-menu-item"
+              role="menuitem"
+              onclick={() => runToolAction(() => (tagsOpen = true))}
+            >
+              <Icon name="tag" size={14} />
+              <span>{t("tags.dialog.title")}</span>
             </button>
             <div class="action-menu-sep" role="separator"></div>
             <div class="action-menu-heading">{t("mods.tools.section.tools")}</div>
@@ -458,6 +526,8 @@
     expanded={filtersExpanded}
     ontoggle={() => (filtersExpanded = !filtersExpanded)}
     onlistchange={(list) => (filtersList = list)}
+    onopengroups={() => (groupsOpen = true)}
+    onopentags={() => (tagsOpen = true)}
   />
 
   <div class="mods-body">
@@ -533,6 +603,14 @@
 
 {#if zipInstallOpen}
   <ZipInstallDialog onclose={() => (zipInstallOpen = false)} />
+{/if}
+
+{#if groupsOpen}
+  <GroupsDialog onclose={() => (groupsOpen = false)} />
+{/if}
+
+{#if tagsOpen}
+  <TagsDialog onclose={() => (tagsOpen = false)} />
 {/if}
 
 {#if pendingDelete}

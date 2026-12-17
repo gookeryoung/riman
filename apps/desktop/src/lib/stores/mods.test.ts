@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiClient } from "../api";
 import { setApiClient } from "../client";
 import type { ModDetail, ModSummary } from "../types";
-import { defaultQuery, ModsStore, mods } from "./mods.svelte";
+import { groups } from "./groups.svelte";
+import { defaultQuery, expandLinkIds, ModsStore, mods } from "./mods.svelte";
 
 function summary(id: string): ModSummary {
   return {
@@ -25,6 +26,9 @@ function summary(id: string): ModSummary {
     todds_converted: false,
     todds_converted_at: null,
     todds_converted_source: null,
+    translation_missing: false,
+    group_id: null,
+    link_id: null,
   };
 }
 
@@ -206,5 +210,137 @@ describe("mods.patchAuxMany", () => {
     ]);
     expect(mods.details.a?.color).toBe("#ff0000");
     expect(mods.details.c?.color).toBe("#ff0000");
+  });
+});
+
+describe("expandLinkIds（ADR 0032 D4）", () => {
+  const linkById: Record<string, number> = { a: 1, b: 1, c: 2 };
+  const members: Record<number, string[]> = { 1: ["a", "b", "hidden"], 2: ["c", "d"] };
+  const linkIdOf = (id: string) => linkById[id] ?? null;
+  const memberIds = (linkId: number) => members[linkId] ?? [];
+
+  it("把联动成员扩展为整集（含隐藏成员），保序去重", () => {
+    expect(expandLinkIds(["a"], linkIdOf, memberIds)).toEqual(["a", "b", "hidden"]);
+    expect(expandLinkIds(["b", "a"], linkIdOf, memberIds)).toEqual(["b", "a", "hidden"]);
+  });
+
+  it("无联动成员原样返回；多选分属不同联动集时各自展开", () => {
+    expect(expandLinkIds(["x"], linkIdOf, memberIds)).toEqual(["x"]);
+    expect(expandLinkIds(["a", "c"], linkIdOf, memberIds)).toEqual(["a", "c", "b", "hidden", "d"]);
+  });
+});
+
+describe("mods.move 联动块移动（ADR 0032 D4）", () => {
+  beforeEach(() => {
+    mods.active.items = [];
+    mods.inactive.items = [];
+    mods.details = {};
+    mods.active.query = defaultQuery("active");
+    mods.inactive.query = defaultQuery("inactive");
+    mods.dirty = false;
+    mods.undoStack = [];
+    mods.redoStack = [];
+    groups.items = [];
+    groups.links = [];
+  });
+
+  function installStub(activeItems: ModSummary[], inactiveItems: ModSummary[] = []) {
+    const setCalls: string[][] = [];
+    let active = [...activeItems];
+    let inactive = [...inactiveItems];
+    setApiClient({
+      listMods: async (query: { list?: string }) => {
+        const items = query.list === "active" ? active : inactive;
+        return { total: items.length, offset: 0, limit: 10_000, items };
+      },
+      setActive: async (ids: string[]) => {
+        setCalls.push([...ids]);
+        inactive = active.filter((item) => !ids.includes(item.id));
+        active = ids.map((id) => active.find((item) => item.id === id) ?? summary(id));
+        return { ok: true };
+      },
+      listGroups: async () => ({ items: [] }),
+      getModLinks: async () => ({ items: [] }),
+      getModDividers: async () => ({ items: [] }),
+    } as unknown as ApiClient);
+    return { setCalls, active: () => active };
+  }
+
+  it("活动列表内拖动联动成员时整集一起移动", async () => {
+    const a = { ...summary("a"), link_id: 1 };
+    const b = { ...summary("b"), link_id: 1 };
+    const x = summary("x");
+    const y = summary("y");
+    const stub = installStub([x, a, b, y]);
+    mods.active.items = [x, a, b, y];
+    groups.links = [{ link_id: 1, ids: ["a", "b"] }];
+
+    await mods.move({ ids: ["a"], source: "active", target: { list: "active", index: 0 } });
+
+    expect(stub.setCalls).toEqual([["a", "b", "x", "y"]]);
+    expect(mods.dirty).toBe(true);
+  });
+
+  it("跨列表移动不扩展联动集", async () => {
+    const a = { ...summary("a"), link_id: 1 };
+    const b = { ...summary("b"), link_id: 1 };
+    const x = summary("x");
+    const stub = installStub([x, a, b], []);
+    mods.active.items = [x, a, b];
+    mods.inactive.items = [];
+    groups.links = [{ link_id: 1, ids: ["a", "b"] }];
+
+    await mods.move({ ids: ["b"], source: "active", target: { list: "inactive", index: 0 } });
+
+    expect(stub.setCalls).toEqual([["x", "a"]]);
+  });
+
+  it("gatherLink 把联动集聚拢到首位成员的位置；已连续时 no-op", async () => {
+    const a = { ...summary("a"), link_id: 1 };
+    const b = { ...summary("b"), link_id: 1 };
+    const x = summary("x");
+    const c = summary("c");
+    const stub = installStub([a, x, b, c]);
+    mods.active.items = [a, x, b, c];
+    groups.links = [{ link_id: 1, ids: ["a", "b"] }];
+
+    await mods.gatherLink(1);
+    expect(stub.setCalls).toEqual([["a", "b", "x", "c"]]);
+
+    // 刷新型 stub 的 getModLinks 返回空，这里手动恢复联动缓存以验证「已连续 no-op」分支。
+    groups.links = [{ link_id: 1, ids: ["a", "b"] }];
+    await mods.gatherLink(1);
+    expect(stub.setCalls).toHaveLength(1);
+  });
+
+  it("undo / redo 还原活动列表顺序并维护栈", async () => {
+    const a = summary("a");
+    const b = summary("b");
+    const c = summary("c");
+    const stub = installStub([a, b, c]);
+    mods.active.items = [a, b, c];
+
+    expect(mods.canUndo).toBe(false);
+    await mods.move({ ids: ["c"], source: "active", target: { list: "active", index: 0 } });
+    expect(stub.setCalls).toEqual([["c", "a", "b"]]);
+    expect(mods.canUndo).toBe(true);
+    expect(mods.canRedo).toBe(false);
+
+    await mods.undo();
+    expect(stub.setCalls).toEqual([
+      ["c", "a", "b"],
+      ["a", "b", "c"],
+    ]);
+    expect(mods.canUndo).toBe(false);
+    expect(mods.canRedo).toBe(true);
+
+    await mods.redo();
+    expect(stub.setCalls).toEqual([
+      ["c", "a", "b"],
+      ["a", "b", "c"],
+      ["c", "a", "b"],
+    ]);
+    expect(mods.canUndo).toBe(true);
+    expect(mods.canRedo).toBe(false);
   });
 });
