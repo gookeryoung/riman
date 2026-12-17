@@ -110,14 +110,7 @@ fn failure(item: &ListedMod, reason: &str) -> ModDeleteFailure {
 }
 
 pub(crate) fn is_official_expansion(item: &ListedMod) -> bool {
-    if item.mod_type == ModType::Ludeon {
-        return true;
-    }
-    item.package_id().is_some_and(|id| {
-        id.as_str()
-            .to_ascii_lowercase()
-            .starts_with("ludeon.rimworld")
-    })
+    rimsort_core::is_official_mod(item)
 }
 
 fn allowed_roots(instance: &Instance) -> Vec<PathBuf> {
@@ -291,7 +284,8 @@ pub async fn delete_mods(
             ));
         }
         state
-            .require_steamworks()
+            .require_steamworks_ready()
+            .await
             .map_err(ApiError::invalid_request)?;
         if state
             .tasks()
@@ -323,6 +317,7 @@ pub async fn delete_mods(
     .map_err(|error| ApiError::internal(format!("删除模组失败：{error}")))??;
 
     if !outcome.deleted.is_empty() {
+        state.clear_todds_converted(&outcome.deleted);
         apply_rescan(&state, rescanned, &outcome.deleted);
         state.emit(ServerEvent::ModsChanged {
             lists: vec!["active".to_string(), "inactive".to_string()],

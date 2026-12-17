@@ -25,6 +25,8 @@ pub struct SortWarningsDetail {
     pub ignored_inferred_edges: usize,
     /// 前端判断是否弹警告面板用的总数（已剔除被设置抑制的缺失依赖）。
     pub total: usize,
+    /// 排序后的激活顺序与排序前不同；为 `false` 时前端不标未保存。
+    pub order_changed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -129,6 +131,7 @@ impl SortWarningsDetail {
             unknown_active_paths,
             ignored_inferred_edges,
             total,
+            order_changed: false,
         }
     }
 }

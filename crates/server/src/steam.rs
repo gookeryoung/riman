@@ -44,6 +44,15 @@ use crate::task::TaskStatus;
 /// 覆盖 SteamCMD 可执行文件（或含 `steamcmd(.exe)` 的目录）的环境变量。
 pub const STEAMCMD_ENV: &str = "RIMSORT_STEAMCMD";
 
+/// 托管目录与安装校验期望的 SteamCMD 可执行文件名。
+pub(crate) fn steamcmd_exe_name() -> &'static str {
+    if cfg!(windows) {
+        "steamcmd.exe"
+    } else {
+        "steamcmd.sh"
+    }
+}
+
 /// 把用户给的路径解析成 SteamCMD 可执行文件。
 ///
 /// 目录按平台补 `steamcmd.exe`（Windows）或 `steamcmd.sh`（Linux / macOS）；
@@ -75,6 +84,97 @@ pub fn steamcmd_from_env() -> Option<PathBuf> {
         return None;
     }
     Some(resolve_steamcmd(trimmed))
+}
+
+fn executable_in_dir(dir: &Path, name: &str) -> Option<PathBuf> {
+    let candidate = dir.join(name);
+    candidate.is_file().then_some(candidate)
+}
+
+fn executable_on_path(name: &str) -> Option<PathBuf> {
+    let raw = std::env::var_os("PATH")?;
+    std::env::split_paths(&raw)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// 自动识别本机已有的 SteamCMD（ADR 0024）。
+///
+/// 优先级：当前实例目录的 `steamcmd/`（兼容 Python 版布局与 `steamcmd_install_path`）→
+/// 托管目录 `<root>/steamcmd/` → 同一数据根其他实例 → 旧版 RimSort 数据根 →
+/// PATH → 平台常见安装目录。只在 `steamcmd_path` 为空、且 CLI / 环境变量未注入时调用。
+pub fn autodetect_steamcmd(
+    paths: &Paths,
+    settings: &rimsort_core::settings::Settings,
+) -> Option<PathBuf> {
+    let name = steamcmd_exe_name();
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(instance) = settings.active_instance() {
+        dirs.push(instance.resolved_folder(paths.root()).join("steamcmd"));
+        let install = instance.steamcmd_install_path.trim();
+        if !install.is_empty() {
+            let install = PathBuf::from(install);
+            dirs.push(install.join("steamcmd"));
+            dirs.push(install);
+        }
+    } else if !settings.current_instance.trim().is_empty() {
+        dirs.push(
+            paths
+                .instances_dir()
+                .join(settings.current_instance.trim())
+                .join("steamcmd"),
+        );
+    }
+    dirs.push(paths.steamcmd_dir());
+    if let Ok(entries) = std::fs::read_dir(paths.instances_dir()) {
+        let mut others: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path().join("steamcmd"))
+            .collect();
+        others.sort();
+        dirs.extend(others);
+    }
+    for legacy in paths.legacy_roots() {
+        if let Some(instance) = settings.active_instance() {
+            dirs.push(
+                legacy
+                    .join("instances")
+                    .join(&instance.name)
+                    .join("steamcmd"),
+            );
+        }
+        dirs.push(legacy.join("steamcmd"));
+    }
+    if let Some(found) = dirs.iter().find_map(|dir| executable_in_dir(dir, name)) {
+        return Some(found);
+    }
+    for candidate in ["steamcmd.exe", "steamcmd.sh", "steamcmd"] {
+        if let Some(found) = executable_on_path(candidate) {
+            return Some(found);
+        }
+    }
+    #[cfg(windows)]
+    {
+        let common = [
+            ("ProgramFiles(x86)", ["Steam", "steamcmd"]),
+            ("ProgramFiles", ["Steam", "steamcmd"]),
+            ("LOCALAPPDATA", ["Steam", "steamcmd"]),
+        ];
+        for (var, parts) in common {
+            if let Some(base) = std::env::var_os(var) {
+                let dir = parts
+                    .iter()
+                    .fold(PathBuf::from(base), |path, part| path.join(part));
+                if let Some(found) = executable_in_dir(&dir, name) {
+                    return Some(found);
+                }
+            }
+        }
+        if let Some(found) = executable_in_dir(Path::new(r"C:\SteamCMD"), name) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// 从设置里读下载 / 合集需要的字段；只读，不写盘。
@@ -147,7 +247,7 @@ fn require_steamcmd(
 ) -> Result<(PathBuf, SteamSettings), ApiError> {
     let Some(executable) = executable else {
         return Err(ApiError::invalid_request(
-            "SteamCMD 不可用：未配置 SteamCMD 路径（用 `rimsort serve --steamcmd <路径>` 或环境变量 RIMSORT_STEAMCMD 指定）",
+            "SteamCMD 不可用：未检测到 SteamCMD（可在外部集成设置 steamcmd_path、用 `rimsort serve --steamcmd <路径>`、环境变量 RIMSORT_STEAMCMD 指定，或安装托管 SteamCMD）",
         ));
     };
     if !executable.is_file() {
@@ -186,15 +286,74 @@ fn client_config(state: &AppState, steam: &SteamSettings) -> SteamClientConfig {
 pub struct SteamStatus {
     /// 配置了合法的 `steam_apikey`：可导入合集、可全量建库。
     pub metadata: bool,
-    /// 注入的 SteamCMD 可执行文件存在：可发起下载任务。
+    /// 解析到的 SteamCMD 可执行文件存在：可发起下载任务。
     pub download: bool,
-    /// Steamworks 三态：`disabled` / `unavailable` / `ready`（不触发初始化）。
+    /// Steamworks 三态：`disabled` / `unavailable` / `ready`（ADR 0024：Steam 运行且启用集成时自动探测）。
     pub steamworks: &'static str,
     /// Steam 客户端进程是否在运行（只读探测）。
     pub steam_running: bool,
 }
 
 /// `GET /api/steam/status`：能力探测，只返回布尔值与状态枚举，不回显 key 或路径（H12）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ImportLegacySteamKeyResult {
+    /// 是否从旧版（Python RimSort）配置中找到并写入了合法 key。
+    pub imported: bool,
+}
+
+/// `POST /api/steam/apikey/import-legacy`：从旧版数据根的 `settings.json` 迁移已有
+/// `steam_apikey` 到当前全局设置（只写、不回显 key / 路径，H12）。
+///
+/// 读取顺序：每个 `legacy_root` 的顶层 `settings.json`，再按目录名字典序查
+/// `instances/*/settings.json`；只接受 `ApiKey::parse` 合法的 32 字符 key。
+/// 找不到合法 key 时返回 `{ imported: false }`，不写盘。
+pub async fn import_legacy_steam_key(
+    State(state): State<AppState>,
+) -> Result<Json<ImportLegacySteamKeyResult>, ApiError> {
+    let paths = state.paths().clone();
+    let imported = tokio::task::spawn_blocking(move || import_legacy_steam_key_sync(&paths))
+        .await
+        .map_err(|_| ApiError::internal("导入旧版 Steam API key 失败"))??;
+    Ok(Json(ImportLegacySteamKeyResult { imported }))
+}
+
+fn import_legacy_steam_key_sync(paths: &Paths) -> Result<bool, ApiError> {
+    let Some(key) = find_legacy_steam_key(paths) else {
+        return Ok(false);
+    };
+    let patch = crate::settings::SettingsPatch::parse(&json!({ "steam_apikey": key }))
+        .map_err(ApiError::invalid_request)?;
+    let current = crate::settings::load_summary(paths);
+    crate::settings::persist(paths, &current, &patch)?;
+    Ok(true)
+}
+
+fn find_legacy_steam_key(paths: &Paths) -> Option<String> {
+    for root in paths.legacy_roots() {
+        if let Some(key) = read_steam_key_from_settings(&root.join("settings.json")) {
+            return Some(key);
+        }
+        let Ok(entries) = std::fs::read_dir(root.join("instances")) else {
+            continue;
+        };
+        let mut dirs: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        dirs.sort();
+        for dir in dirs {
+            if let Some(key) = read_steam_key_from_settings(&dir.join("settings.json")) {
+                return Some(key);
+            }
+        }
+    }
+    None
+}
+
+fn read_steam_key_from_settings(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let key = value.get("steam_apikey")?.as_str()?.trim();
+    ApiKey::parse(key).ok().map(|_| key.to_string())
+}
+
 pub async fn status(State(state): State<AppState>) -> Json<SteamStatus> {
     let paths = state.paths().clone();
     let metadata_task = tokio::task::spawn_blocking(move || {
@@ -203,15 +362,13 @@ pub async fn status(State(state): State<AppState>) -> Json<SteamStatus> {
             !key.is_empty() && ApiKey::parse(key).is_ok()
         })
     });
-    let probe_state = state.clone();
-    let running_task = tokio::task::spawn_blocking(move || probe_state.steam_is_running());
-    let (metadata, steam_running) = tokio::join!(metadata_task, running_task);
+    let (metadata, steam_running) = tokio::join!(metadata_task, state.refresh_steam_status());
     let download = state.steamcmd().is_some_and(|path| path.is_file());
     Json(SteamStatus {
         metadata: metadata.unwrap_or(false),
         download,
         steamworks: state.steamworks_state(),
-        steam_running: steam_running.unwrap_or(false),
+        steam_running,
     })
 }
 
@@ -251,21 +408,7 @@ pub async fn ensure(State(state): State<AppState>) -> Result<Json<SteamEnsureRes
         }
     }
     if running {
-        let worker = state.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            for attempt in 0..ENSURE_INIT_ATTEMPTS {
-                if worker.init_steamworks().is_ok() {
-                    break;
-                }
-                if worker.steamworks_state() == "disabled" {
-                    break;
-                }
-                if attempt + 1 < ENSURE_INIT_ATTEMPTS {
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-            }
-        })
-        .await;
+        state.probe_steamworks(ENSURE_INIT_ATTEMPTS).await;
     }
     let steam_running = state.steam_is_running();
     Ok(Json(SteamEnsureResult {
@@ -410,6 +553,8 @@ async fn run_download(
 
     match result {
         Ok(report) => {
+            let completed_pfids: Vec<String> = report.completed.to_vec();
+            state.clear_todds_converted_by_pfids(&completed_pfids);
             if report.failed.is_empty() && report.completed.len() == total {
                 let message = format!("下载完成：{} 个条目", report.completed.len());
                 state.update_task(&task_id, TaskStatus::Succeeded, Some(100), message);
@@ -758,7 +903,8 @@ async fn start_subscription(
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     let pfids = parse_pfids_body(&body).map_err(ApiError::invalid_request)?;
     state
-        .require_steamworks()
+        .require_steamworks_ready()
+        .await
         .map_err(ApiError::invalid_request)?;
     let ignored = blacklisted_pfids(&state, &pfids);
     let targets: Vec<String> = pfids
@@ -854,6 +1000,8 @@ async fn run_subscription(
                 map.insert("ignored".to_string(), json!(ignored));
             }
             let (success, failures) = outcome_counts(action, &detail);
+            let succeeded_pfids = successful_subscription_pfids(action, &detail);
+            state.clear_todds_converted_by_pfids(&succeeded_pfids);
             let message = if failures == 0 {
                 format!("{verb}完成：{success} 个条目")
             } else {
@@ -888,6 +1036,21 @@ async fn run_subscription(
             );
         }
     }
+}
+
+/// 订阅类任务里成功处理的 pfid（取消 / 重订阅也会改变磁盘内容，需要清掉已转换标签）。
+fn successful_subscription_pfids(action: SubscriptionAction, detail: &Value) -> Vec<String> {
+    let key = match action {
+        SubscriptionAction::Resubscribe => "subscribed",
+        SubscriptionAction::Subscribe | SubscriptionAction::Unsubscribe => "results",
+    };
+    let outcomes: Vec<SubscriptionOutcome> =
+        serde_json::from_value(detail.get(key).cloned().unwrap_or(Value::Null)).unwrap_or_default();
+    outcomes
+        .into_iter()
+        .filter(|item| item.ok)
+        .map(|item| item.published_file_id)
+        .collect()
 }
 
 /// 从任务 detail 里统计成功 / 失败条目（重订阅看 `subscribed`）。
@@ -1375,5 +1538,33 @@ mod tests {
         std::fs::write(paths.dbs_dir().join("steamDB.json"), db.to_string()).expect("写库");
         assert_eq!(blacklisted_pfids(&state, &pfids), vec!["111".to_string()]);
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn successful_subscription_pfids_only_returns_ok_items() {
+        let detail = json!({
+            "results": [
+                { "published_file_id": "111", "ok": true },
+                { "published_file_id": "222", "ok": false, "error": "nope" }
+            ],
+            "subscribed": [
+                { "published_file_id": "333", "ok": true }
+            ]
+        });
+        assert_eq!(
+            successful_subscription_pfids(SubscriptionAction::Subscribe, &detail),
+            vec!["111".to_string()]
+        );
+        assert_eq!(
+            successful_subscription_pfids(SubscriptionAction::Unsubscribe, &detail),
+            vec!["111".to_string()]
+        );
+        assert_eq!(
+            successful_subscription_pfids(SubscriptionAction::Resubscribe, &detail),
+            vec!["333".to_string()]
+        );
+        assert!(
+            successful_subscription_pfids(SubscriptionAction::Subscribe, &json!({})).is_empty()
+        );
     }
 }

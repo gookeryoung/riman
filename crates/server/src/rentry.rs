@@ -72,6 +72,8 @@ pub struct RentryImportResult {
     pub not_installed: Vec<String>,
     /// 已安装但扫描无效的 packageId（跳过，不启用；去重保序）。
     pub skipped_invalid: Vec<String>,
+    /// 导入后的激活顺序与导入前不同；为 `false` 时前端不标未保存。
+    pub changed: bool,
 }
 
 /// `POST /api/rentry/upload` 请求体。
@@ -289,7 +291,8 @@ fn apply_import(state: &AppState, fetched: RentryImport) -> RentryImportResult {
         }
     }
 
-    if previous_order != active_paths {
+    let changed = previous_order != active_paths;
+    if changed {
         state.set_active_order(active_paths);
         state.emit(ServerEvent::ModsChanged {
             lists: vec!["active".to_string(), "inactive".to_string()],
@@ -304,6 +307,7 @@ fn apply_import(state: &AppState, fetched: RentryImport) -> RentryImportResult {
         missing,
         not_installed,
         skipped_invalid,
+        changed,
     }
 }
 

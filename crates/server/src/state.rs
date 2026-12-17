@@ -9,12 +9,12 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
 use rimsort_core::migration::{self, LegacyStats, MigrationStatus};
 use rimsort_core::settings::{UiPrefs, UiPrefsStore};
-use rimsort_core::{ListedMod, LoadStatus, ModSummary, Paths, SettingsStore};
+use rimsort_core::{ListedMod, LoadStatus, ModSummary, Paths, SettingsStore, ToddsConvertedState};
 use rimsort_integrations::autodetect::{self, DetectedPaths};
 use rimsort_integrations::github::DEFAULT_BASE_URL as GITHUB_BASE_URL;
 use rimsort_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
@@ -43,7 +43,7 @@ pub struct AppState {
 /// Steamworks，取消订阅清理会被推迟到进程退出。实际原生调用都放在一次性子进程里执行。
 #[derive(Debug, Clone, Default)]
 enum SteamworksState {
-    /// 尚未调用 `POST /api/steam/ensure`。
+    /// 尚未探测，或 Steam 客户端已停止（旧的 ready 缓存已失效）。
     #[default]
     Uninitialized,
     /// feature 未编译或当前实例未启用集成。
@@ -119,11 +119,50 @@ pub type LaunchHandler = Arc<dyn Fn(LaunchRequest) -> LaunchFuture + Send + Sync
 /// RimWorld 路径自动探测（默认走平台探测；测试注入 `|| None`，H14）。
 pub type AutodetectProbe = Arc<dyn Fn() -> Option<DetectedPaths> + Send + Sync>;
 
+/// 设置页可用性检测的目标：HTTP(S) 下载地址或 Git 仓库地址（ADR 0026）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProbeTarget {
+    Http(String),
+    GitRepo(String),
+}
+
+/// 可用性探测结果：只带稳定原因码，不含 URL / 路径 / 响应体（H12）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeOutcome {
+    pub reachable: bool,
+    pub reason: Option<&'static str>,
+}
+
+impl ProbeOutcome {
+    pub fn ok() -> Self {
+        Self {
+            reachable: true,
+            reason: None,
+        }
+    }
+
+    pub fn failed(reason: &'static str) -> Self {
+        Self {
+            reachable: false,
+            reason: Some(reason),
+        }
+    }
+}
+
+pub type AvailabilityProbeFuture = Pin<Box<dyn Future<Output = ProbeOutcome> + Send>>;
+pub type AvailabilityProbe = Arc<dyn Fn(ProbeTarget) -> AvailabilityProbeFuture + Send + Sync>;
+
 /// Steam 进程探测（默认读真实进程；测试注入固定值，H14）。
 pub type SteamProbe = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// 拉起 Steam 客户端（默认按平台拉起；测试注入，H14）。
 pub type SteamLauncher = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+/// Steamworks 一次性探测（默认走 `steamworks-worker probe`；测试注入，H14）。
+pub type SteamworksProbe = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+/// Steamworks 自动探测冷却：Steam 持续运行时，失败后至少间隔这么久再试（ADR 0024）。
+const STEAMWORKS_AUTO_PROBE_COOLDOWN: Duration = Duration::from_secs(10);
 
 /// 用系统程序打开文件 / 目录（默认走 `integrations::shell::open_path`；测试注入，H14）。
 pub type OpenPathHandler = Arc<dyn Fn(&Path, bool) -> Result<(), String> + Send + Sync>;
@@ -310,8 +349,10 @@ struct Inner {
     player_log: RwLock<Option<PathBuf>>,
     /// Steam WebAPI / 公开详情端点的根地址；测试指向本地 stub，生产用官方地址。
     steam_base: RwLock<String>,
-    /// SteamCMD 可执行文件；`None` 表示未配置（下载入口关闭，H19）。
+    /// SteamCMD 可执行文件覆盖值（CLI / 环境变量 / 测试注入）；`None` 时回退设置与托管目录。
     steamcmd: RwLock<Option<PathBuf>>,
+    /// SteamCMD 托管安装的压缩包地址（测试指向本地 stub；生产按平台取官方地址）。
+    steamcmd_download_url: RwLock<String>,
     /// Steam 进程探测；默认读真实进程，测试注入固定值（H14）。
     steam_probe: RwLock<SteamProbe>,
     /// 拉起 Steam 客户端；默认按平台拉起，测试注入（H14）。
@@ -323,8 +364,27 @@ struct Inner {
     open_path_handler: RwLock<OpenPathHandler>,
     /// 最近一次 Steamworks 探测结果；原生调用走一次性子进程，不在 server 进程内初始化。
     steamworks: RwLock<SteamworksState>,
+    /// 串行化一次性子进程探测，避免并发状态请求重复初始化。
+    steamworks_probe_lock: tokio::sync::Mutex<()>,
+    /// 最近一次 Steamworks 探测时间（自动探测冷却，ADR 0024）。
+    steamworks_last_probe: RwLock<Option<Instant>>,
+    /// 上一次状态探测时 Steam 是否在运行（识别「未运行 → 运行」边沿，立即探测）。
+    steamworks_was_running: AtomicBool,
+    /// Steamworks 探测注入（测试用，H14）；`None` 走真实子进程。
+    steamworks_probe: RwLock<Option<SteamworksProbe>>,
     /// TODDS 可执行文件；`None` 表示未配置（纹理优化入口关闭，H19）。
     todds: RwLock<Option<PathBuf>>,
+    /// 是否允许 TODDS 自动识别扫描宿主路径（随包 / 旧数据根 / 常见目录 / PATH）；
+    /// 默认 `true`，测试关闭以隔离本机安装（H14）。
+    todds_host_autodetect: AtomicBool,
+    /// TODDS 已转换模组状态（ADR 0025）；读取只比对指纹，不写盘。
+    todds_converted_state: RwLock<ToddsConvertedState>,
+    /// 串行化 `todds-converted.json` 的读-改-写（ADR 0025 D4）。
+    todds_converted_lock: Mutex<()>,
+    /// 数据库来源可访问性探测（ADR 0026）；默认走 integrations，测试注入（H14）。
+    availability_probe: RwLock<AvailabilityProbe>,
+    /// 串行化可用性检测与快照落盘（ADR 0026）。
+    availability_check_lock: tokio::sync::Mutex<()>,
     /// 启动游戏的可注入实现；`None` 时走真实 Steam 协议 / 直启。
     launch_handler: RwLock<Option<LaunchHandler>>,
     /// 前端构建产物目录；`Some` 时由回退路由托管静态资源（`rimsort serve`）。
@@ -356,8 +416,18 @@ impl AppState {
     /// 记成 `status = "error"` 交给前端提示。
     pub fn with_token(paths: Paths, token: Token) -> Self {
         let (health, summary) = load_health_and_summary(&paths);
+        let todds_converted_state =
+            match rimsort_core::load_todds_converted_file(&paths.todds_converted_file()) {
+                Ok(Some(state)) => state,
+                Ok(None) => ToddsConvertedState::new(),
+                Err(reason) => {
+                    tracing::warn!(%reason, "TODDS 转换状态文件无法读取，已降级为空状态");
+                    ToddsConvertedState::new()
+                }
+            };
         let (events, _receiver) = broadcast::channel(EVENT_BUFFER);
         let (shutting_down, _shutdown_receiver) = watch::channel(false);
+        let availability_probe = default_availability_probe();
         Self {
             inner: Arc::new(Inner {
                 paths,
@@ -372,6 +442,9 @@ impl AppState {
                 player_log: RwLock::new(None),
                 steam_base: RwLock::new(DEFAULT_BASE_URL.to_string()),
                 steamcmd: RwLock::new(None),
+                steamcmd_download_url: RwLock::new(
+                    rimsort_integrations::steam::install::default_download_url().to_string(),
+                ),
                 steam_probe: RwLock::new(Arc::new(availability::is_steam_running)),
                 steam_launcher: RwLock::new(Arc::new(|| {
                     availability::launch_steam().map_err(|error| error.to_string())
@@ -383,7 +456,16 @@ impl AppState {
                         .map_err(|error| error.to_string())
                 })),
                 steamworks: RwLock::new(SteamworksState::Uninitialized),
+                steamworks_probe_lock: tokio::sync::Mutex::new(()),
+                steamworks_last_probe: RwLock::new(None),
+                steamworks_was_running: AtomicBool::new(false),
+                steamworks_probe: RwLock::new(None),
                 todds: RwLock::new(None),
+                todds_host_autodetect: AtomicBool::new(true),
+                todds_converted_state: RwLock::new(todds_converted_state),
+                todds_converted_lock: Mutex::new(()),
+                availability_probe: RwLock::new(availability_probe),
+                availability_check_lock: tokio::sync::Mutex::new(()),
                 launch_handler: RwLock::new(None),
                 static_dir: RwLock::new(None),
                 github_base: RwLock::new(GITHUB_BASE_URL.to_string()),
@@ -430,13 +512,41 @@ impl AppState {
         read_lock(&self.inner.steam_base).clone()
     }
 
-    /// 注入 SteamCMD 可执行文件（CLI `--steamcmd` / 环境变量 / 测试）；`None` 关闭下载能力。
+    /// 注入 SteamCMD 可执行文件覆盖值（CLI `--steamcmd` / 环境变量 / 测试）；`None` 回退设置与托管目录。
     pub fn set_steamcmd(&self, executable: Option<PathBuf>) {
         *write_lock(&self.inner.steamcmd) = executable;
     }
 
+    /// 解析 SteamCMD 可执行文件（ADR 0024）：
+    /// CLI / 环境变量注入 > `settings.json` 的 `steamcmd_path` > 自动识别
+    /// （当前实例 `steamcmd/`、托管目录、旧数据根、PATH、常见安装位置）。
     pub fn steamcmd(&self) -> Option<PathBuf> {
-        read_lock(&self.inner.steamcmd).clone()
+        if let Some(path) = read_lock(&self.inner.steamcmd).clone() {
+            return Some(path);
+        }
+        let settings = self.load_tool_settings();
+        let configured = settings.steamcmd_path.trim();
+        if !configured.is_empty() {
+            return Some(crate::steam::resolve_steamcmd(configured));
+        }
+        crate::steam::autodetect_steamcmd(&self.inner.paths, &settings)
+    }
+
+    /// 托管安装目录里的 SteamCMD 可执行文件路径（不保证存在）。
+    pub fn managed_steamcmd_executable(&self) -> PathBuf {
+        self.inner
+            .paths
+            .steamcmd_dir()
+            .join(crate::steam::steamcmd_exe_name())
+    }
+
+    /// 覆盖 SteamCMD 托管安装使用的压缩包地址（测试指向回环 stub）。
+    pub fn set_steamcmd_download_url(&self, url: impl Into<String>) {
+        *write_lock(&self.inner.steamcmd_download_url) = url.into();
+    }
+
+    pub fn steamcmd_download_url(&self) -> String {
+        read_lock(&self.inner.steamcmd_download_url).clone()
     }
 
     /// 注入 Steam 进程探测（测试用，H14）。
@@ -503,6 +613,21 @@ impl AppState {
         handler(path, reveal)
     }
 
+    /// 注入 Steamworks 探测实现（测试用，H14）：注入后视为「支持 Steamworks」并复位探测缓存。
+    pub fn set_steamworks_probe<F>(&self, probe: F)
+    where
+        F: Fn() -> Result<(), String> + Send + Sync + 'static,
+    {
+        *write_lock(&self.inner.steamworks_probe) = Some(Arc::new(probe));
+        *write_lock(&self.inner.steamworks) = SteamworksState::Uninitialized;
+        *write_lock(&self.inner.steamworks_last_probe) = None;
+    }
+
+    /// 是否支持 Steamworks：编译了 `steamworks` feature，或测试注入了探测实现。
+    fn steamworks_supported(&self) -> bool {
+        worker::feature_compiled() || read_lock(&self.inner.steamworks_probe).is_some()
+    }
+
     /// 尝试探测并记录 Steamworks 是否可用；已就绪直接复用，失败时缓存原因供状态查询。
     ///
     /// 探测在一次性子进程里初始化 Steamworks 后立即退出，避免 server 进程被 Steam 当成
@@ -514,14 +639,19 @@ impl AppState {
                 "当前实例未启用 Steam 客户端集成（设置项 steam_client_integration）".to_string(),
             );
         }
-        if !worker::feature_compiled() {
+        let injected = read_lock(&self.inner.steamworks_probe).clone();
+        if injected.is_none() && !worker::feature_compiled() {
             *write_lock(&self.inner.steamworks) = SteamworksState::Disabled;
             return Err("Steamworks 支持未编译（需要用 --features steamworks 构建）".to_string());
         }
         if matches!(*read_lock(&self.inner.steamworks), SteamworksState::Ready) {
             return Ok(());
         }
-        match worker::probe() {
+        let outcome = match injected {
+            Some(probe) => probe(),
+            None => worker::probe(),
+        };
+        match outcome {
             Ok(()) => {
                 *write_lock(&self.inner.steamworks) = SteamworksState::Ready;
                 Ok(())
@@ -533,44 +663,199 @@ impl AppState {
         }
     }
 
-    /// `GET /api/steam/status` 的 `steamworks` 三态（ADR 0018 D3）：`disabled` / `unavailable` / `ready`。
+    /// `GET /api/steam/status` / `GET /api/tools/status` 的 `steamworks` 三态（ADR 0018 D3 / ADR 0024）：
+    /// `disabled` / `unavailable` / `ready`。未启用集成或未编译 feature 恒为 `disabled`。
     pub fn steamworks_state(&self) -> &'static str {
-        if !self.settings_summary().steam_client_integration {
+        if !self.settings_summary().steam_client_integration || !self.steamworks_supported() {
             return "disabled";
         }
         match &*read_lock(&self.inner.steamworks) {
-            SteamworksState::Uninitialized | SteamworksState::Unavailable(_) => "unavailable",
-            SteamworksState::Disabled => "disabled",
             SteamworksState::Ready => "ready",
+            // Disabled 可能是之前关着集成时缓存的结果；此刻集成与 feature 都满足，按未就绪报告。
+            SteamworksState::Uninitialized
+            | SteamworksState::Unavailable(_)
+            | SteamworksState::Disabled => "unavailable",
         }
     }
 
-    /// 订阅类端点门控：未启用、未初始化、未编译或初始化失败都返回可读原因（400）。
+    /// 同步门控（只看当前缓存状态）：未启用、未编译、未就绪或初始化失败都返回可读原因。
     pub fn require_steamworks(&self) -> Result<(), String> {
         if !self.settings_summary().steam_client_integration {
             return Err(
                 "当前实例未启用 Steam 客户端集成（设置项 steam_client_integration）".to_string(),
             );
         }
+        if !self.steamworks_supported() {
+            return Err("Steamworks 支持未编译（需要用 --features steamworks 构建）".to_string());
+        }
         match &*read_lock(&self.inner.steamworks) {
             SteamworksState::Ready => Ok(()),
             SteamworksState::Unavailable(reason) => Err(format!("Steamworks 未就绪：{reason}")),
-            SteamworksState::Disabled => {
-                Err("Steamworks 支持未编译（需要用 --features steamworks 构建）".to_string())
+            SteamworksState::Disabled | SteamworksState::Uninitialized => {
+                Err("Steamworks 未就绪：Steam 客户端集成尚未完成探测".to_string())
             }
-            SteamworksState::Uninitialized => Err(
-                "Steamworks 未就绪：请先启动 Steam 客户端并调用 POST /api/steam/ensure".to_string(),
-            ),
         }
     }
 
-    /// 注入 TODDS 可执行文件（CLI `--todds` / 环境变量 / 测试）；`None` 关闭纹理优化能力。
+    /// 异步门控（ADR 0024）：Steam 客户端已经在运行但尚未探测时，先探测一次再判定。
+    ///
+    /// 这修复了「Steam 已启动却仍提示需启用集成并保持 Steam 运行」：之前只有
+    /// `POST /api/steam/ensure` 会触发探测，且 Steam 在运行时该入口被禁用。
+    pub async fn require_steamworks_ready(&self) -> Result<(), String> {
+        if !self.settings_summary().steam_client_integration {
+            return Err(
+                "当前实例未启用 Steam 客户端集成（设置项 steam_client_integration）".to_string(),
+            );
+        }
+        if !self.steamworks_supported() {
+            return Err("Steamworks 支持未编译（需要用 --features steamworks 构建）".to_string());
+        }
+        let probe_state = self.clone();
+        let running = tokio::task::spawn_blocking(move || probe_state.steam_is_running())
+            .await
+            .unwrap_or(false);
+        if !running {
+            self.inner
+                .steamworks_was_running
+                .store(false, Ordering::SeqCst);
+            let mut state = write_lock(&self.inner.steamworks);
+            if matches!(
+                *state,
+                SteamworksState::Ready | SteamworksState::Unavailable(_)
+            ) {
+                *state = SteamworksState::Uninitialized;
+            }
+            return Err("Steamworks 未就绪：Steam 客户端未运行，请先启动 Steam 客户端".to_string());
+        }
+        if self.steamworks_state() != "ready" {
+            self.inner
+                .steamworks_was_running
+                .store(true, Ordering::SeqCst);
+            self.probe_steamworks(1).await;
+        }
+        self.require_steamworks()
+    }
+
+    /// 带串行化与冷却的 Steamworks 一次性子进程探测（`attempts` 次，间隔 1 秒）。
+    pub async fn probe_steamworks(&self, attempts: u32) {
+        let _guard = self.inner.steamworks_probe_lock.lock().await;
+        let worker = self.clone();
+        let attempts = attempts.max(1);
+        let _ = tokio::task::spawn_blocking(move || {
+            for attempt in 0..attempts {
+                if worker.init_steamworks().is_ok() {
+                    break;
+                }
+                if worker.steamworks_state() == "disabled" {
+                    break;
+                }
+                if attempt + 1 < attempts {
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            }
+        })
+        .await;
+        *write_lock(&self.inner.steamworks_last_probe) = Some(Instant::now());
+    }
+
+    /// 只读探测 Steam 进程并同步 Steamworks 状态（状态端点共用，ADR 0024）。
+    ///
+    /// - Steam 不在运行：把缓存的 `ready` / `unavailable` 复位为未初始化（旧结果已失效）；
+    /// - Steam 在运行且启用集成、支持 Steamworks：未就绪时自动探测一次
+    ///   （「未运行 → 运行」边沿立即探测；其余按 10 秒冷却重试，不拉起 Steam）。
+    pub async fn refresh_steam_status(&self) -> bool {
+        let probe_state = self.clone();
+        let running = tokio::task::spawn_blocking(move || probe_state.steam_is_running())
+            .await
+            .unwrap_or(false);
+        if !running {
+            self.inner
+                .steamworks_was_running
+                .store(false, Ordering::SeqCst);
+            let mut state = write_lock(&self.inner.steamworks);
+            if matches!(
+                *state,
+                SteamworksState::Ready | SteamworksState::Unavailable(_)
+            ) {
+                *state = SteamworksState::Uninitialized;
+            }
+            return false;
+        }
+        let transitioned = !self
+            .inner
+            .steamworks_was_running
+            .swap(true, Ordering::SeqCst);
+        if !self.settings_summary().steam_client_integration || !self.steamworks_supported() {
+            return true;
+        }
+        if self.steamworks_state() == "ready" {
+            return true;
+        }
+        if !transitioned && !self.steamworks_probe_cooldown_elapsed() {
+            return true;
+        }
+        let _guard = self.inner.steamworks_probe_lock.lock().await;
+        if self.steamworks_state() == "ready" {
+            return true;
+        }
+        if !transitioned && !self.steamworks_probe_cooldown_elapsed() {
+            return true;
+        }
+        let worker = self.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = worker.init_steamworks();
+        })
+        .await;
+        *write_lock(&self.inner.steamworks_last_probe) = Some(Instant::now());
+        true
+    }
+
+    fn steamworks_probe_cooldown_elapsed(&self) -> bool {
+        match *read_lock(&self.inner.steamworks_last_probe) {
+            Some(at) => at.elapsed() >= STEAMWORKS_AUTO_PROBE_COOLDOWN,
+            None => true,
+        }
+    }
+
+    /// 注入 TODDS 可执行文件（CLI `--todds` / 环境变量 / 测试）；`None` 回退设置与自动识别。
     pub fn set_todds(&self, executable: Option<PathBuf>) {
         *write_lock(&self.inner.todds) = executable;
     }
 
+    /// 是否让 TODDS 自动识别查询宿主路径（默认 `true`）；测试设 `false` 隔离本机安装（H14）。
+    pub fn set_todds_host_autodetect(&self, enabled: bool) {
+        self.inner
+            .todds_host_autodetect
+            .store(enabled, Ordering::Relaxed);
+    }
+
+    /// 解析 TODDS 可执行文件（ADR 0024）：
+    /// CLI / 环境变量注入 > `settings.json` 的 `todds_path` > 自动识别
+    /// （随包目录、当前实例 `todds/`、数据根、旧数据根、PATH）。
     pub fn todds(&self) -> Option<PathBuf> {
-        read_lock(&self.inner.todds).clone()
+        if let Some(path) = read_lock(&self.inner.todds).clone() {
+            return Some(path);
+        }
+        let settings = self.load_tool_settings();
+        let configured = settings.todds_path.trim();
+        if !configured.is_empty() {
+            return Some(crate::todds::resolve_todds(configured));
+        }
+        crate::todds::autodetect_todds(
+            &self.inner.paths,
+            &settings,
+            self.inner.todds_host_autodetect.load(Ordering::Relaxed),
+        )
+    }
+
+    /// 工具探测（SteamCMD / TODDS）读取当前设置；读盘失败时退回默认设置。
+    fn load_tool_settings(&self) -> rimsort_core::settings::Settings {
+        let mut settings = match rimsort_core::SettingsStore::new(self.inner.paths.clone()).load() {
+            Ok(loaded) => loaded.settings,
+            Err(_) => rimsort_core::settings::Settings::defaults_for(self.inner.paths.root()),
+        };
+        settings.ensure_instance_defaults(self.inner.paths.root());
+        settings
     }
 
     /// 注入启动实现（测试用）；传 `None` 恢复真实启动。
@@ -654,6 +939,25 @@ impl AppState {
         read_lock(&self.inner.autodetect).clone()
     }
 
+    /// 注入数据库来源可达性探测（测试用，避免真实网络，H14）。
+    pub fn set_availability_probe<F, Fut>(&self, probe: F)
+    where
+        F: Fn(ProbeTarget) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ProbeOutcome> + Send + 'static,
+    {
+        *write_lock(&self.inner.availability_probe) =
+            Arc::new(move |target| Box::pin(probe(target)));
+    }
+
+    pub async fn run_availability_probe(&self, target: ProbeTarget) -> ProbeOutcome {
+        let probe = read_lock(&self.inner.availability_probe).clone();
+        probe(target).await
+    }
+
+    pub(crate) fn availability_check_lock(&self) -> &tokio::sync::Mutex<()> {
+        &self.inner.availability_check_lock
+    }
+
     /// `/api/settings` 与 `/api/bootstrap` 用的设置摘要快照。
     pub fn settings_summary(&self) -> SettingsSummary {
         read_lock(&self.inner.settings_summary).clone()
@@ -721,6 +1025,74 @@ impl AppState {
 
     pub fn mods(&self) -> Vec<ListedMod> {
         read_lock(&self.inner.mods).clone()
+    }
+
+    /// TODDS 已转换状态的只读快照（列表 / 详情按指纹现算比对用）。
+    pub fn todds_converted_state(&self) -> ToddsConvertedState {
+        read_lock(&self.inner.todds_converted_state).clone()
+    }
+
+    /// 单个模组当前是否仍算「TODDS 已转换」。
+    pub fn is_todds_converted(&self, item: &ListedMod) -> bool {
+        read_lock(&self.inner.todds_converted_state).is_converted(item)
+    }
+
+    /// 标记一批模组为已转换（官方内容自动跳过），并原子落盘。
+    pub fn mark_todds_converted(&self, items: &[ListedMod]) {
+        if items.is_empty() {
+            return;
+        }
+        self.mutate_todds_converted(|state| {
+            let mut changed = false;
+            let now = i64::try_from(now_secs()).unwrap_or(i64::MAX);
+            for item in items {
+                if rimsort_core::is_official_mod(item) {
+                    continue;
+                }
+                changed |= state.mark(item, now);
+            }
+            changed
+        });
+    }
+
+    /// 按 `path_hash` 清除记录（删除 / ZIP 安装 / Git 更新 / TODDS clean）。
+    pub fn clear_todds_converted(&self, ids: &[String]) {
+        if ids.is_empty() {
+            return;
+        }
+        self.mutate_todds_converted(|state| state.remove_many(ids.iter().map(String::as_str)));
+    }
+
+    /// 按 Workshop 文件编号清除记录（SteamCMD 下载完成 / 订阅变更）。
+    pub fn clear_todds_converted_by_pfids(&self, pfids: &[String]) {
+        if pfids.is_empty() {
+            return;
+        }
+        self.mutate_todds_converted(|state| {
+            state.remove_by_pfids(pfids.iter().map(String::as_str))
+        });
+    }
+
+    fn mutate_todds_converted<F>(&self, mutate: F) -> bool
+    where
+        F: FnOnce(&mut ToddsConvertedState) -> bool,
+    {
+        let _guard = match self.inner.todds_converted_lock.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let mut guard = write_lock(&self.inner.todds_converted_state);
+        if !mutate(&mut guard) {
+            return false;
+        }
+        let path = self.inner.paths.todds_converted_file();
+        match rimsort_core::save_todds_converted_file(&path, &guard) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, "持久化 TODDS 转换状态失败");
+                true
+            }
+        }
     }
 
     pub fn mod_summaries(&self) -> Vec<ModSummary> {
@@ -943,6 +1315,28 @@ impl AppState {
             });
         }
         Some(snapshot)
+    }
+}
+
+fn default_availability_probe() -> AvailabilityProbe {
+    match rimsort_integrations::availability::ProbeClient::new() {
+        Ok(client) => {
+            let client = Arc::new(client);
+            Arc::new(move |target| {
+                let client = Arc::clone(&client);
+                Box::pin(async move {
+                    let outcome = match target {
+                        ProbeTarget::Http(url) => client.probe_http(&url).await,
+                        ProbeTarget::GitRepo(repo) => client.probe_git_repo(&repo).await,
+                    };
+                    ProbeOutcome {
+                        reachable: outcome.reachable,
+                        reason: outcome.reason,
+                    }
+                })
+            })
+        }
+        Err(_) => Arc::new(|_| Box::pin(async { ProbeOutcome::failed("unreachable") })),
     }
 }
 

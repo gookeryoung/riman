@@ -1,7 +1,8 @@
 //! TODDS 外部集成接线：纹理优化 / 清理任务（ADR 0001 P3）。
 //!
-//! 与 SteamCMD 相同的注入口径：`rimsort serve --todds <路径>` 或环境变量
-//! `RIMSORT_TODDS`（桌面壳读同一变量，并回退到可执行文件旁的 `todds/` 目录）；
+//! 与 SteamCMD 相同的注入口径：`rimsort serve --todds <路径>`、环境变量
+//! `RIMSORT_TODDS`、设置 `todds_path`，或自动识别（可执行文件旁的 `todds/`、
+//! 当前实例 `todds/`、数据根、旧版 RimSort 目录与 PATH，ADR 0024）；
 //! 未配置 / 文件不存在时 `GET /api/todds/status` 返回 `available = false`（H19）。
 //! 参与目录取设置 `todds_active_mods_target`：true 用当前激活列表，false 用当前实例的
 //! `local_folder` 与 `workshop_folder`；路径列表写到 `<root>/cache/todds.txt`。
@@ -73,6 +74,101 @@ pub fn todds_from_env_or_bundled() -> Option<PathBuf> {
     todds_from_env().or_else(bundled_todds)
 }
 
+fn executable_on_path(name: &str) -> Option<PathBuf> {
+    let raw = std::env::var_os("PATH")?;
+    std::env::split_paths(&raw)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// 自动识别本机已有的 TODDS（ADR 0024）。
+///
+/// 优先级：可执行文件旁的随包目录 → 当前实例目录的 `todds/`（兼容 Python 版与
+/// `steamcmd_install_path`）→ `<root>/todds/` → 旧版 RimSort 数据根 / 常见安装目录 →
+/// PATH。只在 `todds_path` 为空、且 CLI / 环境变量未注入时调用。
+/// `include_host` 为 `false` 时只查当前数据根内的候选目录，忽略随包目录、旧数据根、
+/// 常见安装目录与宿主 PATH（测试隔离本机安装，H14）。
+pub fn autodetect_todds(
+    paths: &Paths,
+    settings: &rimsort_core::settings::Settings,
+    include_host: bool,
+) -> Option<PathBuf> {
+    if include_host && let Some(found) = bundled_todds() {
+        return Some(found);
+    }
+    let name = todds_executable_name();
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(instance) = settings.active_instance() {
+        candidates.push(
+            instance
+                .resolved_folder(paths.root())
+                .join("todds")
+                .join(name),
+        );
+        let install = instance.steamcmd_install_path.trim();
+        if !install.is_empty() {
+            candidates.push(PathBuf::from(install).join("todds").join(name));
+        }
+    } else if !settings.current_instance.trim().is_empty() {
+        candidates.push(
+            paths
+                .instances_dir()
+                .join(settings.current_instance.trim())
+                .join("todds")
+                .join(name),
+        );
+    }
+    candidates.push(paths.root().join("todds").join(name));
+    if include_host {
+        for legacy in paths.legacy_roots() {
+            if let Some(instance) = settings.active_instance() {
+                candidates.push(
+                    legacy
+                        .join("instances")
+                        .join(&instance.name)
+                        .join("todds")
+                        .join(name),
+                );
+            }
+            candidates.push(legacy.join("todds").join(name));
+        }
+        #[cfg(windows)]
+        {
+            if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+                let local = PathBuf::from(local);
+                candidates.push(local.join("RimSort").join("todds").join(name));
+                candidates.push(
+                    local
+                        .join("Programs")
+                        .join("RimSort")
+                        .join("todds")
+                        .join(name),
+                );
+            }
+            if let Some(program_files) = std::env::var_os("ProgramFiles") {
+                candidates.push(
+                    PathBuf::from(program_files)
+                        .join("RimSort")
+                        .join("todds")
+                        .join(name),
+                );
+            }
+        }
+    }
+    if let Some(found) = candidates.into_iter().find(|path| path.is_file()) {
+        return Some(found);
+    }
+    if !include_host {
+        return None;
+    }
+    for candidate in ["todds.exe", "todds"] {
+        if let Some(found) = executable_on_path(candidate) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 /// 从设置里读 TODDS 需要的字段；只读，不写盘。
 struct ToddsSettings {
     preset: String,
@@ -116,16 +212,22 @@ fn non_empty_path(value: &str) -> Option<PathBuf> {
 }
 
 /// `GET /api/todds/status` 的响应（前端 `ToddsStatus`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ToddsStatus {
-    /// 注入的 TODDS 可执行文件存在：可发起纹理优化 / 清理任务。
+    /// 解析到的 TODDS 可执行文件存在：可发起纹理优化 / 清理任务。
     pub available: bool,
+    /// 托管目录 `<root>/todds/` 中存在可执行文件。
+    pub managed: bool,
+    /// 托管安装记录的版本号（`.rimsort-version`）；没有标记文件时为 `null`。
+    pub installed_version: Option<String>,
 }
 
-/// `GET /api/todds/status`：只回能力布尔值，不回显路径（H12）。
+/// `GET /api/todds/status`：只回能力 / 版本与布尔值，不回显路径（H12）。
 pub async fn status(State(state): State<AppState>) -> Json<ToddsStatus> {
     Json(ToddsStatus {
         available: state.todds().is_some_and(|path| path.is_file()),
+        managed: crate::todds_install::managed_installed(&state),
+        installed_version: crate::todds_install::installed_version(&state),
     })
 }
 
@@ -181,7 +283,7 @@ pub async fn run(
 
     let Some(executable) = state.todds() else {
         return Err(ApiError::invalid_request(
-            "TODDS 不可用：未配置 TODDS 路径（用 `rimsort serve --todds <路径>` 或环境变量 RIMSORT_TODDS 指定）",
+            "TODDS 不可用：未检测到 TODDS（可在外部集成设置 todds_path、用 `rimsort serve --todds <路径>` 或环境变量 RIMSORT_TODDS 指定）",
         ));
     };
     if !executable.is_file() {
@@ -258,6 +360,56 @@ fn existing_absolute_dirs(candidates: Vec<PathBuf>) -> Vec<PathBuf> {
     targets
 }
 
+/// 路径比较键：统一 `/` 分隔、去尾部 `/`，Windows 下小写（ADR 0025 D3）。
+fn path_key(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('\\', "/");
+    let trimmed = text.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_lowercase()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn path_within_target(item_key: &str, target_key: &str) -> bool {
+    if item_key == target_key {
+        return true;
+    }
+    if target_key.is_empty() {
+        return item_key.starts_with('/');
+    }
+    item_key
+        .strip_prefix(target_key)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// TODDS 目标目录命中的当前扫描模组：路径等于目标或位于目标目录下；
+/// 官方内容永不标记；`require_png` 时还要求 `Textures/` 至少有一个 PNG（D6）。
+fn target_hit_mods(
+    state: &AppState,
+    targets: &[PathBuf],
+    require_png: bool,
+) -> Vec<rimsort_core::ListedMod> {
+    let keys: Vec<String> = targets.iter().map(|target| path_key(target)).collect();
+    state
+        .mods()
+        .into_iter()
+        .filter(|item| {
+            if rimsort_core::is_official_mod(item) {
+                return false;
+            }
+            let item_key = path_key(&item.path);
+            if !keys
+                .iter()
+                .any(|target| path_within_target(&item_key, target))
+            {
+                return false;
+            }
+            !require_png || rimsort_core::mod_has_png_textures(&item.path)
+        })
+        .collect()
+}
+
 async fn run_todds(
     state: AppState,
     task_id: String,
@@ -312,6 +464,21 @@ async fn run_todds(
 
     match result {
         Ok(_report) => {
+            if !dry_run {
+                match action {
+                    ToddsAction::Optimize => {
+                        let hit = target_hit_mods(&state, &targets, true);
+                        state.mark_todds_converted(&hit);
+                    }
+                    ToddsAction::Clean => {
+                        let ids: Vec<String> = target_hit_mods(&state, &targets, false)
+                            .into_iter()
+                            .map(|item| item.path_hash)
+                            .collect();
+                        state.clear_todds_converted(&ids);
+                    }
+                }
+            }
             let label = if dry_run {
                 "TODDS 试运行完成"
             } else {
@@ -404,10 +571,11 @@ pub(crate) async fn run_for_launch(state: &AppState) -> LaunchToddsOutcome {
         };
         return LaunchToddsOutcome::failed(reason);
     }
+    let dry_run = settings.dry_run;
     let runner = ToddsRunner::new(ToddsConfig {
         executable,
         preset: settings.preset,
-        dry_run: settings.dry_run,
+        dry_run,
         overwrite: settings.overwrite,
         custom_command: settings.custom_command,
     });
@@ -423,7 +591,13 @@ pub(crate) async fn run_for_launch(state: &AppState) -> LaunchToddsOutcome {
     }
     let cancel = CancelToken::new();
     match runner.run(ToddsMode::Optimize, &path_list, &cancel).await {
-        Ok(_) => LaunchToddsOutcome::succeeded(),
+        Ok(_) => {
+            if !dry_run {
+                let hit = target_hit_mods(state, &targets, true);
+                state.mark_todds_converted(&hit);
+            }
+            LaunchToddsOutcome::succeeded()
+        }
         Err(ToddsError::InvalidCustomCommand { .. }) => {
             LaunchToddsOutcome::failed("自定义 TODDS 命令无法解析")
         }

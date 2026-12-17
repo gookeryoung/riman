@@ -239,6 +239,12 @@ async fn run_install(
 
     match result {
         Ok(Ok(installed)) => {
+            let installed_id = rimsort_core::hash::path_hash(&installed.path);
+            let installed_name = installed
+                .path
+                .file_name()
+                .map(|value| value.to_string_lossy().into_owned())
+                .unwrap_or_else(|| name.clone());
             let paths = state.paths().clone();
             let rescan = tokio::task::spawn_blocking(move || {
                 crate::instance::bootstrap_with(&paths, || None)
@@ -257,11 +263,7 @@ async fn run_install(
                     state.emit(ServerEvent::ModsChanged {
                         lists: vec!["active".to_string(), "inactive".to_string()],
                     });
-                    let installed_name = installed
-                        .path
-                        .file_name()
-                        .map(|value| value.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| name.clone());
+                    state.clear_todds_converted(&[installed_id]);
                     state.update_task(
                         &task_id,
                         TaskStatus::Succeeded,
@@ -270,6 +272,7 @@ async fn run_install(
                     );
                 }
                 Err(error) => {
+                    state.clear_todds_converted(&[installed_id]);
                     state.update_task(
                         &task_id,
                         TaskStatus::Succeeded,
@@ -683,6 +686,7 @@ async fn run_update(
     let mut items = Vec::with_capacity(total);
     let mut updated = 0usize;
     let mut failed = 0usize;
+    let mut updated_ids: Vec<String> = Vec::new();
     for (index, target) in targets.iter().enumerate() {
         if !state.task_is_active(&task_id) {
             watcher.abort();
@@ -724,6 +728,7 @@ async fn run_update(
         match result {
             Ok(Ok(SyncOutcome::Updated { from, to })) => {
                 updated += 1;
+                updated_ids.push(target.id.clone());
                 items.push(GitUpdateItem {
                     id: target.id.clone(),
                     name: target.name.clone(),
@@ -788,6 +793,7 @@ async fn run_update(
     let mut refresh_failed = false;
     if updated > 0 {
         refresh_failed = !refresh_mods_after_update(&state).await;
+        state.clear_todds_converted(&updated_ids);
     }
     let status = if failed > 0 {
         TaskStatus::Failed

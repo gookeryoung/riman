@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use rimsort_core::db::Replacements;
-use rimsort_core::{AuxStore, ListedMod, ModType, ModsConfig, PackageId};
+use rimsort_core::{AuxStore, ListedMod, ModType, ModsConfig, PackageId, ToddsConvertedState};
 use serde::Serialize;
 
 use crate::error::ApiError;
@@ -35,6 +35,8 @@ pub struct ModSummary {
     pub errors: Vec<String>,
     /// 最近一次 Workshop 更新时间（unix 秒），来自 aux 库 ACF 时间；未知为 null。
     pub updated_at: Option<i64>,
+    /// TODDS 已转换且指纹仍匹配（ADR 0025）。
+    pub todds_converted: bool,
 }
 
 /// 依赖 / 被依赖条目。
@@ -415,6 +417,7 @@ fn summarize(
     kind: &'static str,
     aux: &AuxFacts,
     hints: &HintView,
+    todds_converted: bool,
 ) -> ModSummary {
     let about = item.about.as_ref();
     ModSummary {
@@ -441,19 +444,28 @@ fn summarize(
             .map(|reason| reason.code().to_string())
             .collect(),
         updated_at: aux.workshop_updated,
+        todds_converted,
     }
+}
+
+pub struct ListContext<'a> {
+    pub dbs_dir: &'a Path,
+    pub hint_options: &'a HintOptions,
+    pub todds_converted: &'a ToddsConvertedState,
 }
 
 /// 过滤、排序并分页。`mods` 的传入顺序就是 `sort = None` 时的输出顺序。
 pub fn list(
     mods: Vec<ListedMod>,
     active_paths: &BTreeSet<PathBuf>,
-    dbs_dir: &Path,
-    hint_options: &HintOptions,
+    context: &ListContext<'_>,
     query: &ListQuery,
     offset: usize,
     limit: usize,
 ) -> ModListResponse {
+    let dbs_dir = context.dbs_dir;
+    let hint_options = context.hint_options;
+    let todds_converted = context.todds_converted;
     let aux = AuxView::open(dbs_dir);
     let hints = HintView::load(dbs_dir, hint_options);
     let needle = query.needle.as_deref().map(str::to_lowercase);
@@ -491,6 +503,7 @@ pub fn list(
             kind,
             &facts,
             &hints,
+            todds_converted.is_converted(item),
         );
         if let Some(needle) = &needle
             && !matches_needle(item, &summary, &facts, query.field, needle)
@@ -653,6 +666,7 @@ pub fn detail(
     active: bool,
     dbs_dir: &Path,
     hint_options: &HintOptions,
+    todds_converted: bool,
 ) -> ModDetail {
     let aux = AuxView::open(dbs_dir);
     let hints = HintView::load(dbs_dir, hint_options);
@@ -660,7 +674,7 @@ pub fn detail(
         .as_ref()
         .map(|view| view.facts(item))
         .unwrap_or_default();
-    let summary = summarize(item, active, kind_of(item), &facts, &hints);
+    let summary = summarize(item, active, kind_of(item), &facts, &hints, todds_converted);
     let replacement = if summary
         .warnings
         .iter()

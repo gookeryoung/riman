@@ -452,16 +452,14 @@ pub async fn list_mods(
     };
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
     let hint_options = hint_options_for(&state);
+    let todds_converted = state.todds_converted_state();
     let result = tokio::task::spawn_blocking(move || {
-        mods_view::list(
-            mods,
-            &active_paths,
-            &dbs_dir,
-            &hint_options,
-            &params,
-            offset,
-            limit,
-        )
+        let context = mods_view::ListContext {
+            dbs_dir: &dbs_dir,
+            hint_options: &hint_options,
+            todds_converted: &todds_converted,
+        };
+        mods_view::list(mods, &active_paths, &context, &params, offset, limit)
     })
     .await
     .map_err(|error| ApiError::internal(format!("读取模组列表失败：{error}")))?;
@@ -509,8 +507,16 @@ pub async fn get_mod(
     let active = state.is_active(&item.path);
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
     let hint_options = hint_options_for(&state);
+    let todds_converted = state.is_todds_converted(&item);
     let detail = tokio::task::spawn_blocking(move || {
-        mods_view::detail(&item, &all, active, &dbs_dir, &hint_options)
+        mods_view::detail(
+            &item,
+            &all,
+            active,
+            &dbs_dir,
+            &hint_options,
+            todds_converted,
+        )
     })
     .await
     .map_err(|error| ApiError::internal(format!("读取模组详情失败：{error}")))?;
@@ -608,6 +614,7 @@ pub async fn patch_mod_aux(
     let active = state.is_active(&item.path);
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
     let hint_options = hint_options_for(&state);
+    let todds_converted = state.is_todds_converted(&item);
     let detail = tokio::task::spawn_blocking(move || {
         let write_error = |error: rimsort_core::DbError| {
             tracing::warn!(%error, "写入 aux 元数据失败");
@@ -638,6 +645,7 @@ pub async fn patch_mod_aux(
             active,
             &dbs_dir,
             &hint_options,
+            todds_converted,
         ))
     })
     .await
@@ -780,6 +788,7 @@ fn run_sort(state: AppState, task_id: String) {
     // 激活列表可以为空：用户「清除」或导入空列表后语义就是没有启用模组，
     // 不再回落为全部有效模组（否则清空后排序 / 保存会把全部模组写回）。
     let active = state.active_set();
+    let previous_order = state.active_order();
 
     // 排序相关设置读快照（`PATCH /api/settings` 可改）：算法越界值回落 Topological。
     let summary = state.settings_summary();
@@ -814,8 +823,10 @@ fn run_sort(state: AppState, task_id: String) {
                 return;
             }
             let count = result.order.len();
-            let detail =
+            let order_changed = result.order != previous_order;
+            let mut detail =
                 SortWarningsDetail::from_warnings(&result.warnings, &mods, check_dependencies);
+            detail.order_changed = order_changed;
             let warnings = detail.total;
             let detail_json = match serde_json::to_value(&detail) {
                 Ok(value) => Some(value),
@@ -1724,7 +1735,7 @@ fn resolve_external_db_source(
 }
 
 /// Git 来源只接受 `http(s)://`、`file://`、SSH 地址或本地路径；错误文案不回显原地址（H12）。
-fn validate_git_repo_url(raw: &str, field: &str) -> Result<String, String> {
+pub(crate) fn validate_git_repo_url(raw: &str, field: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(format!("设置里没有配置 Git 仓库地址（{field} 为空）"));
@@ -1759,7 +1770,7 @@ fn local_metadata_file(raw: &str, label: &str) -> Result<std::path::PathBuf, Str
 }
 
 /// 校验在线下载地址：只接受 `http://` / `https://`，错误文案不回显原地址（H12）。
-fn validate_download_url(raw: &str, field: &str) -> Result<String, String> {
+pub(crate) fn validate_download_url(raw: &str, field: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err(format!("设置里没有配置下载地址（{field} 为空）"));

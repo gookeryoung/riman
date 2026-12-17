@@ -20,6 +20,9 @@
 //! | 20 个 `external_*` 字段 | `settings.json` 同名键 | P2（ADR 0016 D7）：五个库的来源 / 路径 / URL / 仓库 |
 //! | `steamcmd_auto_clear_depot_cache` / `steam_client_integration` | 当前实例的同名字段 | P4（ADR 0018 D2 / D4）：删 SteamCMD 模组时清残留、启动就绪 |
 //! | `steam_mods_update_check` | `settings.json` 同名键 | P4（ADR 0018 D7）：刷新列表后自动检查 Workshop 更新 |
+//! | `steamcmd_path` / `steamcmd_validate_downloads` / `steamcmd_delete_before_update` | `settings.json` 同名键 | ADR 0024：SteamCMD 外部集成（路径 / 下载参数） |
+//! | `todds_path` / `todds_preset` / `todds_custom_command` / `todds_active_mods_target` / `todds_dry_run` / `todds_overwrite` / `auto_delete_orphaned_dds` | `settings.json` 同名键 | ADR 0024：TODDS 外部集成（路径 / 预设与参数） |
+//! | （只写）`steam_apikey` | `settings.json` 同名键 | ADR 0024：Steam WebAPI key；PATCH 接收，摘要与响应不回显（H12） |
 
 use std::collections::BTreeMap;
 
@@ -80,6 +83,18 @@ pub struct SettingsSummary {
     pub steamcmd_auto_clear_depot_cache: bool,
     pub steam_client_integration: bool,
     pub steam_mods_update_check: bool,
+    /// 以下 3 个字段为 ADR 0024：SteamCMD 外部集成（全局设置）。
+    pub steamcmd_path: String,
+    pub steamcmd_validate_downloads: bool,
+    pub steamcmd_delete_before_update: bool,
+    /// 以下 7 个字段为 ADR 0024：TODDS 外部集成（全局设置）。
+    pub todds_path: String,
+    pub todds_preset: String,
+    pub todds_custom_command: String,
+    pub todds_active_mods_target: bool,
+    pub todds_dry_run: bool,
+    pub todds_overwrite: bool,
+    pub auto_delete_orphaned_dds: bool,
 }
 
 /// `SettingsSummary` / `settings.json` 同名的 20 个外部元数据来源字段。
@@ -221,6 +236,16 @@ impl SettingsSummary {
                 .map(|item| item.steam_client_integration)
                 .unwrap_or(false),
             steam_mods_update_check: settings.steam_mods_update_check,
+            steamcmd_path: settings.steamcmd_path.clone(),
+            steamcmd_validate_downloads: settings.steamcmd_validate_downloads,
+            steamcmd_delete_before_update: settings.steamcmd_delete_before_update,
+            todds_path: settings.todds_path.clone(),
+            todds_preset: settings.todds_preset.clone(),
+            todds_custom_command: settings.todds_custom_command.clone(),
+            todds_active_mods_target: settings.todds_active_mods_target,
+            todds_dry_run: settings.todds_dry_run,
+            todds_overwrite: settings.todds_overwrite,
+            auto_delete_orphaned_dds: settings.auto_delete_orphaned_dds,
         }
     }
 
@@ -525,6 +550,20 @@ pub struct SettingsPatch {
     pub steamcmd_auto_clear_depot_cache: Option<bool>,
     pub steam_client_integration: Option<bool>,
     pub steam_mods_update_check: Option<bool>,
+    /// ADR 0024：SteamCMD 外部集成字段。
+    pub steamcmd_path: Option<String>,
+    pub steamcmd_validate_downloads: Option<bool>,
+    pub steamcmd_delete_before_update: Option<bool>,
+    /// ADR 0024：Steam WebAPI key（只写，响应与摘要不回显，H12）。
+    pub steam_apikey: Option<String>,
+    /// ADR 0024：TODDS 外部集成字段。
+    pub todds_path: Option<String>,
+    pub todds_preset: Option<String>,
+    pub todds_custom_command: Option<String>,
+    pub todds_active_mods_target: Option<bool>,
+    pub todds_dry_run: Option<bool>,
+    pub todds_overwrite: Option<bool>,
+    pub auto_delete_orphaned_dds: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -623,6 +662,78 @@ impl SettingsPatch {
                 "steam_mods_update_check" => {
                     patch.steam_mods_update_check = Some(expect_bool(key, value)?);
                 }
+                "steamcmd_path" => {
+                    let raw = expect_str(key, value)?;
+                    if raw.chars().count() > 2048 {
+                        return Err("steamcmd_path 过长（最多 2048 个字符）".to_string());
+                    }
+                    if raw.chars().any(|ch| matches!(ch, '\0' | '\r' | '\n')) {
+                        return Err("steamcmd_path 包含非法控制字符".to_string());
+                    }
+                    patch.steamcmd_path = Some(raw.trim().to_string());
+                }
+                "steamcmd_validate_downloads" => {
+                    patch.steamcmd_validate_downloads = Some(expect_bool(key, value)?);
+                }
+                "steamcmd_delete_before_update" => {
+                    patch.steamcmd_delete_before_update = Some(expect_bool(key, value)?);
+                }
+                "steam_apikey" => {
+                    let raw = expect_str(key, value)?;
+                    let trimmed = raw.trim();
+                    if trimmed.chars().count() > 256 {
+                        return Err("steam_apikey 过长（最多 256 个字符）".to_string());
+                    }
+                    if trimmed.chars().any(char::is_control) {
+                        return Err("steam_apikey 包含非法控制字符".to_string());
+                    }
+                    if !trimmed.is_empty() && trimmed.chars().count() != 32 {
+                        return Err("steam_apikey 应为 32 个字符（留空可清除）".to_string());
+                    }
+                    patch.steam_apikey = Some(trimmed.to_string());
+                }
+                "todds_path" => {
+                    let raw = expect_str(key, value)?;
+                    if raw.chars().count() > 2048 {
+                        return Err("todds_path 过长（最多 2048 个字符）".to_string());
+                    }
+                    if raw.chars().any(|ch| matches!(ch, '\0' | '\r' | '\n')) {
+                        return Err("todds_path 包含非法控制字符".to_string());
+                    }
+                    patch.todds_path = Some(raw.trim().to_string());
+                }
+                "todds_preset" => {
+                    let raw = expect_str(key, value)?;
+                    let preset = raw.trim();
+                    if !matches!(preset, "optimized" | "custom") {
+                        return Err(format!(
+                            "todds_preset 只接受 optimized / custom，收到 {preset}"
+                        ));
+                    }
+                    patch.todds_preset = Some(preset.to_string());
+                }
+                "todds_custom_command" => {
+                    let raw = expect_str(key, value)?;
+                    if raw.chars().count() > 2048 {
+                        return Err("todds_custom_command 过长（最多 2048 个字符）".to_string());
+                    }
+                    if raw.chars().any(|ch| matches!(ch, '\0' | '\r' | '\n')) {
+                        return Err("todds_custom_command 包含非法控制字符".to_string());
+                    }
+                    patch.todds_custom_command = Some(raw.trim().to_string());
+                }
+                "todds_active_mods_target" => {
+                    patch.todds_active_mods_target = Some(expect_bool(key, value)?);
+                }
+                "todds_dry_run" => {
+                    patch.todds_dry_run = Some(expect_bool(key, value)?);
+                }
+                "todds_overwrite" => {
+                    patch.todds_overwrite = Some(expect_bool(key, value)?);
+                }
+                "auto_delete_orphaned_dds" => {
+                    patch.auto_delete_orphaned_dds = Some(expect_bool(key, value)?);
+                }
                 other if is_external_setting_key(other) => {
                     let raw = expect_str(other, value)?;
                     if raw.chars().count() > 2048 {
@@ -677,6 +788,17 @@ impl SettingsPatch {
             || self.steamcmd_auto_clear_depot_cache.is_some()
             || self.steam_client_integration.is_some()
             || self.steam_mods_update_check.is_some()
+            || self.steamcmd_path.is_some()
+            || self.steamcmd_validate_downloads.is_some()
+            || self.steamcmd_delete_before_update.is_some()
+            || self.steam_apikey.is_some()
+            || self.todds_path.is_some()
+            || self.todds_preset.is_some()
+            || self.todds_custom_command.is_some()
+            || self.todds_active_mods_target.is_some()
+            || self.todds_dry_run.is_some()
+            || self.todds_overwrite.is_some()
+            || self.auto_delete_orphaned_dds.is_some()
             || !self.external.is_empty()
     }
 
@@ -776,6 +898,36 @@ impl SettingsPatch {
             steam_mods_update_check: self
                 .steam_mods_update_check
                 .unwrap_or(current.steam_mods_update_check),
+            steamcmd_path: self
+                .steamcmd_path
+                .clone()
+                .unwrap_or_else(|| current.steamcmd_path.clone()),
+            steamcmd_validate_downloads: self
+                .steamcmd_validate_downloads
+                .unwrap_or(current.steamcmd_validate_downloads),
+            steamcmd_delete_before_update: self
+                .steamcmd_delete_before_update
+                .unwrap_or(current.steamcmd_delete_before_update),
+            todds_path: self
+                .todds_path
+                .clone()
+                .unwrap_or_else(|| current.todds_path.clone()),
+            todds_preset: self
+                .todds_preset
+                .clone()
+                .unwrap_or_else(|| current.todds_preset.clone()),
+            todds_custom_command: self
+                .todds_custom_command
+                .clone()
+                .unwrap_or_else(|| current.todds_custom_command.clone()),
+            todds_active_mods_target: self
+                .todds_active_mods_target
+                .unwrap_or(current.todds_active_mods_target),
+            todds_dry_run: self.todds_dry_run.unwrap_or(current.todds_dry_run),
+            todds_overwrite: self.todds_overwrite.unwrap_or(current.todds_overwrite),
+            auto_delete_orphaned_dds: self
+                .auto_delete_orphaned_dds
+                .unwrap_or(current.auto_delete_orphaned_dds),
         };
         for (key, value) in &self.external {
             set_external_field!(next, key.as_str(), value);
@@ -873,6 +1025,39 @@ pub fn persist(
         }
         if let Some(value) = patch.steam_mods_update_check {
             settings.steam_mods_update_check = value;
+        }
+        if let Some(value) = &patch.steamcmd_path {
+            settings.steamcmd_path = value.clone();
+        }
+        if let Some(value) = patch.steamcmd_validate_downloads {
+            settings.steamcmd_validate_downloads = value;
+        }
+        if let Some(value) = patch.steamcmd_delete_before_update {
+            settings.steamcmd_delete_before_update = value;
+        }
+        if let Some(value) = &patch.steam_apikey {
+            settings.steam_apikey = value.clone();
+        }
+        if let Some(value) = &patch.todds_path {
+            settings.todds_path = value.clone();
+        }
+        if let Some(value) = &patch.todds_preset {
+            settings.todds_preset = value.clone();
+        }
+        if let Some(value) = &patch.todds_custom_command {
+            settings.todds_custom_command = value.clone();
+        }
+        if let Some(value) = patch.todds_active_mods_target {
+            settings.todds_active_mods_target = value;
+        }
+        if let Some(value) = patch.todds_dry_run {
+            settings.todds_dry_run = value;
+        }
+        if let Some(value) = patch.todds_overwrite {
+            settings.todds_overwrite = value;
+        }
+        if let Some(value) = patch.auto_delete_orphaned_dds {
+            settings.auto_delete_orphaned_dds = value;
         }
         for (key, value) in &patch.external {
             set_external_field!(settings, key.as_str(), value);
@@ -1048,6 +1233,102 @@ mod tests {
         assert!(!next.steamcmd_auto_clear_depot_cache);
         assert!(next.steam_client_integration);
         assert!(next.steam_mods_update_check);
+    }
+
+    #[test]
+    fn steamcmd_external_fields_parse_and_apply() {
+        for (key, value) in [
+            ("steamcmd_path", json!(123)),
+            ("steamcmd_path", json!("C:/steamcmd\n")),
+            ("steamcmd_path", json!("x".repeat(2049))),
+            ("steamcmd_validate_downloads", json!("yes")),
+            ("steamcmd_delete_before_update", json!(1)),
+        ] {
+            let mut object = serde_json::Map::new();
+            object.insert(key.to_string(), value.clone());
+            assert!(
+                SettingsPatch::parse(&Value::Object(object)).is_err(),
+                "应拒绝 {key}={value}"
+            );
+        }
+        let patch = SettingsPatch::parse(&json!({
+            "steamcmd_path": "  C:/steamcmd  ",
+            "steamcmd_validate_downloads": false,
+            "steamcmd_delete_before_update": true
+        }))
+        .expect("SteamCMD 外部集成字段均应合法");
+        assert!(patch.touches_settings());
+        let current = SettingsSummary::defaults(&UiPrefs::default());
+        assert_eq!(current.steamcmd_path, "");
+        assert!(current.steamcmd_validate_downloads);
+        assert!(!current.steamcmd_delete_before_update);
+        let next = patch.apply_to(&current);
+        assert_eq!(next.steamcmd_path, "C:/steamcmd");
+        assert!(!next.steamcmd_validate_downloads);
+        assert!(next.steamcmd_delete_before_update);
+    }
+
+    #[test]
+    fn todds_and_steam_apikey_fields_parse_and_apply() {
+        for (key, value) in [
+            ("todds_path", json!(123)),
+            ("todds_path", json!("C:/todds\n")),
+            ("todds_path", json!("x".repeat(2049))),
+            ("todds_preset", json!("fast")),
+            ("todds_preset", json!(1)),
+            ("todds_custom_command", json!("-p\n")),
+            ("todds_custom_command", json!("x".repeat(2049))),
+            ("todds_active_mods_target", json!("yes")),
+            ("todds_dry_run", json!(1)),
+            ("todds_overwrite", json!("no")),
+            ("auto_delete_orphaned_dds", json!(0)),
+            ("steam_apikey", json!(123)),
+            ("steam_apikey", json!("short")),
+            ("steam_apikey", json!("0123456789abcdef0123456789abcde\n")),
+        ] {
+            let mut object = serde_json::Map::new();
+            object.insert(key.to_string(), value.clone());
+            assert!(
+                SettingsPatch::parse(&Value::Object(object)).is_err(),
+                "应拒绝 {key}={value}"
+            );
+        }
+
+        let patch = SettingsPatch::parse(&json!({
+            "todds_path": "  C:/todds  ",
+            "todds_preset": " custom ",
+            "todds_custom_command": " -p -t 4 ",
+            "todds_active_mods_target": false,
+            "todds_dry_run": true,
+            "todds_overwrite": true,
+            "auto_delete_orphaned_dds": true,
+            "steam_apikey": "  0123456789abcdef0123456789abcdef  "
+        }))
+        .expect("TODDS 与 API key 字段均应合法");
+        assert!(patch.touches_settings());
+        let current = SettingsSummary::defaults(&UiPrefs::default());
+        assert_eq!(current.todds_path, "");
+        assert_eq!(current.todds_preset, "optimized");
+        let next = patch.apply_to(&current);
+        assert_eq!(next.todds_path, "C:/todds");
+        assert_eq!(next.todds_preset, "custom");
+        assert_eq!(next.todds_custom_command, "-p -t 4");
+        assert!(!next.todds_active_mods_target);
+        assert!(next.todds_dry_run);
+        assert!(next.todds_overwrite);
+        assert!(next.auto_delete_orphaned_dds);
+
+        // steam_apikey 只写：摘要 JSON 里绝不出现该键与值（H12）。
+        let serialized = serde_json::to_string(&next).expect("摘要可序列化");
+        assert!(!serialized.contains("steam_apikey"), "{serialized}");
+        assert!(
+            !serialized.contains("0123456789abcdef0123456789abcdef"),
+            "{serialized}"
+        );
+
+        // 空串表示清除。
+        let clear = SettingsPatch::parse(&json!({ "steam_apikey": "  " })).expect("空串合法");
+        assert_eq!(clear.steam_apikey.as_deref(), Some(""));
     }
 
     #[test]

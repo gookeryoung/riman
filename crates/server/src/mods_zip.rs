@@ -345,6 +345,7 @@ async fn run_install(
     let watcher = spawn_cancel_watcher(&state, &task_id, cancel.clone());
     let work_dir = state.paths().cache_dir().join("zip-install").join(&task_id);
     let zip_path = work_dir.join("archive.zip");
+    let local_folder = settings.local_folder.clone();
 
     let result = run_install_inner(
         &state, &task_id, source, settings, policy, bare_name, &cancel, &work_dir, &zip_path,
@@ -362,6 +363,12 @@ async fn run_install(
     match result {
         Ok(outcome) => {
             let refresh_failed = !refresh_mods_after_zip(&state).await;
+            let installed_hashes: Vec<String> = outcome
+                .installed
+                .iter()
+                .map(|name| rimsort_core::hash::path_hash(&local_folder.join(name)))
+                .collect();
+            state.clear_todds_converted(&installed_hashes);
             let mut message = if outcome.installed.len() == 1 {
                 format!("已安装 ZIP 模组 {}", outcome.installed[0])
             } else {

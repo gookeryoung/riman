@@ -25,14 +25,18 @@ mod mods_zip;
 pub mod player_log;
 pub mod rentry;
 mod settings;
+mod settings_availability;
 mod sort_detail;
 mod state;
 mod static_files;
 pub mod steam;
+mod steamcmd;
 mod task;
 mod textures;
 pub mod todds;
+mod todds_install;
 mod token;
+mod tools;
 mod troubleshoot;
 
 use std::future::Future;
@@ -48,8 +52,11 @@ use tokio::net::TcpListener;
 pub use error::ApiError;
 pub use event::ServerEvent;
 pub use player_log::default_player_log_path;
+/// 桌面壳隐藏子命令 `steamworks-worker` 的入口（ADR 0024：桌面壳默认编译 Steamworks）。
+pub use rimsort_integrations::steam::worker::run_worker_command as run_steamworks_worker;
 pub use state::{
     AppState, AutodetectProbe, InstanceRuntime, LaunchHandler, LaunchRequest, OpenPathHandler,
+    ProbeOutcome, ProbeTarget,
 };
 pub use steam::{STEAMCMD_ENV, resolve_steamcmd, steamcmd_from_env};
 pub use task::{Task, TaskStatus};
@@ -72,6 +79,14 @@ pub fn router(state: AppState) -> Router {
             get(api::get_settings).patch(api::patch_settings),
         )
         .route(
+            "/api/settings/availability",
+            get(settings_availability::get),
+        )
+        .route(
+            "/api/settings/availability/check",
+            post(settings_availability::check),
+        )
+        .route(
             "/api/instance",
             get(api::get_instance).patch(api::patch_instance),
         )
@@ -90,6 +105,7 @@ pub fn router(state: AppState) -> Router {
             post(mods_zip::install_from_upload),
         )
         .route("/api/mods/import", post(mods_io::import_mods))
+        .route("/api/mods/import/upload", post(mods_io::import_mods_upload))
         .route("/api/mods/export", get(mods_io::export_mods))
         .route("/api/launch", post(launch::start))
         .route("/api/mods/{path_hash}", get(api::get_mod))
@@ -113,6 +129,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/rentry/import", post(rentry::import))
         .route("/api/rentry/upload", post(rentry::upload))
         .route("/api/steam/status", get(steam::status))
+        .route(
+            "/api/steam/apikey/import-legacy",
+            post(steam::import_legacy_steam_key),
+        )
         .route("/api/steam/ensure", post(steam::ensure))
         .route("/api/steam/download", post(steam::download))
         .route("/api/steam/depotcache/clear", post(steam::clear_depotcache))
@@ -129,6 +149,8 @@ pub fn router(state: AppState) -> Router {
             "/api/steam/collections/import",
             post(steam::import_collection),
         )
+        .route("/api/steamcmd/install", post(steamcmd::install))
+        .route("/api/tools/status", get(tools::status))
         .route("/api/github/status", get(github::status))
         .route("/api/github/update/check", post(github::check_update))
         .route(
@@ -140,6 +162,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/git/update", post(git::update))
         .route("/api/todds/status", get(todds::status))
         .route("/api/todds/run", post(todds::run))
+        .route("/api/todds/open-folder", post(todds_install::open_folder))
+        .route("/api/todds/install", post(todds_install::install))
+        .route("/api/todds/update/check", post(todds_install::check_update))
         .route("/api/textures/convert", post(textures::convert))
         .route("/api/sort", post(api::start_sort))
         .route("/api/sort/apply", post(api::apply_sort))

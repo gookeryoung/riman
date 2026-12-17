@@ -154,7 +154,7 @@ pub fn validate(instance: &Instance) -> Result<(), String> {
 }
 
 /// 路径等价比较：去掉结尾分隔符，Windows 下不区分大小写。
-fn same_path(left: &Path, right: &Path) -> bool {
+pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
     let normalize = |path: &Path| {
         path.to_string_lossy()
             .trim_end_matches(['\\', '/'])
@@ -169,7 +169,7 @@ fn same_path(left: &Path, right: &Path) -> bool {
     }
 }
 
-fn current_instance(settings: &Settings) -> Result<&Instance, ApiError> {
+pub(crate) fn current_instance(settings: &Settings) -> Result<&Instance, ApiError> {
     settings
         .instances
         .get(&settings.current_instance)

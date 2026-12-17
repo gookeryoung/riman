@@ -10,7 +10,8 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use rimsort_core::{AboutXml, ListedMod, ModType, PackageId, Paths, Rules};
 use rimsort_server::{
-    AppState, InstanceRuntime, LaunchHandler, LaunchRequest, ServerEvent, TaskStatus, Token, router,
+    AppState, InstanceRuntime, LaunchHandler, LaunchRequest, ProbeOutcome, ProbeTarget,
+    ServerEvent, TaskStatus, Token, router,
 };
 use serde_json::Value;
 use tower::ServiceExt;
@@ -1120,8 +1121,9 @@ async fn sort_task_orders_the_active_list() {
     assert_eq!(task["status"], "succeeded");
     assert_eq!(task["progress"], 100);
     assert!(task["finished_at"].as_u64().is_some(), "终态要带结束时间");
+    assert_eq!(task["detail"]["order_changed"], true, "{task}");
 
-    let (status, body) = call(app, get_with_token("/api/mods?list=active")).await;
+    let (status, body) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
     assert_eq!(status, StatusCode::OK);
     let items = body["items"].as_array().expect("items 是数组");
     assert_eq!(items.len(), 2);
@@ -1130,6 +1132,14 @@ async fn sort_task_orders_the_active_list() {
         "被 loadAfter 的模组排前面"
     );
     assert_eq!(items[1]["package_id"], "Bob.Tools");
+
+    // 顺序已排好后再排一次：detail 标记 order_changed=false，前端不应据此启用保存。
+    let (status, body) = call(app.clone(), post_with_token("/api/sort")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id 是字符串");
+    let task = wait_for_task(app, task_id).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["detail"]["order_changed"], false, "{task}");
 }
 
 #[tokio::test]
@@ -3987,13 +3997,420 @@ async fn steam_status_reports_running_and_steamworks_states() {
     .expect("写设置");
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
     state.set_steam_probe(|| true);
-    let app = router(state);
+    let app = router(state.clone());
 
-    let (status, body) = call(app, get_with_token("/api/steam/status")).await;
+    let (status, body) = call(app.clone(), get_with_token("/api/steam/status")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["steam_running"], true, "{body}");
-    // 启用集成但尚未初始化：unavailable（不触发初始化）。
+    // 默认无 feature 构建恒为 disabled（ADR 0024：未编译 feature 不再报 unavailable）。
+    assert_eq!(body["steamworks"], "disabled", "{body}");
+
+    // 注入探测失败：Steam 已在运行 → 状态端点自动探测一次并缓存 unavailable（无需 ensure）。
+    state.set_steamworks_probe(|| Err("Steam 未登录".to_string()));
+    let (status, body) = call(app.clone(), get_with_token("/api/steam/status")).await;
+    assert_eq!(status, StatusCode::OK);
     assert_eq!(body["steamworks"], "unavailable", "{body}");
+
+    // 注入探测成功：状态端点再次探测 → ready。
+    state.set_steamworks_probe(|| Ok(()));
+    let (status, body) = call(app.clone(), get_with_token("/api/steam/status")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["steamworks"], "ready", "{body}");
+
+    // Steam 客户端停止：旧 ready 缓存失效，状态回到 unavailable。
+    state.set_steam_probe(|| false);
+    let (status, body) = call(app.clone(), get_with_token("/api/steam/status")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["steam_running"], false, "{body}");
+    assert_eq!(body["steamworks"], "unavailable", "{body}");
+
+    // Steam 再次启动：未运行 → 运行边沿立即重新探测，无需冷却等待。
+    let probes = Arc::new(std::sync::atomic::AtomicU32::new(0));
+    {
+        let probes = probes.clone();
+        state.set_steamworks_probe(move || {
+            probes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        });
+    }
+    state.set_steam_probe(|| true);
+    let (status, body) = call(app, get_with_token("/api/steam/status")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["steamworks"], "ready", "{body}");
+    assert_eq!(probes.load(std::sync::atomic::Ordering::SeqCst), 1);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steam_subscription_gate_auto_probes_when_steam_already_running() {
+    let root = unique_root("steam-auto-probe-action");
+    std::fs::write(
+        root.join("settings.json"),
+        serde_json::json!({
+            "schema_version": 1,
+            "current_instance": "Default",
+            "instances": {
+                "Default": {"name": "Default", "steam_client_integration": true}
+            }
+        })
+        .to_string(),
+    )
+    .expect("写设置");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_probe(|| true);
+    state.set_steamworks_probe(|| Ok(()));
+    let app = router(state);
+
+    // 未调用 /api/steam/ensure：Steam 已在运行时门控自行探测并放行。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/unsubscribe", r#"{"pfids":["123"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["kind"], "steamworks", "{task}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+fn steamcmd_test_zip() -> Vec<u8> {
+    use std::io::Write as _;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (name, bytes) in [
+            ("steamcmd.exe", b"fake-exe".as_slice()),
+            ("steamcmd.sh", b"#!/bin/sh\n".as_slice()),
+            ("steamclient.dll", b"dll".as_slice()),
+        ] {
+            writer.start_file(name, options).expect("写 ZIP 条目");
+            writer.write_all(bytes).expect("写 ZIP 内容");
+        }
+        writer.finish().expect("完成 ZIP");
+    }
+    cursor.into_inner()
+}
+
+async fn spawn_steamcmd_stub(zip_bytes: Vec<u8>) -> String {
+    let app = Router::new().route(
+        "/steamcmd.zip",
+        axum::routing::get(move || {
+            let bytes = zip_bytes.clone();
+            async move {
+                (
+                    [(axum::http::header::CONTENT_TYPE, "application/zip")],
+                    bytes,
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定 SteamCMD stub 端口");
+    let addr = listener.local_addr().expect("stub 地址");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("stub 服务运行");
+    });
+    format!("http://{addr}/steamcmd.zip")
+}
+
+#[tokio::test]
+async fn steamcmd_install_downloads_extracts_and_reports_managed() {
+    let root = unique_root("steamcmd-install");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_probe(|| false);
+    state.set_steamcmd_download_url(spawn_steamcmd_stub(steamcmd_test_zip()).await);
+    let app = router(state.clone());
+
+    // 未知字段 / 非布尔 reinstall → 400，且不创建任务。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steamcmd/install", r#"{"foo":true}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, _) = call(
+        app.clone(),
+        post_json_with_token("/api/steamcmd/install", r#"{"reinstall":"yes"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steamcmd/install", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["kind"], "steamcmd_install", "{task}");
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["message"], "SteamCMD 安装完成", "{task}");
+
+    let executable_name = if cfg!(windows) {
+        "steamcmd.exe"
+    } else {
+        "steamcmd.sh"
+    };
+    let managed_dir = root.join("steamcmd");
+    assert!(managed_dir.join(executable_name).is_file());
+    assert!(managed_dir.join("steamclient.dll").is_file());
+
+    let (_, body) = call(app.clone(), get_with_token("/api/tools/status")).await;
+    assert_eq!(
+        body["steamcmd"],
+        serde_json::json!({"available": true, "managed": true}),
+        "{body}"
+    );
+    let (_, steam) = call(app.clone(), get_with_token("/api/steam/status")).await;
+    assert_eq!(steam["download"], true, "{steam}");
+
+    // 已安装且未要求重装 → 400。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steamcmd/install", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("已安装"),
+        "{body}"
+    );
+
+    // reinstall=true 整目录替换（旧残留文件被清掉）。
+    std::fs::write(managed_dir.join("stale.txt"), b"stale").expect("写残留文件");
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steamcmd/install", r#"{"reinstall":true}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert!(!managed_dir.join("stale.txt").exists());
+    assert!(managed_dir.join(executable_name).is_file());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steamcmd_install_failure_marks_task_failed_and_keeps_old_install() {
+    let root = unique_root("steamcmd-install-fail");
+    let managed_dir = root.join("steamcmd");
+    std::fs::create_dir_all(&managed_dir).expect("建托管目录");
+    let executable_name = if cfg!(windows) {
+        "steamcmd.exe"
+    } else {
+        "steamcmd.sh"
+    };
+    std::fs::write(managed_dir.join(executable_name), b"old").expect("写旧安装");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let fail_app = Router::new().route(
+        "/steamcmd.zip",
+        axum::routing::get(|| async { StatusCode::NOT_FOUND }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定失败 stub 端口");
+    let addr = listener.local_addr().expect("stub 地址");
+    tokio::spawn(async move {
+        axum::serve(listener, fail_app)
+            .await
+            .expect("stub 服务运行");
+    });
+    state.set_steamcmd_download_url(format!("http://{addr}/steamcmd.zip"));
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steamcmd/install", r#"{"reinstall":true}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "{task}");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(message.contains("SteamCMD 安装失败"), "实际：{message}");
+    assert_eq!(
+        std::fs::read(managed_dir.join(executable_name)).expect("旧安装应保留"),
+        b"old"
+    );
+    assert!(!managed_dir.join("stale.txt").exists());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn tools_status_reports_steam_steamcmd_and_todds_availability() {
+    let root = unique_root("tools-status");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_probe(|| false);
+    state.set_todds_host_autodetect(false);
+    let app = router(state.clone());
+
+    let (status, body) = call(app.clone(), get_with_token("/api/tools/status")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "steam": {"running": false, "integration_enabled": false, "steamworks": "disabled"},
+            "steamcmd": {"available": false, "managed": false},
+            "todds": {"available": false}
+        })
+    );
+
+    let executable_name = if cfg!(windows) {
+        "steamcmd.exe"
+    } else {
+        "steamcmd.sh"
+    };
+    let custom_dir = root.join("custom-steamcmd");
+    std::fs::create_dir_all(&custom_dir).expect("建自定义 SteamCMD 目录");
+    let custom_exe = custom_dir.join(executable_name);
+    std::fs::write(&custom_exe, b"custom").expect("写自定义 SteamCMD");
+    let todds = root.join("todds.bin");
+    std::fs::write(&todds, b"todds").expect("写 TODDS");
+    state.set_steamcmd(Some(custom_exe));
+    state.set_todds(Some(todds));
+
+    let (_, body) = call(app.clone(), get_with_token("/api/tools/status")).await;
+    assert_eq!(
+        body["steamcmd"],
+        serde_json::json!({"available": true, "managed": false}),
+        "{body}"
+    );
+    assert_eq!(body["todds"]["available"], true, "{body}");
+
+    // 清掉覆盖值后回退托管目录；settings.json 的 steamcmd_path 又高于托管目录。
+    state.set_steamcmd(None);
+    let managed_dir = root.join("steamcmd");
+    std::fs::create_dir_all(&managed_dir).expect("建托管目录");
+    std::fs::write(managed_dir.join(executable_name), b"managed").expect("写托管 SteamCMD");
+    let (_, body) = call(app.clone(), get_with_token("/api/tools/status")).await;
+    assert_eq!(
+        body["steamcmd"],
+        serde_json::json!({"available": true, "managed": true}),
+        "{body}"
+    );
+
+    let configured = format!("{}", custom_dir.display());
+    let (status, body) = call(
+        app.clone(),
+        patch_json_with_token(&serde_json::json!({"steamcmd_path": configured}).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["steamcmd_path"], configured, "{body}");
+    assert_eq!(body["steamcmd_validate_downloads"], true, "{body}");
+    assert_eq!(body["steamcmd_delete_before_update"], false, "{body}");
+    let (_, status_body) = call(app.clone(), get_with_token("/api/tools/status")).await;
+    assert_eq!(status_body["steamcmd"]["available"], true, "{status_body}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn tools_status_autodetects_instance_steamcmd_and_todds_and_persists_tool_settings() {
+    let root = unique_root("tools-autodetect");
+    let instance = root.join("instances").join("Default");
+    let steamcmd_dir = instance.join("steamcmd");
+    std::fs::create_dir_all(&steamcmd_dir).expect("建实例 SteamCMD 目录");
+    let steamcmd_name = if cfg!(windows) {
+        "steamcmd.exe"
+    } else {
+        "steamcmd.sh"
+    };
+    std::fs::write(steamcmd_dir.join(steamcmd_name), b"steamcmd").expect("写 SteamCMD");
+    let todds_dir = instance.join("todds");
+    std::fs::create_dir_all(&todds_dir).expect("建实例 TODDS 目录");
+    let todds_name = if cfg!(windows) { "todds.exe" } else { "todds" };
+    std::fs::write(todds_dir.join(todds_name), b"todds").expect("写 TODDS");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_probe(|| false);
+    let app = router(state.clone());
+
+    // 未注入、未配置路径：按 Python 版兼容布局自动识别实例下的 steamcmd/ 与 todds/。
+    let (status, body) = call(app.clone(), get_with_token("/api/tools/status")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["steamcmd"],
+        serde_json::json!({"available": true, "managed": false}),
+        "{body}"
+    );
+    assert_eq!(body["todds"]["available"], true, "{body}");
+    let (_, steam_body) = call(app.clone(), get_with_token("/api/steam/status")).await;
+    assert_eq!(steam_body["download"], true, "{steam_body}");
+
+    // PATCH steam_apikey：写入 settings.json、摘要不回显，metadata 转为可用。
+    let key = "0123456789abcdef0123456789abcdef";
+    let (status, patch_body) = call(
+        app.clone(),
+        patch_json_with_token(&serde_json::json!({ "steam_apikey": key }).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patch_body}");
+    assert!(patch_body.get("steam_apikey").is_none(), "{patch_body}");
+    assert!(!patch_body.to_string().contains(key), "{patch_body}");
+    let (_, steam_body) = call(app.clone(), get_with_token("/api/steam/status")).await;
+    assert_eq!(steam_body["metadata"], true, "{steam_body}");
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("settings.json")).expect("读设置"))
+            .expect("设置 JSON");
+    assert_eq!(saved["steam_apikey"], key);
+
+    // PATCH TODDS 设置：摘要与落盘字段一致，路径覆盖优先于自动识别。
+    let custom_dir = root.join("custom-todds");
+    std::fs::create_dir_all(&custom_dir).expect("建自定义 TODDS 目录");
+    std::fs::write(custom_dir.join(todds_name), b"todds").expect("写自定义 TODDS");
+    let custom_path = custom_dir.display().to_string();
+    let (status, body) = call(
+        app.clone(),
+        patch_json_with_token(
+            &serde_json::json!({
+                "todds_path": custom_path,
+                "todds_preset": "custom",
+                "todds_custom_command": "-p -t 4",
+                "todds_active_mods_target": false,
+                "todds_dry_run": true,
+                "todds_overwrite": true,
+                "auto_delete_orphaned_dds": true
+            })
+            .to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["todds_path"], custom_path, "{body}");
+    assert_eq!(body["todds_preset"], "custom", "{body}");
+    assert_eq!(body["todds_custom_command"], "-p -t 4", "{body}");
+    assert_eq!(body["todds_active_mods_target"], false, "{body}");
+    assert_eq!(body["todds_dry_run"], true, "{body}");
+    assert_eq!(body["todds_overwrite"], true, "{body}");
+    assert_eq!(body["auto_delete_orphaned_dds"], true, "{body}");
+
+    // 清空路径后回退自动识别，实例目录里的 TODDS 仍可用。
+    let (status, body) = call(
+        app.clone(),
+        patch_json_with_token(&serde_json::json!({ "todds_path": "" }).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, tools_body) = call(app.clone(), get_with_token("/api/tools/status")).await;
+    assert_eq!(tools_body["todds"]["available"], true, "{tools_body}");
+
+    // 非法字段返回 400 且不回显输入。
+    for payload in [
+        serde_json::json!({ "todds_preset": "fast" }),
+        serde_json::json!({ "steam_apikey": "too-short" }),
+    ] {
+        let (status, body) = call(app.clone(), patch_json_with_token(&payload.to_string())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{payload} -> {body}");
+        assert!(!body.to_string().contains("too-short"), "{body}");
+    }
+
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -5377,6 +5794,7 @@ async fn todds_runs_with_active_mod_paths_and_folder_clean_mode() {
     write_todds_settings(&root, serde_json::json!({}));
     let fake = write_fake_todds(&root, FakeTodds::Ok);
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_todds_host_autodetect(false);
     state.set_mods(vec![
         listed_at(&mod_a, "Test.ModA"),
         listed_at(&mod_b, "Test.ModB"),
@@ -5386,12 +5804,18 @@ async fn todds_runs_with_active_mod_paths_and_folder_clean_mode() {
 
     let (status, body) = call(app.clone(), get_with_token("/api/todds/status")).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, serde_json::json!({"available": false}));
+    assert_eq!(
+        body,
+        serde_json::json!({"available": false, "managed": false, "installed_version": null})
+    );
 
     state.set_todds(Some(fake));
     let (status, body) = call(app.clone(), get_with_token("/api/todds/status")).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, serde_json::json!({"available": true}));
+    assert_eq!(
+        body,
+        serde_json::json!({"available": true, "managed": false, "installed_version": null})
+    );
 
     let (status, response) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
     assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
@@ -5485,6 +5909,7 @@ async fn todds_run_rejects_unavailable_invalid_and_empty_preconditions() {
     let root = unique_root("todds-reject");
     write_todds_settings(&root, serde_json::json!({}));
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_todds_host_autodetect(false);
     let app = router(state.clone());
 
     let (status, body) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
@@ -5771,6 +6196,85 @@ async fn texture_convert_converts_selected_mod_pngs_and_reports_detail() {
 }
 
 #[tokio::test]
+async fn texture_convert_skips_official_content_by_default() {
+    let root = unique_root("texture-convert-official");
+    let official_dir = root.join("mods").join("Official");
+    write_png_file(&official_dir.join("Textures").join("core.png"), "png-core");
+    let dlc_dir = root.join("mods").join("Dlc");
+    write_png_file(&dlc_dir.join("Textures").join("royal.png"), "png-royal");
+    let mod_dir = root.join("mods").join("Mod");
+    write_png_file(&mod_dir.join("Textures").join("ok.png"), "png-ok");
+
+    write_todds_settings(&root, serde_json::json!({}));
+    let fake = write_fake_todds(&root, FakeTodds::Convert);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+
+    let mut official = listed_at(&official_dir, "Ludeon.RimWorld.Core");
+    official.mod_type = ModType::Ludeon;
+    // 本地副本若带 ludeon.rimworld* 包名同样按官方内容跳过。
+    let dlc = listed_at(&dlc_dir, "Ludeon.RimWorld.Royalty");
+    let official_id = official.path_hash.clone();
+    let dlc_id = dlc.path_hash.clone();
+    let item = listed_at(&mod_dir, "Test.Mod");
+    let id = item.path_hash.clone();
+    state.set_mods(vec![official, dlc, item]);
+    state.set_todds(Some(fake));
+    let app = router(state);
+
+    let body = serde_json::json!({"ids": [official_id, dlc_id, id]}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["converted"], 1, "实际：{task}");
+    assert_eq!(
+        task["detail"]["failed"],
+        serde_json::json!([]),
+        "实际：{task}"
+    );
+
+    let skipped = task["detail"]["skipped"].as_array().expect("skipped");
+    assert_eq!(skipped.len(), 2, "实际：{task}");
+    for entry in skipped {
+        assert_eq!(entry["file"], "", "实际：{entry}");
+        assert_eq!(entry["reason"], "official_expansion", "实际：{entry}");
+    }
+    let skipped_ids: Vec<&str> = skipped
+        .iter()
+        .filter_map(|entry| entry["id"].as_str())
+        .collect();
+    assert_eq!(
+        skipped_ids,
+        vec![official_id.as_str(), dlc_id.as_str()],
+        "实际：{task}"
+    );
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("图片转 DDS 完成：1 个文件（跳过 2 个）"),
+        "实际：{message}"
+    );
+
+    assert!(
+        mod_dir.join("Textures").join("ok.dds").is_file(),
+        "普通模组应转换"
+    );
+    assert!(
+        !official_dir.join("Textures").join("core.dds").exists(),
+        "官方本体不应转换"
+    );
+    assert!(
+        !dlc_dir.join("Textures").join("royal.dds").exists(),
+        "官方 DLC 不应转换"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
 async fn texture_convert_honours_skip_overwrite_and_rename() {
     let root = unique_root("texture-convert-policies");
     let mod_dir = root.join("mods").join("One");
@@ -5870,6 +6374,7 @@ async fn texture_convert_validates_requests_and_gates() {
     let root = unique_root("texture-convert-validate");
     write_todds_settings(&root, serde_json::json!({}));
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_todds_host_autodetect(false);
     let app = router(state.clone());
 
     for (body, reason) in [
@@ -5951,6 +6456,12 @@ async fn texture_convert_validates_requests_and_gates() {
         "不应回显根目录：{message}"
     );
 
+    let (_, tasks) = call(app.clone(), get_with_token("/api/tasks")).await;
+    assert!(
+        tasks["items"].as_array().is_some_and(Vec::is_empty),
+        "前置条件失败不应起任务：{tasks}"
+    );
+
     let no_textures = root.join("mods").join("NoTextures");
     std::fs::create_dir_all(no_textures.join("About")).expect("建目录");
     let no_tex = listed_at(&no_textures, "Test.NoTextures");
@@ -5962,13 +6473,23 @@ async fn texture_convert_validates_requests_and_gates() {
         post_json_with_token("/api/textures/convert", &body),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "没有可转换 PNG 不应报错：{response}"
+    );
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["progress"], 100, "实际：{task}");
+    assert_eq!(task["detail"]["converted"], 0, "实际：{task}");
+    assert_eq!(task["detail"]["skipped"], serde_json::json!([]));
+    assert_eq!(task["detail"]["failed"], serde_json::json!([]));
     assert!(
-        response["message"]
+        task["message"]
             .as_str()
             .unwrap_or_default()
             .contains("没有可转换"),
-        "实际：{response}"
+        "实际：{task}"
     );
 
     let official_dir = root.join("mods").join("Official");
@@ -5983,13 +6504,29 @@ async fn texture_convert_validates_requests_and_gates() {
         post_json_with_token("/api/textures/convert", &body),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+    assert_eq!(
+        status,
+        StatusCode::ACCEPTED,
+        "仅官方内容不应报错：{response}"
+    );
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["converted"], 0, "实际：{task}");
+    assert_eq!(
+        task["detail"]["skipped"],
+        serde_json::json!([{ "id": official_id, "file": "", "reason": "official_expansion" }]),
+        "实际：{task}"
+    );
     assert!(
-        response["message"]
+        task["message"]
             .as_str()
             .unwrap_or_default()
-            .contains("官方内容"),
-        "实际：{response}"
+            .contains("跳过 1 个"),
+        "实际：{task}"
+    );
+    assert!(
+        !official_dir.join("Textures").join("x.dds").exists(),
+        "官方内容不应转换"
     );
 
     let existing_dir = root.join("mods").join("Existing");
@@ -6005,19 +6542,26 @@ async fn texture_convert_validates_requests_and_gates() {
         post_json_with_token("/api/textures/convert", &body),
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+    assert_eq!(status, StatusCode::ACCEPTED, "全部跳过不应报错：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["converted"], 0, "实际：{task}");
+    assert_eq!(
+        task["detail"]["skipped"],
+        serde_json::json!([{ "id": existing_id, "file": "Textures/a.png", "reason": "exists" }]),
+        "实际：{task}"
+    );
     assert!(
-        response["message"]
+        task["message"]
             .as_str()
             .unwrap_or_default()
-            .contains("均已跳过"),
-        "实际：{response}"
+            .contains("0 个文件（跳过 1 个，目标 DDS 已存在或不可覆盖，可调整覆盖策略）"),
+        "实际：{task}"
     );
-
-    let (_, tasks) = call(app.clone(), get_with_token("/api/tasks")).await;
-    assert!(
-        tasks["items"].as_array().is_some_and(Vec::is_empty),
-        "前置条件失败不应起任务：{tasks}"
+    assert_eq!(
+        std::fs::read(existing_dir.join("Textures").join("a.dds")).expect("旧 DDS"),
+        b"old",
+        "skip 策略不应覆盖已有 DDS"
     );
 
     let readonly_root = unique_root("texture-convert-readonly");
@@ -6893,6 +7437,7 @@ async fn rentry_import_fetches_raw_replaces_active_and_reports_missing() {
     assert_eq!(body["missing"], serde_json::json!(["Missing.Mod"]));
     assert_eq!(body["not_installed"], serde_json::json!(["999"]));
     assert_eq!(body["skipped_invalid"], serde_json::json!(["Carol.Broken"]));
+    assert_eq!(body["changed"], true);
     assert!(!body.to_string().contains(secret), "响应不能回显授权码");
     assert_eq!(
         state.active_order(),
@@ -7604,6 +8149,7 @@ fn launch_app(root: &std::path::Path, settings: Value) -> AppState {
     std::fs::write(root.join("settings.json"), settings.to_string()).expect("写 settings.json");
 
     let state = AppState::with_token(Paths::from_root(root.to_path_buf()), Token::new(TOKEN));
+    state.set_todds_host_autodetect(false);
     state.set_mods(vec![listed(
         "C:/mods/Bob.Tools",
         "Bob.Tools",
@@ -7970,6 +8516,7 @@ async fn mods_import_parses_modsconfig_and_save_without_writing_disk() {
     );
     assert_eq!(summary["missing"], serde_json::json!(["Missing.Mod"]));
     assert_eq!(summary["skipped"], serde_json::json!(["Broken.Mod"]));
+    assert_eq!(summary["changed"], true, "激活顺序变化时 changed=true");
     assert_eq!(
         std::fs::read_to_string(&mods_config).expect("文件仍在"),
         original,
@@ -7989,8 +8536,58 @@ async fn mods_import_parses_modsconfig_and_save_without_writing_disk() {
     assert_eq!(status, StatusCode::OK, "{summary}");
     assert_eq!(summary["active"], serde_json::json!(["C:-mods-Carol.Core"]));
     assert_eq!(summary["skipped"], serde_json::json!(["Broken.Mod"]));
+    assert_eq!(summary["changed"], true);
     let (_, active) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
     assert_eq!(active["items"][0]["package_id"], "Carol.Core");
+
+    // 再次导入同一列表：不改变激活顺序，changed=false。
+    let (status, summary) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/import", &save_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(summary["changed"], false, "{summary}");
+
+    // 原始字节上传：跳过 JSON 文本与 64 MB 默认请求体限制，流式读取 meta/modIds，
+    // 存档正文里同名的嵌套 `<modIds>` 不影响结果。
+    let save_bytes = "<savegame><game><pawn><modIds><li>Fake.Mod</li></modIds></pawn></game>\
+                      <meta><modIds><li>Bob.Tools</li><li>Carol.Core</li></modIds></meta></savegame>";
+    let upload = Request::builder()
+        .method("POST")
+        .uri("/api/mods/import/upload?format=save")
+        .header("x-rimsort-token", TOKEN)
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(save_bytes))
+        .expect("构造上传请求");
+    let (status, summary) = call(app.clone(), upload).await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(
+        summary["active"],
+        serde_json::json!(["C:-mods-Bob.Tools", "C:-mods-Carol.Core"])
+    );
+    assert_eq!(summary["changed"], true);
+    for path in [
+        "/api/mods/import/upload",
+        "/api/mods/import/upload?format=zip",
+        "/api/mods/import/upload?format=save",
+    ] {
+        let body = if path.ends_with("format=save") {
+            "<savegame><meta>"
+        } else {
+            "<savegame/>"
+        };
+        let request = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("x-rimsort-token", TOKEN)
+            .header("content-type", "application/octet-stream")
+            .body(Body::from(body))
+            .expect("构造上传请求");
+        let (status, response) = call(app.clone(), request).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path} 响应：{response}");
+        assert_eq!(response["code"], "invalid_request");
+    }
 
     for bad in [
         r#"{"format":"zip","content":"x"}"#,
@@ -8011,6 +8608,41 @@ async fn mods_import_parses_modsconfig_and_save_without_writing_disk() {
         std::fs::read_to_string(&mods_config).expect("文件仍在"),
         original
     );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn mods_import_upload_accepts_save_larger_than_default_body_limit() {
+    let root = unique_root("mods-import-upload-large");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true),
+        listed("C:/mods/Carol.Core", "Carol.Core", "Core", true),
+    ]);
+    let app = router(state);
+
+    let mut save = String::with_capacity(66 * 1024 * 1024);
+    save.push_str("<?xml version=\"1.0\" encoding=\"utf-8\"?><savegame><game>");
+    let chunk = "<pawn><id>1</id><label>noise</label></pawn>\n";
+    while save.len() < 65 * 1024 * 1024 {
+        save.push_str(chunk);
+    }
+    save.push_str("</game><meta><modIds><li>Carol.Core</li></modIds></meta></savegame>");
+    assert!(
+        save.len() > 64 * 1024 * 1024,
+        "用例要覆盖默认 64 MB 请求体上限"
+    );
+
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/mods/import/upload?format=save")
+        .header("x-rimsort-token", TOKEN)
+        .header("content-type", "application/octet-stream")
+        .body(Body::from(save))
+        .expect("构造上传请求");
+    let (status, summary) = call(app, request).await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(summary["active"], serde_json::json!(["C:-mods-Carol.Core"]));
     std::fs::remove_dir_all(&root).ok();
 }
 
@@ -11141,4 +11773,1312 @@ async fn workshop_updates_lists_readonly_and_degrades() {
     std::fs::remove_dir_all(&root).ok();
     std::fs::remove_dir_all(&empty_root).ok();
     std::fs::remove_dir_all(&ghost_root).ok();
+}
+
+fn todds_exe_name_for_test() -> &'static str {
+    if cfg!(windows) { "todds.exe" } else { "todds" }
+}
+
+fn todds_test_zip() -> Vec<u8> {
+    use std::io::Write as _;
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (name, bytes) in [
+            (todds_exe_name_for_test(), b"fake-todds".as_slice()),
+            ("LICENSE", b"MIT".as_slice()),
+        ] {
+            writer.start_file(name, options).expect("写 ZIP 条目");
+            writer.write_all(bytes).expect("写 ZIP 内容");
+        }
+        writer.finish().expect("完成 ZIP");
+    }
+    cursor.into_inner()
+}
+
+fn todds_platform_asset(tag: &str) -> String {
+    rimsort_integrations::todds_install::select_asset_name(
+        tag,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    )
+    .expect("测试平台应有 TODDS 发布资产")
+}
+
+struct ToddsStub {
+    base: String,
+    tag: Arc<Mutex<String>>,
+    bad_zip: Arc<std::sync::atomic::AtomicBool>,
+}
+
+async fn spawn_todds_release_stub(tag: &str, zip_bytes: Vec<u8>) -> ToddsStub {
+    use axum::response::IntoResponse as _;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定 TODDS stub 端口");
+    let addr = listener.local_addr().expect("stub 地址");
+    let base = format!("http://{addr}");
+    let tag_state = Arc::new(Mutex::new(tag.to_string()));
+    let bad_zip = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let release_tag = tag_state.clone();
+    let release_base = base.clone();
+    let assets_fail = bad_zip.clone();
+    let assets_bytes = zip_bytes.clone();
+    let asset_zip = zip_bytes;
+    let app = Router::new()
+        .route(
+            "/repos/todds-encoder/todds/releases/latest",
+            axum::routing::get(move || {
+                let tag = release_tag.lock().expect("读取 stub tag").clone();
+                let asset_name = todds_platform_asset(&tag);
+                let url = format!("{release_base}/assets/{asset_name}");
+                async move {
+                    axum::Json(serde_json::json!({
+                        "tag_name": tag,
+                        "assets": [{
+                            "name": asset_name,
+                            "browser_download_url": url
+                        }]
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/assets/{name}",
+            axum::routing::get(move || {
+                let fail = assets_fail.clone();
+                let bytes = assets_bytes.clone();
+                async move {
+                    if fail.load(std::sync::atomic::Ordering::SeqCst) {
+                        return (
+                            [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+                            b"not a zip".to_vec(),
+                        )
+                            .into_response();
+                    }
+                    (
+                        [(axum::http::header::CONTENT_TYPE, "application/zip")],
+                        bytes,
+                    )
+                        .into_response()
+                }
+            }),
+        );
+    let _ = asset_zip;
+    tokio::spawn(async move {
+        axum::serve(listener, app)
+            .await
+            .expect("TODDS stub 服务运行");
+    });
+    ToddsStub {
+        base,
+        tag: tag_state,
+        bad_zip,
+    }
+}
+
+#[tokio::test]
+async fn todds_open_folder_resolves_configured_exe_and_falls_back_to_managed_dir() {
+    let root = unique_root("todds-open-folder");
+    let custom_dir = root.join("custom-todds");
+    std::fs::create_dir_all(&custom_dir).expect("建自定义 TODDS 目录");
+    let custom_exe = custom_dir.join(todds_exe_name_for_test());
+    std::fs::write(&custom_exe, b"todds").expect("写自定义 TODDS");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_todds_host_autodetect(false);
+    let opened: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+    let seen = opened.clone();
+    state.set_open_path_handler(move |path, reveal| {
+        assert!(!reveal, "打开文件夹不应带 reveal");
+        seen.lock().expect("记录打开目录").push(path.to_path_buf());
+        Ok(())
+    });
+    let app = router(state.clone());
+
+    let path_text = custom_exe.display().to_string();
+    let (status, body) = call(
+        app.clone(),
+        patch_json_with_token(&serde_json::json!({ "todds_path": path_text }).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(app.clone(), post_with_token("/api/todds/open-folder")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({ "opened": true }));
+    assert_eq!(
+        opened.lock().expect("读取打开目录").last(),
+        Some(&custom_dir),
+        "配置为可执行文件时打开其所在目录"
+    );
+
+    // 配置的路径不存在：400，且错误不包含本机路径。
+    let missing = root.join("missing-todds");
+    let missing_text = missing.display().to_string();
+    let (status, body) = call(
+        app.clone(),
+        patch_json_with_token(&serde_json::json!({ "todds_path": missing_text }).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(app.clone(), post_with_token("/api/todds/open-folder")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], "invalid_request", "{body}");
+    assert!(
+        !body.to_string().contains("missing-todds"),
+        "错误不应回显本机路径：{body}"
+    );
+
+    // 清空路径：无任何可解析 TODDS 时回退托管目录，并创建该目录。
+    let (status, body) = call(app.clone(), patch_json_with_token(r#"{"todds_path":""}"#)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let managed_dir = root.join("todds");
+    assert!(!managed_dir.exists());
+    let (status, body) = call(app.clone(), post_with_token("/api/todds/open-folder")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(managed_dir.is_dir(), "应先创建托管目录");
+    assert_eq!(
+        opened.lock().expect("读取打开目录").last(),
+        Some(&managed_dir)
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn todds_install_update_check_and_failure_from_stub_release() {
+    let root = unique_root("todds-install");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_todds_host_autodetect(false);
+    let stub = spawn_todds_release_stub("0.4.1", todds_test_zip()).await;
+    state.set_github_base(stub.base.clone());
+    let app = router(state.clone());
+
+    let (status, body) = call(app.clone(), get_with_token("/api/todds/status")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({"available": false, "managed": false, "installed_version": null})
+    );
+
+    let (status, body) = call(app.clone(), post_with_token("/api/todds/update/check")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "managed": false,
+            "installed_version": null,
+            "latest_version": "0.4.1",
+            "update_available": false
+        })
+    );
+
+    for payload in [r#"{"extra":1}"#, r#"{"reinstall":"yes"}"#] {
+        let (status, body) = call(
+            app.clone(),
+            post_json_with_token("/api/todds/install", payload),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{payload} -> {body}");
+        assert_eq!(body["code"], "invalid_request", "{body}");
+    }
+
+    // 与正在运行的 TODDS 任务互斥：已有 texture_convert 任务时返回 409。
+    let blocker = state
+        .try_create_exclusive_task("texture_convert", &[])
+        .expect("占位任务");
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/todds/install", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    state.cancel_task(&blocker.id);
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/todds/install", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["kind"], "todds_install", "{task}");
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["progress"], 100, "{task}");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(message.contains("TODDS 安装完成"), "{message}");
+    assert!(message.contains("0.4.1"), "{message}");
+    let managed_exe = root.join("todds").join(todds_exe_name_for_test());
+    assert!(managed_exe.is_file(), "托管目录应包含 TODDS 可执行文件");
+
+    let (status, body) = call(app.clone(), get_with_token("/api/todds/status")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({"available": true, "managed": true, "installed_version": "0.4.1"})
+    );
+    let (_, tools_body) = call(app.clone(), get_with_token("/api/tools/status")).await;
+    assert_eq!(tools_body["todds"]["available"], true, "{tools_body}");
+
+    // 已安装但未传 reinstall：400。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/todds/install", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (_, body) = call(app.clone(), post_with_token("/api/todds/update/check")).await;
+    assert_eq!(body["update_available"], false, "{body}");
+    assert_eq!(body["managed"], true, "{body}");
+    assert_eq!(body["installed_version"], "0.4.1", "{body}");
+
+    // stub 发布新版本：检查发现更新，reinstall=true 更新并清掉旧文件。
+    *stub.tag.lock().expect("改 stub tag") = "0.4.2".to_string();
+    let (status, body) = call(app.clone(), post_with_token("/api/todds/update/check")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "managed": true,
+            "installed_version": "0.4.1",
+            "latest_version": "0.4.2",
+            "update_available": true
+        })
+    );
+    std::fs::write(root.join("todds").join("stale.txt"), b"old").expect("写旧文件");
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/todds/install", r#"{"reinstall":true}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(message.contains("0.4.2"), "{message}");
+    assert!(
+        !root.join("todds").join("stale.txt").exists(),
+        "替换应清除旧文件"
+    );
+    let (_, body) = call(app.clone(), get_with_token("/api/todds/status")).await;
+    assert_eq!(body["installed_version"], "0.4.2", "{body}");
+
+    // 资产不是有效 ZIP：任务失败，旧安装与版本保留。
+    stub.bad_zip
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/todds/install", r#"{"reinstall":true}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "{task}");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(message.contains("TODDS 安装失败"), "{message}");
+    assert!(managed_exe.is_file(), "失败时旧可执行文件应保留");
+    let (_, body) = call(app.clone(), get_with_token("/api/todds/status")).await;
+    assert_eq!(body["installed_version"], "0.4.2", "{body}");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steam_apikey_import_legacy_copies_valid_key_and_refreshes_metadata() {
+    let root = unique_root("steam-legacy-key");
+    write_test_file(&root.join("settings.json"), b"{\"schema_version\":1}\n");
+    let legacy = root.join("legacy");
+    let instance_dir = legacy.join("instances").join("Alt");
+    std::fs::create_dir_all(&instance_dir).expect("建旧版实例目录");
+    write_test_file(&legacy.join("settings.json"), br#"{"steam_apikey":""}"#);
+    write_test_file(
+        &instance_dir.join("settings.json"),
+        br#"{"steam_apikey":" 0123456789abcdef0123456789abcdef "}"#,
+    );
+    let paths = Paths::from_root(&root).with_legacy_roots(vec![legacy]);
+    let state = AppState::with_token(paths, Token::new(TOKEN));
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/apikey/import-legacy", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["imported"], true);
+
+    let (_, steam) = call(app.clone(), get_with_token("/api/steam/status")).await;
+    assert_eq!(steam["metadata"], true, "{steam}");
+
+    let saved = std::fs::read_to_string(root.join("settings.json")).expect("读取当前设置");
+    let saved: Value = serde_json::from_str(&saved).expect("解析当前设置");
+    assert_eq!(saved["steam_apikey"], "0123456789abcdef0123456789abcdef");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steam_apikey_import_legacy_reports_false_when_key_missing_or_invalid() {
+    let root = unique_root("steam-legacy-key-none");
+    write_test_file(&root.join("settings.json"), b"{\"schema_version\":1}\n");
+    let legacy = root.join("legacy");
+    std::fs::create_dir_all(&legacy).expect("建旧版根");
+    write_test_file(
+        &legacy.join("settings.json"),
+        br#"{"steam_apikey":"too-short"}"#,
+    );
+    let paths = Paths::from_root(&root).with_legacy_roots(vec![legacy]);
+    let state = AppState::with_token(paths, Token::new(TOKEN));
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/apikey/import-legacy", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["imported"], false);
+
+    let (_, steam) = call(app, get_with_token("/api/steam/status")).await;
+    assert_eq!(steam["metadata"], false, "{steam}");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+// ---------------------------------------------------------------------------
+// TODDS 已转换标签（ADR 0025）
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn texture_convert_marks_todds_converted_and_persists_until_mod_changes() {
+    let root = unique_root("todds-tag-convert");
+    let mod_a = root.join("mods").join("ModA");
+    let mod_b = root.join("mods").join("ModB");
+    write_png_file(&mod_a.join("Textures").join("a.png"), "png-a");
+    write_png_file(&mod_b.join("Textures").join("b.png"), "png-b");
+    write_todds_settings(&root, serde_json::json!({}));
+    let fake = write_fake_todds(&root, FakeTodds::Convert);
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let mut item_a = listed_at(&mod_a, "Test.ModA");
+    item_a.path_hash = rimsort_core::hash::path_hash(&mod_a);
+    let mut item_b = listed_at(&mod_b, "Test.ModB");
+    item_b.path_hash = rimsort_core::hash::path_hash(&mod_b);
+    let official_dir = root.join("mods").join("Official");
+    let mut official = listed_at(&official_dir, "Ludeon.RimWorld.Core");
+    official.path_hash = rimsort_core::hash::path_hash(&official_dir);
+    official.mod_type = ModType::Ludeon;
+    state.set_mods(vec![item_a.clone(), item_b.clone(), official.clone()]);
+    state.set_todds(Some(fake.clone()));
+    let app = router(state.clone());
+
+    let body = serde_json::json!({
+        "ids": [item_a.path_hash, item_b.path_hash, official.path_hash]
+    })
+    .to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["converted"], 2, "实际：{task}");
+
+    for item in [&item_a, &item_b] {
+        let (status, detail) = call(
+            app.clone(),
+            get_with_token(&format!("/api/mods/{}", item.path_hash)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "实际：{detail}");
+        assert_eq!(detail["todds_converted"], true, "实际：{detail}");
+    }
+    let (_, detail_official) = call(
+        app.clone(),
+        get_with_token(&format!("/api/mods/{}", official.path_hash)),
+    )
+    .await;
+    assert_eq!(detail_official["todds_converted"], false);
+    let (_, list) = call(app.clone(), get_with_token("/api/mods?limit=50")).await;
+    let listed_a = list["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["id"] == item_a.path_hash)
+        .expect("列表应包含 ModA");
+    assert_eq!(listed_a["todds_converted"], true, "实际：{list}");
+
+    let state_path = root.join("todds-converted.json");
+    let raw = std::fs::read_to_string(&state_path).expect("状态文件应落盘");
+    assert!(
+        !raw.contains(root.to_string_lossy().as_ref()),
+        "不能落绝对路径"
+    );
+    let parsed: Value = serde_json::from_str(&raw).expect("状态文件应是 JSON");
+    assert_eq!(parsed["schema_version"], 1);
+    assert!(parsed["mods"].get(&item_a.path_hash).is_some());
+    assert!(parsed["mods"].get(&official.path_hash).is_none());
+
+    // 重启后仍保留标签。
+    let mod_c = root.join("mods").join("ModC");
+    write_png_file(&mod_c.join("Textures").join("c.png"), "png-c");
+    let mut item_c = listed_at(&mod_c, "Test.ModC");
+    item_c.path_hash = rimsort_core::hash::path_hash(&mod_c);
+    let restarted = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    restarted.set_mods(vec![
+        item_a.clone(),
+        item_b.clone(),
+        official.clone(),
+        item_c.clone(),
+    ]);
+    restarted.set_todds(Some(fake));
+    let app2 = router(restarted.clone());
+    let (_, detail_restart) = call(
+        app2.clone(),
+        get_with_token(&format!("/api/mods/{}", item_a.path_hash)),
+    )
+    .await;
+    assert_eq!(detail_restart["todds_converted"], true);
+
+    // 本次 converted == 0（全部 skipped）不改已有记录。
+    let skip_body =
+        serde_json::json!({"ids": [item_a.path_hash], "options": {"overwrite": "skip"}})
+            .to_string();
+    let (status, response) = call(
+        app2.clone(),
+        post_json_with_token("/api/textures/convert", &skip_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let skip_task =
+        wait_for_task(app2.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(skip_task["status"], "succeeded", "实际：{skip_task}");
+    assert_eq!(skip_task["detail"]["converted"], 0, "实际：{skip_task}");
+    let (_, detail_after_skip) = call(
+        app2.clone(),
+        get_with_token(&format!("/api/mods/{}", item_a.path_hash)),
+    )
+    .await;
+    assert_eq!(detail_after_skip["todds_converted"], true);
+
+    // 模组更新（About.xml 变化）→ 指纹失配，标签失效。
+    write_test_mod(&mod_a, "Test.ModA", None);
+    let (_, detail_changed) = call(
+        app2.clone(),
+        get_with_token(&format!("/api/mods/{}", item_a.path_hash)),
+    )
+    .await;
+    assert_eq!(
+        detail_changed["todds_converted"], false,
+        "实际：{detail_changed}"
+    );
+
+    // 失败不标记：FakeTodds::Ok 不产出 DDS，写回失败。
+    restarted.set_todds(Some(write_fake_todds(&root, FakeTodds::Ok)));
+    let fail_body = serde_json::json!({"ids": [item_c.path_hash]}).to_string();
+    let (status, response) = call(
+        app2.clone(),
+        post_json_with_token("/api/textures/convert", &fail_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let fail_task =
+        wait_for_task(app2.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(fail_task["status"], "failed", "实际：{fail_task}");
+    let (_, detail_c) = call(
+        app2.clone(),
+        get_with_token(&format!("/api/mods/{}", item_c.path_hash)),
+    )
+    .await;
+    assert_eq!(detail_c["todds_converted"], false, "实际：{detail_c}");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn corrupted_todds_state_file_degrades_without_breaking_mods() {
+    let root = unique_root("todds-tag-corrupt");
+    std::fs::write(root.join("todds-converted.json"), b"{not-json").expect("写坏状态文件");
+    let mod_dir = root.join("mods").join("Mod");
+    write_png_file(&mod_dir.join("Textures").join("a.png"), "png-a");
+    write_todds_settings(&root, serde_json::json!({}));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let mut item = listed_at(&mod_dir, "Test.Mod");
+    item.path_hash = rimsort_core::hash::path_hash(&mod_dir);
+    state.set_mods(vec![item.clone()]);
+    state.set_todds(Some(write_fake_todds(&root, FakeTodds::Convert)));
+    let app = router(state);
+
+    let (status, list) = call(app.clone(), get_with_token("/api/mods")).await;
+    assert_eq!(status, StatusCode::OK, "坏状态文件不应阻断列表：{list}");
+    let (status, detail) = call(
+        app.clone(),
+        get_with_token(&format!("/api/mods/{}", item.path_hash)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["todds_converted"], false);
+
+    let body = serde_json::json!({"ids": [item.path_hash]}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    let parsed: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("todds-converted.json")).expect("状态文件应重建"),
+    )
+    .expect("状态文件应是合法 JSON");
+    assert_eq!(parsed["schema_version"], 1);
+    assert!(parsed["mods"].get(&item.path_hash).is_some());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn todds_optimize_and_clean_update_todds_converted_state() {
+    let root = unique_root("todds-tag-run");
+    let local_dir = root.join("local");
+    let mod_a = local_dir.join("ModA");
+    write_png_file(&mod_a.join("Textures").join("a.png"), "png-a");
+    let mod_no_png = local_dir.join("NoPng");
+    std::fs::create_dir_all(&mod_no_png).expect("建模组目录");
+    let official_dir = local_dir.join("Official");
+    write_png_file(&official_dir.join("Textures").join("core.png"), "png-core");
+
+    let folder_settings = |dry_run: bool| {
+        serde_json::json!({
+            "todds_active_mods_target": false,
+            "todds_dry_run": dry_run,
+            "instances": {
+                "Default": {
+                    "name": "Default",
+                    "local_folder": local_dir.display().to_string()
+                }
+            }
+        })
+    };
+    write_todds_settings(&root, folder_settings(false));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let mut item_a = listed_at(&mod_a, "Test.ModA");
+    item_a.path_hash = rimsort_core::hash::path_hash(&mod_a);
+    let mut item_no = listed_at(&mod_no_png, "Test.NoPng");
+    item_no.path_hash = rimsort_core::hash::path_hash(&mod_no_png);
+    let mut official = listed_at(&official_dir, "Ludeon.RimWorld.Core");
+    official.path_hash = rimsort_core::hash::path_hash(&official_dir);
+    official.mod_type = ModType::Ludeon;
+    state.set_mods(vec![item_a.clone(), item_no.clone(), official.clone()]);
+    state.set_todds(Some(write_fake_todds(&root, FakeTodds::Ok)));
+    let app = router(state.clone());
+
+    let detail = |id: String| {
+        let app = app.clone();
+        async move {
+            let (status, body) = call(app, get_with_token(&format!("/api/mods/{id}"))).await;
+            assert_eq!(status, StatusCode::OK, "实际：{body}");
+            body["todds_converted"].clone()
+        }
+    };
+
+    // 目录目标：只在有 PNG 且非官方的模组上打标签。
+    let (status, response) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(detail(item_a.path_hash.clone()).await, true);
+    assert_eq!(detail(item_no.path_hash.clone()).await, false);
+    assert_eq!(detail(official.path_hash.clone()).await, false);
+
+    // 试运行 clean / optimize 不改状态。
+    write_todds_settings(&root, folder_settings(true));
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/todds/run", r#"{"action":"clean"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(detail(item_a.path_hash.clone()).await, true);
+
+    // 真正 clean 清除标签。
+    write_todds_settings(&root, folder_settings(false));
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/todds/run", r#"{"action":"clean"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(detail(item_a.path_hash.clone()).await, false);
+
+    // 试运行 optimize 不标记。
+    write_todds_settings(&root, folder_settings(true));
+    let (status, response) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(detail(item_a.path_hash.clone()).await, false);
+
+    // 激活列表目标：只命中激活的模组。
+    write_todds_settings(&root, serde_json::json!({"todds_active_mods_target": true}));
+    state.set_active_order(vec![item_a.path.clone()]);
+    let (status, response) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(detail(item_a.path_hash.clone()).await, true);
+    assert_eq!(detail(item_no.path_hash.clone()).await, false);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn mods_delete_actions_clear_todds_converted_state() {
+    let root = unique_root("todds-tag-delete");
+    let local = root.join("local");
+    let workshop = root.join("workshop");
+    let steamcmd = root.join("steamcmd");
+    let mod_all = local.join("ModAll");
+    write_test_mod(&mod_all, "Test.All", None);
+    let mod_keep = local.join("ModKeepDds");
+    write_test_mod(&mod_keep, "Test.KeepDds", None);
+    std::fs::write(mod_keep.join("A.dds"), b"dds").expect("写 dds");
+    std::fs::write(mod_keep.join("B.txt"), b"txt").expect("写 txt");
+    let mod_dds = local.join("ModDdsOnly");
+    write_test_mod(&mod_dds, "Test.DdsOnly", None);
+    std::fs::write(mod_dds.join("A.dds"), b"dds").expect("写 dds");
+    std::fs::write(mod_dds.join("B.txt"), b"txt").expect("写 txt");
+    write_delete_settings(&root, &local, &workshop, &steamcmd, -1, false);
+    let (state, mods) = boot_delete_state(&root);
+    let all = mods
+        .iter()
+        .find(|item| {
+            item.package_id()
+                .is_some_and(|id| id.as_str() == "Test.All")
+        })
+        .cloned()
+        .expect("ModAll");
+    let keep = mods
+        .iter()
+        .find(|item| {
+            item.package_id()
+                .is_some_and(|id| id.as_str() == "Test.KeepDds")
+        })
+        .cloned()
+        .expect("ModKeepDds");
+    let dds = mods
+        .iter()
+        .find(|item| {
+            item.package_id()
+                .is_some_and(|id| id.as_str() == "Test.DdsOnly")
+        })
+        .cloned()
+        .expect("ModDdsOnly");
+    state.mark_todds_converted(&[all.clone(), keep.clone(), dds.clone()]);
+    assert!(state.is_todds_converted(&all));
+    assert!(state.is_todds_converted(&keep));
+    assert!(state.is_todds_converted(&dds));
+    let app = router(state.clone());
+
+    for (action, id) in [
+        ("delete", all.path_hash.clone()),
+        ("delete_keep_dds", keep.path_hash.clone()),
+        ("delete_dds_only", dds.path_hash.clone()),
+    ] {
+        let body = serde_json::json!({"action": action, "ids": [id]}).to_string();
+        let (status, reply) =
+            call(app.clone(), post_json_with_token("/api/mods/delete", &body)).await;
+        assert_eq!(status, StatusCode::OK, "{action} -> {reply}");
+        assert_eq!(
+            reply["deleted"],
+            serde_json::json!([id]),
+            "{action} -> {reply}"
+        );
+    }
+    if let Some(after) = state.find_mod(&dds.path_hash) {
+        assert!(!state.is_todds_converted(&after));
+    }
+    let parsed: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("todds-converted.json")).expect("状态文件"),
+    )
+    .expect("状态文件 JSON");
+    for id in [&all.path_hash, &keep.path_hash, &dds.path_hash] {
+        assert!(parsed["mods"].get(id).is_none(), "{id} 应从状态文件中清除");
+    }
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn zip_overwrite_clears_todds_converted_and_abort_keeps_it() {
+    let root = unique_root("todds-tag-zip");
+    let local = root.join("game").join("Mods");
+    std::fs::create_dir_all(&local).expect("建本地模组目录");
+    write_test_mod(&local.join("BareZip"), "Test.Zip", None);
+    write_github_settings(&root, None, true, Some(&local));
+    let (state, mods) = boot_delete_state(&root);
+    let item = mods
+        .iter()
+        .find(|item| {
+            item.package_id()
+                .is_some_and(|id| id.as_str() == "Test.Zip")
+        })
+        .cloned()
+        .expect("BareZip");
+    state.mark_todds_converted(std::slice::from_ref(&item));
+    assert!(state.is_todds_converted(&item));
+    let app = router(state.clone());
+
+    let zip_v2 = zip_test_bytes(&[("About/About.xml", "<ModMetaData/>"), ("Defs/a.xml", "v2")]);
+    let (status, response) = call(
+        app.clone(),
+        post_zip_upload("BareZip.zip", None, zip_v2.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "实际：{task}");
+    assert!(state.is_todds_converted(&item), "冲突中止不应清除标签");
+
+    let (status, response) = call(
+        app.clone(),
+        post_zip_upload("BareZip.zip", Some("overwrite"), zip_v2),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    let parsed: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("todds-converted.json")).expect("状态文件"),
+    )
+    .expect("状态文件 JSON");
+    assert!(
+        parsed["mods"].get(&item.path_hash).is_none(),
+        "重装应清除记录"
+    );
+    if let Some(after) = state.find_mod(&item.path_hash) {
+        assert!(!state.is_todds_converted(&after));
+    }
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn git_update_clears_todds_converted_only_when_updated() {
+    let root = unique_root("todds-tag-git");
+    let local = root.join("game").join("Mods");
+    std::fs::create_dir_all(&local).expect("建本地模组目录");
+    write_github_settings(&root, None, true, Some(&local));
+    let source = root.join("source-mod");
+    create_git_repo(&source, "Test.GitMod", "Git Mod", true);
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    let app = router(state.clone());
+    let body = serde_json::json!({"url": file_url(&source)}).to_string();
+    let (status, response) =
+        call(app.clone(), post_json_with_token("/api/git/install", &body)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    let item = state
+        .mods()
+        .into_iter()
+        .find(|item| {
+            item.package_id()
+                .is_some_and(|id| id.as_str() == "Test.GitMod")
+        })
+        .expect("Git 模组应已扫描");
+    state.mark_todds_converted(std::slice::from_ref(&item));
+    assert!(state.is_todds_converted(&item));
+
+    std::fs::write(source.join("README.md"), b"upstream-v2").expect("改上游文件");
+    commit_git_repo(&source, "upstream v2");
+    let update_body = serde_json::json!({"ids": [item.path_hash]}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/git/update", &update_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["detail"]["updated"], 1, "实际：{task}");
+    let updated = state
+        .mods()
+        .into_iter()
+        .find(|candidate| candidate.path_hash == item.path_hash)
+        .expect("更新后仍应存在");
+    assert!(!state.is_todds_converted(&updated));
+
+    // UpToDate 不清除：重新标记后再更新一次（无新提交）。
+    state.mark_todds_converted(std::slice::from_ref(&updated));
+    assert!(state.is_todds_converted(&updated));
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/git/update", &update_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["detail"]["updated"], 0, "实际：{task}");
+    let unchanged = state
+        .mods()
+        .into_iter()
+        .find(|candidate| candidate.path_hash == updated.path_hash)
+        .expect("模组仍应存在");
+    assert!(state.is_todds_converted(&unchanged), "无需更新不应清除标签");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steam_download_clears_todds_converted_by_completed_pfid() {
+    let root = unique_root("todds-tag-steam");
+    let install = root.join("steam-content");
+    write_steam_settings(&root, Some(&install), None);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let mut a = listed_with_pfid("C:/mods/WorkshopA", "Test.A", "A", true, "111");
+    a.path_hash = rimsort_core::hash::path_hash(&a.path);
+    let mut b = listed_with_pfid("C:/mods/WorkshopB", "Test.B", "B", true, "222");
+    b.path_hash = rimsort_core::hash::path_hash(&b.path);
+    state.set_mods(vec![a.clone(), b.clone()]);
+    state.mark_todds_converted(&[a.clone(), b.clone()]);
+    assert!(state.is_todds_converted(&a));
+    state.set_steamcmd(Some(write_fake_steamcmd(&root, false)));
+    let app = router(state.clone());
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steam/download", r#"{"pfids":["111"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert!(!state.is_todds_converted(&a));
+    assert!(state.is_todds_converted(&b), "其他 pfid 的记录不应被清除");
+    let parsed: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("todds-converted.json")).expect("状态文件"),
+    )
+    .expect("状态文件 JSON");
+    assert!(parsed["mods"].get(&a.path_hash).is_none());
+    assert!(parsed["mods"].get(&b.path_hash).is_some());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn launch_todds_hook_marks_target_mods_converted() {
+    let root = unique_root("todds-tag-launch");
+    let mut settings = launch_base_settings(&root);
+    settings["auto_run_todds_before_launch"] = Value::Bool(true);
+    settings["instances"]["Default"]["launch_via_steam_protocol"] = Value::Bool(false);
+    let state = launch_app(&root, settings);
+    let mod_dir = root.join("local").join("HookMod");
+    write_png_file(&mod_dir.join("Textures").join("a.png"), "png-a");
+    let mut item = listed_at(&mod_dir, "Test.HookMod");
+    item.path_hash = rimsort_core::hash::path_hash(&mod_dir);
+    state.set_mods(vec![item.clone()]);
+    state.set_todds(Some(write_fake_todds(&root, FakeTodds::Ok)));
+    let (_, handler) = recording_launcher();
+    state.set_launch_handler(Some(handler));
+
+    let app = router(state.clone());
+    let (status, body) = call(app.clone(), post_with_token("/api/launch")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["detail"]["todds"]["status"], "succeeded", "{task}");
+    assert!(
+        state.is_todds_converted(&item),
+        "启动前 TODDS optimize 成功应写入已转换状态"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn settings_availability_checks_paths_sources_and_persists_snapshot() {
+    let root = unique_root("availability-main");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_availability_probe(|target| async move {
+        match target {
+            ProbeTarget::Http(url) if url.ends_with("/ok.zip") => ProbeOutcome::ok(),
+            ProbeTarget::Http(url) if url.ends_with("/missing.zip") => {
+                ProbeOutcome::failed("not_found")
+            }
+            ProbeTarget::GitRepo(repo) if repo.ends_with("/reachable.git") => ProbeOutcome::ok(),
+            _ => ProbeOutcome::failed("unreachable"),
+        }
+    });
+    let app = router(state.clone());
+
+    // 还没有快照：所有条目都是 unknown，提示前端触发检测。
+    let (status, body) = call(app.clone(), get_with_token("/api/settings/availability")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["stale"], true, "{body}");
+    assert!(body["checked_at"].is_null(), "{body}");
+    for key in [
+        "game_folder",
+        "config_folder",
+        "local_folder",
+        "workshop_folder",
+    ] {
+        assert_eq!(body["paths"][key]["state"], "unknown", "{key}: {body}");
+        assert!(body["paths"][key]["checked_at"].is_null(), "{key}: {body}");
+    }
+    for key in [
+        "steam",
+        "community_rules",
+        "no_version_warning",
+        "use_this_instead",
+        "rimworld_versions",
+    ] {
+        assert_eq!(body["sources"][key]["state"], "unknown", "{key}: {body}");
+    }
+
+    // 准备可用的 RimWorld 路径与来源配置。
+    let game_folder = fake_game_dir(&root.join("game"));
+    let local_folder = game_folder.join("Mods");
+    std::fs::create_dir_all(&local_folder).expect("建 Mods 目录");
+    let config_folder = root.join("config");
+    std::fs::create_dir_all(&config_folder).expect("建配置目录");
+    std::fs::write(config_folder.join("ModsConfig.xml"), "<ModsConfigData/>")
+        .expect("写 ModsConfig.xml");
+    let workshop_folder = root.join("workshop");
+    std::fs::create_dir_all(&workshop_folder).expect("建创意工坊目录");
+    let instance_body = serde_json::json!({
+        "game_folder": game_folder.display().to_string(),
+        "config_folder": config_folder.display().to_string(),
+        "local_folder": local_folder.display().to_string(),
+        "workshop_folder": workshop_folder.display().to_string(),
+    })
+    .to_string();
+    let (status, patched) = call(
+        app.clone(),
+        json_request("PATCH", "/api/instance", &instance_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+
+    let steam_file = root.join("steam-metadata.json");
+    std::fs::write(&steam_file, b"{}").expect("写本地元数据");
+    let settings_body = serde_json::json!({
+        "external_steam_metadata_source": "Configured file path",
+        "external_steam_metadata_file_path": steam_file.display().to_string(),
+        "external_community_rules_metadata_source": "Configured file path",
+        "external_community_rules_file_path": root.join("missing.json").display().to_string(),
+        "external_no_version_warning_metadata_source": "Disabled",
+        "external_use_this_instead_metadata_source": "Configured URL",
+        "external_use_this_instead_url": "https://probe.invalid/ok.zip",
+        "external_use_this_instead_repo_path": "https://github.com/example/UseThisInstead",
+        "external_rimworld_versions_metadata_source": "Configured git repository",
+        "external_rimworld_versions_repo_path": "https://github.com/example/reachable.git",
+    })
+    .to_string();
+    let (status, patched) = call(
+        app.clone(),
+        json_request("PATCH", "/api/settings", &settings_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+
+    // 重新检测并落盘。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/settings/availability/check", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["stale"], false, "{body}");
+    assert!(body["checked_at"].as_u64().is_some(), "{body}");
+    for key in [
+        "game_folder",
+        "config_folder",
+        "local_folder",
+        "workshop_folder",
+    ] {
+        assert_eq!(body["paths"][key]["state"], "available", "{key}: {body}");
+        assert!(body["paths"][key]["reason"].is_null(), "{key}: {body}");
+        assert!(
+            body["paths"][key]["checked_at"].as_u64().is_some(),
+            "{key}: {body}"
+        );
+    }
+    assert_eq!(body["sources"]["steam"]["state"], "available", "{body}");
+    assert_eq!(
+        body["sources"]["community_rules"]["state"], "unavailable",
+        "{body}"
+    );
+    assert_eq!(
+        body["sources"]["community_rules"]["reason"], "missing_file",
+        "{body}"
+    );
+    assert_eq!(
+        body["sources"]["no_version_warning"]["state"], "disabled",
+        "{body}"
+    );
+    assert_eq!(
+        body["sources"]["use_this_instead"]["state"], "available",
+        "{body}"
+    );
+    assert_eq!(
+        body["sources"]["rimworld_versions"]["state"], "available",
+        "{body}"
+    );
+
+    // 状态文件已持久化，且不落路径 / URL / 仓库地址（H12 / I1）。
+    let raw = std::fs::read_to_string(root.join("availability.json")).expect("读状态文件");
+    assert!(!raw.contains(&game_folder.display().to_string()), "{raw}");
+    assert!(!raw.contains("probe.invalid"), "{raw}");
+    assert!(!raw.contains("github.com"), "{raw}");
+    assert!(!raw.contains("steam-metadata.json"), "{raw}");
+
+    // 重启后 GET 直接读持久化快照，不重新探测。
+    let restarted = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    restarted.set_availability_probe(|_| async { ProbeOutcome::failed("unreachable") });
+    let (status, persisted) = call(
+        router(restarted),
+        get_with_token("/api/settings/availability"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{persisted}");
+    assert_eq!(persisted["stale"], false, "{persisted}");
+    assert_eq!(
+        persisted["paths"]["game_folder"]["state"], "available",
+        "{persisted}"
+    );
+    assert_eq!(
+        persisted["sources"]["steam"]["state"], "available",
+        "{persisted}"
+    );
+    assert_eq!(
+        persisted["sources"]["use_this_instead"]["state"], "available",
+        "{persisted}"
+    );
+
+    // 改配置后指纹失配：只有改动的条目变 unknown，其余仍用快照。
+    let change_body = serde_json::json!({
+        "external_use_this_instead_url": "https://probe.invalid/other.zip",
+    })
+    .to_string();
+    let (status, _) = call(
+        app.clone(),
+        json_request("PATCH", "/api/settings", &change_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, after_change) = call(app.clone(), get_with_token("/api/settings/availability")).await;
+    assert_eq!(after_change["stale"], true, "{after_change}");
+    assert_eq!(
+        after_change["sources"]["use_this_instead"]["state"], "unknown",
+        "{after_change}"
+    );
+    assert_eq!(
+        after_change["sources"]["steam"]["state"], "available",
+        "{after_change}"
+    );
+
+    // 目录被删后重新检测：路径标签变为不可用并给出原因。
+    std::fs::remove_dir_all(&workshop_folder).expect("删创意工坊目录");
+    let (status, refreshed) = call(
+        app.clone(),
+        post_json_with_token("/api/settings/availability/check", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{refreshed}");
+    assert_eq!(
+        refreshed["paths"]["workshop_folder"]["state"], "unavailable",
+        "{refreshed}"
+    );
+    assert_eq!(
+        refreshed["paths"]["workshop_folder"]["reason"], "dir_missing",
+        "{refreshed}"
+    );
+    assert_eq!(
+        refreshed["sources"]["use_this_instead"]["state"], "unavailable",
+        "{refreshed}"
+    );
+    assert_eq!(
+        refreshed["sources"]["use_this_instead"]["reason"], "unreachable",
+        "{refreshed}"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn settings_availability_reports_unavailable_path_reasons_and_unset() {
+    let root = unique_root("availability-reasons");
+    let empty_game = root.join("empty-game");
+    let empty_config = root.join("empty-config");
+    let stray_local = root.join("stray-mods");
+    std::fs::create_dir_all(&empty_game).expect("建空游戏目录");
+    std::fs::create_dir_all(&empty_config).expect("建空配置目录");
+    std::fs::create_dir_all(&stray_local).expect("建无关目录");
+    let missing_workshop = root.join("no-workshop");
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "current_instance": "Default",
+        "instances": {
+            "Default": {
+                "name": "Default",
+                "game_folder": empty_game.display().to_string(),
+                "config_folder": empty_config.display().to_string(),
+                "local_folder": stray_local.display().to_string(),
+                "workshop_folder": missing_workshop.display().to_string(),
+            }
+        }
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("预置设置");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_availability_probe(|_| async { ProbeOutcome::failed("unreachable") });
+    let app = router(state);
+
+    let (status, body) = call(
+        app,
+        post_json_with_token("/api/settings/availability/check", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["paths"]["game_folder"]["state"], "unavailable",
+        "{body}"
+    );
+    assert_eq!(
+        body["paths"]["game_folder"]["reason"], "no_executable",
+        "{body}"
+    );
+    assert_eq!(
+        body["paths"]["config_folder"]["state"], "unavailable",
+        "{body}"
+    );
+    assert_eq!(
+        body["paths"]["config_folder"]["reason"], "no_mods_config",
+        "{body}"
+    );
+    assert_eq!(
+        body["paths"]["local_folder"]["state"], "unavailable",
+        "{body}"
+    );
+    assert_eq!(
+        body["paths"]["local_folder"]["reason"], "not_mods_subdir",
+        "{body}"
+    );
+    assert_eq!(
+        body["paths"]["workshop_folder"]["state"], "unavailable",
+        "{body}"
+    );
+    assert_eq!(
+        body["paths"]["workshop_folder"]["reason"], "dir_missing",
+        "{body}"
+    );
+    // 默认设置五个来源都是 Configured URL，探测失败 → 不可访问。
+    assert_eq!(body["sources"]["steam"]["state"], "unavailable", "{body}");
+    assert_eq!(body["sources"]["steam"]["reason"], "unreachable", "{body}");
+    // 响应的错误原因不含路径 / URL。
+    let serialized = body.to_string();
+    assert!(
+        !serialized.contains(&empty_game.display().to_string()),
+        "{serialized}"
+    );
+    assert!(!serialized.contains("github.com"), "{serialized}");
+
+    // 空路径 → unset。
+    let empty_root = unique_root("availability-unset");
+    let empty_state = AppState::with_token(Paths::from_root(empty_root.clone()), Token::new(TOKEN));
+    empty_state.set_availability_probe(|_| async { ProbeOutcome::ok() });
+    let (status, empty_body) = call(
+        router(empty_state),
+        post_json_with_token("/api/settings/availability/check", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{empty_body}");
+    for key in [
+        "game_folder",
+        "config_folder",
+        "local_folder",
+        "workshop_folder",
+    ] {
+        assert_eq!(
+            empty_body["paths"][key]["state"], "unset",
+            "{key}: {empty_body}"
+        );
+    }
+
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&empty_root).ok();
+}
+
+#[tokio::test]
+async fn settings_availability_probes_configured_url_over_loopback() {
+    let stub = Router::new()
+        .route(
+            "/ok.zip",
+            axum::routing::get(|| async { (StatusCode::OK, "zip") }),
+        )
+        .route(
+            "/missing.zip",
+            axum::routing::get(|| async { StatusCode::NOT_FOUND }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定可用性 stub 端口");
+    let addr = listener.local_addr().expect("stub 地址");
+    tokio::spawn(async move {
+        axum::serve(listener, stub).await.expect("stub 服务运行");
+    });
+
+    let root = unique_root("availability-loopback");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+    // 关掉其余来源的探测，只留两条配置 URL 指向回环 stub。
+    let body = serde_json::json!({
+        "external_steam_metadata_source": "Disabled",
+        "external_community_rules_metadata_source": "Configured URL",
+        "external_community_rules_url": format!("http://{addr}/ok.zip"),
+        "external_no_version_warning_metadata_source": "Disabled",
+        "external_use_this_instead_metadata_source": "Configured URL",
+        "external_use_this_instead_url": format!("http://{addr}/missing.zip"),
+        "external_rimworld_versions_metadata_source": "Disabled",
+    })
+    .to_string();
+    let (status, patched) = call(app.clone(), json_request("PATCH", "/api/settings", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+
+    let (status, report) = call(
+        app,
+        post_json_with_token("/api/settings/availability/check", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{report}");
+    assert_eq!(report["sources"]["steam"]["state"], "disabled", "{report}");
+    assert_eq!(
+        report["sources"]["community_rules"]["state"], "available",
+        "{report}"
+    );
+    assert_eq!(
+        report["sources"]["use_this_instead"]["state"], "unavailable",
+        "{report}"
+    );
+    assert_eq!(
+        report["sources"]["use_this_instead"]["reason"], "not_found",
+        "{report}"
+    );
+    assert_eq!(
+        report["sources"]["rimworld_versions"]["state"], "disabled",
+        "{report}"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
 }

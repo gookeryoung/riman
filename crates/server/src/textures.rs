@@ -1,9 +1,9 @@
 //! `POST /api/textures/convert`：选中模组内 PNG 纹理批量转 DDS（ADR 0023）。
 //!
 //! 领域规则在 `rimsort_core::textures::plan_mod_textures`（只扫 `<模组>/Textures/`、
-//! 处理覆盖策略与相对路径）；本模块负责 HTTP 校验、只读 / TODDS / 官方内容门控、
-//! 隔离暂存目录、调用 TODDS 以及把结果原子写回目标 `.dds`。请求、响应、任务文案与
-//! `detail` 都不含真实绝对路径（H12）。
+//! 处理覆盖策略与相对路径）；本模块负责 HTTP 校验、只读 / TODDS 门控、跳过官方
+//! 内容、隔离暂存目录、调用 TODDS 以及把结果原子写回目标 `.dds`。请求、响应、任务
+//! 文案与 `detail` 都不含真实绝对路径（H12）。
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -130,8 +130,8 @@ pub struct TextureConvertDetail {
 /// `POST /api/textures/convert`：body `{ ids, options? }`，返回 `202 + task_id`。
 ///
 /// 校验顺序：字段 / 选项 `400` → 设置只读 `409` → TODDS 不可用 `400` →
-/// 未知 id `404` → 官方内容 `400` → 没有可转换 PNG `400` → 已有 TODDS / 转换任务
-/// `409`。所有拒绝都发生在建任务与写盘之前。
+/// 未知 id `404` → 已有 TODDS / 转换任务 `409`。官方内容跳过、没有可转换 PNG
+/// 或全部候选被跳过都不算错误：仍创建任务并直接以 `succeeded` 结束（0 个文件）。
 pub async fn convert(
     State(state): State<AppState>,
     Json(body): Json<Value>,
@@ -153,32 +153,23 @@ pub async fn convert(
     }
 
     let mut targets = Vec::with_capacity(request.ids.len());
+    let mut skipped: Vec<TextureEntry> = Vec::new();
     for id in &request.ids {
         let Some(item) = state.find_mod(id) else {
             return Err(ApiError::not_found("模组不存在或已被删除"));
         };
         if is_official_expansion(&item) || item.mod_type == ModType::Ludeon {
-            return Err(ApiError::invalid_request(
-                "官方内容不支持转换为 DDS，请只选择已订阅的模组",
-            ));
+            skipped.push(entry(&item.path_hash, "", "official_expansion"));
+            continue;
         }
         targets.push(item);
     }
 
     let mut jobs: Vec<TextureJob> = Vec::new();
-    let mut skipped: Vec<TextureEntry> = Vec::new();
     for item in &targets {
         let plan = plan_mod_textures(&item.path_hash, &item.path, &request.options);
         jobs.extend(plan.files);
         skipped.extend(plan.skipped.into_iter().map(entry_from_skip));
-    }
-    if jobs.is_empty() {
-        let message = if skipped.is_empty() {
-            "所选模组没有可转换的 PNG 纹理（仅处理 Textures/ 目录下的 PNG）"
-        } else {
-            "所选模组的 PNG 纹理均已跳过（目标 DDS 已存在或不可覆盖，可调整覆盖策略）"
-        };
-        return Err(ApiError::invalid_request(message));
     }
 
     let task = state
@@ -230,6 +221,29 @@ async fn run_conversion(
     jobs: Vec<TextureJob>,
     skipped: Vec<TextureEntry>,
 ) {
+    if jobs.is_empty() {
+        let message = if skipped.is_empty() {
+            "所选模组没有可转换的 PNG 纹理（仅处理 Textures/ 目录下的 PNG）".to_string()
+        } else if skipped
+            .iter()
+            .any(|entry| matches!(entry.reason.as_str(), "exists" | "not_allowed"))
+        {
+            format!(
+                "图片转 DDS 完成：0 个文件（跳过 {} 个，目标 DDS 已存在或不可覆盖，可调整覆盖策略）",
+                skipped.len()
+            )
+        } else {
+            format!("图片转 DDS 完成：0 个文件（跳过 {} 个）", skipped.len())
+        };
+        state.update_task_with_detail(
+            &task_id,
+            TaskStatus::Succeeded,
+            Some(100),
+            message,
+            Some(detail_json(0, &skipped, &[])),
+        );
+        return;
+    }
     let total = jobs.len();
     if state
         .update_task(
@@ -358,15 +372,31 @@ async fn run_conversion(
                 return;
             }
             let mut converted = 0usize;
+            let mut converted_ids: Vec<String> = Vec::new();
             for (_index, job, staged_dds) in staged {
                 match publish_dds(&staged_dds, &job.target, &task_id) {
-                    Ok(()) => converted += 1,
+                    Ok(()) => {
+                        converted += 1;
+                        if !converted_ids.contains(&job.id) {
+                            converted_ids.push(job.id);
+                        }
+                    }
                     Err(reason) => {
                         failed.push(entry(&job.id, &job.file, reason));
                     }
                 }
             }
             let _ = std::fs::remove_dir_all(&staging);
+            // ADR 0025 D5：本次有文件写入且该模组没有失败条目才标记。
+            let to_mark: Vec<_> = state
+                .mods()
+                .into_iter()
+                .filter(|item| {
+                    converted_ids.iter().any(|id| id == &item.path_hash)
+                        && !failed.iter().any(|entry| entry.id == item.path_hash)
+                })
+                .collect();
+            state.mark_todds_converted(&to_mark);
             let detail = detail_json(converted, &skipped, &failed);
             if failed.is_empty() {
                 let message = if skipped.is_empty() {
