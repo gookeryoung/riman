@@ -1,6 +1,6 @@
 # ADR 0028: GitHub Release 模组生命周期
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-17
 Related: ADR 0006（Git / GitHub 集成）、ADR 0012（对齐路线 P4 Git / GitHub 生命周期）、ADR 0022（Git 更新与 ZIP 安装）；S0004、S0014
 相关约束：H1、H4、H5、H6、H12、H14、H18、H19
@@ -121,14 +121,14 @@ CREATE TABLE IF NOT EXISTS github_mods (
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `crates/core/src/aux_db/mod.rs`、`crates/core/src/lib.rs`、`crates/integrations/src/github/mod.rs`、`crates/integrations/src/github/mods.rs`、`crates/server/src/github_mods.rs`、`crates/server/src/github.rs`、`crates/server/src/app_update.rs`、`crates/server/src/state.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/GitHubModsDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `crates/core/src/aux_db/mod.rs`（`github_mods_roundtrip_and_delete`）、`crates/integrations/src/github/mods.rs`（6 单测）、`crates/server/src/github_mods.rs`（3 单测，含 HEAD 克隆）、`crates/server/tests/api_e2e.rs`（`github_mods_*` 2 个 E2E）、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`；`make check`、`make ui`、`npm test -- --run`（172 passed）全绿 | — |
+| P0 | 已落地 | `crates/core/src/aux_db/mod.rs`、`crates/core/src/lib.rs`、`crates/integrations/src/github/mod.rs`、`crates/integrations/src/github/mods.rs`、`crates/server/src/github_mods.rs`、`crates/server/src/github.rs`、`crates/server/src/app_update.rs`、`crates/server/src/state.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/GitHubModsDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `crates/core/src/aux_db/mod.rs`（`github_mods_roundtrip_and_delete`）、`crates/integrations/src/github/mods.rs`（6 单测）、`crates/server/src/github_mods.rs`（3 单测，含 HEAD 克隆）、`crates/server/tests/api_e2e.rs`（`github_mods_*` 2 个 E2E）、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`；`make check`、`make ui`、`npm test -- --run`（172 passed）全绿 | 99ecac0 |
 | P1 | 未开始 | — | — | — |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Implemented，P0（本次提交）已落地（GitHub Release 模组安装 / 跟踪 / 检查 / 版本切换 / 删除联动 / 前端弹窗）。
+- 当前阶段：Implemented，P0（提交 `99ecac0`）已落地（GitHub Release 模组安装 / 跟踪 / 检查 / 版本切换 / 删除联动 / 前端弹窗）。
 - 已完成：D1–D7 P0 落地（`aux.db` `github_mods` 表与 CRUD、`AuxStore::delete` 联动清理避免外键阻塞、GitHub 仓库 / Release / 资产解析与 `download_limited` 64 MiB 限流、`GET/POST/PATCH /api/github/mods*` 5 端点与 `github-mod` 互斥任务、原子替换与失败回滚、`GitHubModsDialog` 与 `ModsPage` 入口、api / mock / i18n 与测试、S0014 规格及 README 索引）；已核对 `make check`、`make ui`、`npm test -- --run` 全绿。
 - 下一步：P1 实现按 `auto_update` 自动更新、转换为 Git 跟踪、Release 列表持久化缓存与发布前真实 GitHub 在线冒烟；ADR 0012 P4 代码子项完成后待外部在线冒烟再改「已落地」。
 - 已知坑：`aux.db` 删除必须由 `AuxStore::delete` 先删 `github_mods` 再删 `auxiliary_metadata`（SQLite 外键顺序敏感）；`POST /api/github/mods/check` 即使只指定部分 `ids` 也返回全部跟踪项，单项错误仅写 `check_error`；版本 / 资产错误在 `202` 任务内失败而非提交时 400；多 ZIP 资产必须由请求 `asset` 精确指定，源码 zip 只按名称前缀 `source code` 排除；Release 缓存只在 `AppState` 内存中，服务重启后需重新检查；`github-mod` 与 `git-install` / `zip-install` 互斥；测试 stub 需同时提供 `/repos/{owner}/{repo}/releases` 与资产下载路由。
