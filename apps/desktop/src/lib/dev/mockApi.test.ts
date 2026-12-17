@@ -190,4 +190,32 @@ describe("mockApi ADR 0016", () => {
     await expect(api.updateGitMods([])).rejects.toMatchObject({ code: "invalid_request" });
     await expect(api.checkGitMods(["missing"])).rejects.toMatchObject({ code: "invalid_request" });
   });
+
+  it("图片转 DDS mock 校验选模组 / 选项并返回 texture_convert 任务", async () => {
+    const api = createMockApi();
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const page = await api.listMods({ ...defaultQuery("inactive") });
+    const local = page.items.find((item) => item.source === "local" || item.source === "workshop");
+    const expansion = page.items.find((item) => item.source === "expansion");
+    expect(local).toBeTruthy();
+    if (!local) return;
+
+    const ref = await api.runTextureConvert({
+      ids: [local.id],
+      options: { format: "bc7", mipmaps: false, fix_size: true, overwrite: "rename" },
+    });
+    const task = (await api.listTasks()).items.find((item) => item.id === ref.task_id);
+    expect(task?.kind).toBe("texture_convert");
+    await expect(api.runTextureConvert({ ids: [] })).rejects.toMatchObject({
+      code: "invalid_request",
+    });
+    await expect(api.runTextureConvert({ ids: ["missing"] })).rejects.toMatchObject({
+      code: "not_found",
+    });
+    if (expansion) {
+      await expect(api.runTextureConvert({ ids: [expansion.id] })).rejects.toMatchObject({
+        code: "invalid_request",
+      });
+    }
+  });
 });

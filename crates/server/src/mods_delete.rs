@@ -109,7 +109,7 @@ fn failure(item: &ListedMod, reason: &str) -> ModDeleteFailure {
     }
 }
 
-fn is_official_expansion(item: &ListedMod) -> bool {
+pub(crate) fn is_official_expansion(item: &ListedMod) -> bool {
     if item.mod_type == ModType::Ludeon {
         return true;
     }

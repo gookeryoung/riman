@@ -5035,6 +5035,8 @@ enum FakeTodds {
     Ok,
     Fail,
     Slow,
+    /// 模拟 `todds -f ... <路径列表>`：为列表里的每个暂存 PNG 生成同名 `.dds`。
+    Convert,
 }
 
 /// 跨平台假 TODDS：把收到的参数与路径列表内容写到脚本所在目录，便于断言参数口径。
@@ -5045,12 +5047,16 @@ fn write_fake_todds(root: &std::path::Path, behavior: FakeTodds) -> PathBuf {
             FakeTodds::Ok => "fake-todds-ok.cmd",
             FakeTodds::Fail => "fake-todds-fail.cmd",
             FakeTodds::Slow => "fake-todds-slow.cmd",
+            FakeTodds::Convert => "fake-todds-convert.cmd",
         };
         let path = root.join(name);
         let tail = match behavior {
             FakeTodds::Ok => "echo Processed %LAST%\r\nexit /b 0\r\n",
             FakeTodds::Fail => "echo todds failed 1>&2\r\nexit /b 7\r\n",
             FakeTodds::Slow => "ping -n 3 127.0.0.1 >nul\r\nexit /b 0\r\n",
+            FakeTodds::Convert => {
+                "if defined LAST if exist \"%LAST%\" (\r\n  for /f \"usebackq delims=\" %%L in (\"%LAST%\") do echo(fake-dds>\"%%~dpLtexture.dds\"\r\n)\r\nexit /b 0\r\n"
+            }
         };
         let script = format!(
             "@echo off\r\n\
@@ -5079,12 +5085,16 @@ fn write_fake_todds(root: &std::path::Path, behavior: FakeTodds) -> PathBuf {
             FakeTodds::Ok => "fake-todds-ok.sh",
             FakeTodds::Fail => "fake-todds-fail.sh",
             FakeTodds::Slow => "fake-todds-slow.sh",
+            FakeTodds::Convert => "fake-todds-convert.sh",
         };
         let path = root.join(name);
         let tail = match behavior {
             FakeTodds::Ok => "echo \"Processed $last\"\nexit 0\n",
             FakeTodds::Fail => "echo \"todds failed\" >&2\nexit 7\n",
             FakeTodds::Slow => "exec sleep 5\n",
+            FakeTodds::Convert => {
+                "if [ -n \"$last\" ] && [ -f \"$last\" ]; then\n  while IFS= read -r line; do\n    [ -z \"$line\" ] && continue\n    printf 'fake-dds' > \"${line%.*}.dds\"\n  done < \"$last\"\nfi\nexit 0\n"
+            }
         };
         let script = format!(
             "#!/bin/sh\n\
@@ -5360,6 +5370,484 @@ async fn todds_conflict_and_cancel_do_not_leave_task_running() {
         .expect("任务应仍在列表");
     assert_eq!(task["status"], "cancelled", "迟到结果不能覆盖取消：{task}");
     assert_eq!(task["message"], "已取消");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+// ---------------------------------------------------------------------------
+// 图片转 DDS（ADR 0023）
+// ---------------------------------------------------------------------------
+
+fn write_png_file(path: &std::path::Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("创建纹理目录");
+    }
+    std::fs::write(path, content.as_bytes()).expect("写 PNG fixture");
+}
+
+fn read_task_detail_entry(value: &Value) -> (&str, &str, &str) {
+    (
+        value["id"].as_str().unwrap_or_default(),
+        value["file"].as_str().unwrap_or_default(),
+        value["reason"].as_str().unwrap_or_default(),
+    )
+}
+
+#[tokio::test]
+async fn texture_convert_converts_selected_mod_pngs_and_reports_detail() {
+    let root = unique_root("texture-convert");
+    let mod_a = root.join("mods").join("ModA");
+    let mod_b = root.join("mods").join("ModB");
+    write_png_file(
+        &mod_a.join("Textures").join("Things").join("Wall.PNG"),
+        "png-a",
+    );
+    write_png_file(&mod_a.join("Textures").join("icon.png"), "png-icon");
+    write_png_file(&mod_a.join("About").join("Preview.png"), "preview");
+    write_png_file(&mod_b.join("Textures").join("b.png"), "png-b");
+    std::fs::write(mod_a.join("Textures").join("readme.txt"), b"x").expect("写非 PNG");
+
+    write_todds_settings(&root, serde_json::json!({}));
+    let fake = write_fake_todds(&root, FakeTodds::Convert);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let item_a = listed_at(&mod_a, "Test.ModA");
+    let item_b = listed_at(&mod_b, "Test.ModB");
+    let id_a = item_a.path_hash.clone();
+    let id_b = item_b.path_hash.clone();
+    state.set_mods(vec![item_a, item_b]);
+    state.set_todds(Some(fake));
+    let app = router(state);
+
+    let body = serde_json::json!({
+        "ids": [id_a, id_b],
+        "options": {
+            "format": "auto",
+            "mipmaps": false,
+            "fix_size": false,
+            "overwrite": "skip"
+        }
+    })
+    .to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task_id = response["task_id"].as_str().expect("task_id").to_string();
+    let task = wait_for_task(app.clone(), &task_id).await;
+    assert_eq!(task["kind"], "texture_convert", "实际：{task}");
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["progress"], 100, "实际：{task}");
+    assert_eq!(task["detail"]["converted"], 3, "实际：{task}");
+    assert_eq!(
+        task["detail"]["skipped"],
+        serde_json::json!([]),
+        "实际：{task}"
+    );
+    assert_eq!(
+        task["detail"]["failed"],
+        serde_json::json!([]),
+        "实际：{task}"
+    );
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("图片转 DDS 完成：3 个文件"),
+        "实际：{message}"
+    );
+    assert!(
+        !task.to_string().contains(&root.display().to_string()),
+        "任务 detail / message 不能泄露绝对路径：{task}"
+    );
+
+    for path in [
+        mod_a.join("Textures").join("Things").join("Wall.dds"),
+        mod_a.join("Textures").join("icon.dds"),
+        mod_b.join("Textures").join("b.dds"),
+    ] {
+        let text =
+            std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("应生成 {}", path.display()));
+        assert_eq!(text.trim(), "fake-dds", "输出内容异常：{path:?}");
+    }
+    assert!(
+        !mod_a.join("About").join("Preview.dds").exists(),
+        "About/Preview.png 不参与转换"
+    );
+    assert!(
+        mod_a.join("Textures").join("readme.txt").exists(),
+        "非 PNG 文件保持原样"
+    );
+    assert_eq!(
+        std::fs::read_to_string(mod_a.join("Textures").join("icon.png")).expect("PNG 保留"),
+        "png-icon",
+        "源 PNG 应保留"
+    );
+
+    let args = std::fs::read_to_string(root.join("todds-args.txt")).expect("脚本应记录参数");
+    let args: Vec<&str> = args.lines().collect();
+    assert_eq!(
+        &args[..8],
+        &["-f", "BC1", "-af", "BC7", "-o", "-vf", "-nm", "-p"],
+        "实际参数：{args:?}"
+    );
+    assert_eq!(args.len(), 10, "实际参数：{args:?}");
+    assert_eq!(args[8], "-t");
+    assert!(args[9].ends_with("list.txt"), "实际参数：{args:?}");
+    assert!(
+        !args.contains(&"-fs"),
+        "fix_size=false 不应带 -fs：{args:?}"
+    );
+
+    let seen =
+        std::fs::read_to_string(root.join("todds-paths-seen.txt")).expect("脚本应读到暂存路径列表");
+    let staged: Vec<&str> = seen.lines().collect();
+    assert_eq!(staged.len(), 3, "只应把选中的 3 个 PNG 交给 TODDS：{seen}");
+    for line in &staged {
+        assert!(
+            line.starts_with(
+                &root
+                    .join("cache")
+                    .join("texture-convert")
+                    .display()
+                    .to_string()
+            ) && line.ends_with("texture.png"),
+            "应使用隔离暂存文件：{line}"
+        );
+        assert!(!line.contains("ModA"), "不应直接操作模组原文件：{line}");
+    }
+    assert!(
+        !root
+            .join("cache")
+            .join("texture-convert")
+            .join(&task_id)
+            .exists(),
+        "任务结束后应清理暂存目录"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn texture_convert_honours_skip_overwrite_and_rename() {
+    let root = unique_root("texture-convert-policies");
+    let mod_dir = root.join("mods").join("One");
+    let textures = mod_dir.join("Textures");
+    write_png_file(&textures.join("a.png"), "png-a");
+    write_png_file(&textures.join("fresh.png"), "png-fresh");
+    std::fs::write(textures.join("a.dds"), b"old-a").expect("写旧 DDS");
+
+    write_todds_settings(&root, serde_json::json!({}));
+    let fake = write_fake_todds(&root, FakeTodds::Convert);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let item = listed_at(&mod_dir, "Test.One");
+    let id = item.path_hash.clone();
+    state.set_mods(vec![item]);
+    state.set_todds(Some(fake));
+    let app = router(state);
+
+    let request =
+        |options: Value| serde_json::json!({"ids": [id.clone()], "options": options}).to_string();
+    let post = |body: String| {
+        let app = app.clone();
+        async move { call(app, post_json_with_token("/api/textures/convert", &body)).await }
+    };
+
+    // skip：已存在 a.dds 被跳过，fresh.png 正常转换，旧 a.dds 保持不动。
+    let (status, response) = post(request(serde_json::json!({"overwrite": "skip"}))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["converted"], 1, "实际：{task}");
+    let skipped = task["detail"]["skipped"].as_array().expect("skipped");
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(
+        read_task_detail_entry(&skipped[0]),
+        (id.as_str(), "Textures/a.png", "exists")
+    );
+    assert_eq!(
+        std::fs::read(textures.join("a.dds")).expect("旧 DDS"),
+        b"old-a"
+    );
+    assert!(textures.join("fresh.dds").is_file(), "fresh.png 应转换成功");
+    assert!(
+        task["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("跳过 1 个")
+    );
+
+    // overwrite：覆盖 a.dds / fresh.dds。
+    let (status, response) = post(request(serde_json::json!({"overwrite": "overwrite"}))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["converted"], 2, "实际：{task}");
+    assert_eq!(task["detail"]["skipped"], serde_json::json!([]));
+    assert_eq!(
+        std::fs::read_to_string(textures.join("a.dds"))
+            .expect("新 DDS")
+            .trim(),
+        "fake-dds",
+        "overwrite 应覆盖旧 DDS"
+    );
+
+    // rename：a.dds / a_1.dds 已存在 → 写 a_2.dds；fresh.dds 已存在 → 写 fresh_1.dds。
+    std::fs::write(textures.join("a_1.dds"), b"old-a1").expect("写旧 DDS 2");
+    let (status, response) = post(request(serde_json::json!({"overwrite": "rename"}))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["converted"], 2, "实际：{task}");
+    assert_eq!(task["detail"]["skipped"], serde_json::json!([]));
+    assert_eq!(
+        std::fs::read_to_string(textures.join("a_2.dds"))
+            .expect("rename 应生成 a_2.dds")
+            .trim(),
+        "fake-dds"
+    );
+    assert_eq!(
+        std::fs::read_to_string(textures.join("fresh_1.dds"))
+            .expect("rename 应生成 fresh_1.dds")
+            .trim(),
+        "fake-dds"
+    );
+    assert_eq!(
+        std::fs::read_to_string(textures.join("a.dds"))
+            .expect("已有 a.dds 应保留")
+            .trim(),
+        "fake-dds",
+        "rename 不应覆盖已有 a.dds"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn texture_convert_validates_requests_and_gates() {
+    let root = unique_root("texture-convert-validate");
+    write_todds_settings(&root, serde_json::json!({}));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state.clone());
+
+    for (body, reason) in [
+        ("{}", "ids"),
+        (r#"{"ids":[]}"#, "ids 不能为空"),
+        (r#"{"ids":[1]}"#, "ids 的元素"),
+        (r#"{"ids":[""]}"#, "空字符串"),
+        (r#"{"ids":["x"],"extra":1}"#, "未知字段"),
+        (r#"{"ids":["x"],"options":{"format":"bc3"}}"#, "BC3"),
+        (
+            r#"{"ids":["x"],"options":{"overwrite":"bogus"}}"#,
+            "overwrite",
+        ),
+        (r#"{"ids":["x"],"options":{"mipmaps":"yes"}}"#, "mipmaps"),
+        (r#"{"ids":["x"],"options":{"unknown":1}}"#, "未知字段"),
+    ] {
+        let (status, response) = call(
+            app.clone(),
+            post_json_with_token("/api/textures/convert", body),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "body={body} 实际：{response}"
+        );
+        assert_eq!(response["code"], "invalid_request");
+        let message = response["message"].as_str().unwrap_or_default();
+        assert!(message.contains(reason), "body={body} 实际：{message}");
+        assert!(!message.contains(&root.display().to_string()));
+    }
+
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", r#"{"ids":["x"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("TODDS 不可用"),
+        "实际：{response}"
+    );
+
+    let fake = write_fake_todds(&root, FakeTodds::Convert);
+    state.set_todds(Some(fake));
+
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", r#"{"ids":["missing"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "实际：{response}");
+    assert_eq!(response["code"], "not_found");
+
+    let no_textures = root.join("mods").join("NoTextures");
+    std::fs::create_dir_all(no_textures.join("About")).expect("建目录");
+    let no_tex = listed_at(&no_textures, "Test.NoTextures");
+    let no_tex_id = no_tex.path_hash.clone();
+    state.set_mods(vec![no_tex]);
+    let body = serde_json::json!({"ids": [no_tex_id]}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("没有可转换"),
+        "实际：{response}"
+    );
+
+    let official_dir = root.join("mods").join("Official");
+    write_png_file(&official_dir.join("Textures").join("x.png"), "png");
+    let mut official = listed_at(&official_dir, "Ludeon.RimWorld.Core");
+    official.mod_type = ModType::Ludeon;
+    let official_id = official.path_hash.clone();
+    state.set_mods(vec![official]);
+    let body = serde_json::json!({"ids": [official_id]}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("官方内容"),
+        "实际：{response}"
+    );
+
+    let existing_dir = root.join("mods").join("Existing");
+    write_png_file(&existing_dir.join("Textures").join("a.png"), "png");
+    std::fs::write(existing_dir.join("Textures").join("a.dds"), b"old").expect("写旧 DDS");
+    let existing = listed_at(&existing_dir, "Test.Existing");
+    let existing_id = existing.path_hash.clone();
+    state.set_mods(vec![existing]);
+    let body =
+        serde_json::json!({"ids": [existing_id], "options": {"overwrite": "skip"}}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+    assert!(
+        response["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("均已跳过"),
+        "实际：{response}"
+    );
+
+    let (_, tasks) = call(app.clone(), get_with_token("/api/tasks")).await;
+    assert!(
+        tasks["items"].as_array().is_some_and(Vec::is_empty),
+        "前置条件失败不应起任务：{tasks}"
+    );
+
+    let readonly_root = unique_root("texture-convert-readonly");
+    std::fs::write(
+        readonly_root.join("settings.json"),
+        r#"{"schema_version": 99}"#,
+    )
+    .expect("未来版本设置");
+    let readonly = AppState::with_token(Paths::from_root(readonly_root.clone()), Token::new(TOKEN));
+    let readonly_app = router(readonly);
+    let (status, response) = call(
+        readonly_app,
+        post_json_with_token("/api/textures/convert", r#"{"ids":["x"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{response}");
+    assert_eq!(response["code"], "conflict");
+
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&readonly_root).ok();
+}
+
+#[tokio::test]
+async fn texture_convert_conflict_and_cancel_cleanup_staging() {
+    let root = unique_root("texture-convert-cancel");
+    let mod_dir = root.join("mods").join("One");
+    write_png_file(&mod_dir.join("Textures").join("slow.png"), "png");
+    write_todds_settings(&root, serde_json::json!({}));
+    let fake = write_fake_todds(&root, FakeTodds::Slow);
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let item = listed_at(&mod_dir, "Test.One");
+    let id = item.path_hash.clone();
+    state.set_mods(vec![item]);
+    state.set_todds(Some(fake));
+    let app = router(state.clone());
+
+    let body = serde_json::json!({"ids": [id]}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task_id = response["task_id"].as_str().expect("task_id").to_string();
+
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{response}");
+    assert_eq!(response["code"], "conflict");
+
+    // 转换任务进行中时，普通 TODDS 任务也被互斥。
+    let (status, response) = call(app.clone(), post_json_with_token("/api/todds/run", "{}")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{response}");
+    assert_eq!(response["code"], "conflict");
+
+    let (status, cancel_body) = call(
+        app.clone(),
+        post_with_token(&format!("/api/tasks/{task_id}/cancel")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{cancel_body}");
+    assert_eq!(cancel_body["status"], "cancelled", "实际：{cancel_body}");
+
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let (_, tasks) = call(app.clone(), get_with_token("/api/tasks")).await;
+    let task = tasks["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|item| item["id"] == task_id.as_str()))
+        .expect("任务应仍在列表");
+    assert_eq!(task["status"], "cancelled", "迟到结果不能覆盖取消：{task}");
+    assert_eq!(task["message"], "已取消");
+    assert!(
+        !root
+            .join("cache")
+            .join("texture-convert")
+            .join(&task_id)
+            .exists(),
+        "取消后应清理暂存目录"
+    );
+    assert!(
+        !mod_dir.join("Textures").join("slow.dds").exists(),
+        "取消后不应写回目标 DDS"
+    );
+
+    // 普通 TODDS 任务进行中时，转换请求也被互斥。
+    let blocker = state.create_task("todds");
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{response}");
+    assert_eq!(response["code"], "conflict");
+    state.cancel_task(&blocker.id);
 
     std::fs::remove_dir_all(&root).ok();
 }

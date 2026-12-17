@@ -53,6 +53,7 @@ import type {
   SteamSubscriptionAction,
   Task,
   TaskRef,
+  TextureConvertRequest,
   ToddsAction,
   ToddsStatus,
   TroubleshootAction,
@@ -240,6 +241,8 @@ export interface ApiClient {
   getToddsStatus(): Promise<ToddsStatus>;
   /** 提交 TODDS 优化 / 清理任务（返回 202 + task_id）。 */
   runTodds(action?: ToddsAction): Promise<TaskRef>;
+  /** 选中模组内的 PNG 纹理批量转 DDS（返回 202 + task_id，kind = texture_convert）。 */
+  runTextureConvert(request: TextureConvertRequest): Promise<TaskRef>;
 }
 
 export function createApi(options: ApiOptions): ApiClient {
@@ -452,6 +455,11 @@ export function createApi(options: ApiOptions): ApiClient {
       request<TaskRef>("/api/todds/run", {
         method: "POST",
         body: JSON.stringify({ action }),
+      }),
+    runTextureConvert: (requestBody) =>
+      request<TaskRef>("/api/textures/convert", {
+        method: "POST",
+        body: JSON.stringify(requestBody),
       }),
   };
 }

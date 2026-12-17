@@ -1376,6 +1376,33 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       return demoTask("todds", `Demo TODDS ${action} finished`);
     },
 
+    async runTextureConvert(request) {
+      await wait(DELAY_MS);
+      const unique = [...new Set(request.ids)];
+      if (unique.length === 0) throw new ApiError("invalid_request", "ids 不能为空", 400);
+      for (const id of unique) {
+        if (!byId.has(id)) throw new ApiError("not_found", "模组不存在或已被删除", 404);
+        if (byId.get(id)?.source === "expansion") {
+          throw new ApiError(
+            "invalid_request",
+            "官方内容不支持转换为 DDS，请只选择已订阅的模组",
+            400,
+          );
+        }
+      }
+      const options = request.options ?? {};
+      if (options.format && !["auto", "bc1", "bc7"].includes(options.format)) {
+        throw new ApiError("invalid_request", "options.format 只接受 auto / bc1 / bc7", 400);
+      }
+      if (
+        options.overwrite &&
+        !["skip", "overwrite", "rename"].includes(options.overwrite)
+      ) {
+        throw new ApiError("invalid_request", "options.overwrite 只接受 skip / overwrite / rename", 400);
+      }
+      return demoTask("texture_convert", "Demo texture conversion finished");
+    },
+
     subscribeEvents(_onEvent, signal) {
       return new Promise<void>((resolve) => {
         if (signal?.aborted) {

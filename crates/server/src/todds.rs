@@ -232,7 +232,7 @@ pub async fn run(
         .map_err(|error| ApiError::invalid_request(error.to_string()))?;
 
     let task = state
-        .try_create_task("todds")
+        .try_create_exclusive_task("todds", &["todds", crate::textures::TEXTURE_TASK_KIND])
         .ok_or_else(|| ApiError::conflict("已有 TODDS 任务进行中"))?;
     let worker = state.clone();
     let task_id = task.id.clone();

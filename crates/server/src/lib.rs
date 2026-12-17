@@ -29,6 +29,7 @@ mod state;
 mod static_files;
 pub mod steam;
 mod task;
+mod textures;
 pub mod todds;
 mod token;
 mod troubleshoot;
@@ -133,6 +134,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/git/update", post(git::update))
         .route("/api/todds/status", get(todds::status))
         .route("/api/todds/run", post(todds::run))
+        .route("/api/textures/convert", post(textures::convert))
         .route("/api/sort", post(api::start_sort))
         .route("/api/sort/apply", post(api::apply_sort))
         .route("/api/check", get(api::check_mods))

@@ -13,6 +13,8 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
+use rimsort_core::textures::DdsFormat;
+
 use crate::cancel::CancelToken;
 
 /// 路径列表最多保留的输出行数（失败时用于定位，不把整份日志塞进任务消息）。
@@ -71,6 +73,45 @@ impl ToddsConfig {
             custom_command: String::new(),
         }
     }
+}
+
+/// 单图转换（ADR 0023）选项：由 core 校验后的选项映射成 TODDS 开关。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToddsConvertOptions {
+    pub format: DdsFormat,
+    pub mipmaps: bool,
+    pub fix_size: bool,
+}
+
+/// 拼出转换单个 / 批量 PNG 的参数（输入是逐行列出 PNG 的 TXT）。
+///
+/// `Auto` 沿用 `optimized` 预设口径（`-f BC1 -af BC7`）；TODDS 没有 BC3。
+/// 始终带 `-o`（在隔离暂存目录里覆盖旧输出）、`-vf`（RimWorld 纹理需要垂直翻转）、
+/// `-p` 与 `-t`；`-fs` 把宽高修正到 4 的倍数（不是 2 的幂）；`-nm` 关闭 mipmap。
+pub fn convert_command_args(options: &ToddsConvertOptions, path_list: &Path) -> Vec<String> {
+    let (format, alpha_format) = match options.format {
+        DdsFormat::Auto => ("BC1", "BC7"),
+        DdsFormat::Bc1 => ("BC1", "BC1"),
+        DdsFormat::Bc7 => ("BC7", "BC7"),
+    };
+    let mut args = vec![
+        "-f".to_string(),
+        format.to_string(),
+        "-af".to_string(),
+        alpha_format.to_string(),
+        "-o".to_string(),
+        "-vf".to_string(),
+    ];
+    if options.fix_size {
+        args.push("-fs".to_string());
+    }
+    if !options.mipmaps {
+        args.push("-nm".to_string());
+    }
+    args.push("-p".to_string());
+    args.push("-t".to_string());
+    args.push(path_list.to_string_lossy().into_owned());
+    args
 }
 
 /// TODDS 适配器错误。
@@ -206,10 +247,33 @@ impl ToddsRunner {
             });
         }
         let args = self.command_args(mode, path_list)?;
+        self.run_args(&args, cancel).await
+    }
 
+    /// 按转换选项执行 TODDS（ADR 0023）；参数见 [`convert_command_args`]。
+    pub async fn convert(
+        &self,
+        options: &ToddsConvertOptions,
+        path_list: &Path,
+        cancel: &CancelToken,
+    ) -> Result<ToddsReport, ToddsError> {
+        if !self.is_available() {
+            return Err(ToddsError::Unavailable {
+                path: self.config.executable.clone(),
+            });
+        }
+        let args = convert_command_args(options, path_list);
+        self.run_args(&args, cancel).await
+    }
+
+    async fn run_args(
+        &self,
+        args: &[String],
+        cancel: &CancelToken,
+    ) -> Result<ToddsReport, ToddsError> {
         let mut command = Command::new(&self.config.executable);
         command
-            .args(&args)
+            .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -515,5 +579,53 @@ mod tests {
         assert_eq!(ToddsPreset::parse("Clean"), ToddsPreset::Clean);
         assert_eq!(ToddsPreset::parse("my-custom"), ToddsPreset::Custom);
         assert_eq!(ToddsPreset::parse("weird"), ToddsPreset::Optimized);
+    }
+
+    #[test]
+    fn convert_args_follow_todds_capabilities() {
+        let auto = convert_command_args(
+            &ToddsConvertOptions {
+                format: DdsFormat::Auto,
+                mipmaps: true,
+                fix_size: true,
+            },
+            Path::new("list.txt"),
+        );
+        assert_eq!(
+            auto,
+            vec![
+                "-f", "BC1", "-af", "BC7", "-o", "-vf", "-fs", "-p", "-t", "list.txt"
+            ]
+        );
+
+        let bc7_no_mip_no_fix = convert_command_args(
+            &ToddsConvertOptions {
+                format: DdsFormat::Bc7,
+                mipmaps: false,
+                fix_size: false,
+            },
+            Path::new("list.txt"),
+        );
+        assert_eq!(
+            bc7_no_mip_no_fix,
+            vec![
+                "-f", "BC7", "-af", "BC7", "-o", "-vf", "-nm", "-p", "-t", "list.txt"
+            ]
+        );
+
+        let bc1 = convert_command_args(
+            &ToddsConvertOptions {
+                format: DdsFormat::Bc1,
+                mipmaps: true,
+                fix_size: false,
+            },
+            Path::new("list.txt"),
+        );
+        assert_eq!(
+            bc1,
+            vec![
+                "-f", "BC1", "-af", "BC1", "-o", "-vf", "-p", "-t", "list.txt"
+            ]
+        );
     }
 }

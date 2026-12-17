@@ -24,6 +24,7 @@ pub mod paths;
 pub mod search;
 pub mod settings;
 pub mod sort;
+pub mod textures;
 pub mod xml;
 
 pub use aux_db::{AuxEntry, AuxStore};
@@ -40,3 +41,7 @@ pub use mods::{
 };
 pub use paths::{InstanceLock, Paths, RootSource};
 pub use settings::{LoadStatus, LoadedSettings, Settings, SettingsStore};
+pub use textures::{
+    DdsFormat, ModTexturePlan, OverwritePolicy, TextureConvertOptions, TextureJob, TextureSkip,
+    plan_mod_textures,
+};

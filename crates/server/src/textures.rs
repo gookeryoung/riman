@@ -1,0 +1,473 @@
+//! `POST /api/textures/convert`：选中模组内 PNG 纹理批量转 DDS（ADR 0023）。
+//!
+//! 领域规则在 `rimsort_core::textures::plan_mod_textures`（只扫 `<模组>/Textures/`、
+//! 处理覆盖策略与相对路径）；本模块负责 HTTP 校验、只读 / TODDS / 官方内容门控、
+//! 隔离暂存目录、调用 TODDS 以及把结果原子写回目标 `.dds`。请求、响应、任务文案与
+//! `detail` 都不含真实绝对路径（H12）。
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use rimsort_core::textures::{
+    DdsFormat, OverwritePolicy, TextureConvertOptions, TextureSkip, plan_mod_textures,
+};
+use rimsort_core::{ModType, TextureJob};
+use rimsort_integrations::CancelToken;
+use rimsort_integrations::todds::{ToddsConfig, ToddsConvertOptions, ToddsError, ToddsRunner};
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::api::TaskRef;
+use crate::error::ApiError;
+use crate::mods_delete::is_official_expansion;
+use crate::state::AppState;
+use crate::task::TaskStatus;
+
+/// 转换任务 kind（同时用于同 kind / TODDS 互斥）。
+pub const TEXTURE_TASK_KIND: &str = "texture_convert";
+
+struct ConvertRequest {
+    ids: Vec<String>,
+    options: TextureConvertOptions,
+}
+
+fn parse_request(body: &Value) -> Result<ConvertRequest, String> {
+    let Some(map) = body.as_object() else {
+        return Err("请求体必须是 JSON 对象".to_string());
+    };
+    if let Some(key) = map
+        .keys()
+        .find(|key| !matches!(key.as_str(), "ids" | "options"))
+    {
+        return Err(format!("未知字段：{key}"));
+    }
+    let Some(items) = map.get("ids").and_then(Value::as_array) else {
+        return Err("缺少字符串数组字段 ids".to_string());
+    };
+    let mut ids: Vec<String> = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(id) = item.as_str() else {
+            return Err("ids 的元素必须是字符串".to_string());
+        };
+        if id.is_empty() {
+            return Err("ids 不能包含空字符串".to_string());
+        }
+        if !ids.iter().any(|seen| seen == id) {
+            ids.push(id.to_string());
+        }
+    }
+    if ids.is_empty() {
+        return Err("ids 不能为空".to_string());
+    }
+
+    let options = match map.get("options") {
+        None | Some(Value::Null) => TextureConvertOptions::default(),
+        Some(Value::Object(fields)) => parse_options(fields)?,
+        Some(_) => return Err("options 必须是 JSON 对象".to_string()),
+    };
+    Ok(ConvertRequest { ids, options })
+}
+
+fn parse_options(fields: &serde_json::Map<String, Value>) -> Result<TextureConvertOptions, String> {
+    if let Some(key) = fields.keys().find(|key| {
+        !matches!(
+            key.as_str(),
+            "format" | "mipmaps" | "fix_size" | "overwrite"
+        )
+    }) {
+        return Err(format!("options 含未知字段：{key}"));
+    }
+    let mut options = TextureConvertOptions::default();
+    if let Some(value) = fields.get("format") {
+        let Some(raw) = value.as_str() else {
+            return Err("options.format 必须是字符串".to_string());
+        };
+        options.format = DdsFormat::parse(raw).ok_or_else(|| {
+            "options.format 只接受 auto / bc1 / bc7（TODDS 不支持 BC3）".to_string()
+        })?;
+    }
+    if let Some(value) = fields.get("mipmaps") {
+        let Some(flag) = value.as_bool() else {
+            return Err("options.mipmaps 必须是布尔值".to_string());
+        };
+        options.mipmaps = flag;
+    }
+    if let Some(value) = fields.get("fix_size") {
+        let Some(flag) = value.as_bool() else {
+            return Err("options.fix_size 必须是布尔值".to_string());
+        };
+        options.fix_size = flag;
+    }
+    if let Some(value) = fields.get("overwrite") {
+        let Some(raw) = value.as_str() else {
+            return Err("options.overwrite 必须是字符串".to_string());
+        };
+        options.overwrite = OverwritePolicy::parse(raw)
+            .ok_or_else(|| "options.overwrite 只接受 skip / overwrite / rename".to_string())?;
+    }
+    Ok(options)
+}
+
+/// 任务 `detail` 里的一条跳过 / 失败记录（只有 `path_hash` 与模组内相对路径）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TextureEntry {
+    pub id: String,
+    pub file: String,
+    pub reason: String,
+}
+
+/// 转换任务终态 `detail`（前端 `TextureConvertDetail`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TextureConvertDetail {
+    pub converted: usize,
+    pub skipped: Vec<TextureEntry>,
+    pub failed: Vec<TextureEntry>,
+}
+
+/// `POST /api/textures/convert`：body `{ ids, options? }`，返回 `202 + task_id`。
+///
+/// 校验顺序：字段 / 选项 `400` → 设置只读 `409` → TODDS 不可用 `400` →
+/// 未知 id `404` → 官方内容 `400` → 没有可转换 PNG `400` → 已有 TODDS / 转换任务
+/// `409`。所有拒绝都发生在建任务与写盘之前。
+pub async fn convert(
+    State(state): State<AppState>,
+    Json(body): Json<Value>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let request = parse_request(&body).map_err(ApiError::invalid_request)?;
+    let health = state.settings_health();
+    if health.read_only {
+        let reason = health.reason.clone().unwrap_or_default();
+        return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
+    }
+
+    let Some(executable) = state.todds() else {
+        return Err(ApiError::invalid_request(
+            "TODDS 不可用：未配置 TODDS 路径（用 `rimsort serve --todds <路径>` 或环境变量 RIMSORT_TODDS 指定）",
+        ));
+    };
+    if !executable.is_file() {
+        return Err(ApiError::invalid_request("TODDS 不可用：可执行文件不存在"));
+    }
+
+    let mut targets = Vec::with_capacity(request.ids.len());
+    for id in &request.ids {
+        let Some(item) = state.find_mod(id) else {
+            return Err(ApiError::not_found("模组不存在或已被删除"));
+        };
+        if is_official_expansion(&item) || item.mod_type == ModType::Ludeon {
+            return Err(ApiError::invalid_request(
+                "官方内容不支持转换为 DDS，请只选择已订阅的模组",
+            ));
+        }
+        targets.push(item);
+    }
+
+    let mut jobs: Vec<TextureJob> = Vec::new();
+    let mut skipped: Vec<TextureEntry> = Vec::new();
+    for item in &targets {
+        let plan = plan_mod_textures(&item.path_hash, &item.path, &request.options);
+        jobs.extend(plan.files);
+        skipped.extend(plan.skipped.into_iter().map(entry_from_skip));
+    }
+    if jobs.is_empty() {
+        let message = if skipped.is_empty() {
+            "所选模组没有可转换的 PNG 纹理（仅处理 Textures/ 目录下的 PNG）"
+        } else {
+            "所选模组的 PNG 纹理均已跳过（目标 DDS 已存在或不可覆盖，可调整覆盖策略）"
+        };
+        return Err(ApiError::invalid_request(message));
+    }
+
+    let task = state
+        .try_create_exclusive_task(TEXTURE_TASK_KIND, &["todds", TEXTURE_TASK_KIND])
+        .ok_or_else(|| ApiError::conflict("已有 TODDS 或图片转 DDS 任务进行中"))?;
+    let runner = ToddsRunner::new(ToddsConfig::new(executable));
+    let todds_options = ToddsConvertOptions {
+        format: request.options.format,
+        mipmaps: request.options.mipmaps,
+        fix_size: request.options.fix_size,
+    };
+    let task_id = task.id.clone();
+    let state_for_worker = state.clone();
+    tokio::spawn(async move {
+        run_conversion(
+            state_for_worker,
+            task_id,
+            runner,
+            todds_options,
+            jobs,
+            skipped,
+        )
+        .await;
+    });
+    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+}
+
+fn entry_from_skip(skip: TextureSkip) -> TextureEntry {
+    TextureEntry {
+        id: skip.id,
+        file: skip.file,
+        reason: skip.reason.to_string(),
+    }
+}
+
+fn entry(id: &str, file: &str, reason: &str) -> TextureEntry {
+    TextureEntry {
+        id: id.to_string(),
+        file: file.to_string(),
+        reason: reason.to_string(),
+    }
+}
+
+async fn run_conversion(
+    state: AppState,
+    task_id: String,
+    runner: ToddsRunner,
+    options: ToddsConvertOptions,
+    jobs: Vec<TextureJob>,
+    skipped: Vec<TextureEntry>,
+) {
+    let total = jobs.len();
+    if state
+        .update_task(
+            &task_id,
+            TaskStatus::Running,
+            Some(10),
+            format!("正在准备 {total} 个 PNG 纹理"),
+        )
+        .is_none()
+    {
+        return;
+    }
+
+    let staging = state
+        .paths()
+        .cache_dir()
+        .join("texture-convert")
+        .join(&task_id);
+    let _ = std::fs::remove_dir_all(&staging);
+    if let Err(_error) = std::fs::create_dir_all(staging.join("jobs")) {
+        state.update_task_with_detail(
+            &task_id,
+            TaskStatus::Failed,
+            None,
+            "创建纹理暂存目录失败",
+            Some(detail_json(0, &skipped, &failed_all(&jobs, "io_error"))),
+        );
+        return;
+    }
+
+    let mut failed: Vec<TextureEntry> = Vec::new();
+    let mut staged: Vec<(usize, TextureJob, PathBuf)> = Vec::new();
+    for (index, job) in jobs.into_iter().enumerate() {
+        let directory = staging.join("jobs").join(index.to_string());
+        let staged_png = directory.join("texture.png");
+        let staged_dds = directory.join("texture.dds");
+        let copied = std::fs::create_dir_all(&directory)
+            .and_then(|()| std::fs::copy(&job.source, &staged_png));
+        match copied {
+            Ok(_) => staged.push((index, job, staged_dds)),
+            Err(_) => failed.push(entry(&job.id, &job.file, "io_error")),
+        }
+    }
+    if staged.is_empty() {
+        let _ = std::fs::remove_dir_all(&staging);
+        let detail = detail_json(0, &skipped, &failed);
+        state.update_task_with_detail(
+            &task_id,
+            TaskStatus::Failed,
+            None,
+            format!("图片转 DDS 失败：{} 个文件未转换", failed.len()),
+            Some(detail),
+        );
+        return;
+    }
+
+    let path_list = staging.join("list.txt");
+    let list_content = staged
+        .iter()
+        .map(|(index, _job, _dds)| {
+            staging
+                .join("jobs")
+                .join(index.to_string())
+                .join("texture.png")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if std::fs::write(&path_list, list_content).is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+        let mut all_failed = failed;
+        for (_index, job, _dds) in staged {
+            all_failed.push(entry(&job.id, &job.file, "io_error"));
+        }
+        let detail = detail_json(0, &skipped, &all_failed);
+        state.update_task_with_detail(
+            &task_id,
+            TaskStatus::Failed,
+            None,
+            "写入 TODDS 路径列表失败",
+            Some(detail),
+        );
+        return;
+    }
+
+    if state
+        .update_task(
+            &task_id,
+            TaskStatus::Running,
+            Some(30),
+            format!("正在调用 TODDS 转换 {} 个 PNG", staged.len()),
+        )
+        .is_none()
+    {
+        let _ = std::fs::remove_dir_all(&staging);
+        return;
+    }
+
+    let cancel = CancelToken::new();
+    let watcher = {
+        let state = state.clone();
+        let task_id = task_id.clone();
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                if !state.task_is_active(&task_id) {
+                    cancel.cancel();
+                    break;
+                }
+            }
+        })
+    };
+
+    let result = runner.convert(&options, &path_list, &cancel).await;
+    watcher.abort();
+
+    match result {
+        Ok(_report) => {
+            if state
+                .update_task(&task_id, TaskStatus::Running, Some(80), "正在写回 DDS 文件")
+                .is_none()
+            {
+                let _ = std::fs::remove_dir_all(&staging);
+                return;
+            }
+            let mut converted = 0usize;
+            for (_index, job, staged_dds) in staged {
+                match publish_dds(&staged_dds, &job.target, &task_id) {
+                    Ok(()) => converted += 1,
+                    Err(reason) => {
+                        failed.push(entry(&job.id, &job.file, reason));
+                    }
+                }
+            }
+            let _ = std::fs::remove_dir_all(&staging);
+            let detail = detail_json(converted, &skipped, &failed);
+            if failed.is_empty() {
+                let message = if skipped.is_empty() {
+                    format!("图片转 DDS 完成：{converted} 个文件")
+                } else {
+                    format!(
+                        "图片转 DDS 完成：{converted} 个文件（跳过 {} 个）",
+                        skipped.len()
+                    )
+                };
+                state.update_task_with_detail(
+                    &task_id,
+                    TaskStatus::Succeeded,
+                    Some(100),
+                    message,
+                    Some(detail),
+                );
+            } else {
+                state.update_task_with_detail(
+                    &task_id,
+                    TaskStatus::Failed,
+                    Some(100),
+                    format!("图片转 DDS 失败：{} 个文件未转换", failed.len()),
+                    Some(detail),
+                );
+            }
+        }
+        Err(ToddsError::Cancelled) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            state.update_task(&task_id, TaskStatus::Cancelled, None, "已取消");
+        }
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&staging);
+            let message = match &error {
+                ToddsError::Failed { code, .. } => {
+                    format!("TODDS 执行失败（退出码 {code}）")
+                }
+                ToddsError::Unavailable { .. } => "TODDS 不可用".to_string(),
+                ToddsError::InvalidCustomCommand { .. } => "TODDS 参数无效".to_string(),
+                ToddsError::Io { .. } => "TODDS 文件操作失败".to_string(),
+                ToddsError::Cancelled => "已取消".to_string(),
+            };
+            let mut all_failed = failed;
+            for (_index, job, _dds) in staged {
+                all_failed.push(entry(&job.id, &job.file, "encode_failed"));
+            }
+            let detail = detail_json(0, &skipped, &all_failed);
+            state.update_task_with_detail(
+                &task_id,
+                TaskStatus::Failed,
+                None,
+                message,
+                Some(detail),
+            );
+        }
+    }
+}
+
+fn failed_all(jobs: &[TextureJob], reason: &str) -> Vec<TextureEntry> {
+    jobs.iter()
+        .map(|job| entry(&job.id, &job.file, reason))
+        .collect()
+}
+
+fn detail_json(converted: usize, skipped: &[TextureEntry], failed: &[TextureEntry]) -> Value {
+    serde_json::to_value(TextureConvertDetail {
+        converted,
+        skipped: skipped.to_vec(),
+        failed: failed.to_vec(),
+    })
+    .unwrap_or(Value::Null)
+}
+
+/// 把暂存 DDS 原子替换到目标：同目录临时文件 → （覆盖时）移走旧目标 → rename。
+/// 返回固定原因码（`encode_failed` / `io_error`），不暴露路径。
+fn publish_dds(staged_dds: &Path, target: &Path, task_id: &str) -> Result<(), &'static str> {
+    let meta = std::fs::symlink_metadata(staged_dds).map_err(|_| "encode_failed")?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return Err("encode_failed");
+    }
+    let Some(parent) = target.parent() else {
+        return Err("io_error");
+    };
+    let Some(name) = target
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+    else {
+        return Err("io_error");
+    };
+    let temp = parent.join(format!(".{name}.rimsort-tmp-{task_id}"));
+    if std::fs::copy(staged_dds, &temp).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return Err("io_error");
+    }
+    if target.exists() && std::fs::remove_file(target).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return Err("io_error");
+    }
+    if std::fs::rename(&temp, target).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return Err("io_error");
+    }
+    Ok(())
+}

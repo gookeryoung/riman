@@ -9,6 +9,7 @@
   import RentryDialog from "../RentryDialog.svelte";
   import GitUpdateDialog from "../tools/GitUpdateDialog.svelte";
   import SteamBrowserDialog from "../tools/SteamBrowserDialog.svelte";
+  import TextureConvertDialog from "../tools/TextureConvertDialog.svelte";
   import WorkshopUpdatesDialog from "../tools/WorkshopUpdatesDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
   import ModList from "$lib/list/ModList.svelte";
@@ -53,6 +54,7 @@
   let rentryOpen = $state(false);
   let workshopUpdatesOpen = $state(false);
   let steamBrowserOpen = $state(false);
+  let textureConvertIds = $state<string[] | null>(null);
   let gitUpdateOpen = $state(false);
   let ioMode = $state<"import" | "export" | null>(null);
   let checkOpen = $state(false);
@@ -74,6 +76,16 @@
       : selection.count === 0
         ? t("mods.delete.no_selection")
         : undefined,
+  );
+  const textureConvertDisabled = $derived(
+    selection.count === 0 || settings.readOnly || busy,
+  );
+  const textureConvertHint = $derived(
+    settings.readOnly
+      ? t("mods.texture_convert.readonly")
+      : selection.count === 0
+        ? t("mods.texture_convert.no_selection")
+        : t("mods.texture_convert.action"),
   );
 
   onMount(() => {
@@ -116,6 +128,16 @@
   function toggleDeleteMenu(): void {
     if (deleteDisabled) return;
     deleteMenuOpen = !deleteMenuOpen;
+  }
+
+  function openTextureConvert(): void {
+    if (textureConvertDisabled) return;
+    const ids = [...selection.ids];
+    if (ids.length === 0) {
+      toasts.push(t("mods.texture_convert.no_selection"), "info", 2000);
+      return;
+    }
+    textureConvertIds = ids;
   }
 
   function chooseDeleteAction(action: ModDeleteAction): void {
@@ -168,6 +190,7 @@
     else if (rentryOpen) rentryOpen = false;
     else if (workshopUpdatesOpen) workshopUpdatesOpen = false;
     else if (steamBrowserOpen) steamBrowserOpen = false;
+    else if (textureConvertIds) textureConvertIds = null;
     else if (gitUpdateOpen) gitUpdateOpen = false;
     else if (checkOpen) checkOpen = false;
     else if (detailOpen) closeDetail();
@@ -253,7 +276,18 @@
       >
         <Icon name="upload" size={15} />
         <span class="label">{t("modio.menu.export")}</span>
-      </button>      <div class="delete-menu-wrap" bind:this={deleteMenuWrap}>
+      </button>
+      <button
+        class="btn ghost"
+        title={textureConvertHint}
+        aria-label={t("mods.texture_convert.action")}
+        disabled={textureConvertDisabled}
+        onclick={openTextureConvert}
+      >
+        <Icon name="archive" size={15} />
+        <span class="label">{t("mods.texture_convert.action")}</span>
+      </button>
+      <div class="delete-menu-wrap" bind:this={deleteMenuWrap}>
         <button
           class="btn ghost danger"
           title={deleteHint}
@@ -424,6 +458,10 @@
 
 {#if steamBrowserOpen}
   <SteamBrowserDialog onclose={() => (steamBrowserOpen = false)} />
+{/if}
+
+{#if textureConvertIds}
+  <TextureConvertDialog ids={textureConvertIds} onclose={() => (textureConvertIds = null)} />
 {/if}
 
 {#if gitUpdateOpen}

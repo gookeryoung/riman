@@ -301,6 +301,10 @@ describe("外部集成端点", () => {
     await api.updateGitMods(["id-1"]);
     await api.getToddsStatus();
     await api.runTodds("clean");
+    await api.runTextureConvert({
+      ids: ["a"],
+      options: { format: "bc7", mipmaps: false, fix_size: true, overwrite: "rename" },
+    });
 
     const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
       string,
@@ -333,6 +337,14 @@ describe("外部集成端点", () => {
       ["/api/git/update", "POST", { ids: ["id-1"] }],
       ["/api/todds/status", "GET", null],
       ["/api/todds/run", "POST", { action: "clean" }],
+      [
+        "/api/textures/convert",
+        "POST",
+        {
+          ids: ["a"],
+          options: { format: "bc7", mipmaps: false, fix_size: true, overwrite: "rename" },
+        },
+      ],
     ]);
   });
 });

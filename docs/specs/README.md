@@ -44,6 +44,7 @@
 | [S0007](0007-http-api-integrations.md) | HTTP 接口契约（外部集成与前端 / CLI） | 数据库更新、Steam / GitHub / Git / TODDS / Rentry、启动直启、前端契约、`serve` | `crates/server/src/api.rs`、`apps/desktop/src/lib/types.ts` |
 | [S0008](0008-builtin-dlc.md) | 内置 DLC 与依赖判定 | `Data` 目录扫描、活动列表映射与显示、DLC 依赖判定 | `crates/server/src/instance.rs`、`crates/core/src/mods/about.rs`、`crates/core/src/db/builder.rs` |
 | [S0009](0009-mod-delete.md) | 模组删除契约 | `POST /api/mods/delete` 五个动作、路径白名单、aux / Steam 联动、前端下拉与订阅入口收口 | `crates/core/src/mods/delete.rs`、`crates/server/src/mods_delete.rs`、`apps/desktop/src/lib/modDelete.ts` |
+| [S0010](0010-image-to-dds.md) | 图片转 DDS 契约 | 选中模组 `Textures/` PNG 批量转 DDS、选项与覆盖策略、任务明细、前端入口与弹窗（ADR 0023） | `crates/core/src/textures/mod.rs`、`crates/server/src/textures.rs`、`apps/desktop/src/components/tools/TextureConvertDialog.svelte` |
 
 ## 什么时候写规格书
 

@@ -304,7 +304,8 @@ export type TaskDetail =
   | LaunchTaskDetail
   | SteamWorkshopUpdateDetail
   | GitCheckDetail
-  | GitUpdateDetail;
+  | GitUpdateDetail
+  | TextureConvertDetail;
 
 export function isSortWarningsDetail(
   detail: TaskDetail | null | undefined,
@@ -999,6 +1000,40 @@ export interface ToddsRunRequest {
   action?: ToddsAction;
 }
 
+/** 图片转 DDS 的输出格式（TODDS 只支持 BC1 / BC7，没有 BC3）。 */
+export type TextureConvertFormat = "auto" | "bc1" | "bc7";
+
+/** 目标 `.dds` 已存在时的处理策略。 */
+export type TextureOverwritePolicy = "skip" | "overwrite" | "rename";
+
+/** `POST /api/textures/convert` 的转换选项（缺省值由服务端补全）。 */
+export interface TextureConvertOptions {
+  format?: TextureConvertFormat;
+  mipmaps?: boolean;
+  fix_size?: boolean;
+  overwrite?: TextureOverwritePolicy;
+}
+
+/** `POST /api/textures/convert` 请求体（202 返回 `{ task_id }`，kind = `texture_convert`）。 */
+export interface TextureConvertRequest {
+  /** 已扫描模组的 `path_hash` 列表（仅处理各模组 `Textures/` 下的 PNG）。 */
+  ids: string[];
+  options?: TextureConvertOptions;
+}
+
+/** 转换任务 `detail` 里的一条跳过 / 失败记录（无真实绝对路径）。 */
+export interface TextureConvertEntry {
+  id: string;
+  file: string;
+  reason: string;
+}
+
+/** `kind = "texture_convert"` 任务成功 / 失败时的 `Task.detail`。 */
+export interface TextureConvertDetail {
+  converted: number;
+  skipped: TextureConvertEntry[];
+  failed: TextureConvertEntry[];
+}
 
 /** `POST /api/github/pull-request` 里的一个待写入文件（UTF-8 文本）。 */
 export interface GitHubPullRequestFile {
