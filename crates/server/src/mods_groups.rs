@@ -399,13 +399,12 @@ pub async fn update_group(
         if !groups.iter().any(|group| group.id == id) {
             return Err(ApiError::not_found(format!("没有 id = {id} 的分组")));
         }
-        if let Some(name) = &name {
-            if groups
+        if let Some(name) = &name
+            && groups
                 .iter()
                 .any(|group| group.id != id && &group.name == name)
-            {
-                return Err(ApiError::invalid_request(format!("分组名称已存在：{name}")));
-            }
+        {
+            return Err(ApiError::invalid_request(format!("分组名称已存在：{name}")));
         }
         let updated = store
             .update_group(

@@ -525,6 +525,12 @@ fn translation_missing(item: &ListedMod, locale: &str) -> bool {
     !found
 }
 
+/// `summarize` 的附加视图上下文：当前语言与 aux 归属映射（避免参数继续膨胀）。
+struct SummaryExtras<'a> {
+    translation_locale: &'a str,
+    membership: &'a AuxMembership,
+}
+
 fn summarize(
     item: &ListedMod,
     active: bool,
@@ -532,11 +538,12 @@ fn summarize(
     aux: &AuxFacts,
     hints: &HintView,
     todds: Option<&ToddsConvertedEntry>,
-    translation_locale: &str,
-    membership: &AuxMembership,
+    extras: &SummaryExtras<'_>,
 ) -> ModSummary {
     let about = item.about.as_ref();
     let path_key = item.path.to_string_lossy();
+    let translation_locale = extras.translation_locale;
+    let membership = extras.membership;
     ModSummary {
         id: item.path_hash.clone(),
         name: item.name().to_string(),
@@ -630,6 +637,10 @@ pub fn list(
         ) {
             continue;
         }
+        let extras = SummaryExtras {
+            translation_locale,
+            membership: &membership,
+        };
         let summary = summarize(
             item,
             active_paths.contains(&item.path),
@@ -637,8 +648,7 @@ pub fn list(
             &facts,
             &hints,
             converted,
-            translation_locale,
-            &membership,
+            &extras,
         );
         if !query.group.matches(summary.group_id) {
             continue;
@@ -842,6 +852,10 @@ pub fn detail(
         .as_ref()
         .map(|view| view.facts(item))
         .unwrap_or_default();
+    let extras = SummaryExtras {
+        translation_locale,
+        membership: &membership,
+    };
     let summary = summarize(
         item,
         active,
@@ -849,8 +863,7 @@ pub fn detail(
         &facts,
         &hints,
         todds_converted.as_ref(),
-        translation_locale,
-        &membership,
+        &extras,
     );
     let replacement = if summary
         .warnings
