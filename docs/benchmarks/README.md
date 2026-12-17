@@ -77,7 +77,7 @@ make bench-check    # 跑基准 + 和基线比（CI 与发版前用这个）
 要单跑某一个，直接调 cargo，但 `--out` 必须给绝对路径：
 
 ```bash
-cargo bench -p rimsort-core --bench save -- --out "$PWD/target/bench/save.json" --runs 5
+cargo bench -p riman-core --bench save -- --out "$PWD/target/bench/save.json" --runs 5
 ```
 
 cargo 跑 bench 时的工作目录是 **crate 目录**（`crates/core`），相对路径会落到
@@ -136,5 +136,5 @@ D7 的原话是「相对上一 tag 退化 > 20%」。仓库里只有一个基线
 
 - 交付形态与验收口径：[ADR 0009](../adr/0009-delivery-and-acceptance.md)（D7 = 基准固化 + 20% 退化门禁）；
 - 预算数值的硬约束口径：[`docs/CONSTRAINTS.md`](../CONSTRAINTS.md) 的 H3；
-- 存档解析与导入路径：[ADR 0012](../adr/0012-rimsort-parity-roadmap.md)（P1 导入导出）；
+- 存档解析与导入路径：[ADR 0012](../adr/0012-riman-parity-roadmap.md)（P1 导入导出）；
 - 手工计时与游戏内验证：[发布前冒烟清单](../releases/smoke-checklist.md)。

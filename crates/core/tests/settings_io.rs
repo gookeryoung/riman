@@ -4,13 +4,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rimsort_core::paths::Paths;
-use rimsort_core::settings::{LoadStatus, SettingsError, SettingsStore};
+use riman_core::paths::Paths;
+use riman_core::settings::{LoadStatus, SettingsError, SettingsStore};
 use serde_json::{Value, json};
 
 fn temp_home(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "rimsort-settings-io-{tag}-{}-{}",
+        "riman-settings-io-{tag}-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -43,7 +43,7 @@ fn backup_count(home: &Path) -> usize {
 fn python_style_sample() -> Value {
     json!({
         "current_instance": "Main",
-        "current_instance_path": "C:\\Users\\Test\\AppData\\Roaming\\RimSort\\instances\\Main",
+        "current_instance_path": "C:\\Users\\Test\\AppData\\Roaming\\riman\\instances\\Main",
         "instances": {
             "Main": {
                 "name": "Main",
@@ -53,7 +53,7 @@ fn python_style_sample() -> Value {
                 "workshop_folder": "",
                 "run_args": "-logfile C:\\Users\\Test\\player.log",
                 "steamcmd_auto_clear_depot_cache": true,
-                "steamcmd_install_path": "D:\\RimSort\\instances\\Main",
+                "steamcmd_install_path": "D:\\riman\\instances\\Main",
                 "steamcmd_ignore": false,
                 "steam_client_integration": false,
                 "launch_via_steam_protocol": false,

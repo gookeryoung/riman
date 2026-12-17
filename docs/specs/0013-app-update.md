@@ -2,11 +2,11 @@
 
 规格编号：S0013
 来源代码：`crates/core/src/paths.rs`、`crates/integrations/src/update.rs`、`crates/server/src/app_update.rs`、`crates/server/src/state.rs`、`crates/server/src/lib.rs`、`apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/src/app_update.rs`、`apps/desktop/src/components/IntegrationsPanel.svelte`、`apps/desktop/src/lib/runtime.ts`、`apps/desktop/src/lib/types.ts`
-最后核对：2026-12-17
-相关 ADR：ADR 0006、ADR 0012、ADR 0027
+最后核对：2026-12-18（更名 riman 后更新源沿用既有外部仓库 `RimSort/RimSort`，见 ADR 0033 边界）
+相关 ADR：ADR 0006、ADR 0012、ADR 0027、ADR 0033
 相关约束：H1、H4、H5、H6、H12、H14、H19
 
-`POST /api/github/update/download` 把 RimSort 最新稳定版安装包下载到 `<RIMSORT_HOME>/cache/updates/` 并做 sha256 校验；桌面壳通过原生命令 `install_app_update` 把已校验安装包交给 Windows 安装器或替换当前 Linux AppImage。端点受 token 保护，位于 `ready_only` 路由，沿用 S0006 的 `{ code, message, details }` 错误体。
+`POST /api/github/update/download` 把 riman 最新稳定版安装包下载到 `<RIMAN_HOME>/cache/updates/` 并做 sha256 校验；桌面壳通过原生命令 `install_app_update` 把已校验安装包交给 Windows 安装器或替换当前 Linux AppImage。端点受 token 保护，位于 `ready_only` 路由，沿用 S0006 的 `{ code, message, details }` 错误体。
 
 ## 下载端点
 
@@ -30,7 +30,7 @@
 
 ## 桌面壳原生命令
 
-- 前端桥（`window.__RIMSORT__`）：`installAppUpdate: () => window.__TAURI_INTERNALS__.invoke('install_app_update')`；无参数。
+- 前端桥（`window.__RIMAN__`）：`installAppUpdate: () => window.__TAURI_INTERNALS__.invoke('install_app_update')`；无参数。
 - 命令只读取 `AppState` 中的 `PreparedUpdate` 副本并确认文件存在；最终成功后清空 prepared。成功返回 `"installer_started"` 或 `"appimage_replaced"`；失败返回固定中文：
   - `尚未下载更新包或已安装，请重新下载`（无 prepared）；
   - `更新包文件不存在，请重新下载`（文件已被删除）；
@@ -48,7 +48,7 @@
   - 点击调用 `downloadGithubUpdate()`（`POST /api/github/update/download`）→ 每 800 ms 轮询 `GET /api/tasks`，用 `task.message` 显示阶段；`succeeded` 后调用原生安装，提示 `安装程序已启动，应用即将退出`（Windows）或 `更新已替换，应用即将退出，请重新启动`（AppImage）；`failed` 行内错误 + toast 任务消息；`cancelled` toast `已取消下载更新`。
   - 轮询在组件销毁时停止；任务未出现在列表时继续轮询，列表请求失败时停止并恢复按钮。
 - 类型（`types.ts`）：`AppUpdateInstaller = "windows-exe" | "windows-msi" | "appimage"`、`AppUpdateDetail`（成功 / 失败并集）、`AppUpdateInstallOutcome = "installer_started" | "appimage_replaced"`；`TaskDetail` 并入 `AppUpdateDetail`。`runtime.ts` 增加 `InstallAppUpdateFn` / `nativeInstallAppUpdate`。
-- `api.ts` 增加 `downloadGithubUpdate(): Promise<TaskRef>`；`mockApi.ts` 返回一个立即 `succeeded` 的演示 `app-update` 任务（`detail = { asset_name: "RimSort-demo.AppImage", installer: "appimage", sha256: "00" }`），不执行真实安装。
+- `api.ts` 增加 `downloadGithubUpdate(): Promise<TaskRef>`；`mockApi.ts` 返回一个立即 `succeeded` 的演示 `app-update` 任务（`detail = { asset_name: "riman-demo.AppImage", installer: "appimage", sha256: "00" }`），不执行真实安装。
 - i18n：`task.kind.app-update` 中文「应用更新」/ 英文「App update」；`integrations.github.update.*` 新增下载 / 下载中 / 任务消息 / 安装提示 / 取消 / 自动安装不可用 / 原生桥缺失文案（zh、en 同步）。
 ## 更新前备份（ADR 0030 P1）
 

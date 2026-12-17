@@ -6,9 +6,9 @@
 //! - 非法 pfid 在触达原生 API 之前就被拒绝；
 //! - `GetAppDependencies` 未初始化时明确报错，不会被伪装成空结果。
 
-use rimsort_integrations::steam::client::{SteamClient, SteamClientConfig};
-use rimsort_integrations::steam::{Steamworks, SteamworksStatus};
-use rimsort_integrations::{CancelToken, Error};
+use riman_integrations::steam::client::{SteamClient, SteamClientConfig};
+use riman_integrations::steam::{Steamworks, SteamworksStatus};
+use riman_integrations::{CancelToken, Error};
 
 #[test]
 fn disabled_steamworks_reports_status_and_errors() {

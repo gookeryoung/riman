@@ -1,11 +1,11 @@
-//! `rimsort sort` 的 E2E：验证输出约定、`--config` 过滤与环的退出码（S0003 §6）。
+//! `riman sort` 的 E2E：验证输出约定、`--config` 过滤与环的退出码（S0003 §6）。
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 fn workspace(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("rimsort-sort-e2e-{name}"));
+    let root = std::env::temp_dir().join(format!("riman-sort-e2e-{name}"));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).expect("创建临时目录");
     root
@@ -35,11 +35,11 @@ fn write_mod(root: &Path, dir: &str, package_id: &str, name: &str, load_after: &
 }
 
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rimsort"))
+    Command::new(env!("CARGO_BIN_EXE_riman"))
         .args(args)
-        .env("RIMSORT_HOME", std::env::temp_dir().join("rimsort-cli-e2e"))
+        .env("RIMAN_HOME", std::env::temp_dir().join("riman-cli-e2e"))
         .output()
-        .expect("运行 rimsort 二进制")
+        .expect("运行 riman 二进制")
 }
 
 fn stdout_lines(output: &Output) -> Vec<String> {

@@ -506,7 +506,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> tempfile::TempDir {
         tempfile::Builder::new()
-            .prefix(&format!("rimsort-http-{tag}-"))
+            .prefix(&format!("riman-http-{tag}-"))
             .tempdir()
             .expect("建临时目录")
     }

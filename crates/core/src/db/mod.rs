@@ -13,7 +13,7 @@
 //! | [`write`] | 序列化与原子写 |
 //! | [`merge`] | 库更新时的递归合并 |
 //! | [`stream`] | 大库流式更新与只读遍历（P2） |
-//! | [`verify`] | `rimsort db verify` 的只读体检 |
+//! | [`verify`] | `riman db verify` 的只读体检 |
 //!
 //! 目录布局由调用方给：`dbs/` 的解析在 [`crate::paths::Paths`]，这一层不读环境变量。
 

@@ -7,8 +7,9 @@
 
 - 版本唯一真源是仓库根的 `VERSION`，`make version` 校验四处落点一致，`make bump V=X.Y.Z` 同步升版；
 - tag 形如 `v0.1.0`，与 `VERSION` 必须一致——`release.yml` 的第一个作业就是校验这一点，不一致直接停；
-- 产物由 `node scripts/package.mjs` 在 CI 的 Windows / Linux 两平台构建，命名 `RimSort-<版本>-<os>-<arch>-…`，
-  体积按 H1 判定（Windows 安装包 ≤ 25 MB、AppImage ≤ 35 MB）；
+- 产物由 `node scripts/package.mjs` 在 CI 的 Windows / Linux 两平台构建，命名 `riman-<版本>-<os>-<arch>-…`，
+  体积按 H1 判定（Windows 安装包 ≤ 25 MB、AppImage ≤ 35 MB）；更名前的历史 tag
+  （v0.1.x）产物沿用旧名 `RimSort-…`，不改历史记录；
 - 构建产物上传为 workflow artifact，**不自动创建 GitHub Release**：签名与发布由人执行（见 ADR 0009 边界）。
 
 发布前把三件事凑齐，缺一件不进下一阶段：
@@ -28,7 +29,9 @@
 三条硬规则：
 
 - **旧版下载永不撤**（I1）：灰度任何阶段，上一版都必须还能下到；
-- **数据目录兼容**（ADR 0008）：新版写过的数据，旧版要能读——所以冒烟第 6 项是硬门槛；
+- **数据目录兼容**（ADR 0008 / 0014 / 0033）：新版写过的数据，旧版要能读——所以冒烟第 6 项是硬门槛；
+  默认根在 ADR 0014（`~/.rimsort-rs`）与 ADR 0033（`~/.riman`）改过名，回退到更名前版本时用其
+  `RIMSORT_HOME` 指向当前根（或把当前根复制到旧根）；
 - **不进阶段就只能留在当前阶段**：没有「先发了再说」，也没有「跳过 beta 直接默认」。
 
 ## 3. 回退演练
@@ -36,9 +39,11 @@
 每个 tag 发版前做一次，10 分钟内能做完；S2 之前必须做过至少一次完整演练，并留记录。
 
 1. 在干净用户目录下安装**新版**，跑一遍扫描 → 排序 → 写回；
-2. 记下数据目录（Windows `%LOCALAPPDATA%\RimSort`；Linux `~/.local/share/RimSort`）的关键文件：
+2. 记下数据目录（Windows `%USERPROFILE%\.riman`；Linux / macOS `~/.riman`）的关键文件：
    `settings.json`、数据库、`ModsConfig.xml` 备份；
-3. 卸载新版，安装**上一版**，用同一数据目录启动；
+3. 卸载新版，安装**上一版**。若上一版是更名前版本（`RimSort` ≤ 0.1.x），它默认读旧根
+   `~/.rimsort-rs`（或 Python 版平台目录）；启动前设 `RIMSORT_HOME` 指向新根 `~/.riman`
+   （或把新根数据复制回旧根），用同一份数据启动；
 4. 确认：无「设置损坏」提示、模组列表与激活状态可读、能再次排序与写回；
 5. 把结果填进下表，随 tag 留在仓库。
 
@@ -51,7 +56,7 @@
 ## 4. 发布说明模板
 
 ```markdown
-## RimSort <版本>
+## riman <版本>
 
 ### 这一版做了什么
 
@@ -59,7 +64,7 @@
 
 ### 与旧版的关系
 
-- 数据目录：与旧版的兼容 / 迁移关系（ADR 0014）；回退方式。
+- 数据目录：与旧版的兼容 / 迁移关系（ADR 0014 / 0033）；回退方式。
 - 旧版下载仍在：<链接>
 
 ### 性能
@@ -83,6 +88,6 @@
 
 - **Linux**：需要系统 WebKitGTK；缺失时安装包注明依赖，启动给缺失提示而不是崩溃；桌面版不编译
   Steamworks（订阅联动仅 Windows 桌面默认可用）；
-- **Windows**：安装包（NSIS）是 `perMachine`，装到 `%ProgramFiles%\RimSort`，需要管理员权限；便携版不写
-  注册表，解压到任意目录即用，删解压目录即卸载。两种形态的数据根都是 `%USERPROFILE%\.rimsort-rs`
-  （ADR 0014），旧目录 `%LOCALAPPDATA%\RimSort` 仅作为首次迁移的只读来源。
+- **Windows**：安装包（NSIS）是 `perMachine`，装到 `%ProgramFiles%\riman`，需要管理员权限；便携版不写
+  注册表，解压到任意目录即用，删解压目录即卸载。两种形态的数据根都是 `%USERPROFILE%\.riman`
+  （ADR 0014 / 0033），旧根 `%USERPROFILE%\.rimsort-rs` 与 `%LOCALAPPDATA%\RimSort` 仅作为首次迁移的只读来源。

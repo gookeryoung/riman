@@ -12,21 +12,21 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
-use rimsort_core::migration::{self, LegacyStats, MigrationStatus};
-use rimsort_core::settings::{UiPrefs, UiPrefsStore};
-use rimsort_core::{
+use riman_core::migration::{self, LegacyStats, MigrationStatus};
+use riman_core::settings::{UiPrefs, UiPrefsStore};
+use riman_core::{
     ListedMod, LoadStatus, ModSummary, Paths, SettingsStore, ToddsConvertedEntry,
     ToddsConvertedSource, ToddsConvertedState,
 };
-use rimsort_integrations::autodetect::{self, DetectedPaths};
-use rimsort_integrations::cancel::CancelToken;
-use rimsort_integrations::github::DEFAULT_BASE_URL as GITHUB_BASE_URL;
-use rimsort_integrations::github::Release as GitHubRelease;
-use rimsort_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
-use rimsort_integrations::steam::availability;
-use rimsort_integrations::steam::webapi::DEFAULT_BASE_URL;
-use rimsort_integrations::steam::worker;
-use rimsort_integrations::update::PreparedUpdate;
+use riman_integrations::autodetect::{self, DetectedPaths};
+use riman_integrations::cancel::CancelToken;
+use riman_integrations::github::DEFAULT_BASE_URL as GITHUB_BASE_URL;
+use riman_integrations::github::Release as GitHubRelease;
+use riman_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
+use riman_integrations::steam::availability;
+use riman_integrations::steam::webapi::DEFAULT_BASE_URL;
+use riman_integrations::steam::worker;
+use riman_integrations::update::PreparedUpdate;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 
@@ -232,7 +232,7 @@ const STEAMWORKS_AUTO_PROBE_COOLDOWN: Duration = Duration::from_secs(10);
 pub type OpenPathHandler = Arc<dyn Fn(&Path, bool) -> Result<(), String> + Send + Sync>;
 
 impl SettingsHealth {
-    fn from_loaded(loaded: rimsort_core::LoadedSettings) -> Self {
+    fn from_loaded(loaded: riman_core::LoadedSettings) -> Self {
         let status = match loaded.status {
             LoadStatus::Created => "created",
             LoadStatus::Unchanged => "unchanged",
@@ -366,13 +366,12 @@ fn load_health_and_summary(paths: &Paths) -> (SettingsHealth, SettingsSummary) {
 /// 规范库 `dbs/communityRules.json` 不存在时，从设置解析出的来源文件导入一份
 /// （Python 版 `dbs/<仓库名>/communityRules.json` 或 `Configured file path`）。
 /// 只写入 Rust 规范路径，不改写来源文件（H10）；解析失败只告警不阻断启动。
-fn seed_community_rules_from_source(paths: &Paths, settings: &rimsort_core::Settings) {
-    let target =
-        rimsort_core::db::db_path(&paths.dbs_dir(), rimsort_core::db::DbKind::CommunityRules);
+fn seed_community_rules_from_source(paths: &Paths, settings: &riman_core::Settings) {
+    let target = riman_core::db::db_path(&paths.dbs_dir(), riman_core::db::DbKind::CommunityRules);
     if target.is_file() {
         return;
     }
-    let source_path = match rimsort_core::db::source::resolve_external_db_path(
+    let source_path = match riman_core::db::source::resolve_external_db_path(
         &paths.dbs_dir(),
         &settings.external_community_rules_metadata_source,
         &settings.external_community_rules_file_path,
@@ -382,14 +381,14 @@ fn seed_community_rules_from_source(paths: &Paths, settings: &rimsort_core::Sett
         Ok(Some(path)) if path.is_file() && path != target => path,
         _ => return,
     };
-    let rules = match rimsort_core::db::load_external_rules(&source_path) {
+    let rules = match riman_core::db::load_external_rules(&source_path) {
         Ok(rules) => rules,
         Err(error) => {
             tracing::warn!(%error, "跳过导入已有社区规则库：来源文件无法解析");
             return;
         }
     };
-    if let Err(error) = rimsort_core::db::save_external_rules(&target, &rules) {
+    if let Err(error) = riman_core::db::save_external_rules(&target, &rules) {
         tracing::warn!(%error, "导入社区规则库失败");
     }
 }
@@ -453,13 +452,13 @@ struct Inner {
     availability_check_lock: tokio::sync::Mutex<()>,
     /// 启动游戏的可注入实现；`None` 时走真实 Steam 协议 / 直启。
     launch_handler: RwLock<Option<LaunchHandler>>,
-    /// 前端构建产物目录；`Some` 时由回退路由托管静态资源（`rimsort serve`）。
+    /// 前端构建产物目录；`Some` 时由回退路由托管静态资源（`riman serve`）。
     static_dir: RwLock<Option<PathBuf>>,
     /// GitHub API 根地址；测试指向本地 stub，生产用官方地址。
     github_base: RwLock<String>,
     /// Rentry 根地址；测试指向本地 stub，生产用官方地址。
     rentry_base: RwLock<String>,
-    /// `RIMSORT_GITHUB_TOKEN` 的启动快照；测试可显式覆盖，避免受宿主环境影响（H14）。
+    /// `RIMAN_GITHUB_TOKEN` 的启动快照；测试可显式覆盖，避免受宿主环境影响（H14）。
     github_env_token: RwLock<Option<String>>,
     /// 已下载并校验的应用更新安装包（ADR 0027）；仅内存态，桌面壳取走后清空。
     prepared_update: RwLock<Option<PreparedUpdate>>,
@@ -489,7 +488,7 @@ impl AppState {
     pub fn with_token(paths: Paths, token: Token) -> Self {
         let (health, summary) = load_health_and_summary(&paths);
         let todds_converted_state =
-            match rimsort_core::load_todds_converted_file(&paths.todds_converted_file()) {
+            match riman_core::load_todds_converted_file(&paths.todds_converted_file()) {
                 Ok(Some(state)) => state,
                 Ok(None) => ToddsConvertedState::new(),
                 Err(reason) => {
@@ -519,7 +518,7 @@ impl AppState {
                 steamcmd_download_url: RwLock::new(None),
                 steamcmd_self_update: RwLock::new(Arc::new(|executable, cancel| {
                     Box::pin(async move {
-                        rimsort_integrations::steam::install::run_self_update(&executable, &cancel)
+                        riman_integrations::steam::install::run_self_update(&executable, &cancel)
                             .await
                             .map_err(|error| error.to_string())
                     })
@@ -531,7 +530,7 @@ impl AppState {
                 file_tokens: RwLock::new(BTreeMap::new()),
                 next_file_token: AtomicU64::new(0),
                 open_path_handler: RwLock::new(Arc::new(|path, reveal| {
-                    rimsort_integrations::shell::open_path(path, reveal)
+                    riman_integrations::shell::open_path(path, reveal)
                         .map_err(|error| error.to_string())
                 })),
                 steamworks: RwLock::new(SteamworksState::Uninitialized),
@@ -549,7 +548,7 @@ impl AppState {
                 static_dir: RwLock::new(None),
                 github_base: RwLock::new(GITHUB_BASE_URL.to_string()),
                 rentry_base: RwLock::new(RENTRY_BASE_URL.to_string()),
-                github_env_token: RwLock::new(rimsort_integrations::github::env_token()),
+                github_env_token: RwLock::new(riman_integrations::github::env_token()),
                 prepared_update: RwLock::new(None),
                 github_releases: RwLock::new(cached_github_releases),
                 github_releases_persist_lock: tokio::sync::Mutex::new(()),
@@ -643,7 +642,7 @@ impl AppState {
         if !configured.is_empty() {
             return configured.to_string();
         }
-        rimsort_integrations::steam::install::default_download_url().to_string()
+        riman_integrations::steam::install::default_download_url().to_string()
     }
 
     /// 显式下载代理（设置 `download_proxy`）；空串返回 `None`（跟随系统 / 环境变量）。
@@ -971,10 +970,10 @@ impl AppState {
     }
 
     /// 工具探测（SteamCMD / TODDS）读取当前设置；读盘失败时退回默认设置。
-    fn load_tool_settings(&self) -> rimsort_core::settings::Settings {
-        let mut settings = match rimsort_core::SettingsStore::new(self.inner.paths.clone()).load() {
+    fn load_tool_settings(&self) -> riman_core::settings::Settings {
+        let mut settings = match riman_core::SettingsStore::new(self.inner.paths.clone()).load() {
             Ok(loaded) => loaded.settings,
-            Err(_) => rimsort_core::settings::Settings::defaults_for(self.inner.paths.root()),
+            Err(_) => riman_core::settings::Settings::defaults_for(self.inner.paths.root()),
         };
         settings.ensure_instance_defaults(self.inner.paths.root());
         settings
@@ -1016,7 +1015,7 @@ impl AppState {
         read_lock(&self.inner.rentry_base).clone()
     }
 
-    /// 覆盖 `RIMSORT_GITHUB_TOKEN` 的启动快照；测试设为 `None` 保证确定性（H14）。
+    /// 覆盖 `RIMAN_GITHUB_TOKEN` 的启动快照；测试设为 `None` 保证确定性（H14）。
     pub fn set_github_env_token(&self, token: Option<String>) {
         *write_lock(&self.inner.github_env_token) = token;
     }
@@ -1175,7 +1174,7 @@ impl AppState {
             let mut changed = false;
             let now = i64::try_from(now_secs()).unwrap_or(i64::MAX);
             for item in items {
-                if rimsort_core::is_official_mod(item) {
+                if riman_core::is_official_mod(item) {
                     continue;
                 }
                 changed |= state.mark(item, now, source);
@@ -1215,7 +1214,7 @@ impl AppState {
             return false;
         }
         let path = self.inner.paths.todds_converted_file();
-        match rimsort_core::save_todds_converted_file(&path, &guard) {
+        match riman_core::save_todds_converted_file(&path, &guard) {
             Ok(()) => true,
             Err(error) => {
                 tracing::warn!(%error, "持久化 TODDS 转换状态失败");
@@ -1501,7 +1500,7 @@ impl AppState {
 }
 
 fn default_availability_probe() -> AvailabilityProbe {
-    match rimsort_integrations::availability::ProbeClient::new() {
+    match riman_integrations::availability::ProbeClient::new() {
         Ok(client) => {
             let client = Arc::new(client);
             Arc::new(move |target| {
@@ -1543,7 +1542,7 @@ mod tests {
     /// 数据目录指到临时目录：单测不碰真实用户数据（H14）。
     fn state() -> AppState {
         AppState::with_token(
-            Paths::from_root(std::env::temp_dir().join("rimsort-state-unit")),
+            Paths::from_root(std::env::temp_dir().join("riman-state-unit")),
             Token::new("unit-token"),
         )
     }

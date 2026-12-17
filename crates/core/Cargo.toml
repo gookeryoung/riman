@@ -1,6 +1,6 @@
 [package]
-name = "rimsort-core"
-description = "RimSort 领域层：模组模型、XML 读写、规则、排序、存储"
+name = "riman-core"
+description = "riman 领域层：模组模型、XML 读写、规则、排序、存储"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

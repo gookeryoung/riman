@@ -46,7 +46,7 @@ pub struct SteamDbScan {
 }
 
 /// 中断标记：visitor 内部出错时用它跳出 serde，真实错误放在 state 里。
-const ABORT: &str = "rimsort-stream-abort";
+const ABORT: &str = "riman-stream-abort";
 const INDENT: &[u8] = b"    ";
 /// 读缓冲：`serde_json` 的 `IoRead` 不做缓冲，不套 `BufReader` 会退化成按字节读文件。
 const READ_BUFFER: usize = 64 * 1024;
@@ -775,7 +775,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-stream-{tag}-{}-{}",
+            "riman-stream-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

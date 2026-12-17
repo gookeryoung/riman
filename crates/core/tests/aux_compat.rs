@@ -6,7 +6,7 @@
 mod db_support;
 
 use db_support::TempDir;
-use rimsort_core::aux_db::AuxStore;
+use riman_core::aux_db::AuxStore;
 use rusqlite::Connection;
 
 const SQLALCHEMY_SCHEMA: &str = r#"

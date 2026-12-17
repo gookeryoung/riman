@@ -1,9 +1,9 @@
-//! `rimsort sort`：扫描模组目录、排序并打印加载顺序（S0003 / S0005 §5）。
+//! `riman sort`：扫描模组目录、排序并打印加载顺序（S0003 / S0005 §5）。
 //!
 //! 纯离线路径：不读写设置、不申请实例锁、不碰 `ModsConfig.xml`——
 //! `--config` 只用来读激活列表，写回是 `sort apply` 的事，留给后续期。
 //! 输出约定：stdout 每行一个 packageId（加载顺序），警告与 `--time` 走 stderr，
-//! 方便 `rimsort sort ... > order.txt` 这类自动化用法。
+//! 方便 `riman sort ... > order.txt` 这类自动化用法。
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -11,9 +11,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use clap::{Args, ValueEnum};
-use rimsort_core::mods::scan_root;
-use rimsort_core::mods::{ListedMod, ModType, ModsConfig, PackageId, ScanOptions};
-use rimsort_core::sort::{SortAlgorithm, Sorter};
+use riman_core::mods::scan_root;
+use riman_core::mods::{ListedMod, ModType, ModsConfig, PackageId, ScanOptions};
+use riman_core::sort::{SortAlgorithm, Sorter};
 
 /// 存在环时的退出码（S0003 §6：CLI 用 4，与锁冲突的 3 区分开）。
 const EXIT_CYCLE: u8 = 4;
@@ -135,7 +135,7 @@ fn active_paths(
     Ok(active)
 }
 
-fn print_warnings(warnings: &rimsort_core::sort::SortWarnings) {
+fn print_warnings(warnings: &riman_core::sort::SortWarnings) {
     for dependency in &warnings.missing_dependencies {
         eprintln!(
             "warning: 缺失依赖 {} → {}",

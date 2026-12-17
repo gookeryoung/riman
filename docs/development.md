@@ -60,7 +60,7 @@ make preflight          # 环境 + 脏工作区 + 快速门禁
 ## 4. 目录
 
 ```text
-rimsort-rs/
+riman/
 ├── AGENTS.md              # agent 与开发者规则
 ├── .agents/skills/        # 五个角色卡
 ├── .pi/                   # Pi 项目级配置与提示
@@ -79,21 +79,21 @@ rimsort-rs/
 
 | 变量 | 作用 | 默认 |
 |---|---|---|
-| `RIMSORT_HOME` | 数据根目录（显式根，不做旧根探测与迁移） | 默认根 `~/.rimsort-rs`（见 S0002、ADR 0014） |
-| `RIMSORT_DEV` | `1` 时数据根为 `./data`（不做旧根探测与迁移） | 空 |
-| `RIMSORT_PORT` | `rimsort serve` 端口 | `0`（系统分配） |
-| `RIMSORT_STEAMCMD` | SteamCMD 可执行文件或安装目录（`rimsort serve` / 桌面壳；`--steamcmd` 优先） | 空（走自动识别 / 托管目录 / `settings.json` 的 `steamcmd_path`） |
-| `RIMSORT_TODDS` | TODDS 可执行文件或安装目录（`rimsort serve` / 桌面壳；`--todds` 优先） | 空（走自动识别 / `settings.json` 的 `todds_path`） |
-| `RIMSORT_GITHUB_TOKEN` | GitHub token | 空 |
+| `RIMAN_HOME` | 数据根目录（显式根，不做旧根探测与迁移） | 默认根 `~/.riman`（见 S0002、ADR 0014） |
+| `RIMAN_DEV` | `1` 时数据根为 `./data`（不做旧根探测与迁移） | 空 |
+| `RIMAN_PORT` | `riman serve` 端口 | `0`（系统分配） |
+| `RIMAN_STEAMCMD` | SteamCMD 可执行文件或安装目录（`riman serve` / 桌面壳；`--steamcmd` 优先） | 空（走自动识别 / 托管目录 / `settings.json` 的 `steamcmd_path`） |
+| `RIMAN_TODDS` | TODDS 可执行文件或安装目录（`riman serve` / 桌面壳；`--todds` 优先） | 空（走自动识别 / `settings.json` 的 `todds_path`） |
+| `RIMAN_GITHUB_TOKEN` | GitHub token | 空 |
 | `RUST_LOG` | 日志过滤 | `info` |
 
 配置优先级：CLI 参数 > 环境变量 > `settings.json` > 内置默认。
 
 ## 6. 数据与调试
 
-- 开发数据：`RIMSORT_DEV=1` 时写 `./data`，该目录已被 `.gitignore` 忽略；默认数据根为 `~/.rimsort-rs`（Windows `%USERPROFILE%\.rimsort-rs`，ADR 0014）。
-- 测试隔离：所有测试用临时目录作为 `RIMSORT_HOME`（H14），禁止读写真实用户目录（含旧根 `%LOCALAPPDATA%\RimSort`）。
-- 旧数据迁移：默认根首次启动检测到平台旧目录时进入 `migration_required`，桌面端显示全屏向导；CLI 用 `rimsort data status` / `rimsort data migrate --from <旧根> [--mode full|config] [--yes]`，其余子命令退出码 4。迁移只读复制旧根，不改动、不删除旧数据。
+- 开发数据：`RIMAN_DEV=1` 时写 `./data`，该目录已被 `.gitignore` 忽略；默认数据根为 `~/.riman`（Windows `%USERPROFILE%\.riman`，ADR 0014）。
+- 测试隔离：所有测试用临时目录作为 `RIMAN_HOME`（H14），禁止读写真实用户目录（含旧根 `%LOCALAPPDATA%\RimSort`）。
+- 旧数据迁移：默认根首次启动检测到平台旧目录时进入 `migration_required`，桌面端显示全屏向导；CLI 用 `riman data status` / `riman data migrate --from <旧根> [--mode full|config] [--yes]`，其余子命令退出码 4。迁移只读复制旧根，不改动、不删除旧数据。
 - 日志：`<数据根>/logs/` 下按天滚动；调试日志由 `debug_logging_enabled` 打开。
 - 只读模式：设置迁移失败时进入只读模式，写操作按钮禁用，顶部横幅给出原因与备份路径。
 
@@ -102,7 +102,7 @@ rimsort-rs/
 ```bash
 cd apps/desktop
 npm ci
-npm run dev          # 仅前端，配合 rimsort serve 的固定端口
+npm run dev          # 仅前端，配合 riman serve 的固定端口
 npm run check        # svelte-check
 npm run tauri dev    # 或直接用 make dev
 ```
@@ -111,20 +111,20 @@ npm run tauri dev    # 或直接用 make dev
 
 ```bash
 make ui
-cargo run -p rimsort-cli -- serve --instance Default --open
+cargo run -p riman-cli -- serve --instance Default --open
 # 或指定构建产物目录 / 自定义端口：serve --static-dir apps/desktop/dist --port 8765 --open
 ```
 
 约定：不引入组件库（H2）；新增端点先加 `src/lib/types.ts`；所有请求走 `src/lib/api.ts`。
 
 Steamworks（ADR 0024）：Windows 桌面壳在 `apps/desktop/src-tauri/Cargo.toml` 用
-`cfg(target_os = "windows")` 目标依赖默认启用 `rimsort-server/steamworks`，Linux / macOS 桌面不启用；
+`cfg(target_os = "windows")` 目标依赖默认启用 `riman-server/steamworks`，Linux / macOS 桌面不启用；
 `main.rs` 在启动 Tauri 前分流隐藏子命令 `steamworks-worker <action> [pfid...]`，所以订阅等一次性子进程
 用当前 exe 即可。`packaging/windows/steam_api64.dll`（来自 `steamworks-sys 0.13.0`）由
 `src-tauri/build.rs` 复制到 Cargo profile 目录、由 `tauri.windows.conf.json` 随安装包安装到 exe 旁。
-单独构建 CLI 验证时用 `cargo build -p rimsort-cli --features steamworks`（`crates/cli/build.rs` 在 Windows
-启用 feature 时同样复制 DLL），然后 `rimsort.exe steamworks-worker probe` 应输出
-`RIMSORT_STEAMWORKS_RESULT {"ok":true,...}`；`tauri dev` 运行中会锁住 `target/debug` 的 DLL，验证桌面壳
+单独构建 CLI 验证时用 `cargo build -p riman-cli --features steamworks`（`crates/cli/build.rs` 在 Windows
+启用 feature 时同样复制 DLL），然后 `riman.exe steamworks-worker probe` 应输出
+`RIMAN_STEAMWORKS_RESULT {"ok":true,...}`；`tauri dev` 运行中会锁住 `target/debug` 的 DLL，验证桌面壳
 改动可用 `cargo check --release --manifest-path apps/desktop/src-tauri/Cargo.toml` 避免文件占用。
 
 ## 8. 打包与版本
@@ -139,8 +139,8 @@ Steamworks（ADR 0024）：Windows 桌面壳在 `apps/desktop/src-tauri/Cargo.to
 
 | 平台 | bundler | 产物名 |
 |---|---|---|
-| Windows | `nsis` | `RimSort-<版本>-windows-<arch>-setup.exe` + `-portable.zip` |
-| Linux | `appimage,deb` | `RimSort-<版本>-linux-<arch>.AppImage` / `.deb` |
+| Windows | `nsis` | `riman-<版本>-windows-<arch>-setup.exe` + `-portable.zip` |
+| Linux | `appimage,deb` | `riman-<版本>-linux-<arch>.AppImage` / `.deb` |
 
 - `make dist DRY=1` 只打印计划（版本 / bundler / 产物名 / 预算），桌面壳还没建立时也能校验交付矩阵；
   CI 对 Windows / Linux 两平台各跑一遍。
@@ -149,14 +149,14 @@ Steamworks（ADR 0024）：Windows 桌面壳在 `apps/desktop/src-tauri/Cargo.to
 - 便携包不是裸 zip：脚本先拼 staging 目录（exe + `resources/` + `packaging/windows/portable/README.txt`
   + `steam_api64.dll`（Windows 桌面默认编译 Steamworks 的运行库，ADR 0024）+ 根 `LICENSE.md` 拷成的 `LICENSE.txt`）再压缩；随包文件的边界见 `packaging/README.md`。
 - Windows 安装包（NSIS）的 `bundle.windows.nsis.installMode` 固定为 `perMachine`：装到
-  `%ProgramFiles%\RimSort`，需要管理员权限。不能改回 Tauri 默认的 `currentUser`——它装进
-  `$LOCALAPPDATA\RimSort`，那里仍是 Python 版 / 旧版的数据目录（默认数据根已改为
-  `%USERPROFILE%\.rimsort-rs`，旧目录作为只读迁移来源，见 S0002 §1、ADR 0014）；不想装安装包的用户用便携 zip。
+  `%ProgramFiles%\riman`，需要管理员权限。不能改回 Tauri 默认的 `currentUser`——安装目录应与
+  用户数据根分离；默认数据根为 `%USERPROFILE%\.riman`，旧根 `~/.rimsort-rs` 与 Python 版目录
+  `%LOCALAPPDATA%\RimSort` 仅作为只读迁移来源（见 S0002 §1、ADR 0014、ADR 0033）；不想装安装包的用户用便携 zip。
 - 产物目录按 `cargo metadata` 返回的真实 `target_directory` 定位：本仓 `.cargo/config.toml` 把
   `CARGO_TARGET_DIR` 指到工作区外（`F:\DevCache\cargo-target`），写死 `apps/desktop/src-tauri/target`
   会「构建成功但脚本找不到包」。
 - Windows 实测（0.1.0，2026-12-16 修正后）：NSIS 安装包 4.7 MB、便携 zip 6.3 MB（zip 内是 17.9 MB 的
-  `rimsort-desktop.exe`；早先的 1.4 MB 包误把 CLI 的 `rimsort.exe` 当成桌面壳打了进去）。
+  `riman-desktop.exe`；早先的 1.4 MB 包误把 CLI 的 `riman.exe` 当成桌面壳打了进去）。
 - Linux AppImage 不随包携带 WebKitGTK / JavaScriptCore / ICU（§1：Linux 依赖系统 WebKitGTK）。
   Tauri 的 linuxdeploy 默认会把它们打进 AppDir（0.1.0 实测 82.5–88 MiB，超 35 MB 预算）：`scripts/package.mjs`
   在 Tauri 打包后解包 AppImage，删除 `libwebkit2gtk-4.1.so*`、`libjavascriptcoregtk-4.1.so*`、`libicu*.so*`、
@@ -183,7 +183,7 @@ CI 的 `bench` 作业跑同一组命令。
 ## 10. 仓库骨架的来源与取舍
 
 本仓的工程骨架（agent 规则、角色卡、Pi 配置、门禁脚本、文档治理）迁移自 Speeda 仓库的模板，
-按 RimSort 的口径改写：
+按 riman 的口径改写：
 
 | 类别 | 处理 |
 |---|---|

@@ -7,10 +7,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use git2::{IndexAddOption, Repository, Signature};
-use rimsort_integrations::git::sync::{
+use riman_integrations::git::sync::{
     CheckOutcome, SyncOptions, SyncOutcome, check_repository, sync_repository,
 };
-use rimsort_integrations::git::{
+use riman_integrations::git::{
     CloneOptions, CommitOutcome, GitErrorKind, PushOptions, clone_repo, push, stage_and_commit,
 };
 use tempfile::TempDir;
@@ -30,7 +30,7 @@ fn commit_file(repo: &Repository, name: &str, content: &str) {
     index.write().expect("index write");
     let tree_id = index.write_tree().expect("tree");
     let tree = repo.find_tree(tree_id).expect("find tree");
-    let signature = Signature::now("RimSort Test", "test@example.com").expect("签名");
+    let signature = Signature::now("riman Test", "test@example.com").expect("签名");
     let parent = repo
         .head()
         .ok()
@@ -77,7 +77,7 @@ fn commit_and_push(repo_path: &Path, file: &str, content: &str) {
     let outcome = stage_and_commit(
         &repo,
         &format!("update {file}"),
-        Some(("RimSort Test", "test@example.com")),
+        Some(("riman Test", "test@example.com")),
     )
     .expect("提交");
     assert!(matches!(outcome, CommitOutcome::Committed(_)), "应产生提交");
@@ -135,7 +135,7 @@ fn sync_reports_diverged_without_merging() {
     let outcome = stage_and_commit(
         &repo,
         "local only",
-        Some(("RimSort Test", "test@example.com")),
+        Some(("riman Test", "test@example.com")),
     )
     .expect("本地提交");
     assert!(matches!(outcome, CommitOutcome::Committed(_)));
@@ -208,7 +208,7 @@ fn check_reports_ahead_and_diverged() {
     stage_and_commit(
         &repo,
         "local only",
-        Some(("RimSort Test", "test@example.com")),
+        Some(("riman Test", "test@example.com")),
     )
     .expect("提交");
     let outcome = check_repository(&a, &SyncOptions::new()).expect("检查");
@@ -220,7 +220,7 @@ fn check_reports_ahead_and_diverged() {
     stage_and_commit(
         &repo2,
         "local only",
-        Some(("RimSort Test", "test@example.com")),
+        Some(("riman Test", "test@example.com")),
     )
     .expect("提交");
     commit_and_push(&b2, "data.json", "{\"v\":2}");
@@ -242,7 +242,7 @@ fn sync_reports_local_ahead_without_touching_worktree() {
     stage_and_commit(
         &repo,
         "local only",
-        Some(("RimSort Test", "test@example.com")),
+        Some(("riman Test", "test@example.com")),
     )
     .expect("提交");
 

@@ -6,7 +6,7 @@
 相关 ADR：ADR 0020
 相关约束：H2、H4、H5、H11、H12、H14、H18
 
-`POST /api/mods/delete` 批量删除已扫描模组，对齐 Python 原版 `ModDeletionMenu` 的五个动作，并可联动 Steam 取消 / 重新订阅。端点沿用 S0006 的鉴权与错误体约定：除 `/api/health` 外需 `X-RimSort-Token`，错误体为 `{ code, message, details }`。
+`POST /api/mods/delete` 批量删除已扫描模组，对齐 Python 原版 `ModDeletionMenu` 的五个动作，并可联动 Steam 取消 / 重新订阅。端点沿用 S0006 的鉴权与错误体约定：除 `/api/health` 外需 `X-Riman-Token`，错误体为 `{ code, message, details }`。
 
 ## 1. 请求与校验
 

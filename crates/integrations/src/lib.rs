@@ -1,7 +1,7 @@
 //! 外部适配层：Steam WebAPI、SteamCMD、ACF/VDF、GitHub、git、TODDS。
 //!
 //! 这层的职责是「把外部世界翻译成 core 能吃的形状」，不复制领域规则（H5）：
-//! tier、排序、校验口径都留在 `rimsort-core`。网络与子进程只出现在这里（AGENTS.md §4）。
+//! tier、排序、校验口径都留在 `riman-core`。网络与子进程只出现在这里（AGENTS.md §4）。
 //!
 //! 当前落地：
 //! - ADR 0001 P0：不依赖网络的公共约定（UA、`Retry-After` 解析）；

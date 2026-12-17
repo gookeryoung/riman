@@ -7,11 +7,11 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use rimsort_core::settings::SettingsStore;
-use rimsort_core::{
+use riman_core::settings::SettingsStore;
+use riman_core::{
     AboutOptions, Instance, ListedMod, ModType, ModsConfig, Paths, ScanOptions, Settings, scan_root,
 };
-use rimsort_integrations::autodetect::{DetectedPaths, detect};
+use riman_integrations::autodetect::{DetectedPaths, detect};
 use serde::Serialize;
 
 use crate::error::ApiError;
@@ -171,7 +171,7 @@ pub fn list(paths: &Paths) -> Result<InstanceList, ApiError> {
     Ok(list_from_settings(&loaded.settings))
 }
 
-fn list_from_settings(settings: &rimsort_core::settings::Settings) -> InstanceList {
+fn list_from_settings(settings: &riman_core::settings::Settings) -> InstanceList {
     let current = settings.current_instance.clone();
     let items = settings
         .instances
@@ -287,7 +287,7 @@ fn optional_dir(value: &str) -> Option<PathBuf> {
 }
 
 /// 当前实例是否还有空的路径字段（空字段才值得去探测）。
-fn has_empty_path_field(settings: &rimsort_core::settings::Settings) -> bool {
+fn has_empty_path_field(settings: &riman_core::settings::Settings) -> bool {
     settings
         .instances
         .get(&settings.current_instance)
@@ -305,7 +305,7 @@ fn has_empty_path_field(settings: &rimsort_core::settings::Settings) -> bool {
 
 /// 把探测结果填进当前实例的空字段，返回是否改动了设置。
 fn fill_empty_fields(
-    settings: &mut rimsort_core::settings::Settings,
+    settings: &mut riman_core::settings::Settings,
     detected: &DetectedPaths,
 ) -> bool {
     let name = settings.current_instance.clone();
@@ -392,10 +392,10 @@ pub fn active_order_from_config(config: &ModsConfig, mods: &[ListedMod]) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rimsort_core::check::{DependencyIssueKind, check};
-    use rimsort_core::settings::{Settings, SettingsStore};
-    use rimsort_core::sort::SortOptions;
-    use rimsort_core::{AboutXml, Instance, ModsConfig, PackageId, Rules};
+    use riman_core::check::{DependencyIssueKind, check};
+    use riman_core::settings::{Settings, SettingsStore};
+    use riman_core::sort::SortOptions;
+    use riman_core::{AboutXml, Instance, ModsConfig, PackageId, Rules};
     use std::collections::BTreeMap;
 
     fn listed(dir: &str, package_id: &str) -> ListedMod {
@@ -562,7 +562,7 @@ mod tests {
             "ModsConfig 顺序映射到路径，DLC 也进入活动列表"
         );
 
-        let rules: BTreeMap<PackageId, rimsort_core::sort::ExternalRule> = BTreeMap::new();
+        let rules: BTreeMap<PackageId, riman_core::sort::ExternalRule> = BTreeMap::new();
         let report = check(
             &boot.mods,
             &boot.active,
@@ -614,7 +614,7 @@ mod tests {
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or_default();
         std::env::temp_dir().join(format!(
-            "rimsort-autodetect-{tag}-{}-{nanos}",
+            "riman-autodetect-{tag}-{}-{nanos}",
             std::process::id()
         ))
     }

@@ -4,13 +4,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rimsort_core::paths::Paths;
-use rimsort_core::settings::{LoadStatus, SettingsError, SettingsStore};
+use riman_core::paths::Paths;
+use riman_core::settings::{LoadStatus, SettingsError, SettingsStore};
 use serde_json::{Value, json};
 
 fn temp_home(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "rimsort-settings-migrate-{tag}-{}-{}",
+        "riman-settings-migrate-{tag}-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

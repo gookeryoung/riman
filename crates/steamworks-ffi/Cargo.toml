@@ -1,6 +1,6 @@
 [package]
-name = "rimsort-steamworks-ffi"
-description = "RimSort 的 Steamworks 原生补充绑定（仅 GetAppDependencies）"
+name = "riman-steamworks-ffi"
+description = "riman 的 Steamworks 原生补充绑定（仅 GetAppDependencies）"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.90"

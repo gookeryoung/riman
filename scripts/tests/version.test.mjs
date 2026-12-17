@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { bump, inspect, parseVersion, problemsOf, readCargoVersion, readVersion, rewriteCargoVersion } from "../version.mjs";
 
 function fixture(files) {
-  const root = mkdtempSync(join(tmpdir(), "rimsort-version-"));
+  const root = mkdtempSync(join(tmpdir(), "riman-version-"));
   for (const [rel, content] of Object.entries(files)) {
     const abs = join(root, rel);
     mkdirSync(dirname(abs), { recursive: true });
@@ -30,7 +30,7 @@ edition = "2024"
 lto = "thin"
 `;
 
-const PKG = `${JSON.stringify({ name: "rimsort-desktop", version: "0.1.0", scripts: { build: "vite build" } }, null, 2)}\n`;
+const PKG = `${JSON.stringify({ name: "riman-desktop", version: "0.1.0", scripts: { build: "vite build" } }, null, 2)}\n`;
 
 test("parseVersion 只接受 X.Y.Z，可带预发布后缀", () => {
   assert.equal(parseVersion(" 0.1.0\n"), "0.1.0");
@@ -51,7 +51,7 @@ test("inspect：所有落点一致时没有 problem", () => {
     VERSION: "0.1.0\n",
     "Cargo.toml": CARGO,
     "apps/desktop/package.json": PKG,
-    "apps/desktop/src-tauri/tauri.conf.json": `${JSON.stringify({ productName: "RimSort", version: "0.1.0" }, null, 2)}\n`,
+    "apps/desktop/src-tauri/tauri.conf.json": `${JSON.stringify({ productName: "riman", version: "0.1.0" }, null, 2)}\n`,
   });
   const report = inspect(root);
   assert.equal(report.expected, "0.1.0");
@@ -76,7 +76,7 @@ test("inspect：任一落点漂移即报错，未建立的文件跳过", () => {
 });
 
 test("readCargoVersion：version.workspace = true 视为继承，不算漂移", () => {
-  const text = `[package]\nname = "rimsort-desktop"\nversion.workspace = true\n`;
+  const text = `[package]\nname = "riman-desktop"\nversion.workspace = true\n`;
   const found = readCargoVersion(text);
   assert.equal(found.inherited, true);
 
@@ -101,7 +101,7 @@ test("bump：写入 VERSION 并同步所有已存在落点", () => {
     VERSION: "0.1.0\n",
     "Cargo.toml": CARGO,
     "apps/desktop/package.json": PKG,
-    "apps/desktop/src-tauri/tauri.conf.json": `${JSON.stringify({ productName: "RimSort", version: "0.1.0" }, null, 2)}\n`,
+    "apps/desktop/src-tauri/tauri.conf.json": `${JSON.stringify({ productName: "riman", version: "0.1.0" }, null, 2)}\n`,
   });
   const { version, changed } = bump(root, "0.2.0");
   assert.equal(version, "0.2.0");

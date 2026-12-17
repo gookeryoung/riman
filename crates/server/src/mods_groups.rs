@@ -9,7 +9,7 @@ use std::path::{Path as FsPath, PathBuf};
 
 use axum::Json;
 use axum::extract::{Path, State};
-use rimsort_core::{AuxStore, ListedMod};
+use riman_core::{AuxStore, ListedMod};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -120,7 +120,7 @@ fn ensure_writable(state: &AppState) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn aux_error(error: rimsort_core::DbError) -> ApiError {
+fn aux_error(error: riman_core::DbError) -> ApiError {
     tracing::warn!(%error, "读写 aux 元数据失败");
     ApiError::internal("读写 aux 元数据失败")
 }

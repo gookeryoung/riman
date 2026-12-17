@@ -12,7 +12,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use db_support::TempDir;
-use rimsort_core::db::{DbKind, MergeOptions, SteamDb, SteamDbEntry, update_steam_db, verify};
+use riman_core::db::{DbKind, MergeOptions, SteamDb, SteamDbEntry, update_steam_db, verify};
 
 /// 生成约 50 MB 库所需的条目数（单条约 650 字节）。
 const ENTRY_COUNT: usize = 80_000;

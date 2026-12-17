@@ -62,7 +62,7 @@ mod tests {
             .expect("系统时间应晚于 UNIX_EPOCH")
             .as_nanos();
         let dir =
-            std::env::temp_dir().join(format!("rimsort-kind-{tag}-{}-{nanos}", std::process::id()));
+            std::env::temp_dir().join(format!("riman-kind-{tag}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("建模组目录");
         dir
     }

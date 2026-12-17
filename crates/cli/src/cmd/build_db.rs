@@ -1,4 +1,4 @@
-//! `rimsort build-db`：从 Steam WebAPI 构建 Workshop 元数据库（ADR 0001 P3 / ADR 0004 / ADR 0005）。
+//! `riman build-db`：从 Steam WebAPI 构建 Workshop 元数据库（ADR 0001 P3 / ADR 0004 / ADR 0005）。
 //!
 //! 流程对齐 Python 版 `app/cli/build_db.py`：`QueryFiles` 分页发现 → 骨架 →
 //! `GetDetails` 分批 → 缺失子项补拉与重放 → 可选 Steamworks DLC 依赖 → 写库。
@@ -9,20 +9,20 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Args;
-use rimsort_core::Paths;
-use rimsort_core::db::{DbKind, MergeOptions, db_path, save_steam_db, update_steam_db};
-use rimsort_core::settings::SettingsStore;
-use rimsort_server::db_build::{SteamBuildConfig, build_steam_db};
+use riman_core::Paths;
+use riman_core::db::{DbKind, MergeOptions, db_path, save_steam_db, update_steam_db};
+use riman_core::settings::SettingsStore;
+use riman_server::db_build::{SteamBuildConfig, build_steam_db};
 
 #[derive(Debug, Args)]
 pub struct BuildDbArgs {
-    /// Steam WebAPI key（32 位）；缺省依次回退 RIMSORT_STEAM_API_KEY、settings.json 的 steam_apikey
+    /// Steam WebAPI key（32 位）；缺省依次回退 RIMAN_STEAM_API_KEY、settings.json 的 steam_apikey
     #[arg(long = "api-key", value_name = "KEY")]
     api_key: Option<String>,
     /// 输出文件路径；缺省为 <数据根>/dbs/steamDB.json
     #[arg(long, value_name = "FILE")]
     output: Option<PathBuf>,
-    /// 数据根目录；不传时按 RIMSORT_HOME > RIMSORT_DEV > 平台目录解析
+    /// 数据根目录；不传时按 RIMAN_HOME > RIMAN_DEV > 平台目录解析
     #[arg(long, value_name = "DIR")]
     data_dir: Option<PathBuf>,
     /// 只构建发现列表里的前 N 个条目
@@ -135,7 +135,7 @@ pub async fn run(args: BuildDbArgs) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// API key 优先级：`--api-key` > `RIMSORT_STEAM_API_KEY` > `settings.json` 的 `steam_apikey`。
+/// API key 优先级：`--api-key` > `RIMAN_STEAM_API_KEY` > `settings.json` 的 `steam_apikey`。
 ///
 /// 只在 settings.json 已存在时读取，避免一个纯命令行构建在干净目录里顺手创建设置文件。
 fn resolve_api_key(cli_key: Option<String>, paths: &Paths) -> anyhow::Result<String> {
@@ -145,7 +145,7 @@ fn resolve_api_key(cli_key: Option<String>, paths: &Paths) -> anyhow::Result<Str
             return Ok(key);
         }
     }
-    if let Ok(key) = env::var("RIMSORT_STEAM_API_KEY") {
+    if let Ok(key) = env::var("RIMAN_STEAM_API_KEY") {
         let key = key.trim().to_string();
         if !key.is_empty() {
             return Ok(key);
@@ -161,6 +161,6 @@ fn resolve_api_key(cli_key: Option<String>, paths: &Paths) -> anyhow::Result<Str
         }
     }
     anyhow::bail!(
-        "缺少 Steam WebAPI key。请用以下任一方式提供：\n  1. --api-key <KEY>\n  2. 环境变量 RIMSORT_STEAM_API_KEY\n  3. 在 settings.json 里配置 steam_apikey"
+        "缺少 Steam WebAPI key。请用以下任一方式提供：\n  1. --api-key <KEY>\n  2. 环境变量 RIMAN_STEAM_API_KEY\n  3. 在 settings.json 里配置 steam_apikey"
     )
 }

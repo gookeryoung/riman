@@ -13,7 +13,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::Path;
 
-use rimsort_core::textures::DdsFormat;
+use riman_core::textures::DdsFormat;
 use rusty_dds::{D3DFormat, Dds, DecodeContent, EncodeLayout, NewD3dParams};
 
 /// 单张 PNG 的最大边长（防异常大图耗尽内存）。
@@ -450,7 +450,7 @@ mod tests {
         assert!(!err.to_string().contains('/'));
         assert!(!err.to_string().contains('\\'));
 
-        let path = std::env::temp_dir().join("rimsort-missing-source.png");
+        let path = std::env::temp_dir().join("riman-missing-source.png");
         let err = encode_png_to_dds(
             &path,
             &path.with_extension("dds"),
@@ -463,6 +463,6 @@ mod tests {
         .expect_err("不存在的输入应失败");
         assert_eq!(err, TextureEncodeError::Read);
         assert_eq!(err.reason_code(), "io_error");
-        assert!(!err.to_string().contains("rimsort-missing-source"));
+        assert!(!err.to_string().contains("riman-missing-source"));
     }
 }

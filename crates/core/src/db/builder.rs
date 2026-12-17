@@ -1,7 +1,7 @@
 //! Steam Workshop 元数据库构建（ADR 0004 / ADR 0005、S0004 §1）。
 //!
 //! 这里只做**纯数据变换**：骨架条目、详情回填、缺失子项收集、DLC 软依赖合并。
-//! 网络请求与进度在装配层（`rimsort-server::db_build`），落盘走
+//! 网络请求与进度在装配层（`riman-server::db_build`），落盘走
 //! [`super::write::save_steam_db`] / [`super::stream::update_steam_db`]。
 //!
 //! 语义对齐 Python 版 `db_builder_core.init_empty_db_from_publishedfileids`

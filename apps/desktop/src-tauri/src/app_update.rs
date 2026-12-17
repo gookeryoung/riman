@@ -150,7 +150,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-app-update-{tag}-{}-{}",
+            "riman-app-update-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -163,14 +163,14 @@ mod tests {
 
     #[test]
     fn suffix_preserves_extension() {
-        let path = Path::new("/tmp/RimSort-x86_64.AppImage");
+        let path = Path::new("/tmp/riman-x86_64.AppImage");
         assert_eq!(
             with_suffix(path, ".new"),
-            PathBuf::from("/tmp/RimSort-x86_64.AppImage.new")
+            PathBuf::from("/tmp/riman-x86_64.AppImage.new")
         );
         assert_eq!(
             with_suffix(path, ".bak"),
-            PathBuf::from("/tmp/RimSort-x86_64.AppImage.bak")
+            PathBuf::from("/tmp/riman-x86_64.AppImage.bak")
         );
     }
 
@@ -183,7 +183,7 @@ mod tests {
             "更新包文件不存在，请重新下载"
         );
 
-        let file = dir.join("RimSort.zip");
+        let file = dir.join("riman.zip");
         std::fs::write(&file, b"zip").expect("写夹具");
         assert_eq!(
             install_prepared(&file, "zip", None).expect_err("不支持 zip"),
@@ -202,7 +202,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
 
         let dir = temp_dir("replace");
-        let current = dir.join("RimSort-x86_64.AppImage");
+        let current = dir.join("riman-x86_64.AppImage");
         let prepared = dir.join("downloaded.AppImage");
         std::fs::write(&current, b"old-binary").expect("写旧版本");
         std::fs::write(&prepared, b"new-binary").expect("写新版本");
@@ -236,7 +236,7 @@ mod tests {
     #[test]
     fn appimage_replace_failure_keeps_original() {
         let dir = temp_dir("rollback");
-        let current = dir.join("RimSort-x86_64.AppImage");
+        let current = dir.join("riman-x86_64.AppImage");
         let prepared = dir.join("downloaded.AppImage");
         std::fs::write(&current, b"old-binary").expect("写旧版本");
         std::fs::write(&prepared, b"new-binary").expect("写新版本");

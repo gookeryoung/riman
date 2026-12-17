@@ -1,4 +1,4 @@
-# RimSort 开发入口。
+# riman 开发入口。
 #
 # 所有逻辑在 scripts/make.sh（bash，Windows 走 Git Bash，Linux 直跑）；
 # 本文件只做目标映射与参数透传，不在 Makefile 里写业务步骤。

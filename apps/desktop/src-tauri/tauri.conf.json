@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "RimSort",
+  "productName": "riman",
   "version": "0.1.1",
-  "identifier": "com.rimsort.desktop",
+  "identifier": "com.riman.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -27,8 +27,8 @@
     ],
     "category": "Utility",
     "shortDescription": "RimWorld 模组管理器",
-    "longDescription": "RimSort 扫描模组、按规则排序并写回 ModsConfig.xml；数据目录与 Python 版兼容。",
-    "publisher": "RimSort",
+    "longDescription": "riman 扫描模组、按规则排序并写回 ModsConfig.xml；支持从旧版数据目录只读迁移，默认数据根 ~/.riman。",
+    "publisher": "riman",
     "windows": {
       "nsis": {
         "installMode": "perMachine"

@@ -1,6 +1,6 @@
 //! `POST /api/mods/delete`：批量删除模组（ADR 0020）。
 //!
-//! 领域规则在 `rimsort_core::delete_mod_dir`：只允许删除当前实例模组根目录的直接
+//! 领域规则在 `riman_core::delete_mod_dir`：只允许删除当前实例模组根目录的直接
 //! 子目录，官方内容（Ludeon）一律跳过。本模块负责：
 //! - HTTP 校验与只读 / Steamworks 门控（门控在删文件之前完成）；
 //! - 删除成功后按 `aux_db_time_limit` 清理 / 标记 aux 记录；
@@ -13,11 +13,11 @@ use std::path::PathBuf;
 
 use axum::Json;
 use axum::extract::State;
-use rimsort_core::settings::SettingsStore;
-use rimsort_core::{
+use riman_core::settings::SettingsStore;
+use riman_core::{
     AuxStore, DeleteAction, DeleteError, Instance, ListedMod, ModType, Paths, delete_mod_dir,
 };
-use rimsort_integrations::steam::{acf_ops, validate_published_file_id};
+use riman_integrations::steam::{acf_ops, validate_published_file_id};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -110,7 +110,7 @@ fn failure(item: &ListedMod, reason: &str) -> ModDeleteFailure {
 }
 
 pub(crate) fn is_official_expansion(item: &ListedMod) -> bool {
-    rimsort_core::is_official_mod(item)
+    riman_core::is_official_mod(item)
 }
 
 fn allowed_roots(instance: &Instance) -> Vec<PathBuf> {

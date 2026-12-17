@@ -1,4 +1,4 @@
-//! RimSort 本地 HTTP 面：axum 路由、token 鉴权、装配（ADR 0001 D1 / D3）。
+//! riman 本地 HTTP 面：axum 路由、token 鉴权、装配（ADR 0001 D1 / D3）。
 //!
 //! 只监听回环（H11）；桌面壳把这个 server 跑在进程内，端口由系统分配（`0`），
 //! 启动时生成一次性 token 注入 webview。重活（排序）走「任务 + SSE」：
@@ -59,7 +59,7 @@ pub use error::ApiError;
 pub use event::ServerEvent;
 pub use player_log::default_player_log_path;
 /// 桌面壳隐藏子命令 `steamworks-worker` 的入口（ADR 0024：桌面壳默认编译 Steamworks）。
-pub use rimsort_integrations::steam::worker::run_worker_command as run_steamworks_worker;
+pub use riman_integrations::steam::worker::run_worker_command as run_steamworks_worker;
 pub use state::{
     AppState, AutodetectProbe, InstanceRuntime, LaunchHandler, LaunchRequest, OpenPathHandler,
     ProbeOutcome, ProbeTarget,

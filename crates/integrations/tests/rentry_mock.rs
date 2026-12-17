@@ -1,7 +1,7 @@
 //! Rentry 适配的本地 mock 测试（H14：不联网）。
 
-use rimsort_integrations::rentry::{RentryClient, RentryConfig, RentryError, validate_link};
-use rimsort_integrations::secret::SecretToken;
+use riman_integrations::rentry::{RentryClient, RentryConfig, RentryError, validate_link};
+use riman_integrations::secret::SecretToken;
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 

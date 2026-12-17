@@ -3,7 +3,7 @@
 mod db_support;
 
 use db_support::TempDir;
-use rimsort_core::db::{MergeOptions, update_json_file};
+use riman_core::db::{MergeOptions, update_json_file};
 use serde_json::{Value, json};
 
 #[test]

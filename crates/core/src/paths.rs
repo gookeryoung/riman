@@ -12,11 +12,11 @@ use crate::error::{CoreError, CoreResult};
 /// 数据根的来源，供健康检查与 CLI 展示（ADR 0014 D1）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RootSource {
-    /// 显式 `RIMSORT_HOME`（或子命令的 `--data-dir`，由调用方构造 `Paths`）。
+    /// 显式 `RIMAN_HOME`（或子命令的 `--data-dir`，由调用方构造 `Paths`）。
     Env,
-    /// `RIMSORT_DEV=1`：`<cwd>/data`。
+    /// `RIMAN_DEV=1`：`<cwd>/data`。
     Dev,
-    /// 平台默认根：`<用户主目录>/.rimsort-rs`。
+    /// 平台默认根：`<用户主目录>/.riman`。
     Default,
     /// 无法确定用户主目录时的回退：`<cwd>/data`。
     Fallback,
@@ -33,7 +33,7 @@ impl RootSource {
     }
 }
 
-/// 数据根目录的解析顺序：`RIMSORT_HOME` > `RIMSORT_DEV=1` > `<主目录>/.rimsort-rs`（ADR 0014 D1）。
+/// 数据根目录的解析顺序：`RIMAN_HOME` > `RIMAN_DEV=1` > `<主目录>/.riman`（ADR 0014 D1 / ADR 0033）。
 #[derive(Debug, Clone)]
 pub struct Paths {
     root: PathBuf,
@@ -45,13 +45,13 @@ pub struct Paths {
 impl Paths {
     /// 按环境变量与平台默认值解析数据根。
     pub fn resolve() -> CoreResult<Self> {
-        if let Some(home) = non_empty_var("RIMSORT_HOME") {
+        if let Some(home) = non_empty_var("RIMAN_HOME") {
             return Ok(Self::from_root_with_source(
                 PathBuf::from(home),
                 RootSource::Env,
             ));
         }
-        if non_empty_var("RIMSORT_DEV").as_deref() == Some("1") {
+        if non_empty_var("RIMAN_DEV").as_deref() == Some("1") {
             let cwd = env::current_dir().map_err(|e| CoreError::io(".", e))?;
             return Ok(Self::from_root_with_source(
                 cwd.join("data"),
@@ -264,35 +264,43 @@ impl Drop for InstanceLock {
     }
 }
 
-/// 平台默认根：`<用户主目录>/.rimsort-rs`（三平台一致，ADR 0014 D1）。
+/// 平台默认根：`<用户主目录>/.riman`（三平台一致，ADR 0014 D1 / ADR 0033）。
 fn default_root_for(home: &Path) -> PathBuf {
-    home.join(".rimsort-rs")
+    home.join(".riman")
 }
 
-/// 旧默认根候选（ADR 0008 / 0014 D3）。纯函数便于在不依赖宿主环境的情况下单测三平台口径。
+/// 旧默认根候选（ADR 0008 / 0014 D3 / 0033）。纯函数便于在不依赖宿主环境的情况下单测三平台口径。
+///
+/// 旧 Rust 版默认根 `<home>/.rimsort-rs` 在三平台都作为只读迁移来源；
+/// 其余是 Python 版平台目录。
 fn legacy_roots_for(
     platform: LegacyPlatform,
     home: &Path,
     xdg_data_home: Option<&Path>,
     local_appdata: Option<&Path>,
 ) -> Vec<PathBuf> {
+    let mut roots = vec![home.join(".rimsort-rs")];
     match platform {
-        LegacyPlatform::Windows => local_appdata
-            .map(|dir| vec![dir.join("RimSort")])
-            .unwrap_or_default(),
-        LegacyPlatform::MacOs => vec![home.join("Library/Application Support/RimSort")],
+        LegacyPlatform::Windows => {
+            if let Some(dir) = local_appdata {
+                roots.push(dir.join("RimSort"));
+            }
+        }
+        LegacyPlatform::MacOs => roots.push(home.join("Library/Application Support/RimSort")),
         LegacyPlatform::Linux => {
-            let mut roots = Vec::new();
             if let Some(xdg) = xdg_data_home {
-                roots.push(xdg.join("RimSort"));
+                let legacy = xdg.join("RimSort");
+                if !roots.contains(&legacy) {
+                    roots.push(legacy);
+                }
             }
             let default = home.join(".local/share/RimSort");
             if !roots.contains(&default) {
                 roots.push(default);
             }
-            roots
         }
     }
+    roots
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -377,7 +385,7 @@ mod tests {
 
     fn temp_root(tag: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!(
-            "rimsort-paths-{tag}-{}-{}",
+            "riman-paths-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -390,7 +398,7 @@ mod tests {
 
     #[test]
     fn layout_is_derived_from_root() {
-        let root = PathBuf::from("rimsort-root");
+        let root = PathBuf::from("riman-root");
         let paths = Paths::from_root(&root);
         assert_eq!(paths.settings_file(), root.join("settings.json"));
         assert_eq!(paths.dbs_dir(), root.join("dbs"));
@@ -404,18 +412,15 @@ mod tests {
     }
 
     #[test]
-    fn default_root_is_dot_rimsort_rs_under_home() {
+    fn default_root_is_dot_riman_under_home() {
         let home = PathBuf::from("/home/tester");
-        assert_eq!(default_root_for(&home), home.join(".rimsort-rs"));
+        assert_eq!(default_root_for(&home), home.join(".riman"));
         let windows_home = PathBuf::from(r"C:\Users\tester");
-        assert_eq!(
-            default_root_for(&windows_home),
-            windows_home.join(".rimsort-rs")
-        );
+        assert_eq!(default_root_for(&windows_home), windows_home.join(".riman"));
     }
 
     #[test]
-    fn legacy_roots_follow_platform_layouts() {
+    fn legacy_roots_include_old_rust_root_and_python_platform_dirs() {
         let home = PathBuf::from("/home/tester");
         assert_eq!(
             legacy_roots_for(
@@ -424,12 +429,22 @@ mod tests {
                 None,
                 Some(Path::new(r"C:\Users\tester\AppData\Local"))
             ),
-            vec![PathBuf::from(r"C:\Users\tester\AppData\Local").join("RimSort")]
+            vec![
+                home.join(".rimsort-rs"),
+                PathBuf::from(r"C:\Users\tester\AppData\Local").join("RimSort")
+            ]
         );
-        assert!(legacy_roots_for(LegacyPlatform::Windows, home.as_path(), None, None).is_empty());
+        assert_eq!(
+            legacy_roots_for(LegacyPlatform::Windows, home.as_path(), None, None),
+            vec![home.join(".rimsort-rs")],
+            "没有 LOCALAPPDATA 时仍保留旧 Rust 根"
+        );
         assert_eq!(
             legacy_roots_for(LegacyPlatform::MacOs, home.as_path(), None, None),
-            vec![home.join("Library/Application Support/RimSort")]
+            vec![
+                home.join(".rimsort-rs"),
+                home.join("Library/Application Support/RimSort")
+            ]
         );
         assert_eq!(
             legacy_roots_for(
@@ -439,6 +454,7 @@ mod tests {
                 None
             ),
             vec![
+                home.join(".rimsort-rs"),
                 PathBuf::from("/xdg/data").join("RimSort"),
                 home.join(".local/share/RimSort")
             ]
@@ -450,7 +466,7 @@ mod tests {
                 Some(Path::new("/home/tester/.local/share")),
                 None
             ),
-            vec![home.join(".local/share/RimSort")],
+            vec![home.join(".rimsort-rs"), home.join(".local/share/RimSort")],
             "XDG 指向默认目录时不应重复"
         );
     }
@@ -458,14 +474,11 @@ mod tests {
     #[test]
     fn migration_paths_are_siblings_of_root() {
         let home = PathBuf::from("/home/tester");
-        let paths = Paths::from_root(home.join(".rimsort-rs"));
-        assert_eq!(
-            paths.migration_staging_dir(),
-            home.join(".rimsort-rs.migrating")
-        );
+        let paths = Paths::from_root(home.join(".riman"));
+        assert_eq!(paths.migration_staging_dir(), home.join(".riman.migrating"));
         assert_eq!(
             paths.migration_lock_file(),
-            home.join(".rimsort-rs.migrate.lock")
+            home.join(".riman.migrate.lock")
         );
     }
 
@@ -493,7 +506,7 @@ mod tests {
     fn ensure_layout_creates_root_with_owner_only_permissions() {
         use std::os::unix::fs::PermissionsExt as _;
         let base = temp_root("permissions");
-        let root = base.join(".rimsort-rs");
+        let root = base.join(".riman");
         let paths = Paths::from_root(&root);
         paths.ensure_layout().expect("建目录");
         let mode = std::fs::metadata(&root)

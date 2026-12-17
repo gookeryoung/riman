@@ -1,4 +1,4 @@
-//! `rimsort db verify`：库文件只读体检（ADR 0004 D9、S0004 §8）。
+//! `riman db verify`：库文件只读体检（ADR 0004 D9、S0004 §8）。
 //!
 //! 只打印与退出码，不改文件：
 //!
@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand, ValueEnum};
-use rimsort_core::Paths;
-use rimsort_core::db::{DbKind, VerifyReport, db_path, verify};
+use riman_core::Paths;
+use riman_core::db::{DbKind, VerifyReport, db_path, verify};
 
 #[derive(Debug, Args)]
 pub struct DbArgs {
@@ -30,7 +30,7 @@ enum DbCommand {
         /// 要检查的库：steam / community / user / no-version-warning / use-this-instead / rimworld-versions / all
         #[arg(value_enum)]
         target: Target,
-        /// 数据根目录；不传时按 RIMSORT_HOME > RIMSORT_DEV > 平台目录解析
+        /// 数据根目录；不传时按 RIMAN_HOME > RIMAN_DEV > 平台目录解析
         #[arg(long, value_name = "DIR")]
         data_dir: Option<PathBuf>,
     },

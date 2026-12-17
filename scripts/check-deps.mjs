@@ -26,18 +26,18 @@ const log = (msg) => {
 
 /** 允许的依赖方向：key 依赖 value 里的 crate。 */
 const ALLOWED = {
-  "rimsort-core": [],
-  "rimsort-integrations": ["rimsort-core"],
-  "rimsort-server": ["rimsort-core", "rimsort-integrations"],
-  "rimsort-cli": ["rimsort-core", "rimsort-integrations", "rimsort-server"],
+  "riman-core": [],
+  "riman-integrations": ["riman-core"],
+  "riman-server": ["riman-core", "riman-integrations"],
+  "riman-cli": ["riman-core", "riman-integrations", "riman-server"],
 };
 
 /** 各层被禁止直接依赖的运行时栈（S0001 §2）。 */
 const BANNED = {
-  "rimsort-core": ["tauri", "axum", "reqwest", "tokio", "hyper", "tower"],
-  "rimsort-integrations": ["tauri", "axum"],
-  "rimsort-server": ["tauri"],
-  "rimsort-cli": ["tauri"],
+  "riman-core": ["tauri", "axum", "reqwest", "tokio", "hyper", "tower"],
+  "riman-integrations": ["tauri", "axum"],
+  "riman-server": ["tauri"],
+  "riman-cli": ["tauri"],
 };
 
 const problems = [];
@@ -106,9 +106,9 @@ for (const name of members) {
   if (!dir.startsWith(root.replace(/\\/g, "/"))) {
     fail(`${name} 的 manifest 不在本仓内：${pkg.manifest_path}`);
   }
-  const expected = join(root, "crates", name.replace(/^rimsort-/, ""));
-  if (name.startsWith("rimsort-") && !existsSync(expected)) {
-    fail(`${name} 的目录不在 crates/${name.replace(/^rimsort-/, "")}`);
+  const expected = join(root, "crates", name.replace(/^riman-/, ""));
+  if (name.startsWith("riman-") && !existsSync(expected)) {
+    fail(`${name} 的目录不在 crates/${name.replace(/^riman-/, "")}`);
   }
 }
 

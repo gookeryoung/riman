@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use rimsort_core::{
+use riman_core::{
     AboutOptions, InvalidReason, ListedMod, ModScanner, ModType, ScanOptions, scan_mod_dir,
     scan_root,
 };
@@ -289,7 +289,7 @@ fn scanner_caches_results_and_reparses_when_options_change() {
 #[test]
 fn scanner_invalidates_cache_when_a_mod_directory_changes() {
     let root = std::env::temp_dir().join(format!(
-        "rimsort-scan-cache-{}-{}",
+        "riman-scan-cache-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

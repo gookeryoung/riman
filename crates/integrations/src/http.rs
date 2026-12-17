@@ -15,7 +15,7 @@ use std::time::Duration;
 /// 对 Steam / GitHub 的统一 UA；版本取自本 crate。
 pub fn user_agent() -> String {
     format!(
-        "RimSort/{} (+https://github.com/RimSort/RimSort)",
+        "riman/{} (+https://cnb.cool/gkzhou/riman)",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn user_agent_contains_version() {
         let ua = user_agent();
-        assert!(ua.starts_with("RimSort/"));
+        assert!(ua.starts_with("riman/"));
         assert!(ua.contains(env!("CARGO_PKG_VERSION")));
     }
 }

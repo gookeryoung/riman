@@ -2,8 +2,8 @@
 //!
 //! 不启动真实 steamcmd：解析与参数拼装都是纯函数，落盘用临时目录验证。
 
-use rimsort_integrations::steam::cmd::{DownloadEvent, SteamCmd, SteamCmdConfig, parse_line};
-use rimsort_integrations::steam::launch::rungame_uri;
+use riman_integrations::steam::cmd::{DownloadEvent, SteamCmd, SteamCmdConfig, parse_line};
+use riman_integrations::steam::launch::rungame_uri;
 
 #[test]
 fn parses_download_lifecycle() {

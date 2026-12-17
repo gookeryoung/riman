@@ -14,7 +14,7 @@ class ThemeStore {
       document.documentElement.style.colorScheme = theme;
     }
     try {
-      localStorage.setItem("rimsort.theme", theme);
+      localStorage.setItem("riman.theme", theme);
     } catch {
       // 隐私模式 / 配额满：主题切换不应因此失败。
     }
@@ -24,7 +24,7 @@ class ThemeStore {
   restore(): void {
     let stored: string | null = null;
     try {
-      stored = localStorage.getItem("rimsort.theme");
+      stored = localStorage.getItem("riman.theme");
     } catch {
       stored = null;
     }

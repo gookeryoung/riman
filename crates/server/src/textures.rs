@@ -1,6 +1,6 @@
 //! `POST /api/textures/convert`：选中模组内 PNG 纹理批量转 DDS（ADR 0023）。
 //!
-//! 领域规则在 `rimsort_core::textures::plan_mod_textures`（只扫 `<模组>/Textures/`、
+//! 领域规则在 `riman_core::textures::plan_mod_textures`（只扫 `<模组>/Textures/`、
 //! 处理覆盖策略与相对路径）；本模块负责 HTTP 校验、只读 / 后端门控、跳过官方
 //! 内容、隔离暂存目录、调用 TODDS 或内置纯 Rust 编码器以及把结果原子写回目标
 //! `.dds`。请求、响应、任务文案与 `detail` 都不含真实绝对路径（H12）。
@@ -11,14 +11,14 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rimsort_core::textures::{
+use riman_core::textures::{
     DdsFormat, OverwritePolicy, TextureBackend, TextureConvertOptions, TextureSkip,
     plan_mod_textures,
 };
-use rimsort_core::{ModType, TextureJob};
-use rimsort_integrations::CancelToken;
-use rimsort_integrations::texture_encode::{RustEncodeOptions, encode_png_to_dds};
-use rimsort_integrations::todds::{ToddsConfig, ToddsConvertOptions, ToddsError, ToddsRunner};
+use riman_core::{ModType, TextureJob};
+use riman_integrations::CancelToken;
+use riman_integrations::texture_encode::{RustEncodeOptions, encode_png_to_dds};
+use riman_integrations::todds::{ToddsConfig, ToddsConvertOptions, ToddsError, ToddsRunner};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -156,7 +156,7 @@ pub async fn convert(
         TextureBackend::Todds => {
             let Some(executable) = state.todds() else {
                 return Err(ApiError::invalid_request(
-                    "TODDS 不可用：未配置 TODDS 路径（用 `rimsort serve --todds <路径>` 或环境变量 RIMSORT_TODDS 指定）",
+                    "TODDS 不可用：未配置 TODDS 路径（用 `riman serve --todds <路径>` 或环境变量 RIMAN_TODDS 指定）",
                 ));
             };
             if !executable.is_file() {
@@ -477,7 +477,7 @@ fn finish_converted(
                 && !failed.iter().any(|entry| entry.id == item.path_hash)
         })
         .collect();
-    state.mark_todds_converted(&to_mark, rimsort_core::ToddsConvertedSource::TextureConvert);
+    state.mark_todds_converted(&to_mark, riman_core::ToddsConvertedSource::TextureConvert);
     let detail = detail_json(converted, skipped, &failed);
     if failed.is_empty() {
         let message = if skipped.is_empty() {
@@ -653,7 +653,7 @@ fn publish_dds(staged_dds: &Path, target: &Path, task_id: &str) -> Result<(), &'
     else {
         return Err("io_error");
     };
-    let temp = parent.join(format!(".{name}.rimsort-tmp-{task_id}"));
+    let temp = parent.join(format!(".{name}.riman-tmp-{task_id}"));
     if std::fs::copy(staged_dds, &temp).is_err() {
         let _ = std::fs::remove_file(&temp);
         return Err("io_error");

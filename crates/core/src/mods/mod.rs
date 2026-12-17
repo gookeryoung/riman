@@ -1,6 +1,6 @@
 //! 模组模型、About.xml、ModsConfig 与扫描。
 //!
-//! About.xml 只读：它由作者维护，RimSort 不回写。`ModsConfig.xml` 需要写回，
+//! About.xml 只读：它由作者维护，riman 不回写。`ModsConfig.xml` 需要写回，
 //! 保真口径见 [`mods_config`]（ADR 0002 D4 / H8）。
 
 mod about;

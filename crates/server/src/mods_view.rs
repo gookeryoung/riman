@@ -9,8 +9,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use rimsort_core::db::Replacements;
-use rimsort_core::{
+use riman_core::db::Replacements;
+use riman_core::{
     AuxStore, ListedMod, ModType, ModsConfig, PackageId, ToddsConvertedEntry, ToddsConvertedState,
 };
 use serde::Serialize;
@@ -125,19 +125,19 @@ impl HintView {
             .as_deref()
             .and_then(|path| ModsConfig::from_file(path).ok())
             .map(|config| config.version().to_string());
-        let game_major_minor = rimsort_core::check::resolve_game_version_major_minor(
+        let game_major_minor = riman_core::check::resolve_game_version_major_minor(
             version_txt.as_deref(),
             mods_config_version.as_deref(),
         );
         let no_version_warning = if options.no_version_warning_enabled {
-            rimsort_core::db::load_mod_ids_to_fix(&rimsort_core::db::mod_ids_to_fix_path(dbs_dir))
+            riman_core::db::load_mod_ids_to_fix(&riman_core::db::mod_ids_to_fix_path(dbs_dir))
                 .map(|ids| ids.into_iter().collect())
                 .unwrap_or_default()
         } else {
             BTreeSet::new()
         };
         let replacements = if options.use_this_instead_enabled {
-            rimsort_core::db::load_replacements(&rimsort_core::db::replacements_path(dbs_dir))
+            riman_core::db::load_replacements(&riman_core::db::replacements_path(dbs_dir))
                 .unwrap_or_default()
         } else {
             Replacements::new()
@@ -165,18 +165,18 @@ impl HintView {
     }
 
     fn version_mismatch(&self, item: &ListedMod) -> bool {
-        rimsort_core::check::is_version_mismatch(
+        riman_core::check::is_version_mismatch(
             item,
             self.game_major_minor.as_deref(),
             &self.no_version_warning,
         )
     }
 
-    fn replacement_for(&self, item: &ListedMod) -> Option<&rimsort_core::db::Replacement> {
+    fn replacement_for(&self, item: &ListedMod) -> Option<&riman_core::db::Replacement> {
         if !self.use_this_instead_enabled {
             return None;
         }
-        rimsort_core::check::replacement_for(item, &self.replacements)
+        riman_core::check::replacement_for(item, &self.replacements)
     }
 }
 
@@ -481,7 +481,7 @@ fn source_of(mod_type: ModType) -> &'static str {
 }
 
 fn kind_of(item: &ListedMod) -> &'static str {
-    if rimsort_core::is_csharp_mod(&item.path) {
+    if riman_core::is_csharp_mod(&item.path) {
         "csharp"
     } else {
         "xml"
@@ -928,9 +928,9 @@ pub const MAX_PREVIEW_BYTES: usize = 4 * 1024 * 1024;
 /// `About/Preview.png` → `data:<mime>;base64,...`；不存在 / 不可读 / 过大时返回 `None`。
 ///
 /// 内嵌为 data URL 而不是新增媒体端点：详情 JSON 本来就是单模组按需拉取，
-/// 且 `<img>` 没法带 `X-RimSort-Token`，这样不削弱现有 token 鉴权面（H11 / H12）。
+/// 且 `<img>` 没法带 `X-Riman-Token`，这样不削弱现有 token 鉴权面（H11 / H12）。
 fn preview_data_url(dir: &Path) -> Option<String> {
-    let path = rimsort_core::find_preview(dir, true)?;
+    let path = riman_core::find_preview(dir, true)?;
     let metadata = std::fs::metadata(&path).ok()?;
     if metadata.len() == 0 || metadata.len() > MAX_PREVIEW_BYTES as u64 {
         return None;
@@ -1058,7 +1058,7 @@ mod tests {
     #[test]
     fn preview_data_url_embeds_png_with_mime() {
         let root = std::env::temp_dir().join(format!(
-            "rimsort-preview-url-{}-{}",
+            "riman-preview-url-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(UNIX_EPOCH)

@@ -3,7 +3,7 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use rimsort_core::CoreError;
+use riman_core::CoreError;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -33,7 +33,7 @@ impl ApiError {
         Self::new(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
-            "缺少或错误的 X-RimSort-Token",
+            "缺少或错误的 X-Riman-Token",
         )
     }
 
@@ -60,9 +60,9 @@ impl ApiError {
     }
 }
 
-impl From<rimsort_core::migration::MigrationError> for ApiError {
-    fn from(err: rimsort_core::migration::MigrationError) -> Self {
-        use rimsort_core::migration::MigrationError as M;
+impl From<riman_core::migration::MigrationError> for ApiError {
+    fn from(err: riman_core::migration::MigrationError) -> Self {
+        use riman_core::migration::MigrationError as M;
         match err {
             M::Locked { .. } | M::AlreadyInitialized { .. } | M::TargetNotEmpty { .. } => {
                 ApiError::conflict(err.to_string())

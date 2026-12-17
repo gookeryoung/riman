@@ -1,4 +1,4 @@
-//! CLI E2E：`rimsort data` 与启动迁移门禁（ADR 0014）。
+//! CLI E2E：`riman data` 与启动迁移门禁（ADR 0014）。
 //!
 //! 通过在子进程环境里覆盖主目录 / 平台旧数据目录来模拟首次启动，不读写本机真实用户数据（H14）。
 
@@ -24,7 +24,7 @@ impl Sandbox {
             .expect("系统时间")
             .as_nanos();
         let base = std::env::temp_dir().join(format!(
-            "rimsort-data-e2e-{tag}-{}-{nanos}",
+            "riman-data-e2e-{tag}-{}-{nanos}",
             std::process::id()
         ));
         let home = base.join("home");
@@ -32,7 +32,7 @@ impl Sandbox {
         fs::create_dir_all(&home).expect("建 home");
         fs::create_dir_all(&local).expect("建 local");
         let legacy = legacy_dir(&home, &local);
-        let target = home.join(".rimsort-rs");
+        let target = home.join(".riman");
         Self {
             base,
             home,
@@ -83,12 +83,12 @@ impl Sandbox {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_rimsort"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_riman"));
         command
             .args(args)
-            .env_remove("RIMSORT_HOME")
-            .env_remove("RIMSORT_DEV")
-            .env_remove("RIMSORT_PORT")
+            .env_remove("RIMAN_HOME")
+            .env_remove("RIMAN_DEV")
+            .env_remove("RIMAN_PORT")
             .env_remove("LOCALAPPDATA");
         #[cfg(target_os = "windows")]
         {
@@ -110,7 +110,7 @@ impl Sandbox {
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        self.command(args).output().expect("运行 rimsort 二进制")
+        self.command(args).output().expect("运行 riman 二进制")
     }
 }
 
@@ -206,7 +206,7 @@ fn non_migration_commands_exit_4_when_migration_required() {
     assert_eq!(output.status.code(), Some(4), "stderr: {}", stderr(&output));
     let err = stderr(&output);
     assert!(err.contains(&display(&sandbox.legacy)), "{err}");
-    assert!(err.contains("rimsort data migrate --from"), "{err}");
+    assert!(err.contains("riman data migrate --from"), "{err}");
     assert!(!sandbox.target.exists());
 
     let mods = sandbox.base.join("mods");
@@ -243,7 +243,7 @@ fn data_migrate_dry_run_plans_without_writing() {
     assert!(text.contains("note 未写入任何文件"), "{text}");
     assert!(!sandbox.target.exists(), "dry-run 不得创建目标根");
     assert!(
-        !sandbox.home.join(".rimsort-rs.migrating").exists(),
+        !sandbox.home.join(".riman.migrating").exists(),
         "dry-run 不得留下暂存"
     );
     assert_eq!(
@@ -368,15 +368,15 @@ fn data_migrate_config_mode_uses_default_legacy_candidate() {
 }
 
 #[test]
-fn explicit_rimsort_home_skips_legacy_detection() {
+fn explicit_riman_home_skips_legacy_detection() {
     let sandbox = Sandbox::new("explicit");
     sandbox.seed_legacy();
     let explicit = sandbox.base.join("custom-root");
     let output = sandbox
         .command(&["data", "status"])
-        .env("RIMSORT_HOME", &explicit)
+        .env("RIMAN_HOME", &explicit)
         .output()
-        .expect("运行 rimsort");
+        .expect("运行 riman");
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     let text = stdout(&output);
     assert!(text.contains("source env"), "{text}");

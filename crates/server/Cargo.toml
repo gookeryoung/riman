@@ -1,6 +1,6 @@
 [package]
-name = "rimsort-server"
-description = "RimSort 本地 HTTP / SSE 服务：路由、bootstrap 聚合、任务进度"
+name = "riman-server"
+description = "riman 本地 HTTP / SSE 服务：路由、bootstrap 聚合、任务进度"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,14 +12,14 @@ workspace = true
 
 [features]
 # 可选 Steamworks 通道（ADR 0005 D4 / ADR 0018）：默认不编译，传入后需把 steam_api64.dll 放到可执行文件旁。
-steamworks = ["rimsort-integrations/steamworks"]
+steamworks = ["riman-integrations/steamworks"]
 
 [dependencies]
 axum = "0.8.9"
 # SSE：把 broadcast 的 Receiver 折成 Stream；futures-util 已在 axum 的依赖图里（0.3.34），不新增 crate。
 futures-util = "0.3"
-rimsort-core.workspace = true
-rimsort-integrations.workspace = true
+riman-core.workspace = true
+riman-integrations.workspace = true
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }

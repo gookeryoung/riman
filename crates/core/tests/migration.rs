@@ -1,6 +1,6 @@
 //! 用户数据根目录迁移的集成测试（ADR 0014 测试清单）。
 //!
-//! 全部在临时目录内完成，绝不读写真实 `~/.rimsort-rs` 或 `%LOCALAPPDATA%\RimSort`（H14）。
+//! 全部在临时目录内完成，绝不读写真实 `~/.riman` 或 `%LOCALAPPDATA%\RimSort`（H14）。
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rimsort_core::Paths;
-use rimsort_core::migration::{
+use riman_core::Paths;
+use riman_core::migration::{
     self, MANIFEST_FILE, MigrationError, MigrationMode, MigrationProgress, MigrationReport,
 };
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ fn temp_base(tag: &str) -> PathBuf {
         .expect("系统时间应晚于 UNIX_EPOCH")
         .as_nanos();
     let base = std::env::temp_dir().join(format!(
-        "rimsort-migration-{tag}-{}-{nanos}",
+        "riman-migration-{tag}-{}-{nanos}",
         std::process::id()
     ));
     fs::create_dir_all(&base).expect("创建测试根目录");
@@ -37,7 +37,7 @@ impl Fixture {
     fn new(tag: &str) -> Self {
         let base = temp_base(tag);
         let legacy = base.join("legacy");
-        let target = base.join(".rimsort-rs");
+        let target = base.join(".riman");
         fs::create_dir_all(&legacy).expect("创建旧根");
         Self {
             base,
@@ -85,7 +85,7 @@ fn seed_legacy(legacy: &Path) {
                 "custom_unknown_field": true
             },
             "Custom": {
-                "steamcmd_install_path": r"D:\Games\RimSort-SteamCMD",
+                "steamcmd_install_path": r"D:\Games\riman-SteamCMD",
                 "instance_folder_override": ""
             }
         },
@@ -285,7 +285,7 @@ fn full_migration_copies_expected_tree_and_rewrites_only_legacy_paths() {
     );
     assert_eq!(
         settings["instances"]["Custom"]["steamcmd_install_path"],
-        json!(r"D:\Games\RimSort-SteamCMD"),
+        json!(r"D:\Games\riman-SteamCMD"),
         "旧根外的路径原样保留"
     );
     assert_eq!(

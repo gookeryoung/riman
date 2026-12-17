@@ -178,7 +178,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or_default();
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-backups-{tag}-{}-{nanos}",
+            "riman-backups-{tag}-{}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).expect("创建临时目录");

@@ -1,7 +1,7 @@
 //! TODDS 外部集成接线：纹理优化 / 清理任务（ADR 0001 P3）。
 //!
-//! 与 SteamCMD 相同的注入口径：`rimsort serve --todds <路径>`、环境变量
-//! `RIMSORT_TODDS`、设置 `todds_path`，或自动识别（可执行文件旁的 `todds/`、
+//! 与 SteamCMD 相同的注入口径：`riman serve --todds <路径>`、环境变量
+//! `RIMAN_TODDS`、设置 `todds_path`，或自动识别（可执行文件旁的 `todds/`、
 //! 当前实例 `todds/`、数据根、旧版 RimSort 目录与 PATH，ADR 0024）；
 //! 未配置 / 文件不存在时 `GET /api/todds/status` 返回 `available = false`（H19）。
 //! 参与目录取设置 `todds_active_mods_target`：true 用当前激活列表，false 用当前实例的
@@ -14,11 +14,9 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rimsort_core::{Paths, SettingsStore};
-use rimsort_integrations::CancelToken;
-use rimsort_integrations::todds::{
-    ToddsConfig, ToddsError, ToddsMode, ToddsRunner, write_path_list,
-};
+use riman_core::{Paths, SettingsStore};
+use riman_integrations::CancelToken;
+use riman_integrations::todds::{ToddsConfig, ToddsError, ToddsMode, ToddsRunner, write_path_list};
 use serde::{Deserialize, Serialize};
 
 use crate::api::TaskRef;
@@ -27,7 +25,7 @@ use crate::state::AppState;
 use crate::task::TaskStatus;
 
 /// 覆盖 TODDS 可执行文件（或含 `todds(.exe)` 的目录）的环境变量。
-pub const TODDS_ENV: &str = "RIMSORT_TODDS";
+pub const TODDS_ENV: &str = "RIMAN_TODDS";
 
 /// 把用户给的路径解析成 TODDS 可执行文件。
 ///
@@ -45,7 +43,7 @@ fn todds_executable_name() -> &'static str {
     if cfg!(windows) { "todds.exe" } else { "todds" }
 }
 
-/// 读 `RIMSORT_TODDS`；空串视为未配置。
+/// 读 `RIMAN_TODDS`；空串视为未配置。
 pub fn todds_from_env() -> Option<PathBuf> {
     let raw = std::env::var_os(TODDS_ENV)?;
     let text = raw.to_string_lossy();
@@ -84,13 +82,13 @@ fn executable_on_path(name: &str) -> Option<PathBuf> {
 /// 自动识别本机已有的 TODDS（ADR 0024）。
 ///
 /// 优先级：可执行文件旁的随包目录 → 当前实例目录的 `todds/`（兼容 Python 版与
-/// `steamcmd_install_path`）→ `<root>/todds/` → 旧版 RimSort 数据根 / 常见安装目录 →
-/// PATH。只在 `todds_path` 为空、且 CLI / 环境变量未注入时调用。
+/// `steamcmd_install_path`）→ `<root>/todds/` → 旧数据根 → `riman` 常见安装目录 →
+/// 旧版 RimSort 常见安装目录 → PATH。只在 `todds_path` 为空、且 CLI / 环境变量未注入时调用。
 /// `include_host` 为 `false` 时只查当前数据根内的候选目录，忽略随包目录、旧数据根、
 /// 常见安装目录与宿主 PATH（测试隔离本机安装，H14）。
 pub fn autodetect_todds(
     paths: &Paths,
-    settings: &rimsort_core::settings::Settings,
+    settings: &riman_core::settings::Settings,
     include_host: bool,
 ) -> Option<PathBuf> {
     if include_host && let Some(found) = bundled_todds() {
@@ -136,22 +134,26 @@ pub fn autodetect_todds(
         {
             if let Some(local) = std::env::var_os("LOCALAPPDATA") {
                 let local = PathBuf::from(local);
-                candidates.push(local.join("RimSort").join("todds").join(name));
-                candidates.push(
-                    local
-                        .join("Programs")
-                        .join("RimSort")
-                        .join("todds")
-                        .join(name),
-                );
+                for product in ["riman", "RimSort"] {
+                    candidates.push(local.join(product).join("todds").join(name));
+                    candidates.push(
+                        local
+                            .join("Programs")
+                            .join(product)
+                            .join("todds")
+                            .join(name),
+                    );
+                }
             }
             if let Some(program_files) = std::env::var_os("ProgramFiles") {
-                candidates.push(
-                    PathBuf::from(program_files)
-                        .join("RimSort")
-                        .join("todds")
-                        .join(name),
-                );
+                for product in ["riman", "RimSort"] {
+                    candidates.push(
+                        PathBuf::from(&program_files)
+                            .join(product)
+                            .join("todds")
+                            .join(name),
+                    );
+                }
             }
         }
     }
@@ -218,7 +220,7 @@ pub struct ToddsStatus {
     pub available: bool,
     /// 托管目录 `<root>/todds/` 中存在可执行文件。
     pub managed: bool,
-    /// 托管安装记录的版本号（`.rimsort-version`）；没有标记文件时为 `null`。
+    /// 托管安装记录的版本号（`.riman-version`）；没有标记文件时为 `null`。
     pub installed_version: Option<String>,
 }
 
@@ -283,7 +285,7 @@ pub async fn run(
 
     let Some(executable) = state.todds() else {
         return Err(ApiError::invalid_request(
-            "TODDS 不可用：未检测到 TODDS（可在外部集成设置 todds_path、用 `rimsort serve --todds <路径>` 或环境变量 RIMSORT_TODDS 指定）",
+            "TODDS 不可用：未检测到 TODDS（可在外部集成设置 todds_path、用 `riman serve --todds <路径>` 或环境变量 RIMAN_TODDS 指定）",
         ));
     };
     if !executable.is_file() {
@@ -389,13 +391,13 @@ fn target_hit_mods(
     state: &AppState,
     targets: &[PathBuf],
     require_png: bool,
-) -> Vec<rimsort_core::ListedMod> {
+) -> Vec<riman_core::ListedMod> {
     let keys: Vec<String> = targets.iter().map(|target| path_key(target)).collect();
     state
         .mods()
         .into_iter()
         .filter(|item| {
-            if rimsort_core::is_official_mod(item) {
+            if riman_core::is_official_mod(item) {
                 return false;
             }
             let item_key = path_key(&item.path);
@@ -405,7 +407,7 @@ fn target_hit_mods(
             {
                 return false;
             }
-            !require_png || rimsort_core::mod_has_png_textures(&item.path)
+            !require_png || riman_core::mod_has_png_textures(&item.path)
         })
         .collect()
 }
@@ -470,7 +472,7 @@ async fn run_todds(
                         let hit = target_hit_mods(&state, &targets, true);
                         state.mark_todds_converted(
                             &hit,
-                            rimsort_core::ToddsConvertedSource::ToddsOptimize,
+                            riman_core::ToddsConvertedSource::ToddsOptimize,
                         );
                     }
                     ToddsAction::Clean => {
@@ -544,7 +546,7 @@ impl LaunchToddsOutcome {
 pub(crate) async fn run_for_launch(state: &AppState) -> LaunchToddsOutcome {
     let Some(executable) = state.todds() else {
         return LaunchToddsOutcome::failed(
-            "TODDS 不可用：未配置 TODDS 路径（用 `rimsort serve --todds <路径>` 或环境变量 RIMSORT_TODDS 指定）",
+            "TODDS 不可用：未配置 TODDS 路径（用 `riman serve --todds <路径>` 或环境变量 RIMAN_TODDS 指定）",
         );
     };
     if !executable.is_file() {
@@ -597,7 +599,7 @@ pub(crate) async fn run_for_launch(state: &AppState) -> LaunchToddsOutcome {
         Ok(_) => {
             if !dry_run {
                 let hit = target_hit_mods(state, &targets, true);
-                state.mark_todds_converted(&hit, rimsort_core::ToddsConvertedSource::LaunchHook);
+                state.mark_todds_converted(&hit, riman_core::ToddsConvertedSource::LaunchHook);
             }
             LaunchToddsOutcome::succeeded()
         }
@@ -626,7 +628,7 @@ mod tests {
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or_default();
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-todds-resolve-{}-{nanos}",
+            "riman-todds-resolve-{}-{nanos}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("建临时目录");

@@ -8,7 +8,7 @@
 
 ## 1. 目标与非目标
 
-**目标**：用 Rust + Tauri 交付一个与 Python 版行为等价的 RimSort，安装包与启动显著变轻，
+**目标**：用 Rust + Tauri 交付一个与 Python 版行为等价的 riman，安装包与启动显著变轻，
 领域逻辑可测，旧数据零配置可用。
 
 **非目标**：像素级还原 Qt 界面；新增云端 / 账号 / 移动端能力；替换 RimWorld 本身的加载机制。
@@ -18,7 +18,7 @@
 | 阶段 | 周期（1–2 人） | 交付物 | 退出条件 |
 |---|---|---|---|
 | **P0 基础** | 2–3 周 | workspace、`core` 模型与 XML 读取、扫描、错误模型、fixture 语料 | 2000 fixture 扫描 ≤ 2 s；`make check` 绿 |
-| **P1 排序与 CLI** | 3–4 周 | 规则编译、tier、两种算法、环检测、`rimsort sort` / `check` | golden 语料全绿或差异全部登记；排序 ≤ 300 ms |
+| **P1 排序与 CLI** | 3–4 周 | 规则编译、tier、两种算法、环检测、`riman sort` / `check` | golden 语料全绿或差异全部登记；排序 ≤ 300 ms |
 | **P2 桌面 MVP** | 3–4 周 | Tauri 壳、内嵌 server、列表 / 详情 / 拖拽 / 排序 / 写回、实例切换 | 用真实 2000+ 列表完成「排序 → 写回 → 游戏内确认」 |
 | **P3 数据与在线** | 4–5 周 | 数据库读写与更新、DB Builder、Steam WebAPI + ACF、规则编辑器、筛选、颜色 / 标签 / 备注 | 库与 Python 版互读；断网可用 |
 | **P4 扩展能力** | 4–6 周 | SteamCMD 下载、Git / GitHub、日志分析、TODDS、备份、i18n、主题、Steam 窗口 | 冒烟清单全通过 |
@@ -75,8 +75,8 @@
 
 | 指标 | 方法 | 记录 |
 |---|---|---|
-| 冷扫描 | 2000 个 fixture 目录，清空缓存后 `rimsort scan --time` | 三次取中位数 |
-| 排序 | 同上列表，`rimsort sort --time`，两种算法各三次 | 三次取中位数 |
+| 冷扫描 | 2000 个 fixture 目录，清空缓存后 `riman scan --time` | 三次取中位数 |
+| 排序 | 同上列表，`riman sort --time`，两种算法各三次 | 三次取中位数 |
 | 首屏 | 冷启动到列表可交互（录屏时间戳） | 三次取中位数 |
 | 内存 | 稳定后 RSS | 任务管理器 / `ps` |
 
@@ -120,10 +120,10 @@
 
 > 只填实测数字；未测写「未测」，不写估算值。
 >
-> 排序一列来自 `cargo test -p rimsort-core --release --test sort_perf -- --nocapture`（本机 SSD）：
+> 排序一列来自 `cargo test -p riman-core --release --test sort_perf -- --nocapture`（本机 SSD）：
 > 2000 个模组、每模组 3 条 `loadAfter` 边，进程内计时；预算 300 ms（H3）。
 > CLI 复测（release，真实工坊 319 个模组）：拓扑 5.0 ms / 字母 4.8 ms，
-> 命令为 `rimsort sort --mods <工坊目录> --time`（只计排序，不含扫描）。
+> 命令为 `riman sort --mods <工坊目录> --time`（只计排序，不含扫描）。
 >
 > 第三行来自 ADR 0009 P2 的基准：`make bench`（2000 个合成模组，三次取中位数，
 > 口径见 `docs/benchmarks/README.md`），基线文件 `docs/benchmarks/baseline.json`；
@@ -133,24 +133,24 @@
 > 这也说明跨平台不该比较相对值（ADR 0009 D7 的同平台判定）。Linux 的 AppImage 本地未出包——
 > 打包要现下 `linuxdeploy`，本机到 GitHub 不通——留给 CI 验证；deb 6.68 MB 已在本地产出。
 >
-> 2026-12-16 修正：便携 zip 早先（1.4 MB）把同一 target 目录里 CLI 的 `rimsort.exe` 当成桌面壳打了进去——
-> Windows 文件系统大小写不敏感，`existsSync("RimSort.exe")` 命中了 `rimsort.exe`。现在按 `cargo metadata`
-> 的 bin 名取 `rimsort-desktop.exe`（17.9 MB），zip 6.3 MB；NSIS 改为 `perMachine`（4.7 MB），装到
-> `%ProgramFiles%\RimSort`，不再与数据目录 `%LOCALAPPDATA%\RimSort` 撞名。
+> 2026-12-16 修正：便携 zip 早先（1.4 MB）把同一 target 目录里 CLI 的 `riman.exe` 当成桌面壳打了进去——
+> Windows 文件系统大小写不敏感，按 productName `riman` 猜的 `riman.exe` 会命中 CLI 的 `riman.exe`。现在按 `cargo metadata`
+> 的 bin 名取 `riman-desktop.exe`（17.9 MB），zip 6.3 MB；NSIS 改为 `perMachine`（4.7 MB），装到
+> `%ProgramFiles%\riman`，不再与数据目录 `%LOCALAPPDATA%\RimSort` 撞名。
 >
-> 第六行：`node scripts/package.mjs` 用修复后的代码重打产物后，便携 zip 解压到全新目录并以空 `RIMSORT_HOME`
+> 第六行：`node scripts/package.mjs` 用修复后的代码重打产物后，便携 zip 解压到全新目录并以空 `RIMAN_HOME`
 > 首启（自动探测写回 4 路径、扫描 325 模组 / 激活 31）；首屏 0.516 s 为进程 spawn → 列表行渲染且状态栏就绪的
 > 三次中位数（0.584 / 0.516 / 0.491 s，经 WebView2 远程调试端口轮询首屏 DOM；空数据根首启单次 0.484 s）。
 > 扫描 / 排序沿用 `make bench` 的 2000 合成数据中位数；内存仍未测。
 >
-> 同日晚合成 2000 模组（独立 `RIMSORT_HOME`）补充验证：`rimsort sort --time` 三次 26.6 / 27.5 / 27.0 ms（中位数 27.0 ms），
+> 同日晚合成 2000 模组（独立 `RIMAN_HOME`）补充验证：`riman sort --time` 三次 26.6 / 27.5 / 27.0 ms（中位数 27.0 ms），
 > 安装版 GUI 首屏 0.779 s（含扫描 2000 个合成模组，活动 2000）；点排序 / 保存写回 2000 项、依赖违例 0、改前备份生成
 > （详见 `docs/releases/smoke-2026-12-16-windows.md` §9）。
 >
 > 2026-12-16 Linux 复测（WSL Ubuntu 26.04，ext4；详见 `docs/releases/smoke-2026-12-16-linux.md`）：修复
 > `parse_reg_install_path` 的平台 cfg 后 `cargo clippy --workspace --all-targets -- -D warnings` 通过；
 > 重建 deb 7,258,060 B（6.92 MiB）；合成 2000 CLI 排序中位数 22.3 ms（21.4–22.6 ms）、进程墙钟 39–41 ms；
-> Xvfb 下桌面壳创建 1280x800 `RimSort` 窗口并扫描 2000 模组存活（无真实桌面交互，六项清单未在 Linux 完整执行）。
+> Xvfb 下桌面壳创建 1280x800 `riman` 窗口并扫描 2000 模组存活（无真实桌面交互，六项清单未在 Linux 完整执行）。
 >
 > 2026-12-16 发布候选（ADR 0012 P0 / P1 之后收尾重打）：`make bench-check` 冷扫描 87.28 ms、拓扑 26.97 ms、
 > 字母 33.29 ms（三次中位数，均低于预算且相对基线退化 -3% 至 -39%）；`node scripts/package.mjs` 重打
@@ -161,7 +161,7 @@
 > WebKitGTK / JavaScriptCore / ICU，产物 82.52 MiB 超出 H1；按「Linux 依赖系统 WebKitGTK」口径从 AppDir
 > 移除这些库后用同一 appimagetool 重打为 **32,082,424 B（30.6 MiB，≤ 35 MB）**；deb **8,492,048 B（8.10 MiB）**。
 > 合成 2000 CLI 排序中位数 **20.5 ms**（20.2–21.3 ms）；AppImage 与 deb 二进制在 Xvfb 下均创建
-> 1280x800 `RimSort` 窗口并扫描 2000 模组存活（详见 `docs/releases/smoke-2026-12-16-linux.md` §4）。
+> 1280x800 `riman` 窗口并扫描 2000 模组存活（详见 `docs/releases/smoke-2026-12-16-linux.md` §4）。
 > `scripts/package.mjs` 尚未内置 AppImage 裁剪步骤，后续 CI 出包前需补齐。
 >
 > 2026-12-17 打包补齐（WSL2 Ubuntu 26.04，ext4，当前 main + 打包改动）：`scripts/package.mjs` 内置 AppImage

@@ -1,5 +1,5 @@
 //! CLI 构建脚本：Windows 下启用 `steamworks` feature 时把随包的 `steam_api64.dll`
-//! 拷到产物目录（与 `rimsort.exe` 同目录，ADR 0024）。
+//! 拷到产物目录（与 `riman.exe` 同目录，ADR 0024）。
 //! 未启用 feature 时不拷贝，也不影响 `cargo test --workspace` 的默认构建。
 
 fn main() {

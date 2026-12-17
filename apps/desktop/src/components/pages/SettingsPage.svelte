@@ -108,7 +108,7 @@
     },
   ];
 
-  const SECTION_STORAGE_KEY = "rimsort.settings.section";
+  const SECTION_STORAGE_KEY = "riman.settings.section";
 
   function restoreSection(): SectionId {
     try {

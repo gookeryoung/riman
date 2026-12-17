@@ -8,8 +8,8 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use rimsort_core::{AboutXml, AuxStore, ListedMod, ModType, PackageId, Paths, Rules};
-use rimsort_server::{
+use riman_core::{AboutXml, AuxStore, ListedMod, ModType, PackageId, Paths, Rules};
+use riman_server::{
     AppState, InstanceRuntime, LaunchHandler, LaunchRequest, ProbeOutcome, ProbeTarget,
     ServerEvent, TaskStatus, Token, router,
 };
@@ -42,7 +42,7 @@ fn listed(path: &str, package_id: &str, name: &str, valid: bool) -> ListedMod {
 
 /// 测试用状态：数据目录在临时目录下，绝不读写真实用户数据（H14）。
 fn state() -> AppState {
-    let paths = Paths::from_root(std::env::temp_dir().join("rimsort-api-e2e"));
+    let paths = Paths::from_root(std::env::temp_dir().join("riman-api-e2e"));
     let state = AppState::with_token(paths, Token::new(TOKEN));
     state.set_mods(vec![
         listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true),
@@ -57,8 +57,7 @@ fn unique_root(tag: &str) -> PathBuf {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("系统时间应晚于 UNIX_EPOCH")
         .as_nanos();
-    let dir =
-        std::env::temp_dir().join(format!("rimsort-api-{tag}-{}-{nanos}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("riman-api-{tag}-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(dir.join("instances")).expect("建实例目录");
     std::fs::create_dir_all(dir.join("backups").join("settings")).expect("建备份目录");
     dir
@@ -87,7 +86,7 @@ fn get(path: &str) -> Request<Body> {
 fn get_with_token(path: &str) -> Request<Body> {
     Request::builder()
         .uri(path)
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .body(Body::empty())
         .expect("构造请求")
 }
@@ -239,7 +238,7 @@ fn patch_json_with_token(body: &str) -> Request<Body> {
     Request::builder()
         .method("PATCH")
         .uri("/api/settings")
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("构造请求")
@@ -381,7 +380,7 @@ fn json_request(method: &str, uri: &str, body: &str) -> Request<Body> {
     Request::builder()
         .method(method)
         .uri(uri)
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("构造请求")
@@ -830,7 +829,7 @@ fn delete_with_token(path: &str) -> Request<Body> {
     Request::builder()
         .method("DELETE")
         .uri(path)
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .body(Body::empty())
         .expect("构造 DELETE 请求")
 }
@@ -1097,7 +1096,7 @@ async fn instance_restore_rejects_corrupt_and_zip_slip_archives() {
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
     writer
-        .start_file("rimsort-instance.json", options)
+        .start_file("riman-instance.json", options)
         .expect("写 manifest");
     writer
         .write_all(manifest.to_string().as_bytes())
@@ -1308,10 +1307,10 @@ async fn mod_detail_embeds_about_preview_png_as_data_url() {
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
     let mut bob = listed("placeholder", "Bob.Tools", "Tools", true);
     bob.path = mod_dir.clone();
-    bob.path_hash = rimsort_core::hash::path_hash(&mod_dir);
+    bob.path_hash = riman_core::hash::path_hash(&mod_dir);
     state.set_mods(vec![bob]);
 
-    let hash = rimsort_core::hash::path_hash(&mod_dir);
+    let hash = riman_core::hash::path_hash(&mod_dir);
     let (status, body) = call(router(state), get_with_token(&format!("/api/mods/{hash}"))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
@@ -1323,11 +1322,11 @@ async fn mod_detail_embeds_about_preview_png_as_data_url() {
 
 #[tokio::test]
 async fn mod_detail_resolves_dependencies_and_dependents() {
-    let paths = Paths::from_root(std::env::temp_dir().join("rimsort-api-deps"));
+    let paths = Paths::from_root(std::env::temp_dir().join("riman-api-deps"));
     let state = AppState::with_token(paths, Token::new(TOKEN));
     let mut bob = listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true);
     let about = bob.about.as_mut().expect("构造的模组带 About");
-    about.rules.dependencies.push(rimsort_core::ModDependency {
+    about.rules.dependencies.push(riman_core::ModDependency {
         package_id: PackageId::new("Carol.Core"),
         display_name: Some("Core Library".to_string()),
         workshop_url: None,
@@ -1371,7 +1370,7 @@ async fn unknown_path_hash_is_404_with_code() {
 async fn wrong_token_is_rejected() {
     let request = Request::builder()
         .uri("/api/mods")
-        .header("x-rimsort-token", "wrong")
+        .header("x-riman-token", "wrong")
         .body(Body::empty())
         .expect("构造请求");
     let (status, body) = call(router(state()), request).await;
@@ -1383,7 +1382,7 @@ fn post_with_token(path: &str) -> Request<Body> {
     Request::builder()
         .method("POST")
         .uri(path)
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .body(Body::empty())
         .expect("构造请求")
 }
@@ -1392,7 +1391,7 @@ fn post_json_with_token(path: &str, body: &str) -> Request<Body> {
     Request::builder()
         .method("POST")
         .uri(path)
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("构造请求")
@@ -1402,7 +1401,7 @@ fn put_json_with_token(path: &str, body: &str) -> Request<Body> {
     Request::builder()
         .method("PUT")
         .uri(path)
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("构造请求")
@@ -1410,7 +1409,7 @@ fn put_json_with_token(path: &str, body: &str) -> Request<Body> {
 
 /// 带 `loadAfter` 的两模组状态：扫描顺序是 Bob → Carol，排序后必须反过来。
 fn sortable_state() -> AppState {
-    let paths = Paths::from_root(std::env::temp_dir().join("rimsort-api-sort"));
+    let paths = Paths::from_root(std::env::temp_dir().join("riman-api-sort"));
     let state = AppState::with_token(paths, Token::new(TOKEN));
     let mut bob = listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true);
     bob.about
@@ -1683,7 +1682,7 @@ async fn events_require_token_and_stream_events() {
         .oneshot(
             Request::builder()
                 .uri("/api/events")
-                .header("x-rimsort-token", TOKEN)
+                .header("x-riman-token", TOKEN)
                 .header("accept", "text/event-stream")
                 .body(Body::empty())
                 .expect("构造请求"),
@@ -1710,11 +1709,11 @@ async fn graceful_shutdown_closes_open_sse_streams() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let state = state();
-    let listener = rimsort_server::bind_local(0).await.expect("绑定回环端口");
+    let listener = riman_server::bind_local(0).await.expect("绑定回环端口");
     let addr = listener.local_addr().expect("读取监听地址");
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(async move {
-        rimsort_server::serve_with_shutdown(listener, state, async {
+        riman_server::serve_with_shutdown(listener, state, async {
             let _ = shutdown_rx.await;
         })
         .await
@@ -1725,7 +1724,7 @@ async fn graceful_shutdown_closes_open_sse_streams() {
         .await
         .expect("连接本地 server");
     let request = format!(
-        "GET /api/events HTTP/1.1\r\nHost: {addr}\r\nx-rimsort-token: {TOKEN}\r\naccept: text/event-stream\r\n\r\n"
+        "GET /api/events HTTP/1.1\r\nHost: {addr}\r\nx-riman-token: {TOKEN}\r\naccept: text/event-stream\r\n\r\n"
     );
     sse.write_all(request.as_bytes())
         .await
@@ -1776,7 +1775,7 @@ async fn list_filters_split_active_from_inactive_including_invalid() {
 
 #[tokio::test]
 async fn dbs_report_missing_files_as_absent() {
-    let root = std::env::temp_dir().join("rimsort-api-dbs-empty");
+    let root = std::env::temp_dir().join("riman-api-dbs-empty");
     let _ = std::fs::remove_dir_all(&root);
     let state = AppState::with_token(Paths::from_root(root), Token::new(TOKEN));
 
@@ -1795,7 +1794,7 @@ async fn dbs_report_missing_files_as_absent() {
 
 #[tokio::test]
 async fn dbs_read_version_and_entries_from_files() {
-    let root = std::env::temp_dir().join("rimsort-api-dbs-filled");
+    let root = std::env::temp_dir().join("riman-api-dbs-filled");
     let _ = std::fs::remove_dir_all(&root);
     let paths = Paths::from_root(root);
     let dbs_dir = paths.dbs_dir();
@@ -2320,7 +2319,7 @@ async fn community_rules_seed_from_python_repo_layout_and_update() {
         canonical.is_file(),
         "启动时应导入 Python 目录布局到规范位置"
     );
-    let seeded = rimsort_core::db::load_external_rules(&canonical).expect("读规范库");
+    let seeded = riman_core::db::load_external_rules(&canonical).expect("读规范库");
     assert_eq!(seeded.len(), 2);
     assert_eq!(seeded.timestamp, 1_715_795_801, "导入保留原版本号");
     assert_eq!(
@@ -2365,7 +2364,7 @@ async fn community_rules_seed_from_python_repo_layout_and_update() {
         "实际：{task}"
     );
 
-    let updated = rimsort_core::db::load_external_rules(&canonical).expect("读规范库");
+    let updated = riman_core::db::load_external_rules(&canonical).expect("读规范库");
     assert!(
         updated.timestamp > 1_715_795_801,
         "更新要盖服务端 timestamp：{}",
@@ -2402,7 +2401,7 @@ async fn community_rules_seed_from_configured_file_path() {
         canonical.is_file(),
         "Configured file path 来源也应导入规范位置"
     );
-    let seeded = rimsort_core::db::load_external_rules(&canonical).expect("读规范库");
+    let seeded = riman_core::db::load_external_rules(&canonical).expect("读规范库");
     assert_eq!(seeded.len(), 2);
     assert_eq!(seeded.timestamp, 1_715_795_801);
 
@@ -2435,7 +2434,7 @@ async fn community_rules_seed_keeps_existing_canonical_file() {
     std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
 
     let _state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
-    let kept = rimsort_core::db::load_external_rules(&canonical).expect("读规范库");
+    let kept = riman_core::db::load_external_rules(&canonical).expect("读规范库");
     assert_eq!(kept.len(), 2, "已有规范库不应被来源文件覆盖");
     assert_eq!(kept.timestamp, 1_715_795_801);
 
@@ -2534,7 +2533,7 @@ async fn community_rules_git_source_clones_syncs_local_repo() {
     assert!(repo_dir.join(".git").is_dir(), "应克隆成 git 仓库目录");
     assert!(repo_dir.join("communityRules.json").is_file());
     let canonical = root.join("dbs").join("communityRules.json");
-    let first = rimsort_core::db::load_external_rules(&canonical).expect("读规范库");
+    let first = riman_core::db::load_external_rules(&canonical).expect("读规范库");
     assert_eq!(first.len(), 2);
     assert!(first.timestamp > 1_715_795_801, "更新要盖 timestamp");
     let first_ts = first.timestamp;
@@ -2556,7 +2555,7 @@ async fn community_rules_git_source_clones_syncs_local_repo() {
         "{task}"
     );
     assert_eq!(
-        rimsort_core::db::load_external_rules(&canonical)
+        riman_core::db::load_external_rules(&canonical)
             .expect("读规范库")
             .timestamp,
         first_ts,
@@ -2597,7 +2596,7 @@ async fn community_rules_git_source_clones_syncs_local_repo() {
         "{task}"
     );
     assert_eq!(
-        rimsort_core::db::load_external_rules(&canonical)
+        riman_core::db::load_external_rules(&canonical)
             .expect("读规范库")
             .len(),
         3
@@ -2822,7 +2821,7 @@ async fn community_rules_url_update_downloads_zip_and_writes_cache() {
         "缓存应含 downloaded_at：{cache}"
     );
 
-    let updated = rimsort_core::db::load_external_rules(&canonical).expect("读规范库");
+    let updated = riman_core::db::load_external_rules(&canonical).expect("读规范库");
     assert_eq!(updated.len(), 2);
     assert!(
         updated.rules.contains_key("test.test3"),
@@ -3117,7 +3116,7 @@ async fn auxiliary_db_url_updates_map_to_canonical_paths() {
         "{task}"
     );
     assert_eq!(
-        rimsort_core::db::load_mod_ids_to_fix(&canonical).expect("读规范库"),
+        riman_core::db::load_mod_ids_to_fix(&canonical).expect("读规范库"),
         vec!["author.b".to_string(), "other.mod".to_string()]
     );
     assert!(
@@ -3185,7 +3184,7 @@ async fn auxiliary_db_url_updates_map_to_canonical_paths() {
             .contains("Use This Instead 库已更新：1 条"),
         "{task}"
     );
-    let loaded = rimsort_core::db::load_replacements(&canonical).expect("读规范库");
+    let loaded = riman_core::db::load_replacements(&canonical).expect("读规范库");
     assert_eq!(loaded["111"].new_name, "New Mod");
     assert_eq!(loaded["111"].new_workshop_id, "222");
     assert!(
@@ -3245,7 +3244,7 @@ async fn auxiliary_db_url_updates_map_to_canonical_paths() {
         "{task}"
     );
     assert_eq!(
-        rimsort_core::db::read_json_value(&canonical).expect("读规范库"),
+        riman_core::db::read_json_value(&canonical).expect("读规范库"),
         serde_json::json!({"1.5":["A.B"],"1.6":["A.B","C.D"]})
     );
     let (_, body) = call(app.clone(), get_with_token("/api/dbs")).await;
@@ -3316,13 +3315,12 @@ async fn auxiliary_db_local_file_sources_update_canonical_paths() {
     }
 
     assert_eq!(
-        rimsort_core::db::load_mod_ids_to_fix(&rimsort_core::db::mod_ids_to_fix_path(&dbs))
+        riman_core::db::load_mod_ids_to_fix(&riman_core::db::mod_ids_to_fix_path(&dbs))
             .expect("读 nvw 规范库"),
         vec!["local.one".to_string(), "other.two".to_string()]
     );
-    let replacements =
-        rimsort_core::db::load_replacements(&rimsort_core::db::replacements_path(&dbs))
-            .expect("读 uti 规范库");
+    let replacements = riman_core::db::load_replacements(&riman_core::db::replacements_path(&dbs))
+        .expect("读 uti 规范库");
     assert_eq!(replacements["42"].new_name, "Local Replace");
     assert!(
         dbs.join("rimworld-versions")
@@ -3757,7 +3755,7 @@ async fn cors_preflight_is_answered_before_token_check() {
         .uri("/api/bootstrap")
         .header("origin", TAURI_ORIGIN)
         .header("access-control-request-method", "GET")
-        .header("access-control-request-headers", "x-rimsort-token")
+        .header("access-control-request-headers", "x-riman-token")
         .body(Body::empty())
         .expect("构造预检请求");
 
@@ -3780,7 +3778,7 @@ async fn cors_preflight_is_answered_before_token_check() {
         headers
             .get("access-control-allow-headers")
             .and_then(|v| v.to_str().ok()),
-        Some("x-rimsort-token")
+        Some("x-riman-token")
     );
     assert_eq!(
         headers
@@ -3800,7 +3798,7 @@ async fn cors_headers_are_added_to_actual_responses() {
     let request = Request::builder()
         .uri("/api/mods")
         .header("origin", TAURI_ORIGIN)
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .body(Body::empty())
         .expect("构造请求");
 
@@ -5183,8 +5181,8 @@ async fn steam_workshop_check_updates_requires_key_and_writes_aux_timestamps() {
     let dbs = root.join("dbs");
     std::fs::create_dir_all(&dbs).expect("建 dbs");
     {
-        let store = rimsort_core::AuxStore::open(dbs.join("aux.db")).expect("开 aux");
-        let mut entry = rimsort_core::AuxEntry::new("C:/mods/Alpha");
+        let store = riman_core::AuxStore::open(dbs.join("aux.db")).expect("开 aux");
+        let mut entry = riman_core::AuxEntry::new("C:/mods/Alpha");
         entry.user_notes = "keep me".to_string();
         entry.external_time_created = 111;
         store.upsert(&entry).expect("写初始 aux");
@@ -5214,7 +5212,7 @@ async fn steam_workshop_check_updates_requires_key_and_writes_aux_timestamps() {
     assert_eq!(task["detail"]["updated"], 2, "{task}");
     assert_eq!(task["detail"]["failed_pfids"], serde_json::json!(["333"]));
 
-    let store = rimsort_core::AuxStore::open_read_only(dbs.join("aux.db")).expect("只读打开");
+    let store = riman_core::AuxStore::open_read_only(dbs.join("aux.db")).expect("只读打开");
     let alpha = store
         .get("C:/mods/Alpha")
         .expect("读 alpha")
@@ -5358,7 +5356,7 @@ fn create_git_repo(dir: &std::path::Path, package_id: &str, name: &str, with_abo
     index.write().expect("写索引");
     let tree_id = index.write_tree().expect("写树");
     let tree = repo.find_tree(tree_id).expect("读树");
-    let signature = git2::Signature::now("RimSort Test", "test@example.com").expect("签名");
+    let signature = git2::Signature::now("riman Test", "test@example.com").expect("签名");
     repo.commit(Some("HEAD"), &signature, &signature, "init", &tree, &[])
         .expect("提交");
 }
@@ -5372,7 +5370,7 @@ fn commit_git_repo(dir: &std::path::Path, message: &str) {
     index.write().expect("写索引");
     let tree_id = index.write_tree().expect("写树");
     let tree = repo.find_tree(tree_id).expect("读树");
-    let signature = git2::Signature::now("RimSort Test", "test@example.com").expect("签名");
+    let signature = git2::Signature::now("riman Test", "test@example.com").expect("签名");
     let parent = repo.head().ok().and_then(|head| head.peel_to_commit().ok());
     let parents: Vec<&git2::Commit> = parent.iter().collect();
     repo.commit(
@@ -5412,15 +5410,15 @@ async fn github_release_stub(status: u16, body: Value) -> String {
     format!("http://{addr}")
 }
 
-const APP_UPDATE_FIXTURE_PAYLOAD: &[u8] = b"rimsort-app-update-fixture-payload";
+const APP_UPDATE_FIXTURE_PAYLOAD: &[u8] = b"riman-app-update-fixture-payload";
 const APP_UPDATE_FIXTURE_SHA256: &str =
-    "d1df620fd9c36a81764646e1a4e3aa104ccadecb00173f3fcd699aee05008b14";
+    "a4b745346cf366ee82cdc31fa9985dc6e3a68cc0f48f863649bf9fd740e2473c";
 
 fn app_update_fixture_asset_name() -> &'static str {
     if cfg!(target_os = "windows") {
-        "RimSort-windows-x86_64-setup.exe"
+        "riman-windows-x86_64-setup.exe"
     } else {
-        "RimSort-linux-x86_64.AppImage"
+        "riman-linux-x86_64.AppImage"
     }
 }
 
@@ -5469,7 +5467,7 @@ async fn app_update_stub(
     let size = size_override.unwrap_or(APP_UPDATE_FIXTURE_PAYLOAD.len() as u64);
     let release = serde_json::json!({
         "tag_name": "v99.0.0",
-        "name": "RimSort v99",
+        "name": "riman v99",
         "body": "fixture",
         "prerelease": false,
         "draft": false,
@@ -5574,7 +5572,7 @@ async fn github_update_check_reports_newer_release_and_respects_toggle() {
             200,
             serde_json::json!({
                 "tag_name": "v99.0.0",
-                "name": "RimSort v99",
+                "name": "riman v99",
                 "body": "line1\nline2",
                 "prerelease": false,
                 "draft": false,
@@ -5592,7 +5590,7 @@ async fn github_update_check_reports_newer_release_and_respects_toggle() {
     assert_eq!(body["available"], true);
     assert_eq!(body["current_version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(body["latest_version"], "v99.0.0");
-    assert_eq!(body["name"], "RimSort v99");
+    assert_eq!(body["name"], "riman v99");
     assert_eq!(body["published_at"], "2026-12-16T00:00:00Z");
     assert_eq!(body["notes"], "line1\nline2");
 
@@ -5748,9 +5746,9 @@ async fn github_update_download_rejects_bad_assets_without_installing() {
 
     // 不支持的安装包类型（zip）：不请求下载。
     let zip_name = if cfg!(target_os = "windows") {
-        "RimSort-windows-x86_64-portable.zip"
+        "riman-windows-x86_64-portable.zip"
     } else {
-        "RimSort-linux-x86_64-portable.zip"
+        "riman-linux-x86_64-portable.zip"
     };
     let digest = format!("sha256:{APP_UPDATE_FIXTURE_SHA256}");
     let unsupported = app_update_stub(zip_name, Some(&digest), None, Duration::ZERO).await;
@@ -6262,7 +6260,7 @@ fn post_zip_upload(name: &str, conflict: Option<&str>, bytes: Vec<u8>) -> Reques
     Request::builder()
         .method("POST")
         .uri(uri)
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .header("content-type", "application/zip")
         .body(Body::from(bytes))
         .expect("构造上传请求")
@@ -7706,7 +7704,7 @@ async fn github_pr_stub() -> (String, GitHubStubRequests) {
             ("POST", "/repos/o/r/git/refs") => (
                 StatusCode::CREATED,
                 axum::Json(serde_json::json!({
-                    "ref": "refs/heads/rimsort/update-rules",
+                    "ref": "refs/heads/riman/update-rules",
                     "object": {"sha": "base123"}
                 })),
             ),
@@ -7781,9 +7779,9 @@ fn github_pr_payload() -> Value {
     serde_json::json!({
         "owner": "o",
         "repo": "r",
-        "head": "rimsort/update-rules",
+        "head": "riman/update-rules",
         "title": "Update rules",
-        "body": "generated by RimSort",
+        "body": "generated by riman",
         "files": [{"path": "dbs/communityRules.json", "content": "{\"rules\":[]}"}]
     })
 }
@@ -7931,19 +7929,19 @@ async fn github_pull_request_publishes_branch_files_and_returns_pr() {
         ]
     );
     let refs_body = &requests[2].2;
-    assert_eq!(refs_body["ref"], "refs/heads/rimsort/update-rules");
+    assert_eq!(refs_body["ref"], "refs/heads/riman/update-rules");
     assert_eq!(refs_body["sha"], "base123");
     let put_body = &requests[4].2;
-    assert_eq!(put_body["branch"], "rimsort/update-rules");
+    assert_eq!(put_body["branch"], "riman/update-rules");
     assert_eq!(put_body["sha"], "oldsha");
     assert_eq!(put_body["message"], "Update dbs/communityRules.json");
     // `{"rules":[]}` 的标准 base64。
     assert_eq!(put_body["content"], "eyJydWxlcyI6W119");
     let pr_body = &requests[5].2;
     assert_eq!(pr_body["title"], "Update rules");
-    assert_eq!(pr_body["head"], "rimsort/update-rules");
+    assert_eq!(pr_body["head"], "riman/update-rules");
     assert_eq!(pr_body["base"], "main");
-    assert_eq!(pr_body["body"], "generated by RimSort");
+    assert_eq!(pr_body["body"], "generated by riman");
     for (_, _, request_body) in &requests {
         assert!(
             !request_body.to_string().contains(secret),
@@ -7983,8 +7981,8 @@ async fn static_files_serve_index_assets_and_reject_traversal() {
     let root = unique_root("static-files");
     let ui = root.join("dist");
     std::fs::create_dir_all(ui.join("assets")).expect("建静态目录");
-    let index = "<!doctype html><title>RimSort UI</title>";
-    let script = "console.log('rimsort');";
+    let index = "<!doctype html><title>riman UI</title>";
+    let script = "console.log('riman');";
     std::fs::write(ui.join("index.html"), index).expect("写 index");
     std::fs::write(ui.join("assets").join("app-abc.js"), script).expect("写 js");
     std::fs::write(root.join("secret.txt"), "top-secret").expect("写越界文件");
@@ -8518,7 +8516,7 @@ async fn rentry_upload_builds_report_fetches_preview_and_returns_url_without_sec
     let config_dir = root.join("config");
     std::fs::create_dir_all(&config_dir).expect("建配置目录");
     let mods_config = config_dir.join("ModsConfig.xml");
-    rimsort_core::ModsConfig::new("1.5.4408")
+    riman_core::ModsConfig::new("1.5.4408")
         .write_to(&mods_config)
         .expect("写 ModsConfig.xml");
 
@@ -8684,7 +8682,7 @@ async fn sort_task_detail_maps_warnings_without_paths_and_respects_check_switch(
     owner_about
         .rules
         .dependencies
-        .push(rimsort_core::ModDependency {
+        .push(riman_core::ModDependency {
             package_id: PackageId::new("Missing.Lib"),
             display_name: None,
             workshop_url: None,
@@ -8697,7 +8695,7 @@ async fn sort_task_detail_maps_warnings_without_paths_and_respects_check_switch(
     let other = listed("C:/mods/Other.Mod", "Other.Mod", "Other", true);
     let mut broken = listed("C:/mods/Carol.Broken", "Carol.Broken", "Broken", false);
     broken.about = None;
-    broken.invalid_reason = Some(rimsort_core::InvalidReason::MissingAbout);
+    broken.invalid_reason = Some(riman_core::InvalidReason::MissingAbout);
 
     state.set_mods(vec![owner, other, broken]);
     let active_with_edges = vec![
@@ -8808,7 +8806,7 @@ async fn sort_task_reads_moddependencies_and_alternative_package_id_switches() {
         .expect("构造的模组带 About")
         .rules
         .dependencies
-        .push(rimsort_core::ModDependency {
+        .push(riman_core::ModDependency {
             package_id: PackageId::new("Zeta.Mod"),
             display_name: None,
             workshop_url: None,
@@ -8821,7 +8819,7 @@ async fn sort_task_reads_moddependencies_and_alternative_package_id_switches() {
         .expect("构造的模组带 About")
         .rules
         .dependencies
-        .push(rimsort_core::ModDependency {
+        .push(riman_core::ModDependency {
             package_id: PackageId::new("Missing.Lib"),
             display_name: Some("Missing".to_string()),
             workshop_url: None,
@@ -9475,7 +9473,7 @@ async fn mods_import_parses_modsconfig_and_save_without_writing_disk() {
 
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
     let mut broken = listed("C:/mods/Broken.Mod", "Broken.Mod", "Broken", false);
-    broken.invalid_reason = Some(rimsort_core::InvalidReason::MissingName);
+    broken.invalid_reason = Some(riman_core::InvalidReason::MissingName);
     state.set_mods(vec![
         listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true),
         listed("C:/mods/Carol.Core", "Carol.Core", "Core", true),
@@ -9546,7 +9544,7 @@ async fn mods_import_parses_modsconfig_and_save_without_writing_disk() {
     let upload = Request::builder()
         .method("POST")
         .uri("/api/mods/import/upload?format=save")
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .header("content-type", "application/octet-stream")
         .body(Body::from(save_bytes))
         .expect("构造上传请求");
@@ -9570,7 +9568,7 @@ async fn mods_import_parses_modsconfig_and_save_without_writing_disk() {
         let request = Request::builder()
             .method("POST")
             .uri(path)
-            .header("x-rimsort-token", TOKEN)
+            .header("x-riman-token", TOKEN)
             .header("content-type", "application/octet-stream")
             .body(Body::from(body))
             .expect("构造上传请求");
@@ -9626,7 +9624,7 @@ async fn mods_import_upload_accepts_save_larger_than_default_body_limit() {
     let request = Request::builder()
         .method("POST")
         .uri("/api/mods/import/upload?format=save")
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .header("content-type", "application/octet-stream")
         .body(Body::from(save))
         .expect("构造上传请求");
@@ -9715,13 +9713,13 @@ async fn check_reports_active_and_inactive_mod_problems_without_paths() {
     let mut owner = listed("C:/secret/Owner", "owner.mod", "Owner", true);
     {
         let about = owner.about.as_mut().expect("构造的模组带 About");
-        about.rules.dependencies.push(rimsort_core::ModDependency {
+        about.rules.dependencies.push(riman_core::ModDependency {
             package_id: PackageId::new("local.mod"),
             display_name: Some("Local".to_string()),
             workshop_url: None,
             alternative_package_ids: Vec::new(),
         });
-        about.rules.dependencies.push(rimsort_core::ModDependency {
+        about.rules.dependencies.push(riman_core::ModDependency {
             package_id: PackageId::new("absent.mod"),
             display_name: None,
             workshop_url: None,
@@ -9749,7 +9747,7 @@ async fn check_reports_active_and_inactive_mod_problems_without_paths() {
         .expect("构造的模组带 About")
         .rules
         .dependencies
-        .push(rimsort_core::ModDependency {
+        .push(riman_core::ModDependency {
             package_id: PackageId::new("missing.mod"),
             display_name: None,
             workshop_url: None,
@@ -9758,7 +9756,7 @@ async fn check_reports_active_and_inactive_mod_problems_without_paths() {
     let duplicate = listed("C:/secret/Zdup", "owner.mod", "DupOwner", true);
     let mut broken = listed("C:/secret/Broken", "broken.mod", "Broken", false);
     broken.about = None;
-    broken.invalid_reason = Some(rimsort_core::InvalidReason::BrokenXml {
+    broken.invalid_reason = Some(riman_core::InvalidReason::BrokenXml {
         message: "bad xml".to_string(),
     });
 
@@ -10075,7 +10073,7 @@ async fn sort_task_warnings_only_cover_active_mods() {
         .expect("构造的模组带 About")
         .rules
         .dependencies
-        .push(rimsort_core::ModDependency {
+        .push(riman_core::ModDependency {
             package_id: PackageId::new("inactive.mod"),
             display_name: None,
             workshop_url: None,
@@ -10084,7 +10082,7 @@ async fn sort_task_warnings_only_cover_active_mods() {
     let inactive = listed("C:/mods/Inactive", "inactive.mod", "Inactive", true);
     let mut broken = listed("C:/mods/Broken", "broken.mod", "Broken", false);
     broken.about = None;
-    broken.invalid_reason = Some(rimsort_core::InvalidReason::MissingAbout);
+    broken.invalid_reason = Some(riman_core::InvalidReason::MissingAbout);
     state.set_mods(vec![owner, inactive, broken]);
     state.set_active_order(vec![PathBuf::from("C:/mods/Owner")]);
 
@@ -10125,11 +10123,11 @@ impl MigrationFixture {
             .expect("系统时间应晚于 UNIX_EPOCH")
             .as_nanos();
         let base = std::env::temp_dir().join(format!(
-            "rimsort-api-migration-{tag}-{}-{nanos}",
+            "riman-api-migration-{tag}-{}-{nanos}",
             std::process::id()
         ));
         let legacy = base.join("legacy");
-        let target = base.join(".rimsort-rs");
+        let target = base.join(".riman");
         std::fs::create_dir_all(&legacy).expect("建旧根");
         Self {
             base,
@@ -10209,8 +10207,8 @@ impl MigrationFixture {
 impl Drop for MigrationFixture {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.base);
-        let _ = std::fs::remove_dir_all(self.base.join(".rimsort-rs.migrating"));
-        let _ = std::fs::remove_file(self.base.join(".rimsort-rs.migrate.lock"));
+        let _ = std::fs::remove_dir_all(self.base.join(".riman.migrating"));
+        let _ = std::fs::remove_file(self.base.join(".riman.migrate.lock"));
     }
 }
 
@@ -10497,7 +10495,7 @@ async fn data_migrate_reports_parse_error_for_broken_legacy_settings_without_wri
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(body["code"], "parse_error");
     assert!(!fixture.target.exists());
-    assert!(!fixture.base.join(".rimsort-rs.migrating").exists());
+    assert!(!fixture.base.join(".riman.migrating").exists());
 
     // 失败后状态仍是迁移态，可以重试或选择全新开始。
     let (status, body) = call(router(state), get_with_token("/api/settings/health")).await;
@@ -10513,7 +10511,7 @@ fn patch_path_with_token(path: &str, body: &str) -> Request<Body> {
     Request::builder()
         .method("PATCH")
         .uri(path)
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("构造请求")
@@ -10709,7 +10707,7 @@ async fn mods_list_and_detail_include_auxiliary_hints() {
     let config_dir = root.join("config");
     std::fs::create_dir_all(&config_dir).expect("建配置目录");
     let mods_config = config_dir.join("ModsConfig.xml");
-    rimsort_core::ModsConfig::new("1.6.0")
+    riman_core::ModsConfig::new("1.6.0")
         .write_to(&mods_config)
         .expect("写 ModsConfig.xml");
 
@@ -12235,7 +12233,7 @@ fn write_test_mod(dir: &std::path::Path, package_id: &str, pfid: Option<&str>) {
 
 fn boot_delete_state(root: &std::path::Path) -> (AppState, Vec<ListedMod>) {
     let paths = Paths::from_root(root.to_path_buf());
-    let boot = rimsort_server::instance::bootstrap_with(&paths, || None);
+    let boot = riman_server::instance::bootstrap_with(&paths, || None);
     let state = AppState::with_token(paths, Token::new(TOKEN));
     state.set_mods(boot.mods.clone());
     state.set_active_order(boot.active);
@@ -12270,7 +12268,7 @@ async fn mods_delete_validates_gates_and_protects_official_content() {
     let outside = root.join("outside").join("Outside");
     mods.push(ListedMod {
         path: outside.clone(),
-        path_hash: rimsort_core::hash::path_hash(&outside),
+        path_hash: riman_core::hash::path_hash(&outside),
         mod_type: ModType::Local,
         published_file_id: None,
         about: Some(AboutXml {
@@ -12440,7 +12438,7 @@ async fn mods_delete_actions_remove_files_update_aux_purge_and_broadcast() {
     let work_id = id_by_package(&mods, "Test.Work333").to_string();
 
     // 预置 aux 记录与标签。
-    let aux_store = rimsort_core::AuxStore::open(paths.dbs_dir().join("aux.db")).expect("开 aux");
+    let aux_store = riman_core::AuxStore::open(paths.dbs_dir().join("aux.db")).expect("开 aux");
     aux_store
         .set_notes(&mod_all.to_string_lossy(), "keep me")
         .expect("写备注");
@@ -12613,12 +12611,12 @@ async fn workshop_updates_lists_readonly_and_degrades() {
     let dbs = Paths::from_root(root.clone()).dbs_dir();
     std::fs::create_dir_all(&dbs).expect("建 dbs");
     {
-        let store = rimsort_core::AuxStore::open(dbs.join("aux.db")).expect("开 aux");
-        let mut alpha = rimsort_core::AuxEntry::new(&a_path);
+        let store = riman_core::AuxStore::open(dbs.join("aux.db")).expect("开 aux");
+        let mut alpha = riman_core::AuxEntry::new(&a_path);
         alpha.acf_time_updated = 1_700_000_111;
         alpha.external_time_updated = 2_000_000_000;
         store.upsert(&alpha).expect("写 Alpha aux");
-        let mut beta = rimsort_core::AuxEntry::new("missing-b");
+        let mut beta = riman_core::AuxEntry::new("missing-b");
         beta.external_time_updated = 1_900_000_000;
         store.upsert(&beta).expect("写 Beta aux");
     }
@@ -12789,7 +12787,7 @@ fn todds_test_zip() -> Vec<u8> {
 }
 
 fn todds_platform_asset(tag: &str) -> String {
-    rimsort_integrations::todds_install::select_asset_name(
+    riman_integrations::todds_install::select_asset_name(
         tag,
         std::env::consts::OS,
         std::env::consts::ARCH,
@@ -13154,12 +13152,12 @@ async fn texture_convert_marks_todds_converted_and_persists_until_mod_changes() 
 
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
     let mut item_a = listed_at(&mod_a, "Test.ModA");
-    item_a.path_hash = rimsort_core::hash::path_hash(&mod_a);
+    item_a.path_hash = riman_core::hash::path_hash(&mod_a);
     let mut item_b = listed_at(&mod_b, "Test.ModB");
-    item_b.path_hash = rimsort_core::hash::path_hash(&mod_b);
+    item_b.path_hash = riman_core::hash::path_hash(&mod_b);
     let official_dir = root.join("mods").join("Official");
     let mut official = listed_at(&official_dir, "Ludeon.RimWorld.Core");
-    official.path_hash = rimsort_core::hash::path_hash(&official_dir);
+    official.path_hash = riman_core::hash::path_hash(&official_dir);
     official.mod_type = ModType::Ludeon;
     state.set_mods(vec![item_a.clone(), item_b.clone(), official.clone()]);
     state.set_todds(Some(fake.clone()));
@@ -13270,7 +13268,7 @@ async fn texture_convert_marks_todds_converted_and_persists_until_mod_changes() 
     let mod_c = root.join("mods").join("ModC");
     write_png_file(&mod_c.join("Textures").join("c.png"), "png-c");
     let mut item_c = listed_at(&mod_c, "Test.ModC");
-    item_c.path_hash = rimsort_core::hash::path_hash(&mod_c);
+    item_c.path_hash = riman_core::hash::path_hash(&mod_c);
     let restarted = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
     restarted.set_mods(vec![
         item_a.clone(),
@@ -13351,7 +13349,7 @@ async fn corrupted_todds_state_file_degrades_without_breaking_mods() {
     write_todds_settings(&root, serde_json::json!({}));
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
     let mut item = listed_at(&mod_dir, "Test.Mod");
-    item.path_hash = rimsort_core::hash::path_hash(&mod_dir);
+    item.path_hash = riman_core::hash::path_hash(&mod_dir);
     state.set_mods(vec![item.clone()]);
     state.set_todds(Some(write_fake_todds(&root, FakeTodds::Convert)));
     let app = router(state);
@@ -13411,11 +13409,11 @@ async fn todds_optimize_and_clean_update_todds_converted_state() {
     write_todds_settings(&root, folder_settings(false));
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
     let mut item_a = listed_at(&mod_a, "Test.ModA");
-    item_a.path_hash = rimsort_core::hash::path_hash(&mod_a);
+    item_a.path_hash = riman_core::hash::path_hash(&mod_a);
     let mut item_no = listed_at(&mod_no_png, "Test.NoPng");
-    item_no.path_hash = rimsort_core::hash::path_hash(&mod_no_png);
+    item_no.path_hash = riman_core::hash::path_hash(&mod_no_png);
     let mut official = listed_at(&official_dir, "Ludeon.RimWorld.Core");
-    official.path_hash = rimsort_core::hash::path_hash(&official_dir);
+    official.path_hash = riman_core::hash::path_hash(&official_dir);
     official.mod_type = ModType::Ludeon;
     state.set_mods(vec![item_a.clone(), item_no.clone(), official.clone()]);
     state.set_todds(Some(write_fake_todds(&root, FakeTodds::Ok)));
@@ -13554,7 +13552,7 @@ async fn mods_delete_actions_clear_todds_converted_state() {
         .expect("ModDdsOnly");
     state.mark_todds_converted(
         &[all.clone(), keep.clone(), dds.clone()],
-        rimsort_core::ToddsConvertedSource::ToddsOptimize,
+        riman_core::ToddsConvertedSource::ToddsOptimize,
     );
     assert!(state.is_todds_converted(&all));
     assert!(state.is_todds_converted(&keep));
@@ -13608,7 +13606,7 @@ async fn zip_overwrite_clears_todds_converted_and_abort_keeps_it() {
         .expect("BareZip");
     state.mark_todds_converted(
         std::slice::from_ref(&item),
-        rimsort_core::ToddsConvertedSource::ToddsOptimize,
+        riman_core::ToddsConvertedSource::ToddsOptimize,
     );
     assert!(state.is_todds_converted(&item));
     let app = router(state.clone());
@@ -13675,7 +13673,7 @@ async fn git_update_clears_todds_converted_only_when_updated() {
         .expect("Git 模组应已扫描");
     state.mark_todds_converted(
         std::slice::from_ref(&item),
-        rimsort_core::ToddsConvertedSource::ToddsOptimize,
+        riman_core::ToddsConvertedSource::ToddsOptimize,
     );
     assert!(state.is_todds_converted(&item));
 
@@ -13700,7 +13698,7 @@ async fn git_update_clears_todds_converted_only_when_updated() {
     // UpToDate 不清除：重新标记后再更新一次（无新提交）。
     state.mark_todds_converted(
         std::slice::from_ref(&updated),
-        rimsort_core::ToddsConvertedSource::ToddsOptimize,
+        riman_core::ToddsConvertedSource::ToddsOptimize,
     );
     assert!(state.is_todds_converted(&updated));
     let (status, response) = call(
@@ -13728,13 +13726,13 @@ async fn steam_download_clears_todds_converted_by_completed_pfid() {
     write_steam_settings(&root, Some(&install), None);
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
     let mut a = listed_with_pfid("C:/mods/WorkshopA", "Test.A", "A", true, "111");
-    a.path_hash = rimsort_core::hash::path_hash(&a.path);
+    a.path_hash = riman_core::hash::path_hash(&a.path);
     let mut b = listed_with_pfid("C:/mods/WorkshopB", "Test.B", "B", true, "222");
-    b.path_hash = rimsort_core::hash::path_hash(&b.path);
+    b.path_hash = riman_core::hash::path_hash(&b.path);
     state.set_mods(vec![a.clone(), b.clone()]);
     state.mark_todds_converted(
         &[a.clone(), b.clone()],
-        rimsort_core::ToddsConvertedSource::ToddsOptimize,
+        riman_core::ToddsConvertedSource::ToddsOptimize,
     );
     assert!(state.is_todds_converted(&a));
     state.set_steamcmd(Some(write_fake_steamcmd(&root, false)));
@@ -13770,7 +13768,7 @@ async fn launch_todds_hook_marks_target_mods_converted() {
     let mod_dir = root.join("local").join("HookMod");
     write_png_file(&mod_dir.join("Textures").join("a.png"), "png-a");
     let mut item = listed_at(&mod_dir, "Test.HookMod");
-    item.path_hash = rimsort_core::hash::path_hash(&mod_dir);
+    item.path_hash = riman_core::hash::path_hash(&mod_dir);
     state.set_mods(vec![item.clone()]);
     state.set_todds(Some(write_fake_todds(&root, FakeTodds::Ok)));
     let (_, handler) = recording_launcher();
@@ -13790,7 +13788,7 @@ async fn launch_todds_hook_marks_target_mods_converted() {
         state
             .todds_converted_entry(&item)
             .and_then(|entry| entry.source),
-        Some(rimsort_core::ToddsConvertedSource::LaunchHook)
+        Some(riman_core::ToddsConvertedSource::LaunchHook)
     );
 
     std::fs::remove_dir_all(&root).ok();
@@ -14214,7 +14212,7 @@ fn patch_path_json_with_token(path: &str, body: &str) -> Request<Body> {
     Request::builder()
         .method("PATCH")
         .uri(path)
-        .header("x-rimsort-token", TOKEN)
+        .header("x-riman-token", TOKEN)
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .expect("构造 PATCH 请求")
@@ -14348,7 +14346,7 @@ async fn github_mods_install_check_switch_patch_and_delete() {
         "v2"
     );
     assert!(local.join("Repo").join("v2-only.txt").is_file());
-    assert!(!local.join("Repo.rimsort_backup").exists());
+    assert!(!local.join("Repo.riman_backup").exists());
 
     let (status, mods) = call(app.clone(), get_with_token("/api/mods")).await;
     assert_eq!(status, StatusCode::OK, "{mods}");
@@ -14429,7 +14427,7 @@ async fn github_mods_install_check_switch_patch_and_delete() {
         "v1"
     );
     assert!(!local.join("Repo").join("v2-only.txt").exists());
-    assert!(!local.join("Repo.rimsort_backup").exists());
+    assert!(!local.join("Repo.riman_backup").exists());
     let (_, list) = call(app.clone(), get_with_token("/api/github/mods")).await;
     assert_eq!(list["items"][0]["installed_version"], "v1.0.0");
     assert_eq!(list["items"][0]["auto_update"], true);
@@ -14752,7 +14750,7 @@ async fn github_mods_error_cases_degrade_check_and_task_mutex() {
     );
 
     // 另一个仓库返回 404：检查时单项降级为 check_error，不影响 Multi。
-    let store = rimsort_core::AuxStore::open(root.join("dbs").join("aux.db")).expect("aux db");
+    let store = riman_core::AuxStore::open(root.join("dbs").join("aux.db")).expect("aux db");
     store
         .upsert_github_mod(
             "Owner/Broken",
@@ -14898,7 +14896,7 @@ async fn p1_settings_fields_persist_and_control_list_insights() {
     )
     .expect("写最新存档");
     {
-        let aux = rimsort_core::AuxStore::open(root.join("dbs").join("aux.db")).expect("开 aux");
+        let aux = riman_core::AuxStore::open(root.join("dbs").join("aux.db")).expect("开 aux");
         aux.set_notes(&beta_dir.to_string_lossy(), "hidden keyword")
             .expect("写备注");
     }

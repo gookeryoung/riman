@@ -10,10 +10,12 @@ use std::fmt;
 use std::sync::Mutex;
 
 /// 系统凭据库中的服务名（ADR 0006 D3）。账户名 = GitHub 用户名。
-pub const KEYRING_SERVICE: &str = "rimsort.github";
+pub const KEYRING_SERVICE: &str = "riman.github";
+/// 更名前（RimSort 时期）的凭据库服务名；只读兼容，避免升级后要求重新填 token（ADR 0033）。
+pub const LEGACY_KEYRING_SERVICE: &str = "rimsort.github";
 
 /// 环境变量兜底（CI / 高级用户）。
-pub const ENV_TOKEN: &str = "RIMSORT_GITHUB_TOKEN";
+pub const ENV_TOKEN: &str = "RIMAN_GITHUB_TOKEN";
 
 /// 一段不应出现在日志里的字符串。
 ///
@@ -292,13 +294,15 @@ pub fn migrate_plaintext_token(
         return MigrationOutcome::NothingToMigrate;
     };
 
-    match store.get(KEYRING_SERVICE, account) {
-        Ok(Some(existing)) if !existing.trim().is_empty() => {
-            return MigrationOutcome::AlreadyStored;
-        }
-        Ok(_) => {}
-        Err(SecretError::Unavailable(reason)) | Err(SecretError::Access(reason)) => {
-            return MigrationOutcome::StoreUnavailable { reason };
+    for service in [KEYRING_SERVICE, LEGACY_KEYRING_SERVICE] {
+        match store.get(service, account) {
+            Ok(Some(existing)) if !existing.trim().is_empty() => {
+                return MigrationOutcome::AlreadyStored;
+            }
+            Ok(_) => {}
+            Err(SecretError::Unavailable(reason)) | Err(SecretError::Access(reason)) => {
+                return MigrationOutcome::StoreUnavailable { reason };
+            }
         }
     }
 
@@ -356,6 +360,21 @@ mod tests {
             store.get(KEYRING_SERVICE, "octocat").expect("读取"),
             Some("from-keyring".to_string())
         );
+    }
+
+    #[test]
+    fn legacy_keyring_entry_also_counts_as_existing() {
+        let store = MemoryStore::new();
+        store
+            .set(LEGACY_KEYRING_SERVICE, "octocat", "from-legacy")
+            .expect("预置旧服务名");
+        let outcome = migrate_plaintext_token(&store, "octocat", Some("from-settings"));
+        assert_eq!(outcome, MigrationOutcome::AlreadyStored);
+        assert_eq!(
+            store.get(LEGACY_KEYRING_SERVICE, "octocat").expect("读取"),
+            Some("from-legacy".to_string())
+        );
+        assert_eq!(store.get(KEYRING_SERVICE, "octocat").expect("读取"), None);
     }
 
     #[test]

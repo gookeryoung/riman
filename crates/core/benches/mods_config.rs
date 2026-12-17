@@ -7,7 +7,7 @@ mod common;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use rimsort_core::mods::ModsConfig;
+use riman_core::mods::ModsConfig;
 
 const MOD_COUNT: usize = 2000;
 const PARSE_BUDGET_MS: f64 = 5.0;

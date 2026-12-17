@@ -7,7 +7,7 @@ mod common;
 
 use std::path::PathBuf;
 
-use rimsort_core::mods::{AboutXml, ListedMod, ModType, PackageId, Rules, resolve_import};
+use riman_core::mods::{AboutXml, ListedMod, ModType, PackageId, Rules, resolve_import};
 
 const MOD_COUNT: usize = 2000;
 const BUDGET_MS: f64 = 30.0;
@@ -29,7 +29,7 @@ fn synthetic_mods() -> Vec<ListedMod> {
             about: Some(AboutXml {
                 package_id: PackageId::new(format!("bench.mod{index:04}")),
                 name: format!("Bench Mod {index:04}"),
-                authors: vec!["RimSort Bench".to_string()],
+                authors: vec!["riman Bench".to_string()],
                 mod_version: Some("1.0".to_string()),
                 supported_versions: vec!["1.5".to_string()],
                 url: None,

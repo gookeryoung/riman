@@ -4,7 +4,7 @@
 //! 未知字段自然留在树里（ADR 0002 D2 / D5）。About.xml、ModsConfig、ModIdsToFix
 //! 共用这一层，不各自写一套解析。
 //!
-//! About.xml 由作者维护，RimSort 不回写；需要写回的 `ModsConfig.xml` 由
+//! About.xml 由作者维护，riman 不回写；需要写回的 `ModsConfig.xml` 由
 //! [`write`] 显式序列化（ADR 0002 D3）。
 
 pub mod write;

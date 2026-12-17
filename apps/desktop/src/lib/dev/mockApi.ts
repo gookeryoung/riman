@@ -87,7 +87,7 @@ export interface MockApiOptions {
  */
 export function createMockApi(options: MockApiOptions = {}): ApiClient {
   const fixture = createFixture();
-  const dataRoot = "/home/demo/.rimsort-rs";
+  const dataRoot = "/home/demo/.riman";
   const legacyRoot = "/home/demo/.local/share/RimSort";
   const legacyStats = { files: 4, bytes: 20_480 };
   let migrationRequired = Boolean(options.migration);
@@ -1721,7 +1721,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         throw new ApiError("invalid_request", "活动列表为空，无法上传", 400);
       }
       return {
-        url: "https://rentry.co/rimsort-demo",
+        url: "https://rentry.co/riman-demo",
         mod_count: activeOrder.length,
         truncated: options.truncate ?? false,
       };
@@ -1896,9 +1896,9 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     async downloadGithubUpdate() {
       await wait(DELAY_MS);
-      return demoTask("app-update", "已下载并校验 RimSort-demo.AppImage", {
+      return demoTask("app-update", "已下载并校验 riman-demo.AppImage", {
         detail: {
-          asset_name: "RimSort-demo.AppImage",
+          asset_name: "riman-demo.AppImage",
           installer: "appimage",
           sha256: "00",
         },

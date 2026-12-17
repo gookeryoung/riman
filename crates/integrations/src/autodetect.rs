@@ -649,8 +649,8 @@ mod tests {
             )
         );
         assert_eq!(
-            expand_env_vars(r"%RIMSORT_NO_SUCH_VAR%\Steam"),
-            r"%RIMSORT_NO_SUCH_VAR%\Steam"
+            expand_env_vars(r"%RIMAN_NO_SUCH_VAR%\Steam"),
+            r"%RIMAN_NO_SUCH_VAR%\Steam"
         );
         assert_eq!(expand_env_vars(r"100% Steam"), r"100% Steam");
     }

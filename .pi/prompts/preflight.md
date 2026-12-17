@@ -1,5 +1,5 @@
 ---
-description: 开工：恢复上下文 + 定级 + 基线检查（RimSort）
+description: 开工：恢复上下文 + 定级 + 基线检查（riman）
 argument-hint: "[关键词]"
 ---
 按 `AGENTS.md` §2 / §3 恢复上下文，只做定级与方案，**不要动代码**。

@@ -8,8 +8,8 @@ import {
 } from "../logs";
 import type { LogFilter, LogLine, PlayerLogReport } from "../types";
 
-const BOOKMARK_KEY = "rimsort.log.bookmarks.v1";
-const AUTO_REFRESH_KEY = "rimsort.log.auto_refresh";
+const BOOKMARK_KEY = "riman.log.bookmarks.v1";
+const AUTO_REFRESH_KEY = "riman.log.auto_refresh";
 const POLL_INTERVAL_MS = 2000;
 
 function storageGet(key: string): string | null {

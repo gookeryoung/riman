@@ -1,4 +1,4 @@
-//! `rimsort build-db` 的端到端行为（ADR 0001 P3 / S0004 §1）：
+//! `riman build-db` 的端到端行为（ADR 0001 P3 / S0004 §1）：
 //! 本地 stub 模拟 Steam WebAPI，覆盖分页发现、详情 / 缺失子项、DLC 条目、
 //! 覆盖与合并语义、限额与 API key 来源优先级。
 
@@ -23,7 +23,7 @@ impl TempDir {
             .expect("时间")
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "rimsort-cli-build-db-{tag}-{}-{unique}",
+            "riman-cli-build-db-{tag}-{}-{unique}",
             std::process::id()
         ));
         std::fs::create_dir_all(path.join("dbs")).expect("建目录");
@@ -42,21 +42,21 @@ impl Drop for TempDir {
 }
 
 fn run_build(data_dir: &Path, extra: &[&str], env_key: Option<&str>) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_rimsort"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_riman"));
     command
         .arg("build-db")
         .arg("--data-dir")
         .arg(data_dir)
-        .env_remove("RIMSORT_STEAM_API_KEY")
-        .env_remove("RIMSORT_HOME")
-        .env_remove("RIMSORT_DEV");
+        .env_remove("RIMAN_STEAM_API_KEY")
+        .env_remove("RIMAN_HOME")
+        .env_remove("RIMAN_DEV");
     if let Some(key) = env_key {
-        command.env("RIMSORT_STEAM_API_KEY", key);
+        command.env("RIMAN_STEAM_API_KEY", key);
     }
     for arg in extra {
         command.arg(arg);
     }
-    command.output().expect("运行 rimsort build-db")
+    command.output().expect("运行 riman build-db")
 }
 
 fn stdout(output: &Output) -> String {
@@ -262,7 +262,7 @@ fn missing_api_key_fails_with_guidance() {
     assert_eq!(result.status.code(), Some(1));
     let text = stderr(&result);
     assert!(text.contains("--api-key"), "{text}");
-    assert!(text.contains("RIMSORT_STEAM_API_KEY"), "{text}");
+    assert!(text.contains("RIMAN_STEAM_API_KEY"), "{text}");
     assert!(!output.exists(), "失败时不能产出文件");
 }
 

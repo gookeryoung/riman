@@ -1,6 +1,6 @@
 //! Rentry.co 导入 / 上传 HTTP 面（ADR 0001 P3）。
 //!
-//! 网络与正文解析在 `rimsort-integrations::rentry`；这里只做设置读取、把导入
+//! 网络与正文解析在 `riman-integrations::rentry`；这里只做设置读取、把导入
 //! 结果映射成当前实例的激活 / 未激活列表，以及构建上传报告并调用客户端。
 //! `rentry_auth_code` 只进内存请求头，不回显、不写日志（H12）。
 
@@ -9,14 +9,14 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
-use rimsort_core::{ListedMod, ModType, ModsConfig, Paths, SettingsStore};
-use rimsort_integrations::CancelToken;
-use rimsort_integrations::http::HttpClientConfig;
-use rimsort_integrations::rentry::{
+use riman_core::{ListedMod, ModType, ModsConfig, Paths, SettingsStore};
+use riman_integrations::CancelToken;
+use riman_integrations::http::HttpClientConfig;
+use riman_integrations::rentry::{
     RentryClient, RentryConfig, RentryError, RentryImport, validate_link,
 };
-use rimsort_integrations::secret::SecretToken;
-use rimsort_integrations::steam::public_api::SteamPublicApi;
+use riman_integrations::secret::SecretToken;
+use riman_integrations::steam::public_api::SteamPublicApi;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -397,7 +397,7 @@ fn build_rentry_report(
 ) -> String {
     let truncated_note = if truncated { " (truncated)" } else { "" };
     let mut report = format!(
-        "# RimWorld mod list       ![]({REPORT_PREVIEW_IMAGE})\nCreated with RimSort {app_version}\nMod list was created for game version: `{game_version}`\n!!! info Local mods are marked as yellow labels with packageid in brackets.\n\n\n\n!!! note Mod list length: `{}`{truncated_note}\n",
+        "# RimWorld mod list       ![]({REPORT_PREVIEW_IMAGE})\nCreated with riman {app_version}\nMod list was created for game version: `{game_version}`\n!!! info Local mods are marked as yellow labels with packageid in brackets.\n\n\n\n!!! note Mod list length: `{}`{truncated_note}\n",
         mods.len()
     );
     for (index, item) in mods.iter().enumerate() {
@@ -497,7 +497,7 @@ fn api_error_from_rentry(error: RentryError) -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rimsort_core::{AboutXml, PackageId, Rules};
+    use riman_core::{AboutXml, PackageId, Rules};
     use std::path::PathBuf;
 
     fn listed(
@@ -552,7 +552,7 @@ mod tests {
         let report = build_rentry_report(&mods, &previews, "0.1.0", "1.5.4408", false);
         let expected = concat!(
             "# RimWorld mod list       ![](https://github.com/RimSort/RimSort/blob/main/docs/rentry_preview.png?raw=true)\n",
-            "Created with RimSort 0.1.0\n",
+            "Created with riman 0.1.0\n",
             "Mod list was created for game version: `1.5.4408`\n",
             "!!! info Local mods are marked as yellow labels with packageid in brackets.\n\n\n\n",
             "!!! note Mod list length: `3`\n\n1. ![](https://img.example/bob.jpg?imw=100&imh=100&impolicy=Letterbox) [Tools](https://steamcommunity.com/sharedfiles/filedetails/?id=111 packageid: Bob.Tools)\n",

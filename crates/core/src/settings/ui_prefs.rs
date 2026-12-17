@@ -93,7 +93,7 @@ mod tests {
             .expect("系统时间应晚于 UNIX_EPOCH")
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "rimsort-ui-prefs-{tag}-{}-{nanos}",
+            "riman-ui-prefs-{tag}-{}-{nanos}",
             std::process::id()
         ))
     }

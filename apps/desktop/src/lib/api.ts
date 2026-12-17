@@ -81,7 +81,7 @@ import type {
   ZipInstallRequest,
 } from "./types";
 
-export const TOKEN_HEADER = "X-RimSort-Token";
+export const TOKEN_HEADER = "X-Riman-Token";
 
 export interface ApiOptions {
   /** 例如 http://127.0.0.1:34117；末尾斜杠可有可无。 */
@@ -283,9 +283,9 @@ export interface ApiClient {
   getWorkshopUpdates(): Promise<WorkshopUpdateList>;
   /** GitHub 凭据与更新检查能力（token 只给掩码）。 */
   getGithubStatus(): Promise<GitHubStatus>;
-  /** 检查 RimSort 新版本。 */
+  /** 检查 riman 新版本。 */
   checkGithubUpdate(): Promise<UpdateCheckResult>;
-  /** 下载并校验 RimSort 最新稳定版安装包（返回 202 + task_id，kind = app-update）。 */
+  /** 下载并校验 riman 最新稳定版安装包（返回 202 + task_id，kind = app-update）。 */
   downloadGithubUpdate(): Promise<TaskRef>;
   /** 列出已跟踪的 GitHub Release 模组（ADR 0028）。 */
   listGithubMods(): Promise<GitHubModsView>;
@@ -711,7 +711,7 @@ export function resolveMediaUrl(baseUrl: string, url: string | null): string | n
 /**
  * SSE 解析器：按行缓冲，遇到空行派发一个事件。
  *
- * 不用 `EventSource` 是因为它不能带 `X-RimSort-Token` 头；
+ * 不用 `EventSource` 是因为它不能带 `X-Riman-Token` 头；
  * token 放 query 会进 server 访问日志，违反 H12 的凭据不落日志口径。
  */
 export class SseParser {

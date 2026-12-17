@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn ignore_list_is_sorted_and_deduped() {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-write-{}-{}",
+            "riman-write-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

@@ -791,10 +791,10 @@ describe("数据根迁移端点（ADR 0014）", () => {
       status: "migration_required",
       read_only: true,
       reason: "legacy data detected",
-      settings_file: "/home/u/.rimsort-rs/settings.json",
-      backup_dir: "/home/u/.rimsort-rs/backups/settings",
+      settings_file: "/home/u/.riman/settings.json",
+      backup_dir: "/home/u/.riman/backups/settings",
       warnings: [],
-      data_root: "/home/u/.rimsort-rs",
+      data_root: "/home/u/.riman",
       root_source: "default",
       migration_required: true,
       legacy_roots: ["/home/u/.local/share/RimSort"],
@@ -819,7 +819,7 @@ describe("数据根迁移端点（ADR 0014）", () => {
       schema_version: 1,
       migrated_at: "2026-01-02T03:04:05Z",
       source_root: "/old",
-      target_root: "/home/u/.rimsort-rs",
+      target_root: "/home/u/.riman",
       mode: "config",
       files: 2,
       bytes: 900,
@@ -1044,7 +1044,7 @@ describe("数据根迁移端点（ADR 0014）", () => {
     expect(calls[0]?.[0]).toBe("http://x/api/steam/workshop/updates");
     expect(calls[0]?.[1].method).toBeUndefined();
     const headers = calls[0]?.[1].headers as Headers;
-    expect(headers.get("X-RimSort-Token")).toBe("secret");
+    expect(headers.get("X-Riman-Token")).toBe("secret");
   });
   it("活动列表分隔线 GET / PUT 走受保护端点并提交 items", async () => {
     const payload = { items: [{ id: "d1", label: "核心", after: null }] };

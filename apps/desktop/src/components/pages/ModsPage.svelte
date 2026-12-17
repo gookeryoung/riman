@@ -48,7 +48,7 @@
 
   let { onsort, onsave, onrun, launching = false, onrestore, onfocuslist }: Props = $props();
 
-  // 与 Python 版 RimSort 一致：左侧未活动列表，右侧活动列表。
+  // 与 Python 版 riman 一致：左侧未活动列表，右侧活动列表。
   const LISTS: readonly ListId[] = ["inactive", "active"];
 
   let filtersList = $state<ListId>("active");

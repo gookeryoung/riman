@@ -29,15 +29,13 @@ pub fn sync_steam_appid_txt(game_folder: &Path, enabled: bool) -> Result<Option<
         {
             return Ok(None);
         }
-        rimsort_core::fs::atomic_write(&path, RIMWORLD_APP_ID_TEXT.as_bytes()).map_err(
-            |error| {
-                let source = match error {
-                    rimsort_core::CoreError::Io { source, .. } => source,
-                    other => std::io::Error::other(other.to_string()),
-                };
-                Error::io(&path, source)
-            },
-        )?;
+        riman_core::fs::atomic_write(&path, RIMWORLD_APP_ID_TEXT.as_bytes()).map_err(|error| {
+            let source = match error {
+                riman_core::CoreError::Io { source, .. } => source,
+                other => std::io::Error::other(other.to_string()),
+            };
+            Error::io(&path, source)
+        })?;
         Ok(Some(path))
     } else if path.exists() {
         std::fs::remove_file(&path).map_err(|error| Error::io(&path, error))?;
@@ -156,7 +154,7 @@ mod tests {
     #[test]
     fn steam_appid_txt_is_created_kept_and_removed() {
         let base = std::env::temp_dir().join(format!(
-            "rimsort-steam-appid-{}-{}",
+            "riman-steam-appid-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

@@ -26,8 +26,8 @@
 
 use std::collections::BTreeMap;
 
-use rimsort_core::Paths;
-use rimsort_core::settings::{Settings, UiPrefs, UiPrefsStore, UiTheme};
+use riman_core::Paths;
+use riman_core::settings::{Settings, UiPrefs, UiPrefsStore, UiTheme};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -142,7 +142,7 @@ pub const EXTERNAL_SOURCE_VALUES: [&str; 4] = [
 
 fn normalize_source(source: &str) -> String {
     let trimmed = source.trim();
-    if rimsort_core::db::source::is_configured_file_source(trimmed) {
+    if riman_core::db::source::is_configured_file_source(trimmed) {
         "Configured file path".to_string()
     } else {
         trimmed.to_string()
@@ -278,7 +278,7 @@ impl SettingsSummary {
 /// 从磁盘重新读取设置摘要（切换实例后同步 `run_args` 等实例相关字段）。
 pub fn load_summary(paths: &Paths) -> SettingsSummary {
     let prefs = UiPrefsStore::new(paths).load();
-    match rimsort_core::SettingsStore::new(paths.clone()).load() {
+    match riman_core::SettingsStore::new(paths.clone()).load() {
         Ok(loaded) => SettingsSummary::from_settings(&loaded.settings, &prefs),
         Err(_) => SettingsSummary::defaults(&prefs),
     }
@@ -1069,7 +1069,7 @@ pub fn persist(
     }
 
     if patch.touches_settings() {
-        let store = rimsort_core::SettingsStore::new(paths.clone());
+        let store = riman_core::SettingsStore::new(paths.clone());
         let loaded = store
             .load()
             .map_err(|err| ApiError::internal(format!("读取设置失败：{err}")))?;

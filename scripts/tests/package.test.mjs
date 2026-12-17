@@ -29,8 +29,8 @@ test("Windows：NSIS 安装包 + 便携 zip，安装包受 25 MB 预算约束", 
   const plan = planFor({ os: "windows", arch: "x64", version: "0.1.0" });
   assert.deepEqual(plan.bundles, ["nsis"]);
   assert.deepEqual(plan.artifacts.map((a) => a.name), [
-    "RimSort-0.1.0-windows-x64-setup.exe",
-    "RimSort-0.1.0-windows-x64-portable.zip",
+    "riman-0.1.0-windows-x64-setup.exe",
+    "riman-0.1.0-windows-x64-portable.zip",
   ]);
   assert.equal(plan.artifacts[0].budgetMb, BUDGET_MB.nsis);
   assert.equal(plan.artifacts[1].budgetMb, null, "便携 zip 不设预算，只记录体积");
@@ -40,8 +40,8 @@ test("Linux：AppImage + deb，AppImage 受 35 MB 预算约束", () => {
   const plan = planFor({ os: "linux", arch: "x64", version: "0.1.0" });
   assert.deepEqual(plan.bundles, ["appimage", "deb"]);
   assert.deepEqual(plan.artifacts.map((a) => a.name), [
-    "RimSort-0.1.0-linux-x64.AppImage",
-    "RimSort-0.1.0-linux-x64.deb",
+    "riman-0.1.0-linux-x64.AppImage",
+    "riman-0.1.0-linux-x64.deb",
   ]);
   assert.equal(plan.artifacts[0].budgetMb, BUDGET_MB.appimage);
 });
@@ -82,14 +82,14 @@ test("portablePlan：便携包带使用说明与许可证，且源文件真实�
 });
 
 test("便携包按 cargo metadata 的 bin 名定位桌面壳，不按 productName 猜", () => {
-  // Windows 大小写不敏感：productName 是 RimSort，同一 target 目录里 CLI 的 rimsort.exe 会被
-  // existsSync("RimSort.exe") 命中，便携 zip 就打成命令行程序了。bin 名只认 cargo metadata。
+  // Windows 大小写不敏感：productName 是 riman，同一 target 目录里 CLI 的 riman.exe 会被
+  // existsSync("riman.exe") 命中，便携 zip 就打成命令行程序了。bin 名只认 cargo metadata。
   const meta = {
     packages: [
-      { name: "rimsort-desktop", targets: [{ name: "rimsort-desktop", kind: ["bin"] }] },
+      { name: "riman-desktop", targets: [{ name: "riman-desktop", kind: ["bin"] }] },
     ],
   };
-  assert.deepEqual(desktopBinNames(meta), ["rimsort-desktop"]);
+  assert.deepEqual(desktopBinNames(meta), ["riman-desktop"]);
   assert.deepEqual(
     desktopBinNames({ packages: [{ name: "x", targets: [{ name: "libx", kind: ["lib"] }] }] }),
     [],
@@ -121,11 +121,11 @@ test("AppImage 裁剪规则：只移除随包的 WebKitGTK / JavaScriptCore / IC
   // 系统 GTK / 应用自身文件不能误删
   assert.equal(shouldTrimAppImageEntry("usr/lib/libgtk-3.so.0"), false);
   assert.equal(shouldTrimAppImageEntry("usr/lib/libwebkit2gtk-4.0.so.0"), false);
-  assert.equal(shouldTrimAppImageEntry("usr/bin/rimsort-desktop"), false);
+  assert.equal(shouldTrimAppImageEntry("usr/bin/riman-desktop"), false);
 });
 
 test("trimAppImageDir 删除匹配项与整个 injected-bundle 目录，保留其余文件", () => {
-  const dir = mkdtempSync(join(tmpdir(), "rimsort-appimage-test-"));
+  const dir = mkdtempSync(join(tmpdir(), "riman-appimage-test-"));
   const write = (rel) => {
     const full = join(dir, ...rel.split("/"));
     mkdirSync(dirname(full), { recursive: true });
@@ -136,14 +136,14 @@ test("trimAppImageDir 删除匹配项与整个 injected-bundle 目录，保留�
     write("usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/injected-bundle/libwebkit2gtkinjectedbundle.so");
     write("usr/lib/x86_64-linux-gnu/girepository-1.0/WebKit2-4.1.typelib");
     write("usr/lib/libgtk-3.so.0");
-    write("usr/bin/rimsort-desktop");
+    write("usr/bin/riman-desktop");
     const trimmed = trimAppImageDir(dir);
     assert.equal(trimmed.length, 3);
     assert.equal(existsSync(join(dir, "usr/lib/libwebkit2gtk-4.1.so.0")), false);
     assert.equal(existsSync(join(dir, "usr/lib/x86_64-linux-gnu/webkit2gtk-4.1")), false);
     assert.equal(existsSync(join(dir, "usr/lib/x86_64-linux-gnu/girepository-1.0/WebKit2-4.1.typelib")), false);
     assert.equal(existsSync(join(dir, "usr/lib/libgtk-3.so.0")), true);
-    assert.equal(existsSync(join(dir, "usr/bin/rimsort-desktop")), true);
+    assert.equal(existsSync(join(dir, "usr/bin/riman-desktop")), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -7,9 +7,9 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use rimsort_core::hash::path_hash;
-use rimsort_core::sort::{InvalidModReason, SortWarnings};
-use rimsort_core::{ListedMod, PackageId};
+use riman_core::hash::path_hash;
+use riman_core::sort::{InvalidModReason, SortWarnings};
+use riman_core::{ListedMod, PackageId};
 use serde::Serialize;
 
 /// `Task.detail` 的排序警告视图（`apps/desktop/src/lib/types.ts` 的 `SortWarningsDetail`）。
@@ -154,8 +154,8 @@ fn invalid_reason_code(reason: InvalidModReason) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rimsort_core::sort::{InvalidMod, MissingDependency};
-    use rimsort_core::{AboutXml, ModType, Rules};
+    use riman_core::sort::{InvalidMod, MissingDependency};
+    use riman_core::{AboutXml, ModType, Rules};
     use std::path::PathBuf;
 
     fn listed(path: &str, package_id: &str, name: &str) -> ListedMod {

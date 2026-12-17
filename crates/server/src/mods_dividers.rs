@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use axum::Json;
 use axum::extract::State;
-use rimsort_core::SettingsStore;
+use riman_core::SettingsStore;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 

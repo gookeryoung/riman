@@ -278,7 +278,7 @@ pub async fn download_and_prepare(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "rimsort-update.bin".to_string());
+        .unwrap_or_else(|| "riman-update.bin".to_string());
     let destination = directory.join(&file_name);
     let part = part_path(&destination);
 
@@ -446,8 +446,8 @@ mod tests {
     #[test]
     fn selects_windows_installer_over_zip() {
         let assets = vec![
-            asset("RimSort-windows-x64.zip"),
-            asset("RimSort-windows-x64.exe"),
+            asset("riman-windows-x64.zip"),
+            asset("riman-windows-x64.exe"),
             asset("source code.zip"),
         ];
         let selected = select_asset(
@@ -458,14 +458,14 @@ mod tests {
             },
         )
         .expect("应选中 exe");
-        assert_eq!(selected.name, "RimSort-windows-x64.exe");
+        assert_eq!(selected.name, "riman-windows-x64.exe");
     }
 
     #[test]
     fn prefers_appimage_on_linux() {
         let assets = vec![
-            asset("RimSort-linux-x86_64.zip"),
-            asset("RimSort-linux-x86_64.AppImage"),
+            asset("riman-linux-x86_64.zip"),
+            asset("riman-linux-x86_64.AppImage"),
         ];
         let selected = select_asset(
             &assets,
@@ -475,14 +475,14 @@ mod tests {
             },
         )
         .expect("应选中 AppImage");
-        assert_eq!(selected.name, "RimSort-linux-x86_64.AppImage");
+        assert_eq!(selected.name, "riman-linux-x86_64.AppImage");
     }
 
     #[test]
     fn avoids_arm_asset_on_x86() {
         let assets = vec![
-            asset("RimSort-macos-arm64.dmg"),
-            asset("RimSort-macos-x86_64.dmg"),
+            asset("riman-macos-arm64.dmg"),
+            asset("riman-macos-x86_64.dmg"),
         ];
         let selected = select_asset(
             &assets,
@@ -492,7 +492,7 @@ mod tests {
             },
         )
         .expect("应选中 x86 包");
-        assert_eq!(selected.name, "RimSort-macos-x86_64.dmg");
+        assert_eq!(selected.name, "riman-macos-x86_64.dmg");
     }
 
     #[test]
@@ -535,7 +535,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_oversized_asset_before_creating_files() {
         let dir = tempfile::tempdir().expect("临时目录");
-        let mut oversized = asset("RimSort-windows-x64.exe");
+        let mut oversized = asset("riman-windows-x64.exe");
         oversized.size = Some(MAX_APP_UPDATE_BYTES + 1);
         let err = download_and_prepare(&dummy_client(), &oversized, dir.path(), None, None)
             .await
@@ -563,7 +563,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
             .mount(&server)
             .await;
-        let mut candidate = asset("RimSort-windows-x64.exe");
+        let mut candidate = asset("riman-windows-x64.exe");
         candidate.browser_download_url = format!("{}/asset.exe", server.uri());
         candidate.size = Some(payload.len() as u64);
         candidate.digest = Some("sha256:0000".to_string());
@@ -594,7 +594,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_bytes(payload.clone()))
             .mount(&server)
             .await;
-        let mut candidate = asset("RimSort-windows-x64.exe");
+        let mut candidate = asset("riman-windows-x64.exe");
         candidate.browser_download_url = format!("{}/asset.exe", server.uri());
         candidate.size = Some(payload.len() as u64);
         candidate.digest = Some(format!("sha256:{}", to_hex(&Sha256::digest(&payload))));
@@ -603,8 +603,8 @@ mod tests {
             .await
             .expect("下载并校验应成功");
         assert_eq!(prepared.installer, InstallerKind::WindowsExe);
-        assert_eq!(prepared.path, dir.path().join("RimSort-windows-x64.exe"));
+        assert_eq!(prepared.path, dir.path().join("riman-windows-x64.exe"));
         assert_eq!(std::fs::read(&prepared.path).expect("读文件"), payload);
-        assert!(!dir.path().join("RimSort-windows-x64.exe.part").exists());
+        assert!(!dir.path().join("riman-windows-x64.exe.part").exists());
     }
 }

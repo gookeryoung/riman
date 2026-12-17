@@ -8,14 +8,14 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use futures_util::stream::{self, Stream};
-use rimsort_core::db::{
+use riman_core::db::{
     DbKind, ExternalRules, MergeOptions, SteamDb, WorkshopDetail, apply_workshop_details, db_path,
     load_external_rules, load_steam_db, save_external_rules, update_steam_db,
 };
-use rimsort_core::sort::{ExternalRule as SortExternalRule, SortAlgorithm, SortOptions, Sorter};
-use rimsort_core::{AuxStore, ListedMod, ModsConfig, PackageId, Paths, SettingsStore};
-use rimsort_integrations::CancelToken;
-use rimsort_integrations::steam::ApiKey;
+use riman_core::sort::{ExternalRule as SortExternalRule, SortAlgorithm, SortOptions, Sorter};
+use riman_core::{AuxStore, ListedMod, ModsConfig, PackageId, Paths, SettingsStore};
+use riman_integrations::CancelToken;
+use riman_integrations::steam::ApiKey;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -88,7 +88,7 @@ pub async fn bootstrap(State(state): State<AppState>) -> Result<Json<Bootstrap>,
     let instance = match state.instance() {
         Some(instance) => InstanceInfo {
             name: instance.name,
-            path_hash: rimsort_core::hash::path_hash(&instance.config_folder),
+            path_hash: riman_core::hash::path_hash(&instance.config_folder),
         },
         None => InstanceInfo {
             name: String::new(),
@@ -509,10 +509,10 @@ fn hint_options_for(state: &AppState) -> mods_view::HintOptions {
             .as_ref()
             .and_then(|instance| instance.game_folder.as_ref())
             .map(|game_folder| game_folder.join("Version.txt")),
-        no_version_warning_enabled: !rimsort_core::db::source::is_disabled_source(
+        no_version_warning_enabled: !riman_core::db::source::is_disabled_source(
             &summary.external_no_version_warning_metadata_source,
         ),
-        use_this_instead_enabled: !rimsort_core::db::source::is_disabled_source(
+        use_this_instead_enabled: !riman_core::db::source::is_disabled_source(
             &summary.external_use_this_instead_metadata_source,
         ),
     }
@@ -650,7 +650,7 @@ pub async fn patch_mod_aux(
     let todds_converted = state.todds_converted_entry(&item);
     let translation_locale = state.settings_summary().locale;
     let detail = tokio::task::spawn_blocking(move || {
-        let write_error = |error: rimsort_core::DbError| {
+        let write_error = |error: riman_core::DbError| {
             tracing::warn!(%error, "写入 aux 元数据失败");
             ApiError::internal("写入 aux 元数据失败")
         };
@@ -696,7 +696,7 @@ pub struct TaskRef {
 /// `GET /api/check`：检查活动 + 未活动模组的依赖、不兼容、加载顺序、无效条目与重复 packageId。
 ///
 /// 显式检查动作，不受 `check_dependencies_on_sort` 开关影响；只读、不修改任何状态。
-/// 规则合并与环检测复用 `rimsort_core::check`，对外只回脱敏视图（不含真实路径）。
+/// 规则合并与环检测复用 `riman_core::check`，对外只回脱敏视图（不含真实路径）。
 pub async fn check_mods(
     State(state): State<AppState>,
 ) -> Result<Json<crate::check_view::CheckReportView>, ApiError> {
@@ -712,7 +712,7 @@ pub async fn check_mods(
     let hint_options = hint_options_for(&state);
     let view = tokio::task::spawn_blocking(move || {
         let (community, user) = load_sort_rules(&dbs_dir).map_err(ApiError::internal)?;
-        let mut context = rimsort_core::check::CheckContext::default();
+        let mut context = riman_core::check::CheckContext::default();
         let mut mods_config: Option<ModsConfig> = None;
         let mut mods_config_unreadable = false;
         let mut missing_directories = Vec::new();
@@ -722,7 +722,7 @@ pub async fn check_mods(
                 Some(game_folder) if game_folder.is_dir() => {
                     version_txt = std::fs::read_to_string(game_folder.join("Version.txt")).ok();
                 }
-                _ => missing_directories.push(rimsort_core::check::InstanceDirectory::GameFolder),
+                _ => missing_directories.push(riman_core::check::InstanceDirectory::GameFolder),
             }
             if instance.config_folder.is_dir() {
                 match ModsConfig::from_file(&instance.mods_config) {
@@ -730,24 +730,24 @@ pub async fn check_mods(
                     Err(_) => mods_config_unreadable = true,
                 }
             } else {
-                missing_directories.push(rimsort_core::check::InstanceDirectory::ConfigFolder);
+                missing_directories.push(riman_core::check::InstanceDirectory::ConfigFolder);
             }
             if !instance
                 .local_folder
                 .as_deref()
                 .is_some_and(|path| path.is_dir())
             {
-                missing_directories.push(rimsort_core::check::InstanceDirectory::LocalFolder);
+                missing_directories.push(riman_core::check::InstanceDirectory::LocalFolder);
             }
             if !instance
                 .workshop_folder
                 .as_deref()
                 .is_some_and(|path| path.is_dir())
             {
-                missing_directories.push(rimsort_core::check::InstanceDirectory::WorkshopFolder);
+                missing_directories.push(riman_core::check::InstanceDirectory::WorkshopFolder);
             }
         }
-        context.game_version = rimsort_core::check::resolve_game_version_major_minor(
+        context.game_version = riman_core::check::resolve_game_version_major_minor(
             version_txt.as_deref(),
             mods_config.as_ref().map(|config| config.version()),
         );
@@ -755,15 +755,14 @@ pub async fn check_mods(
         context.mods_config_unreadable = mods_config_unreadable;
         context.missing_directories = missing_directories;
         if hint_options.no_version_warning_enabled {
-            context.no_version_warning = rimsort_core::db::load_mod_ids_to_fix(
-                &rimsort_core::db::mod_ids_to_fix_path(&dbs_dir),
-            )
-            .map(|ids| ids.into_iter().collect())
-            .unwrap_or_default();
+            context.no_version_warning =
+                riman_core::db::load_mod_ids_to_fix(&riman_core::db::mod_ids_to_fix_path(&dbs_dir))
+                    .map(|ids| ids.into_iter().collect())
+                    .unwrap_or_default();
         }
         if hint_options.use_this_instead_enabled {
             context.replacements =
-                rimsort_core::db::load_replacements(&rimsort_core::db::replacements_path(&dbs_dir))
+                riman_core::db::load_replacements(&riman_core::db::replacements_path(&dbs_dir))
                     .unwrap_or_default();
         }
         let aux_path = dbs_dir.join("aux.db");
@@ -779,7 +778,7 @@ pub async fn check_mods(
                 }
             }
         }
-        let report = rimsort_core::check::check_with_context(
+        let report = riman_core::check::check_with_context(
             &mods,
             &active_order,
             sort_options,
@@ -1029,7 +1028,7 @@ fn run_apply(state: AppState, task_id: String) {
                 return;
             }
             let max_backups = state.settings_summary().max_backups;
-            if let Err(error) = rimsort_core::backups::prune_files(&backup_dir, max_backups) {
+            if let Err(error) = riman_core::backups::prune_files(&backup_dir, max_backups) {
                 tracing::warn!(%error, "清理旧 ModsConfig 备份失败");
             }
             let written = entries.len();
@@ -1223,10 +1222,10 @@ fn with_backups(mut status: DbStatus, backup_dir: &std::path::Path, kind: DbKind
 
 /// `dbs/ModIdsToFix.xml`：只报条目数与修改时间（ADR 0015 P1 新增状态项）。
 fn no_version_warning_db_status(dbs_dir: &std::path::Path) -> DbStatus {
-    let path = rimsort_core::db::mod_ids_to_fix_path(dbs_dir);
+    let path = riman_core::db::mod_ids_to_fix_path(dbs_dir);
     let mut status = base_db_status("no_version_warning", "免版本警告", &path);
     if status.exists {
-        match rimsort_core::db::load_mod_ids_to_fix(&path) {
+        match riman_core::db::load_mod_ids_to_fix(&path) {
             Ok(ids) => status.entries = ids.len(),
             Err(error) => status.error = Some(error.to_string()),
         }
@@ -1236,10 +1235,10 @@ fn no_version_warning_db_status(dbs_dir: &std::path::Path) -> DbStatus {
 
 /// `UseThisInstead/replacements.json.gz`：没有版本号，只报条目数与修改时间。
 fn replacements_db_status(dbs_dir: &std::path::Path) -> DbStatus {
-    let path = rimsort_core::db::replacements_path(dbs_dir);
+    let path = riman_core::db::replacements_path(dbs_dir);
     let mut status = base_db_status("use_this_instead", "Use This Instead", &path);
     if status.exists {
-        match rimsort_core::db::load_replacements(&path) {
+        match riman_core::db::load_replacements(&path) {
             Ok(replacements) => status.entries = replacements.len(),
             Err(error) => status.error = Some(error.to_string()),
         }
@@ -1249,11 +1248,11 @@ fn replacements_db_status(dbs_dir: &std::path::Path) -> DbStatus {
 
 /// `rimworld-versions/rimworld_versions.json`：结构由上游维护，只按顶层对象 / 数组计条目。
 fn rimworld_versions_db_status(dbs_dir: &std::path::Path) -> DbStatus {
-    let path = rimsort_core::db::db_path(dbs_dir, rimsort_core::db::DbKind::RimworldVersions);
+    let path = riman_core::db::db_path(dbs_dir, riman_core::db::DbKind::RimworldVersions);
     let mut status = base_db_status("rimworld_versions", "版本兼容库", &path);
     if status.exists {
-        match rimsort_core::db::read_json_value(&path) {
-            Ok(value) => status.entries = rimsort_core::db::json_entry_count(&value),
+        match riman_core::db::read_json_value(&path) {
+            Ok(value) => status.entries = riman_core::db::json_entry_count(&value),
             Err(error) => status.error = Some(error.to_string()),
         }
     }
@@ -1261,10 +1260,10 @@ fn rimworld_versions_db_status(dbs_dir: &std::path::Path) -> DbStatus {
 }
 
 fn steam_db_status(dbs_dir: &std::path::Path) -> DbStatus {
-    let path = rimsort_core::db::db_path(dbs_dir, rimsort_core::db::DbKind::Steam);
+    let path = riman_core::db::db_path(dbs_dir, riman_core::db::DbKind::Steam);
     let mut status = base_db_status("steam", "Steam 元数据", &path);
     if status.exists {
-        match rimsort_core::db::load_steam_db(&path) {
+        match riman_core::db::load_steam_db(&path) {
             Ok(db) => {
                 status.version = db.version;
                 status.entries = db.database.len();
@@ -1277,14 +1276,14 @@ fn steam_db_status(dbs_dir: &std::path::Path) -> DbStatus {
 
 fn rules_db_status(
     dbs_dir: &std::path::Path,
-    kind: rimsort_core::db::DbKind,
+    kind: riman_core::db::DbKind,
     key: &'static str,
     label: &'static str,
 ) -> DbStatus {
-    let path = rimsort_core::db::db_path(dbs_dir, kind);
+    let path = riman_core::db::db_path(dbs_dir, kind);
     let mut status = base_db_status(key, label, &path);
     if status.exists {
-        match rimsort_core::db::load_external_rules(&path) {
+        match riman_core::db::load_external_rules(&path) {
             Ok(rules) => {
                 status.version = rules.timestamp;
                 status.entries = rules.rules.len();
@@ -1316,7 +1315,7 @@ fn modified_secs(path: &std::path::Path) -> Option<u64> {
         .map(|elapsed| elapsed.as_secs())
 }
 
-/// 只读体检结果，字段与 `rimsort db verify` 的打印同源（ADR 0004 D9）。
+/// 只读体检结果，字段与 `riman db verify` 的打印同源（ADR 0004 D9）。
 #[derive(Debug, Serialize)]
 pub struct DbVerifyView {
     pub entries: usize,
@@ -1359,32 +1358,32 @@ pub async fn verify_db(
     Ok(Json(result))
 }
 
-fn parse_db_key(value: &str) -> Option<rimsort_core::db::DbKind> {
+fn parse_db_key(value: &str) -> Option<riman_core::db::DbKind> {
     match value {
-        "community_rules" => Some(rimsort_core::db::DbKind::CommunityRules),
-        "user_rules" => Some(rimsort_core::db::DbKind::UserRules),
-        other => rimsort_core::db::DbKind::parse(other),
+        "community_rules" => Some(riman_core::db::DbKind::CommunityRules),
+        "user_rules" => Some(riman_core::db::DbKind::UserRules),
+        other => riman_core::db::DbKind::parse(other),
     }
 }
 
-fn db_key_label(kind: rimsort_core::db::DbKind) -> (&'static str, &'static str) {
+fn db_key_label(kind: riman_core::db::DbKind) -> (&'static str, &'static str) {
     match kind {
-        rimsort_core::db::DbKind::Steam => ("steam", "Steam 元数据"),
-        rimsort_core::db::DbKind::CommunityRules => ("community_rules", "社区规则"),
-        rimsort_core::db::DbKind::UserRules => ("user_rules", "用户规则"),
-        rimsort_core::db::DbKind::NoVersionWarning => ("no_version_warning", "免版本警告"),
-        rimsort_core::db::DbKind::UseThisInstead => ("use_this_instead", "Use This Instead"),
-        rimsort_core::db::DbKind::RimworldVersions => ("rimworld_versions", "版本兼容库"),
+        riman_core::db::DbKind::Steam => ("steam", "Steam 元数据"),
+        riman_core::db::DbKind::CommunityRules => ("community_rules", "社区规则"),
+        riman_core::db::DbKind::UserRules => ("user_rules", "用户规则"),
+        riman_core::db::DbKind::NoVersionWarning => ("no_version_warning", "免版本警告"),
+        riman_core::db::DbKind::UseThisInstead => ("use_this_instead", "Use This Instead"),
+        riman_core::db::DbKind::RimworldVersions => ("rimworld_versions", "版本兼容库"),
     }
 }
 
 fn verify_one_db(
     dbs_dir: &std::path::Path,
-    kind: rimsort_core::db::DbKind,
+    kind: riman_core::db::DbKind,
     key: &'static str,
     label: &'static str,
 ) -> DbVerifyResult {
-    let path = rimsort_core::db::db_path(dbs_dir, kind);
+    let path = riman_core::db::db_path(dbs_dir, kind);
     if !path.exists() {
         return DbVerifyResult {
             key,
@@ -1394,7 +1393,7 @@ fn verify_one_db(
             error: None,
         };
     }
-    match rimsort_core::db::verify(kind, &path) {
+    match riman_core::db::verify(kind, &path) {
         Ok(report) => {
             let has_issues = report.has_issues();
             DbVerifyResult {
@@ -1562,8 +1561,8 @@ impl ExternalDbKind {
     fn canonical_path(self, dbs_dir: &std::path::Path) -> std::path::PathBuf {
         match self {
             Self::CommunityRules => db_path(dbs_dir, DbKind::CommunityRules),
-            Self::NoVersionWarning => rimsort_core::db::mod_ids_to_fix_path(dbs_dir),
-            Self::UseThisInstead => rimsort_core::db::replacements_path(dbs_dir),
+            Self::NoVersionWarning => riman_core::db::mod_ids_to_fix_path(dbs_dir),
+            Self::UseThisInstead => riman_core::db::replacements_path(dbs_dir),
             Self::RimworldVersions => dbs_dir
                 .join("rimworld-versions")
                 .join("rimworld_versions.json"),
@@ -1663,7 +1662,7 @@ fn resolve_db_source(paths: &Paths, key: &str) -> Result<DbSource, String> {
             },
         ),
         "steam" => {
-            if rimsort_core::db::source::is_configured_file_source(
+            if riman_core::db::source::is_configured_file_source(
                 &settings.external_steam_metadata_source,
             ) {
                 return Ok(DbSource::Local(local_metadata_file(
@@ -1705,7 +1704,7 @@ fn resolve_external_db_source(
     config: &ExternalSourceConfig<'_>,
 ) -> Result<DbSource, String> {
     let source = config.source.trim();
-    if rimsort_core::db::source::is_disabled_source(source) {
+    if riman_core::db::source::is_disabled_source(source) {
         return Err(format!(
             "{}来源已禁用（{} = Disabled）",
             config.label, config.source_field
@@ -1713,7 +1712,7 @@ fn resolve_external_db_source(
     }
     if source == "Configured URL" {
         let url = validate_download_url(config.download_url, config.url_field)?;
-        let repo_name = rimsort_core::db::source::external_repo_dir_name(config.repo_url)
+        let repo_name = riman_core::db::source::external_repo_dir_name(config.repo_url)
             .ok_or_else(|| {
                 format!(
                     "{}无法解析出仓库名：请填写 https://github.com/... 形式的仓库地址",
@@ -1729,7 +1728,7 @@ fn resolve_external_db_source(
     if source == "Configured git repository" {
         let repo_url = validate_git_repo_url(config.repo_url, config.repo_field)?;
         let repo_name =
-            rimsort_core::db::source::external_repo_dir_name(&repo_url).ok_or_else(|| {
+            riman_core::db::source::external_repo_dir_name(&repo_url).ok_or_else(|| {
                 format!(
                     "{}无法解析出仓库名：请填写 https://github.com/... 形式的仓库地址",
                     config.repo_field
@@ -1741,7 +1740,7 @@ fn resolve_external_db_source(
             repo_name,
         }));
     }
-    let path = rimsort_core::db::source::resolve_external_db_path(
+    let path = riman_core::db::source::resolve_external_db_path(
         &paths.dbs_dir(),
         source,
         config.file_path,
@@ -1756,7 +1755,7 @@ fn resolve_external_db_source(
     };
     if !path.is_file() {
         if config.kind == ExternalDbKind::CommunityRules
-            && rimsort_core::db::source::is_configured_file_source(source)
+            && riman_core::db::source::is_configured_file_source(source)
         {
             return Err(format!("社区规则文件不存在：{}", path.display()));
         }
@@ -2064,7 +2063,7 @@ fn read_db_ref_json(
     reference: &DbFileRef,
 ) -> Result<serde_json::Value, ApiError> {
     let path = resolve_db_file_ref(dbs_dir, backup_dir, reference)?;
-    rimsort_core::db::read_json_value(&path).map_err(|error| {
+    riman_core::db::read_json_value(&path).map_err(|error| {
         tracing::warn!(%error, "读取数据库 JSON 失败");
         ApiError::invalid_request("数据库文件不是合法 JSON")
     })
@@ -2170,7 +2169,7 @@ async fn run_db_build(
                 merged.entries, merged.added, merged.updated
             )
         } else {
-            rimsort_core::db::save_steam_db(&target, &report.db)
+            riman_core::db::save_steam_db(&target, &report.db)
                 .map_err(|error| format!("写入 Steam 库失败：{error}"))?;
             format!("Steam 库已构建：{} 条", report.db.len())
         };
@@ -2193,7 +2192,7 @@ async fn run_db_build(
 pub async fn compare_db(
     State(state): State<AppState>,
     body: axum::body::Bytes,
-) -> Result<Json<rimsort_core::db::CompareReport>, ApiError> {
+) -> Result<Json<riman_core::db::CompareReport>, ApiError> {
     let map = parse_json_object_body(&body, false)?;
     for key in map.keys() {
         if !matches!(key.as_str(), "a" | "b") {
@@ -2214,9 +2213,7 @@ pub async fn compare_db(
         let backup_dir = paths.backups_dir().join("db");
         let value_a = read_db_ref_json(&dbs_dir, &backup_dir, &a)?;
         let value_b = read_db_ref_json(&dbs_dir, &backup_dir, &b)?;
-        Ok(rimsort_core::db::compare_steam_databases(
-            &value_a, &value_b,
-        ))
+        Ok(riman_core::db::compare_steam_databases(&value_a, &value_b))
     })
     .await
     .map_err(|error| ApiError::internal(format!("比较数据库失败：{error}")))??;
@@ -2253,13 +2250,13 @@ pub async fn merge_db(
         let backup_dir = paths.backups_dir().join("db");
         let mut value = read_db_ref_json(&dbs_dir, &backup_dir, &base)?;
         let patch = read_db_ref_json(&dbs_dir, &backup_dir, &source)?;
-        rimsort_core::db::merge_value(&mut value, &patch, &MergeOptions::db_builder());
+        riman_core::db::merge_value(&mut value, &patch, &MergeOptions::db_builder());
         let target = db_path(&dbs_dir, DbKind::Steam);
         backup_db(&target, &backup_dir).map_err(|error| {
             tracing::warn!(%error, "备份 Steam 库失败");
             ApiError::internal("合并 Steam 库失败")
         })?;
-        rimsort_core::db::write::write_json_value(&target, &value).map_err(|error| {
+        riman_core::db::write::write_json_value(&target, &value).map_err(|error| {
             tracing::warn!(%error, "写入 Steam 库失败");
             ApiError::internal("合并 Steam 库失败")
         })?;
@@ -2293,7 +2290,7 @@ fn known_steam_pfids(paths: &Paths, mods: &[ListedMod]) -> Result<Vec<String>, S
 
     let target = db_path(&paths.dbs_dir(), DbKind::Steam);
     if target.is_file() {
-        rimsort_core::db::for_each_steam_entry(&target, |pfid, _| {
+        riman_core::db::for_each_steam_entry(&target, |pfid, _| {
             ids.insert(pfid.to_string());
             Ok(())
         })
@@ -2341,19 +2338,19 @@ fn run_db_update(state: AppState, task_id: String, key: String, source: std::pat
                 })
         }
         "no_version_warning" => {
-            let target = rimsort_core::db::mod_ids_to_fix_path(&dbs_dir);
-            rimsort_core::db::load_mod_ids_to_fix(&source)
+            let target = riman_core::db::mod_ids_to_fix_path(&dbs_dir);
+            riman_core::db::load_mod_ids_to_fix(&source)
                 .map_err(|error| format!("解析免版本警告名单失败：{error}"))
                 .and_then(|ids| {
                     backup_db(&target, &backup_dir)?;
-                    rimsort_core::db::write_mod_ids_to_fix(&target, &ids)
+                    riman_core::db::write_mod_ids_to_fix(&target, &ids)
                         .map_err(|error| format!("写入免版本警告名单失败：{error}"))?;
                     Ok(format!("免版本警告名单已更新：{} 条", ids.len()))
                 })
         }
         "use_this_instead" => {
-            let target = rimsort_core::db::replacements_path(&dbs_dir);
-            rimsort_core::db::load_replacements(&source)
+            let target = riman_core::db::replacements_path(&dbs_dir);
+            riman_core::db::load_replacements(&source)
                 .map_err(|error| format!("解析 Use This Instead 库失败：{error}"))
                 .and_then(|replacements| {
                     backup_db(&target, &backup_dir)?;
@@ -2368,7 +2365,7 @@ fn run_db_update(state: AppState, task_id: String, key: String, source: std::pat
             let target = dbs_dir
                 .join("rimworld-versions")
                 .join("rimworld_versions.json");
-            rimsort_core::db::read_json_value(&source)
+            riman_core::db::read_json_value(&source)
                 .map_err(|error| format!("解析版本兼容库失败：{error}"))
                 .and_then(|value| {
                     let count = json_entry_count(&value);
@@ -2479,13 +2476,13 @@ async fn execute_external_db_download(
     } else {
         HttpCacheFile::default()
     };
-    let conditional = rimsort_integrations::http::ConditionalHeaders {
+    let conditional = riman_integrations::http::ConditionalHeaders {
         if_none_match: cached.etag.clone(),
         if_modified_since: cached.last_modified.clone(),
     };
 
-    let client = rimsort_integrations::http::HttpClient::new(
-        rimsort_integrations::http::HttpClientConfig::default(),
+    let client = riman_integrations::http::HttpClient::new(
+        riman_integrations::http::HttpClientConfig::default(),
         cancel.clone(),
         None,
     )
@@ -2510,7 +2507,7 @@ async fn execute_external_db_download(
         .await;
 
     let result = match outcome {
-        Ok(rimsort_integrations::http::DownloadOutcome::NotModified) => {
+        Ok(riman_integrations::http::DownloadOutcome::NotModified) => {
             if find_repo_target(kind, &repo_dir).is_none() {
                 Err(format!("下载失败：服务器返回 304 但本地没有{label}缓存"))
             } else if canonical.is_file() {
@@ -2529,7 +2526,7 @@ async fn execute_external_db_download(
                 .map_err(|error| format!("{label}导入任务异常：{error}"))?
             }
         }
-        Ok(rimsort_integrations::http::DownloadOutcome::Downloaded(validators)) => {
+        Ok(riman_integrations::http::DownloadOutcome::Downloaded(validators)) => {
             if state
                 .update_task(
                     task_id,
@@ -2560,13 +2557,13 @@ async fn execute_external_db_download(
                 let apply = (|| -> Result<usize, String> {
                     std::fs::create_dir_all(&extract_dir)
                         .map_err(|error| format!("创建解压临时目录失败：{error}"))?;
-                    rimsort_integrations::archive::extract_zip_strict(
+                    riman_integrations::archive::extract_zip_strict(
                         &temp_zip_worker,
                         &extract_dir,
-                        &rimsort_integrations::archive::DATABASE_ARCHIVE_LIMITS,
+                        &riman_integrations::archive::DATABASE_ARCHIVE_LIMITS,
                     )
                     .map_err(|error| format!("解压{label}压缩包失败：{error}"))?;
-                    rimsort_integrations::archive::unwrap_single_top_directory(&extract_dir)
+                    riman_integrations::archive::unwrap_single_top_directory(&extract_dir)
                         .map_err(|error| format!("整理{label}目录失败：{error}"))?;
 
                     validate_repo_target(kind, &extract_dir)?;
@@ -2702,20 +2699,20 @@ async fn execute_external_db_git(
         if canonical.starts_with(&repo_dir) {
             backup_db(&canonical, &backup_dir)?;
         }
-        let mut sync_options = rimsort_integrations::git::sync::SyncOptions::new();
+        let mut sync_options = riman_integrations::git::sync::SyncOptions::new();
         sync_options.git =
-            rimsort_integrations::git::GitOptions::default().with_cancel(worker_cancel.clone());
+            riman_integrations::git::GitOptions::default().with_cancel(worker_cancel.clone());
 
         let changed = if repo_dir.join(".git").is_dir() {
             if worker_cancel.is_cancelled() || !worker_state.task_is_active(&worker_task_id) {
                 return Err("操作已取消".to_string());
             }
-            match rimsort_integrations::git::sync::sync_repository(&repo_dir, &sync_options)
+            match riman_integrations::git::sync::sync_repository(&repo_dir, &sync_options)
                 .map_err(|error| format!("同步{label} Git 仓库失败：{error}"))?
             {
-                rimsort_integrations::git::sync::SyncOutcome::Updated { .. } => true,
-                rimsort_integrations::git::sync::SyncOutcome::UpToDate { .. }
-                | rimsort_integrations::git::sync::SyncOutcome::Ahead { .. } => false,
+                riman_integrations::git::sync::SyncOutcome::Updated { .. } => true,
+                riman_integrations::git::sync::SyncOutcome::UpToDate { .. }
+                | riman_integrations::git::sync::SyncOutcome::Ahead { .. } => false,
             }
         } else if repo_dir.exists() {
             let is_empty = std::fs::read_dir(&repo_dir)
@@ -2727,25 +2724,25 @@ async fn execute_external_db_git(
                     repo_dir.display()
                 ));
             }
-            let clone_options = rimsort_integrations::git::CloneOptions {
+            let clone_options = riman_integrations::git::CloneOptions {
                 depth: Some(1),
-                git: rimsort_integrations::git::GitOptions::default()
+                git: riman_integrations::git::GitOptions::default()
                     .with_cancel(worker_cancel.clone()),
                 ..Default::default()
             };
-            rimsort_integrations::git::clone_repo(&repo_url, &repo_dir, &clone_options)
+            riman_integrations::git::clone_repo(&repo_url, &repo_dir, &clone_options)
                 .map_err(|error| format!("克隆{label} Git 仓库失败：{error}"))?;
             true
         } else {
             std::fs::create_dir_all(&dbs_dir)
                 .map_err(|error| format!("创建 dbs 目录失败：{error}"))?;
-            let clone_options = rimsort_integrations::git::CloneOptions {
+            let clone_options = riman_integrations::git::CloneOptions {
                 depth: Some(1),
-                git: rimsort_integrations::git::GitOptions::default()
+                git: riman_integrations::git::GitOptions::default()
                     .with_cancel(worker_cancel.clone()),
                 ..Default::default()
             };
-            rimsort_integrations::git::clone_repo(&repo_url, &temp_clone_worker, &clone_options)
+            riman_integrations::git::clone_repo(&repo_url, &temp_clone_worker, &clone_options)
                 .map_err(|error| format!("克隆{label} Git 仓库失败：{error}"))?;
             if worker_cancel.is_cancelled() || !worker_state.task_is_active(&worker_task_id) {
                 let _ = std::fs::remove_dir_all(&temp_clone_worker);
@@ -2788,12 +2785,12 @@ async fn execute_external_db_git(
 }
 
 fn json_entry_count(value: &serde_json::Value) -> usize {
-    rimsort_core::db::json_entry_count(value)
+    riman_core::db::json_entry_count(value)
 }
 
 fn copy_local_db_file(source: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
     let bytes = std::fs::read(source).map_err(|error| format!("读取来源文件失败：{error}"))?;
-    rimsort_core::fs::atomic_write(target, &bytes)
+    riman_core::fs::atomic_write(target, &bytes)
         .map_err(|error| format!("写入数据库文件失败：{error}"))
 }
 
@@ -2857,16 +2854,16 @@ fn repo_target_missing_message(kind: ExternalDbKind) -> String {
 fn validate_repo_target(kind: ExternalDbKind, dir: &std::path::Path) -> Result<usize, String> {
     let file = find_repo_target(kind, dir).ok_or_else(|| repo_target_missing_message(kind))?;
     match kind {
-        ExternalDbKind::CommunityRules => rimsort_core::db::load_external_rules(&file)
+        ExternalDbKind::CommunityRules => riman_core::db::load_external_rules(&file)
             .map(|rules| rules.len())
             .map_err(|error| format!("解析社区规则失败：{error}")),
-        ExternalDbKind::NoVersionWarning => rimsort_core::db::load_mod_ids_to_fix(&file)
+        ExternalDbKind::NoVersionWarning => riman_core::db::load_mod_ids_to_fix(&file)
             .map(|ids| ids.len())
             .map_err(|error| format!("解析免版本警告名单失败：{error}")),
-        ExternalDbKind::UseThisInstead => rimsort_core::db::load_replacements(&file)
+        ExternalDbKind::UseThisInstead => riman_core::db::load_replacements(&file)
             .map(|replacements| replacements.len())
             .map_err(|error| format!("解析 Use This Instead 库失败：{error}")),
-        ExternalDbKind::RimworldVersions => rimsort_core::db::read_json_value(&file)
+        ExternalDbKind::RimworldVersions => riman_core::db::read_json_value(&file)
             .map(|value| json_entry_count(&value))
             .map_err(|error| format!("解析版本兼容库失败：{error}")),
     }
@@ -2884,26 +2881,26 @@ fn import_repo_canonical(
     let file = find_repo_target(kind, repo_dir).ok_or_else(|| repo_target_missing_message(kind))?;
     match kind {
         ExternalDbKind::CommunityRules => {
-            let mut rules = rimsort_core::db::load_external_rules(&file)
+            let mut rules = riman_core::db::load_external_rules(&file)
                 .map_err(|error| format!("解析社区规则失败：{error}"))?;
             if update {
                 rules.timestamp = crate::task::now_secs() as i64;
             }
             backup_db(canonical, backup_dir)?;
-            rimsort_core::db::save_external_rules(canonical, &rules)
+            riman_core::db::save_external_rules(canonical, &rules)
                 .map_err(|error| format!("写入社区规则失败：{error}"))?;
             Ok(rules.len())
         }
         ExternalDbKind::NoVersionWarning => {
-            let ids = rimsort_core::db::load_mod_ids_to_fix(&file)
+            let ids = riman_core::db::load_mod_ids_to_fix(&file)
                 .map_err(|error| format!("解析免版本警告名单失败：{error}"))?;
             backup_db(canonical, backup_dir)?;
-            rimsort_core::db::write_mod_ids_to_fix(canonical, &ids)
+            riman_core::db::write_mod_ids_to_fix(canonical, &ids)
                 .map_err(|error| format!("写入免版本警告名单失败：{error}"))?;
             Ok(ids.len())
         }
         ExternalDbKind::UseThisInstead => {
-            let replacements = rimsort_core::db::load_replacements(&file)
+            let replacements = riman_core::db::load_replacements(&file)
                 .map_err(|error| format!("解析 Use This Instead 库失败：{error}"))?;
             if canonical != file {
                 backup_db(canonical, backup_dir)?;
@@ -2912,7 +2909,7 @@ fn import_repo_canonical(
             Ok(replacements.len())
         }
         ExternalDbKind::RimworldVersions => {
-            let value = rimsort_core::db::read_json_value(&file)
+            let value = riman_core::db::read_json_value(&file)
                 .map_err(|error| format!("解析版本兼容库失败：{error}"))?;
             if canonical != file {
                 backup_db(canonical, backup_dir)?;
@@ -2938,10 +2935,10 @@ async fn run_steam_online_update(state: AppState, task_id: String, pfids: Vec<St
         return;
     }
 
-    let api = match rimsort_integrations::steam::public_api::SteamPublicApi::new(
+    let api = match riman_integrations::steam::public_api::SteamPublicApi::new(
         state.steam_base(),
-        rimsort_integrations::http::HttpClientConfig::default(),
-        rimsort_integrations::CancelToken::new(),
+        riman_integrations::http::HttpClientConfig::default(),
+        riman_integrations::CancelToken::new(),
     ) {
         Ok(api) => api,
         Err(error) => {
@@ -3095,7 +3092,7 @@ async fn run_steam_full_update(state: AppState, task_id: String, options: SteamF
 /// 只写远端能提供的字段：`packageId` 来自本地 About.xml，已有条目在合并时保留；
 /// 新增条目暂时没有 `packageId`（与 Python 的更新流程一致，等扫描回填）。
 fn steam_db_patch(
-    details: &[rimsort_integrations::steam::webapi::PublishedFileDetails],
+    details: &[riman_integrations::steam::webapi::PublishedFileDetails],
     version: i64,
 ) -> SteamDb {
     let workshop: Vec<WorkshopDetail> = details.iter().map(workshop_detail).collect();
@@ -3146,14 +3143,14 @@ pub struct PlayerLogQuery {
 pub async fn player_log(
     State(state): State<AppState>,
     Query(query): Query<PlayerLogQuery>,
-) -> Result<Json<rimsort_core::PlayerLogReport>, ApiError> {
+) -> Result<Json<riman_core::PlayerLogReport>, ApiError> {
     let tail = query.tail.unwrap_or(5000).clamp(100, 20_000);
     let Some(path) = state.player_log() else {
-        return Ok(Json(rimsort_core::PlayerLogReport::missing(
+        return Ok(Json(riman_core::PlayerLogReport::missing(
             std::path::Path::new("Player.log"),
         )));
     };
-    let report = tokio::task::spawn_blocking(move || rimsort_core::analyze_player_log(&path, tail))
+    let report = tokio::task::spawn_blocking(move || riman_core::analyze_player_log(&path, tail))
         .await
         .map_err(|error| ApiError::internal(format!("读取 Player.log 失败：{error}")))?
         .map_err(|error| ApiError::internal(format!("读取 Player.log 失败：{error}")))?;
@@ -3170,10 +3167,8 @@ mod sort_rules_tests {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("time")
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "rimsort-sort-rules-{}-{unique}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("riman-sort-rules-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let document = r#"{
             "timestamp": 1,

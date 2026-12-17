@@ -3,7 +3,7 @@
 mod db_support;
 
 use db_support::{TempDir, fixture};
-use rimsort_core::db::{
+use riman_core::db::{
     DbKind, ExternalRules, Replacement, Replacements, SteamDb, load_external_rules, load_ignore,
     load_mod_ids_to_fix, load_replacements, load_steam_db, save_external_rules, save_steam_db,
     write_ignore, write_mod_ids_to_fix, write_replacements,
@@ -65,7 +65,7 @@ fn defaults_are_not_written_back() {
     let path = temp.join("steamDB.json");
 
     let mut db = SteamDb::new();
-    let entry = rimsort_core::db::SteamDbEntry {
+    let entry = riman_core::db::SteamDbEntry {
         package_id: "only.packageid".to_string(),
         ..Default::default()
     };
@@ -197,7 +197,7 @@ fn replacements_are_read_by_magic_not_extension() {
     write_replacements(&path, &replacements, true).expect("写 gzip");
 
     let bytes = std::fs::read(&path).expect("读字节");
-    assert!(rimsort_core::db::io::looks_gzip(&bytes), "应按 gzip 写入");
+    assert!(riman_core::db::io::looks_gzip(&bytes), "应按 gzip 写入");
 
     let loaded = load_replacements(&path).expect("按魔数解压");
     assert_eq!(loaded, replacements);
@@ -280,7 +280,7 @@ fn parse_errors_point_at_line_and_column() {
     let err = load_steam_db(&path).expect_err("应报错");
     assert_eq!(err.kind(), "parse_error");
     match err {
-        rimsort_core::db::DbError::Json { line, column, .. } => {
+        riman_core::db::DbError::Json { line, column, .. } => {
             assert!(line >= 3, "行号应指向出错位置，实际 {line}");
             assert!(column >= 1);
         }
@@ -307,7 +307,7 @@ fn verify_reports_sample_problems_without_writing() {
     std::fs::copy(fixture("steamdb-sample.json"), &path).expect("复制");
     let before = std::fs::read(&path).expect("读");
 
-    let report = rimsort_core::db::verify(DbKind::Steam, &path).expect("体检");
+    let report = riman_core::db::verify(DbKind::Steam, &path).expect("体检");
     assert_eq!(report.entries, 3);
     assert!(report.unknown_fields.contains(&"futureField".to_string()));
     let after = std::fs::read(&path).expect("读");

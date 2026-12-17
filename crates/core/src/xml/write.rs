@@ -4,7 +4,7 @@
 //! `<tag/>`。这些都是「只改顺序」的写回不该产生 diff 的部分，所以不让调用方配置。
 //!
 //! 只序列化 `ModsConfig.xml` 这类 RimWorld 自己写的文件；About.xml 由作者维护，
-//! RimSort 不回写。
+//! riman 不回写。
 
 use super::XmlNode;
 

@@ -9,8 +9,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rimsort_core::ScanOptions;
-use rimsort_core::mods::{ModType, scan_root};
+use riman_core::ScanOptions;
+use riman_core::mods::{ModType, scan_root};
 
 /// H3：2000 模组冷扫描 ≤ 2 s。
 const MOD_COUNT: usize = 2000;
@@ -21,7 +21,7 @@ fn fixture_root() -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!("rimsort-bench-scan-{}-{stamp}", std::process::id()))
+    std::env::temp_dir().join(format!("riman-bench-scan-{}-{stamp}", std::process::id()))
 }
 
 fn about_xml(index: usize) -> String {
@@ -29,7 +29,7 @@ fn about_xml(index: usize) -> String {
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
          <ModMetaData>\n\
          \x20 <name>Bench Mod {index:04}</name>\n\
-         \x20 <author>RimSort Bench</author>\n\
+         \x20 <author>riman Bench</author>\n\
          \x20 <packageId>bench.mod{index:04}</packageId>\n\
          \x20 <supportedVersions><li>1.5</li></supportedVersions>\n\
          \x20 <description>基准语料，无实际用途。</description>\n\

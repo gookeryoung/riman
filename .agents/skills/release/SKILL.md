@@ -1,6 +1,6 @@
 ---
 name: release
-description: 'Use to prepare a RimSort release: version bump, release notes, artifact validation. Prepares only; never tags or pushes (those are human gates).'
+description: 'Use to prepare a riman release: version bump, release notes, artifact validation. Prepares only; never tags or pushes (those are human gates).'
 ---
 
 # 发布（release）

@@ -2,7 +2,7 @@
 
 规格编号：S0004
 来源代码：`crates/core/src/db/model.rs`、`crates/core/src/db/io.rs`、`crates/core/src/db/write.rs`、`crates/core/src/db/merge.rs`、`crates/core/src/db/stream.rs`、`crates/core/src/db/verify.rs`、`crates/core/src/db/builder.rs`、`crates/core/src/aux_db/mod.rs`、`crates/server/src/db_build.rs`、`crates/cli/src/cmd/db.rs`、`crates/cli/src/cmd/build_db.rs`
-最后核对：2026-12-16（P0–P2 已实现；P3 的 `rimsort build-db` 与 Steam 全量发现已接）
+最后核对：2026-12-16（P0–P2 已实现；P3 的 `riman build-db` 与 Steam 全量发现已接）
 相关 ADR：ADR 0004、ADR 0005
 相关约束：H9、H10、H18
 
@@ -42,9 +42,9 @@ DLC 条目由建库初始化时写入（键为 AppID，如 `294100`），字段�
 - **键序**：已知字段按上表顺序输出；`database` 条目按读入顺序（`IndexMap`），新增条目追加在末尾。
 - **依赖写法**：`["a.b", "https://..."]` 与 `{"name": "...", "url": "..."}` 都按原样写回，不统一成同一种形态。
 
-### 1.2 建库（`rimsort build-db` / Steam 全量发现）
+### 1.2 建库（`riman build-db` / Steam 全量发现）
 
-代码：纯数据变换在 `rimsort_core::db::builder`，网络编排在 `rimsort_server::db_build`，
+代码：纯数据变换在 `riman_core::db::builder`，网络编排在 `riman_server::db_build`，
 CLI 与 `POST /api/dbs/update` 共用同一流程（Python 版 `init_empty_db_from_publishedfileids` /
 `_process_mod_details` / `_merge_app_deps` 口径）。
 
@@ -63,7 +63,7 @@ CLI 与 `POST /api/dbs/update` 共用同一流程（Python 版 `init_empty_db_fr
    流式合并（保留 `packageId` 等本地字段与旧条目）。`POST /api/dbs/update` 配了 `steam_apikey`
    时走全量发现并与现有库合并，写前备份到 `backups/db/`，失败不动旧库。
 
-CLI 参数：`--api-key <KEY>`（缺省依次回退 `RIMSORT_STEAM_API_KEY`、`settings.json` 的 `steam_apikey`）、
+CLI 参数：`--api-key <KEY>`（缺省依次回退 `RIMAN_STEAM_API_KEY`、`settings.json` 的 `steam_apikey`）、
 `--output <FILE>`（缺省 `<数据根>/dbs/steamDB.json`，父目录须已存在）、`--data-dir <DIR>`、
 `--limit N`、`--update` / `--overwrite`（默认覆盖）、`--dlc-data` / `--no-dlc-data`、
 `--api-base <URL>`（测试 / 代理）、`--quiet`。
@@ -168,7 +168,7 @@ gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。读取同时兼�
 
 ## 8. 校验
 
-`rimsort db verify <steam|community|user|no-version-warning|use-this-instead|rimworld-versions|all> [--data-dir <dir>]` 输出：
+`riman db verify <steam|community|user|no-version-warning|use-this-instead|rimworld-versions|all> [--data-dir <dir>]` 输出：
 
 | 指标 | 含义 |
 |---|---|
@@ -179,7 +179,7 @@ gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。读取同时兼�
 | `unknown_fields` | 各条目出现但模型未识别的字段名（去重、排序） |
 
 规则库的 `entries` 是 packageId 数；`invalid_url` 恒为 0（规则里没有 URL 字段）。
-三个辅助库口径（与 `/api/dbs/{key}/verify` 共用 `rimsort_core::db::verify`）：`no-version-warning`（`dbs/ModIdsToFix.xml`）
+三个辅助库口径（与 `/api/dbs/{key}/verify` 共用 `riman_core::db::verify`）：`no-version-warning`（`dbs/ModIdsToFix.xml`）
 `entries` 为去空白后的 `<li>` 数，`duplicate_keys` 为小写归一后的重复 packageId，空 `<li>` 计入 `empty_package_id`；
 `use-this-instead`（`dbs/UseThisInstead/replacements.json.gz`）`entries` 为替换条目数，重复 `oldWorkshopId` 进 `duplicate_keys`，
 `newPackageId` 为空计 `empty_package_id`；`rimworld-versions`（`dbs/rimworld-versions/rimworld_versions.json`）只要求合法 JSON
@@ -195,7 +195,7 @@ gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。读取同时兼�
 | 操作 | 入口 | 口径 |
 |---|---|---|
 | 更新 | `db::update_steam_db(path, patch, options)` | 逐条解析 → 与补丁合并 → 写同目录临时文件 → rename；内存只与单条大小相关 |
-| 体检 | `rimsort db verify steam`（`db::verify`） | 逐条扫描累计指标，不保留条目 |
+| 体检 | `riman db verify steam`（`db::verify`） | 逐条扫描累计指标，不保留条目 |
 
 - 合并语义与 `update_json_file` 一致（修剪空对象、recurse 例外、未知字段保留、键序）；`db_large.rs` 用逐字节比对守住这条等价性。
 - `database` 不是对象时流式路径直接报 `parse_error`，不猜、不覆盖，旧文件保持原样。

@@ -10,12 +10,10 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use rimsort_core::{Paths, SettingsStore};
-use rimsort_integrations::CancelToken;
-use rimsort_integrations::git::install::{ZipConflictPolicy, ZipInstallError, install_zip_package};
-use rimsort_integrations::http::{
-    ConditionalHeaders, DownloadOutcome, HttpClient, HttpClientConfig,
-};
+use riman_core::{Paths, SettingsStore};
+use riman_integrations::CancelToken;
+use riman_integrations::git::install::{ZipConflictPolicy, ZipInstallError, install_zip_package};
+use riman_integrations::http::{ConditionalHeaders, DownloadOutcome, HttpClient, HttpClientConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -366,7 +364,7 @@ async fn run_install(
             let installed_hashes: Vec<String> = outcome
                 .installed
                 .iter()
-                .map(|name| rimsort_core::hash::path_hash(&local_folder.join(name)))
+                .map(|name| riman_core::hash::path_hash(&local_folder.join(name)))
                 .collect();
             state.clear_todds_converted(&installed_hashes);
             let mut message = if outcome.installed.len() == 1 {
@@ -420,8 +418,8 @@ enum ZipRunError {
     Message(String),
 }
 
-fn zip_error_message(kind: rimsort_integrations::git::GitErrorKind) -> String {
-    use rimsort_integrations::git::GitErrorKind;
+fn zip_error_message(kind: riman_integrations::git::GitErrorKind) -> String {
+    use riman_integrations::git::GitErrorKind;
     match kind {
         GitErrorKind::MissingAboutXml => {
             "安装失败：压缩包缺少 About/About.xml，不能作为模组安装".to_string()
@@ -444,7 +442,7 @@ async fn run_install_inner(
     cancel: &CancelToken,
     work_dir: &Path,
     zip_path: &Path,
-) -> Result<rimsort_integrations::git::install::ZipInstallOutcome, ZipRunError> {
+) -> Result<riman_integrations::git::install::ZipInstallOutcome, ZipRunError> {
     tokio::fs::create_dir_all(work_dir)
         .await
         .map_err(|_| ZipRunError::Message("创建临时目录失败".to_string()))?;

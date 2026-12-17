@@ -9,7 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rimsort_core::db::{
+use riman_core::db::{
     GameVersions, SteamDb, SteamDbEntry, TextOrList, load_steam_db, save_steam_db,
 };
 
@@ -22,7 +22,7 @@ fn temp_file() -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     std::env::temp_dir().join(format!(
-        "rimsort-bench-db-{}-{stamp}.json",
+        "riman-bench-db-{}-{stamp}.json",
         std::process::id()
     ))
 }
@@ -45,7 +45,7 @@ fn synthetic_db() -> SteamDb {
                 ]),
                 steam_name: format!("Bench Database Mod {index:05}"),
                 name: format!("Bench Database Mod {index:05}"),
-                authors: TextOrList::List(vec!["RimSort Bench".to_string()]),
+                authors: TextOrList::List(vec!["riman Bench".to_string()]),
                 ..SteamDbEntry::default()
             },
         );

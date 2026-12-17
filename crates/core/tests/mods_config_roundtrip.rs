@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rimsort_core::{ModEntry, ModsConfig};
+use riman_core::{ModEntry, ModsConfig};
 
 fn fixture_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mods_config/ModsConfig.xml")
@@ -32,7 +32,7 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new(tag: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-modsconfig-{tag}-{}-{}",
+            "riman-modsconfig-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

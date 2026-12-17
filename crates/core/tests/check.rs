@@ -6,13 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use common::{dependency, incompatible_with, listed, load_after, with_rules};
-use rimsort_core::check::{
+use riman_core::check::{
     CheckContext, ConfigIssueKind, DependencyIssueKind, InstanceDirectory, LoadOrderKind, Severity,
     VersionIssueKind, check, check_with_context, resolve_game_version_major_minor,
 };
-use rimsort_core::db::{Replacement, Replacements};
-use rimsort_core::mods::{InvalidReason, ModsConfig, PackageId};
-use rimsort_core::sort::{ExternalRule, SortOptions};
+use riman_core::db::{Replacement, Replacements};
+use riman_core::mods::{InvalidReason, ModsConfig, PackageId};
+use riman_core::sort::{ExternalRule, SortOptions};
 
 fn options(use_alternative_package_ids: bool) -> SortOptions {
     SortOptions {

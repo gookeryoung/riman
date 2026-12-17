@@ -900,10 +900,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("系统时间应晚于 UNIX_EPOCH")
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "rimsort-search-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("riman-search-{tag}-{}-{nanos}", std::process::id()));
         fs::create_dir_all(&dir).expect("创建临时目录");
         dir
     }

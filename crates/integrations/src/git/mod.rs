@@ -779,7 +779,7 @@ fn merge_remote(repo: &Repository, branch: &str, remote_oid: Oid) -> Result<Pull
 
 fn signature(repo: &Repository) -> Result<Signature<'static>, GitError> {
     repo.signature()
-        .or_else(|_| Signature::now("RimSort", "rimsort@localhost"))
+        .or_else(|_| Signature::now("riman", "riman@localhost"))
         .map_err(GitError::from)
 }
 

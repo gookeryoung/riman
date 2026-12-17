@@ -10,10 +10,10 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rimsort_integrations::cancel::CancelToken;
-use rimsort_integrations::github::auth::ResolvedToken;
-use rimsort_integrations::github::{GitHubClient, GitHubConfig, GitHubError};
-use rimsort_integrations::update::{
+use riman_integrations::cancel::CancelToken;
+use riman_integrations::github::auth::ResolvedToken;
+use riman_integrations::github::{GitHubClient, GitHubConfig, GitHubError};
+use riman_integrations::update::{
     InstallerKind, MAX_APP_UPDATE_BYTES, Platform, PreparedUpdate, UpdateError,
     check_for_app_update, download_and_prepare, is_install_supported, select_asset,
 };
@@ -211,7 +211,7 @@ fn finish_failure(state: &AppState, task_id: &str, code: &str, message: &str) {
 
 /// ADR 0030 P1：`enable_backup_before_update` 开启时，在交接安装包前把
 /// `settings.json` 与 `ui-prefs.json` 复制到 `backups/app_update/<时间戳>/`（只读源文件）。
-fn backup_settings_before_update(paths: &rimsort_core::Paths) -> std::io::Result<bool> {
+fn backup_settings_before_update(paths: &riman_core::Paths) -> std::io::Result<bool> {
     let sources = [
         (paths.settings_file(), "settings.json"),
         (paths.ui_prefs_file(), "ui-prefs.json"),
@@ -348,7 +348,7 @@ mod tests {
             .expect("系统时间应晚于 UNIX_EPOCH")
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-app-update-{tag}-{}-{nanos}",
+            "riman-app-update-{tag}-{}-{nanos}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("建临时目录");
@@ -365,7 +365,7 @@ mod tests {
         assert!(!io.message.contains("C:\\"));
 
         let github = UpdateFailure::from_update_error(UpdateError::GitHub(GitHubError::Network {
-            kind: rimsort_integrations::github::NetworkKind::Connect,
+            kind: riman_integrations::github::NetworkKind::Connect,
             message: "http://127.0.0.1/secret".to_string(),
         }));
         assert_eq!(github.code, "github.network");
@@ -391,7 +391,7 @@ mod tests {
     #[test]
     fn backup_settings_before_update_copies_existing_files() {
         let root = temp_dir("backup");
-        let paths = rimsort_core::Paths::from_root(root.clone());
+        let paths = riman_core::Paths::from_root(root.clone());
         assert!(!backup_settings_before_update(&paths).expect("无文件时不报错"));
         std::fs::write(paths.settings_file(), "{\"schema_version\":1}").expect("写 settings");
         std::fs::write(paths.ui_prefs_file(), "{}").expect("写 ui-prefs");

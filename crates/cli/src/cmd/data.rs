@@ -1,4 +1,4 @@
-//! `rimsort data`：数据根状态与旧目录迁移（ADR 0014 P0）。
+//! `riman data`：数据根状态与旧目录迁移（ADR 0014 P0）。
 //!
 //! 迁移只读复制旧根到当前根，成功后旧根原样保留可回滚；`--dry-run` 只打印计划不写盘。
 
@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand, ValueEnum};
-use rimsort_core::Paths;
-use rimsort_core::migration::{self, MANIFEST_FILE, MigrationMode};
+use riman_core::Paths;
+use riman_core::migration::{self, MANIFEST_FILE, MigrationMode};
 
 #[derive(Debug, Args)]
 pub struct DataArgs {

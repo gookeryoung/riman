@@ -4,11 +4,11 @@ use std::process::{Command, Output};
 
 fn run(args: &[&str]) -> Output {
     // 隔离数据目录：绝不读写真实用户数据（H14）。
-    Command::new(env!("CARGO_BIN_EXE_rimsort"))
+    Command::new(env!("CARGO_BIN_EXE_riman"))
         .args(args)
-        .env("RIMSORT_HOME", std::env::temp_dir().join("rimsort-cli-e2e"))
+        .env("RIMAN_HOME", std::env::temp_dir().join("riman-cli-e2e"))
         .output()
-        .expect("运行 rimsort 二进制")
+        .expect("运行 riman 二进制")
 }
 
 fn stdout(output: &Output) -> String {
@@ -24,7 +24,7 @@ fn version_prints_version_and_data_home() {
         text.contains(env!("CARGO_PKG_VERSION")),
         "缺少版本号：{text}"
     );
-    assert!(text.contains("rimsort-cli-e2e"), "缺少数据目录：{text}");
+    assert!(text.contains("riman-cli-e2e"), "缺少数据目录：{text}");
 }
 
 #[test]
@@ -58,13 +58,12 @@ fn serve_rejects_missing_static_dir_before_starting() {
 
 #[test]
 fn serve_rejects_unknown_instance_before_starting() {
-    let home =
-        std::env::temp_dir().join(format!("rimsort-cli-e2e-instance-{}", std::process::id()));
-    let output = Command::new(env!("CARGO_BIN_EXE_rimsort"))
+    let home = std::env::temp_dir().join(format!("riman-cli-e2e-instance-{}", std::process::id()));
+    let output = Command::new(env!("CARGO_BIN_EXE_riman"))
         .args(["serve", "--instance", "NoSuchInstance"])
-        .env("RIMSORT_HOME", &home)
+        .env("RIMAN_HOME", &home)
         .output()
-        .expect("运行 rimsort 二进制");
+        .expect("运行 riman 二进制");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(

@@ -29,8 +29,8 @@
 
 ## 3. 归档格式与安全上限
 
-- ZIP 根含 `rimsort-instance.json`（`{ "schema_version": 1, "name": string, "instance": object }`，`instance` 为现有实例模型字段）与 `workspace/`（实例工作区内容）；跳过符号链接 / 非普通文件。
-- 备份任务使用 64 KiB 块复制、写入并响应取消；条目 / 字节上限 200000 / 8 GiB。恢复经 `rimsort_integrations::archive::extract_zip_strict` 解压到 `<数据根>/instances/.restore-<task_id>/extracted`，拒绝越界路径、符号链接、设备文件与超限归档。
+- ZIP 根含 `riman-instance.json`（`{ "schema_version": 1, "name": string, "instance": object }`，`instance` 为现有实例模型字段）与 `workspace/`（实例工作区内容）；跳过符号链接 / 非普通文件。
+- 备份任务使用 64 KiB 块复制、写入并响应取消；条目 / 字节上限 200000 / 8 GiB。恢复经 `riman_integrations::archive::extract_zip_strict` 解压到 `<数据根>/instances/.restore-<task_id>/extracted`，拒绝越界路径、符号链接、设备文件与超限归档。
 - 恢复校验 manifest 的 `schema_version = 1`、`name` 合法、`instance` 为对象；`Instance::from_map` 恢复元数据后强制改写 `name`、清空 `instance_folder_override`，把前缀为旧工作区 `<数据根>/instances/<manifest_name>` 的 `config_folder` / `local_folder` / `workshop_folder` / `steamcmd_install_path` 改写到新目标目录；`game_folder` / `config_folder` / `local_folder` / `workshop_folder` 不存在则清空并统计 `cleared_paths`。
 - 失败任务 detail `{ action, code }`，错误码取 `instance.invalid_name` / `instance.conflict` / `instance.not_found` / `instance.invalid_archive` / `instance.io` / `instance.cancelled`；所有响应、任务 message / detail 不含绝对路径（H12）。
 

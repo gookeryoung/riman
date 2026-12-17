@@ -4,13 +4,13 @@
 
 use std::time::Duration;
 
-use rimsort_integrations::http::HttpClientConfig;
-use rimsort_integrations::http::limit::{RateLimit, RetryPolicy};
-use rimsort_integrations::steam::ApiKey;
-use rimsort_integrations::steam::client::{SteamClient, SteamClientConfig};
-use rimsort_integrations::steam::collection::expand_collection;
-use rimsort_integrations::steam::webapi::{SteamWebApi, WebApiConfig};
-use rimsort_integrations::{CancelToken, Error};
+use riman_integrations::http::HttpClientConfig;
+use riman_integrations::http::limit::{RateLimit, RetryPolicy};
+use riman_integrations::steam::ApiKey;
+use riman_integrations::steam::client::{SteamClient, SteamClientConfig};
+use riman_integrations::steam::collection::expand_collection;
+use riman_integrations::steam::webapi::{SteamWebApi, WebApiConfig};
+use riman_integrations::{CancelToken, Error};
 use serde_json::json;
 use wiremock::matchers::{body_string_contains, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};

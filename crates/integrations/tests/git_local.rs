@@ -8,12 +8,12 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use git2::{IndexAddOption, Repository, Signature};
-use rimsort_integrations::CancelToken;
-use rimsort_integrations::git::install::{
+use riman_integrations::CancelToken;
+use riman_integrations::git::install::{
     InstallOptions, ZipConflictPolicy, ZipInstallError, install_from_git, install_from_zip,
     install_zip_package,
 };
-use rimsort_integrations::git::{
+use riman_integrations::git::{
     CloneOptions, CommitOutcome, GitErrorKind, GitOptions, PushOptions, clone_repo, push,
     stage_and_commit,
 };
@@ -41,7 +41,7 @@ fn commit_file(repo: &Repository, name: &str, content: &str) {
     index.write().expect("写 index");
     let tree_id = index.write_tree().expect("write tree");
     let tree = repo.find_tree(tree_id).expect("tree");
-    let signature = Signature::now("RimSort Test", "test@example.com").expect("签名");
+    let signature = Signature::now("riman Test", "test@example.com").expect("签名");
     let parent = repo
         .head()
         .ok()
@@ -108,7 +108,7 @@ fn clones_commits_and_pushes_to_local_bare_repo() {
     let commit = stage_and_commit(
         &repo,
         "update readme",
-        Some(("RimSort Test", "test@example.com")),
+        Some(("riman Test", "test@example.com")),
     )
     .expect("提交");
     let CommitOutcome::Committed(info) = commit else {
@@ -187,7 +187,7 @@ fn commit_without_changes_reports_no_changes() {
 
     let repo = Repository::open(&dest).expect("打开");
     let outcome =
-        stage_and_commit(&repo, "noop", Some(("RimSort Test", "test@example.com"))).expect("提交");
+        stage_and_commit(&repo, "noop", Some(("riman Test", "test@example.com"))).expect("提交");
     assert_eq!(outcome, CommitOutcome::NoChanges);
 }
 
@@ -250,7 +250,7 @@ fn installs_mod_only_when_about_xml_exists() {
         .expect("列目录")
         .filter_map(Result::ok)
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with(".rimsort-install-"))
+        .filter(|name| name.starts_with(".riman-install-"))
         .collect();
     assert!(leftovers.is_empty(), "临时目录未清理：{leftovers:?}");
 }

@@ -289,7 +289,7 @@ impl Steamworks {
                 let id = pfid
                     .parse::<u64>()
                     .map_err(|_| Error::InvalidPublishedFileId(pfid.clone()))?;
-                match rimsort_steamworks_ffi::get_app_dependencies(
+                match riman_steamworks_ffi::get_app_dependencies(
                     &inner.client,
                     id,
                     CALLBACK_TIMEOUT,

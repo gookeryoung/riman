@@ -62,7 +62,7 @@ pub fn install_from_git(
     fs::create_dir_all(parent).map_err(|e| GitError::io(parent, e))?;
 
     let staging = tempfile::Builder::new()
-        .prefix(".rimsort-install-")
+        .prefix(".riman-install-")
         .tempdir_in(parent)
         .map_err(|e| GitError::io(parent, e))?;
     let checkout = staging.path().join("checkout");
@@ -90,7 +90,7 @@ pub fn install_from_zip(zip_path: &Path, target: &Path) -> Result<InstalledMod, 
     fs::create_dir_all(parent).map_err(|e| GitError::io(parent, e))?;
 
     let staging = tempfile::Builder::new()
-        .prefix(".rimsort-install-")
+        .prefix(".riman-install-")
         .tempdir_in(parent)
         .map_err(|e| GitError::io(parent, e))?;
     let extracted = staging.path().join("extract");
@@ -293,7 +293,7 @@ pub fn install_zip_package(
         return Err(GitError::new(GitErrorKind::PathNotDirectory).into());
     }
     let staging = tempfile::Builder::new()
-        .prefix(".rimsort-zip-")
+        .prefix(".riman-zip-")
         .tempdir_in(local_folder)
         .map_err(|error| GitError::io(local_folder, error))?;
     let extracted = staging.path().join("extract");
@@ -522,7 +522,7 @@ fn install_new_target(source: &Path, target: &Path) -> Result<(), GitError> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_nanos())
         .unwrap_or_default();
-    let temp = parent.join(format!(".rimsort-zip-new-{}-{nanos}", std::process::id()));
+    let temp = parent.join(format!(".riman-zip-new-{}-{nanos}", std::process::id()));
     if temp.exists() {
         let _ = fs::remove_dir_all(&temp);
     }

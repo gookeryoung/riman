@@ -1,9 +1,9 @@
-//! RimSort 桌面壳（ADR 0001 P2）：内嵌 server + 主窗口 + 关窗收尾。
+//! riman 桌面壳（ADR 0001 P2）：内嵌 server + 主窗口 + 关窗收尾。
 //!
 //! 三条边界：
 //! - 只绑回环 `127.0.0.1`（H11），端口由系统分配，token 一次性；
 //! - token 只经 initialization script 注入 webview，不写日志、不进命令行（H12）；
-//! - 壳不做领域计算：扫描 / 排序 / 落盘都在 `rimsort-core` 与 `rimsort-server`（H5）。
+//! - 壳不做领域计算：扫描 / 排序 / 落盘都在 `riman-core` 与 `riman-server`（H5）。
 
 // Release 构建用 GUI 子系统，Windows 上打开桌面壳不附带控制台窗口；
 // 调试构建保留控制台，方便看 `eprintln!` 诊断输出。
@@ -15,10 +15,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rimsort_core::fs::atomic_write;
-use rimsort_core::migration;
-use rimsort_core::{InstanceLock, Paths};
-use rimsort_server::{AppState, bind_local, instance, serve_with_shutdown};
+use riman_core::fs::atomic_write;
+use riman_core::migration;
+use riman_core::{InstanceLock, Paths};
+use riman_server::{AppState, bind_local, instance, serve_with_shutdown};
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tokio::sync::{OnceCell, oneshot};
 
@@ -48,9 +48,7 @@ impl Shell {
                 if let Some(done) = take(&self.server_done)
                     && tokio::time::timeout(SHUTDOWN_GRACE, done).await.is_err()
                 {
-                    eprintln!(
-                        "warning: rimsort server 未在 {SHUTDOWN_GRACE:?} 内退出，直接结束进程"
-                    );
+                    eprintln!("warning: riman server 未在 {SHUTDOWN_GRACE:?} 内退出，直接结束进程");
                 }
             })
             .await;
@@ -90,7 +88,7 @@ fn main() {
     app.run(|_app, _event| {});
 }
 
-/// 匹配隐藏子命令 `RimSort.exe steamworks-worker <action> [pfid...]`；
+/// 匹配隐藏子命令 `riman.exe steamworks-worker <action> [pfid...]`；
 /// 不是 worker 调用时返回 `None`，正常启动桌面壳。
 fn steamworks_worker_exit_code() -> Option<i32> {
     let mut args = std::env::args().skip(1);
@@ -99,7 +97,7 @@ fn steamworks_worker_exit_code() -> Option<i32> {
     }
     let action = args.next().unwrap_or_default();
     let pfids: Vec<String> = args.collect();
-    Some(i32::from(rimsort_server::run_steamworks_worker(
+    Some(i32::from(riman_server::run_steamworks_worker(
         &action, &pfids,
     )))
 }
@@ -117,8 +115,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     };
     let state = AppState::new(paths.clone());
     // 桌面壳与 CLI 共用同一环境变量：未配置时下载能力关闭，其余功能不受影响（H19）。
-    state.set_steamcmd(rimsort_server::steamcmd_from_env());
-    state.set_todds(rimsort_server::todds_from_env_or_bundled());
+    state.set_steamcmd(riman_server::steamcmd_from_env());
+    state.set_todds(riman_server::todds_from_env_or_bundled());
 
     if migration_required {
         eprintln!("info: 检测到旧数据目录，进入迁移模式");
@@ -143,8 +141,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         }
         eprintln!("info: 扫描到 {scanned} 个模组，激活 {active} 个");
     }
-    state.set_player_log(rimsort_server::default_player_log_path());
-    // 导出模组的默认目录来自 Paths::modlists_dir()（默认 ~/.rimsort-rs/modlists）。
+    state.set_player_log(riman_server::default_player_log_path());
+    // 导出模组的默认目录来自 Paths::modlists_dir()（默认 ~/.riman/modlists）。
     app.manage(paths);
     // 应用更新安装交接（ADR 0027）：原生命令需要从 managed AppState 取 prepared 安装包。
     app.manage(state.clone());
@@ -163,20 +161,20 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         })
         .await;
         if let Err(error) = served {
-            eprintln!("error: rimsort server 退出：{error}");
+            eprintln!("error: riman server 退出：{error}");
         }
         let _ = done_tx.send(());
     });
 
-    // S0001 §5 第 5 步：把 baseUrl / token 与原生命令桥注入 webview，前端从 window.__RIMSORT__ 读。
+    // S0001 §5 第 5 步：把 baseUrl / token 与原生命令桥注入 webview，前端从 window.__RIMAN__ 读。
     // 文件落盘不经 HTTP：保存对话框只在壳里弹，前端只拿返回的保存路径。
     let script = format!(
-        "window.__RIMSORT__ = {{ baseUrl: {base_url:?}, token: {token:?}, \
+        "window.__RIMAN__ = {{ baseUrl: {base_url:?}, token: {token:?}, \
          saveModlistExport: (content) => window.__TAURI_INTERNALS__.invoke('save_modlist_export', {{ content }}), \
          installAppUpdate: () => window.__TAURI_INTERNALS__.invoke('install_app_update') }};"
     );
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("RimSort")
+        .title("riman")
         .inner_size(1280.0, 800.0)
         .min_inner_size(960.0, 640.0)
         .initialization_script(&script)
@@ -239,7 +237,7 @@ async fn install_app_update(app: tauri::AppHandle) -> Result<String, String> {
 
 /// 前端 `saveModlistExport(content)` 对应的原生命令：弹出保存对话框并写入导出文本。
 ///
-/// 默认目录取 [`Paths::modlists_dir`]（默认 `~/.rimsort-rs/modlists`，受 `RIMSORT_HOME` 覆盖），
+/// 默认目录取 [`Paths::modlists_dir`]（默认 `~/.riman/modlists`，受 `RIMAN_HOME` 覆盖），
 /// 默认文件名 `ModsConfig.xml`；用户取消返回 `Ok(None)`，成功返回保存路径。
 #[tauri::command]
 async fn save_modlist_export(
@@ -290,7 +288,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-shell-{tag}-{}-{}",
+            "riman-shell-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

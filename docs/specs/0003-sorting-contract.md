@@ -102,11 +102,11 @@ tier1：`adaptive.storage.framework`、`aoba.framework`、`aoba.exosuit.framewor
 ### 6.1 命令行
 
 ```bash
-rimsort sort --mods <DIR>... [--config ModsConfig.xml] [--algorithm topological|alphabetical] [--time]
+riman sort --mods <DIR>... [--config ModsConfig.xml] [--algorithm topological|alphabetical] [--time]
 ```
 
 - stdout 每行一个 packageId（加载顺序），警告与 `--time` 的计时走 stderr，
-  便于 `rimsort sort ... > order.txt` 这类自动化用法。
+  便于 `riman sort ... > order.txt` 这类自动化用法。
 - 不给 `--config` 时排全部扫描到的模组；给了就只排激活列表，按 packageId 大小写不敏感匹配，
   列表里扫不到的条目只提示、不失败。
 - 退出码：0 成功；4 有环（与锁冲突的 3 区分）；其它错误 1。
@@ -144,7 +144,7 @@ python scripts/export-sort-golden.py --rimsort ../RimSort
   （D7），强求它成立会把正确行为判成回归；推断结果由 `expected` 逐条比对覆盖。
 
 真实数据抽查（2026-12-15）：Steam 创意工坊 294100 的 321 个目录（去重后 319 个 packageId），
-用同一套字段口径喂给 Python 版与 `rimsort sort`，Topological / Alphabetical 均逐条一致。
+用同一套字段口径喂给 Python 版与 `riman sort`，Topological / Alphabetical 均逐条一致。
 
 ## 8. 示例
 

@@ -9,12 +9,12 @@ use common::{
     active, bottom, dependency, external, incompatible_with, listed, load_after, paths, sort, top,
     with_rules,
 };
-use rimsort_core::mods::AboutXml;
-use rimsort_core::sort::{
+use riman_core::mods::AboutXml;
+use riman_core::sort::{
     InvalidModReason, SortAlgorithm, SortError, SortOptions, SortWarnings, Sorter,
 };
 
-fn five_mods() -> Vec<rimsort_core::mods::ListedMod> {
+fn five_mods() -> Vec<riman_core::mods::ListedMod> {
     vec![
         with_rules(listed("mods/a", "a.mod", "A"), |rules| {
             load_after(rules, &["d.mod", "e.mod"]);
@@ -149,8 +149,8 @@ fn self_loop_is_rejected_even_though_python_drops_it() {
         SortError::Cycle { cycles } => assert_eq!(
             cycles,
             vec![vec![
-                rimsort_core::mods::PackageId::new("a.mod"),
-                rimsort_core::mods::PackageId::new("a.mod")
+                riman_core::mods::PackageId::new("a.mod"),
+                riman_core::mods::PackageId::new("a.mod")
             ]]
         ),
     }
@@ -332,22 +332,22 @@ fn rules_from_three_sources_are_merged() {
         listed("mods/d", "d.mod", "D"),
     ];
     let active = active(&["mods/a", "mods/b", "mods/c", "mods/d"]);
-    let community_rule = rimsort_core::sort::ExternalRule {
+    let community_rule = riman_core::sort::ExternalRule {
         load_top: true,
-        load_after: [rimsort_core::mods::PackageId::new("c.mod")]
+        load_after: [riman_core::mods::PackageId::new("c.mod")]
             .into_iter()
             .collect(),
         ..Default::default()
     };
     let community: std::collections::BTreeMap<_, _> =
-        [(rimsort_core::mods::PackageId::new("a.mod"), community_rule)]
+        [(riman_core::mods::PackageId::new("a.mod"), community_rule)]
             .into_iter()
             .collect();
     let mut user: std::collections::BTreeMap<_, _> = std::collections::BTreeMap::new();
-    let mut rule = rimsort_core::sort::ExternalRule::default();
+    let mut rule = riman_core::sort::ExternalRule::default();
     rule.load_before
-        .insert(rimsort_core::mods::PackageId::new("d.mod"));
-    user.insert(rimsort_core::mods::PackageId::new("a.mod"), rule);
+        .insert(riman_core::mods::PackageId::new("d.mod"));
+    user.insert(riman_core::mods::PackageId::new("a.mod"), rule);
 
     let result = Sorter::new(&mods, &active)
         .with_community_rules(&community)

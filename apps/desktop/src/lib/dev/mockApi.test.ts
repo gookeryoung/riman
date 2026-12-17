@@ -406,7 +406,7 @@ describe("mockApi ADR 0016", () => {
       kind: "app-update",
       status: "succeeded",
       detail: {
-        asset_name: "RimSort-demo.AppImage",
+        asset_name: "riman-demo.AppImage",
         installer: "appimage",
         sha256: "00",
       },

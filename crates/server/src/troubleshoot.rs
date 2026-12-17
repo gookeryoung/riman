@@ -11,11 +11,11 @@ use std::time::SystemTime;
 
 use axum::Json;
 use axum::extract::State;
-use rimsort_core::backups::timestamp_name;
-use rimsort_core::mods::ModsConfig;
-use rimsort_core::{Instance, Paths, SettingsStore};
-use rimsort_integrations::steam::acf::AcfWorkshop;
-use rimsort_integrations::steam::acf_ops;
+use riman_core::backups::timestamp_name;
+use riman_core::mods::ModsConfig;
+use riman_core::{Instance, Paths, SettingsStore};
+use riman_integrations::steam::acf::AcfWorkshop;
+use riman_integrations::steam::acf_ops;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -705,9 +705,8 @@ pub async fn apply(
     }
     let paths = state.paths().clone();
     let result = tokio::task::spawn_blocking(move || {
-        let opener = |uri: &str| {
-            rimsort_integrations::shell::open_uri(uri).map_err(|error| error.to_string())
-        };
+        let opener =
+            |uri: &str| riman_integrations::shell::open_uri(uri).map_err(|error| error.to_string());
         apply_with_opener(&paths, action, &opener)
     })
     .await
@@ -726,7 +725,7 @@ mod tests {
             .map(|duration| duration.as_nanos())
             .unwrap_or(0);
         std::env::temp_dir().join(format!(
-            "rimsort-troubleshoot-{label}-{}-{nanos}",
+            "riman-troubleshoot-{label}-{}-{nanos}",
             std::process::id()
         ))
     }

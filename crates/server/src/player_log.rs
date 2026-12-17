@@ -7,9 +7,9 @@ use std::path::PathBuf;
 
 /// 各平台的 `Player.log` 位置；拿不到用户目录时返回 `None`。
 ///
-/// `RIMSORT_PLAYER_LOG` 可覆盖：开发机不装游戏、或要分析别人给的日志时用。
+/// `RIMAN_PLAYER_LOG` 可覆盖：开发机不装游戏、或要分析别人给的日志时用。
 pub fn default_player_log_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("RIMSORT_PLAYER_LOG") {
+    if let Some(path) = std::env::var_os("RIMAN_PLAYER_LOG") {
         let path = PathBuf::from(path);
         if !path.as_os_str().is_empty() {
             return Some(path);

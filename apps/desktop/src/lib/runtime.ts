@@ -19,7 +19,7 @@ export type InstallAppUpdateFn = () => Promise<AppUpdateInstallOutcome>;
 declare global {
   interface Window {
     /** Tauri 壳通过 initialization_script 注入（S0001 §5 第 5 步）。 */
-    __RIMSORT__?: {
+    __RIMAN__?: {
       baseUrl?: string;
       token?: string;
       saveModlistExport?: SaveModlistExportFn;
@@ -31,17 +31,17 @@ declare global {
 /** 桌面壳原生保存导出；浏览器 / mock 模式缺省，调用方需回退浏览器下载。 */
 export function nativeSaveModlistExport(): SaveModlistExportFn | undefined {
   if (typeof window === "undefined") return undefined;
-  return window.__RIMSORT__?.saveModlistExport;
+  return window.__RIMAN__?.saveModlistExport;
 }
 
 /** 桌面壳原生应用更新安装；浏览器 / mock 模式缺省，调用方需禁用自动安装（S0013）。 */
 export function nativeInstallAppUpdate(): InstallAppUpdateFn | undefined {
   if (typeof window === "undefined") return undefined;
-  return window.__RIMSORT__?.installAppUpdate;
+  return window.__RIMAN__?.installAppUpdate;
 }
 
 export function readRuntimeConfig(): RuntimeConfig {
-  const injected = typeof window !== "undefined" ? window.__RIMSORT__ : undefined;
+  const injected = typeof window !== "undefined" ? window.__RIMAN__ : undefined;
   const params =
     typeof window !== "undefined"
       ? new URLSearchParams(window.location.search)

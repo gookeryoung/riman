@@ -389,7 +389,7 @@ mod tests {
 
     fn temp_root(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-steamcmd-{tag}-{}-{}",
+            "riman-steamcmd-{tag}-{}-{}",
             std::process::id(),
             unique_suffix()
         ));

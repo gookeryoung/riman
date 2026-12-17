@@ -9,7 +9,7 @@ mod common;
 use std::fmt::Write as _;
 use std::path::Path;
 
-use rimsort_core::mods::parse_save_mod_ids;
+use riman_core::mods::parse_save_mod_ids;
 
 /// 约 64 MiB 的存档主体，800 个模组条目放在末尾。
 const TARGET_BYTES: usize = 64 * 1024 * 1024;

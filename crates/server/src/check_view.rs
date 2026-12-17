@@ -1,15 +1,15 @@
 //! `/api/check` 的脱敏协议视图（前端 `CheckReport`）。
 //!
-//! 领域结果 [`rimsort_core::check::CheckReport`] 带 `PathBuf`；HTTP 面只下发
+//! 领域结果 [`riman_core::check::CheckReport`] 带 `PathBuf`；HTTP 面只下发
 //! `path_hash`、名称、packageId 与数量，不泄漏真实文件系统路径（I4 / ADR 0012）。
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use rimsort_core::ListedMod;
-use rimsort_core::check::{CheckReport, DependencyIssueKind, LoadOrderKind};
-use rimsort_core::hash::path_hash;
-use rimsort_core::mods::PackageId;
+use riman_core::ListedMod;
+use riman_core::check::{CheckReport, DependencyIssueKind, LoadOrderKind};
+use riman_core::hash::path_hash;
+use riman_core::mods::PackageId;
 use serde::Serialize;
 
 /// `GET /api/check` 响应。
@@ -378,8 +378,8 @@ impl CheckReportView {
             .map(|issue| {
                 let has_count = matches!(
                     issue.code,
-                    rimsort_core::check::ConfigIssueKind::UnknownActivePackage
-                        | rimsort_core::check::ConfigIssueKind::DuplicateActiveEntry
+                    riman_core::check::ConfigIssueKind::UnknownActivePackage
+                        | riman_core::check::ConfigIssueKind::DuplicateActiveEntry
                 );
                 CheckConfigIssueView {
                     code: issue.code.code(),
@@ -415,9 +415,9 @@ impl CheckReportView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rimsort_core::check::check;
-    use rimsort_core::sort::SortOptions;
-    use rimsort_core::{AboutXml, ModType, Rules};
+    use riman_core::check::check;
+    use riman_core::sort::SortOptions;
+    use riman_core::{AboutXml, ModType, Rules};
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
@@ -442,7 +442,7 @@ mod tests {
             invalid_reason: None,
         };
         if let Some(about) = module.about.as_mut() {
-            about.rules.dependencies.push(rimsort_core::ModDependency {
+            about.rules.dependencies.push(riman_core::ModDependency {
                 package_id: PackageId::new("missing.mod"),
                 display_name: None,
                 workshop_url: None,

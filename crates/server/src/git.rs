@@ -11,13 +11,13 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rimsort_core::{ModType, Paths, SettingsStore};
-use rimsort_integrations::CancelToken;
-use rimsort_integrations::git::install::{InstallOptions, install_from_git};
-use rimsort_integrations::git::sync::{
+use riman_core::{ModType, Paths, SettingsStore};
+use riman_integrations::CancelToken;
+use riman_integrations::git::install::{InstallOptions, install_from_git};
+use riman_integrations::git::sync::{
     CheckOutcome, SyncOptions, SyncOutcome, check_repository, sync_repository,
 };
-use rimsort_integrations::git::{
+use riman_integrations::git::{
     BasicCredentials, GitError, GitErrorKind, GitOptions, open as open_repo, parse_repo_url,
 };
 use serde::{Deserialize, Serialize};
@@ -239,7 +239,7 @@ async fn run_install(
 
     match result {
         Ok(Ok(installed)) => {
-            let installed_id = rimsort_core::hash::path_hash(&installed.path);
+            let installed_id = riman_core::hash::path_hash(&installed.path);
             let installed_name = installed
                 .path
                 .file_name()
@@ -843,7 +843,7 @@ mod tests {
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or_default();
         let dir =
-            std::env::temp_dir().join(format!("rimsort-git-target-{}-{nanos}", std::process::id()));
+            std::env::temp_dir().join(format!("riman-git-target-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("建临时目录");
         assert!(!existing_non_empty(&dir.join("missing")));
         assert!(!existing_non_empty(&dir));

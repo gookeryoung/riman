@@ -1,22 +1,22 @@
 //! Steam Workshop 建库编排：WebAPI 发现与取详情 → core 建库 → 可选 Steamworks DLC 依赖。
 //!
-//! 网络在 `rimsort-integrations`、数据变换在 `rimsort-core::db::builder`（H5）；
+//! 网络在 `riman-integrations`、数据变换在 `riman-core::db::builder`（H5）；
 //! 这里只负责把两端接起来，并把进度回调转给 CLI / 任务系统。
 //! 不落盘：调用方拿到 [`SteamBuildReport::db`] 后自选覆盖（`save_steam_db`）或合并（`update_steam_db`）。
 
 use std::collections::BTreeSet;
 use std::fmt;
 
-use rimsort_core::db::{
+use riman_core::db::{
     SteamDb, WorkshopDetail, apply_workshop_details, merge_app_dependencies,
     pfids_needing_dlc_deps, skeleton_steam_db,
 };
-use rimsort_integrations::steam::ApiKey;
-use rimsort_integrations::steam::webapi::{
+use riman_integrations::steam::ApiKey;
+use riman_integrations::steam::webapi::{
     DEFAULT_BASE_URL, PublishedFileDetails, SteamWebApi, WebApiConfig,
 };
-use rimsort_integrations::steam::worker;
-use rimsort_integrations::{CancelToken, Error};
+use riman_integrations::steam::worker;
+use riman_integrations::{CancelToken, Error};
 
 /// 建库进度（0–100 与给 CLI / 任务消息用的一句话）。
 #[derive(Debug, Clone, PartialEq, Eq)]

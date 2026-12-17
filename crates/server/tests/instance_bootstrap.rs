@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use rimsort_core::Paths;
-use rimsort_integrations::autodetect::DetectedPaths;
-use rimsort_server::instance::bootstrap_with;
+use riman_core::Paths;
+use riman_integrations::autodetect::DetectedPaths;
+use riman_server::instance::bootstrap_with;
 use serde_json::json;
 
 fn fixture_mods() -> PathBuf {
@@ -53,7 +53,7 @@ fn write_mods_config(dir: &Path) {
 #[test]
 fn bootstrap_scans_local_folder_and_restores_active_order() {
     let root = std::env::temp_dir().join(format!(
-        "rimsort-bootstrap-{}-{}",
+        "riman-bootstrap-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -105,7 +105,7 @@ fn bootstrap_scans_local_folder_and_restores_active_order() {
 #[test]
 fn bootstrap_with_empty_instance_returns_empty_list() {
     let root = std::env::temp_dir().join(format!(
-        "rimsort-bootstrap-none-{}-{}",
+        "riman-bootstrap-none-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -134,7 +134,7 @@ fn bootstrap_with_empty_instance_returns_empty_list() {
 #[test]
 fn bootstrap_autodetects_empty_fields_persists_and_scans_them() {
     let root = std::env::temp_dir().join(format!(
-        "rimsort-bootstrap-detect-{}-{}",
+        "riman-bootstrap-detect-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

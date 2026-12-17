@@ -13,7 +13,7 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
-use rimsort_core::textures::DdsFormat;
+use riman_core::textures::DdsFormat;
 
 use crate::cancel::CancelToken;
 

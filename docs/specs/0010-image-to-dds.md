@@ -6,7 +6,7 @@
 相关 ADR：ADR 0001、ADR 0023
 相关约束：H2、H4、H5、H11、H12、H19
 
-`POST /api/textures/convert` 用于把选中已扫描模组 `Textures/` 目录下的 PNG 批量转换为同目录同名 DDS。只处理已扫描模组，不提供任意本地图片 / 单张转换 / 上传入口。端点沿用 S0006 约定：要求 `X-RimSort-Token`，成功返回 `202 + { task_id }`，错误体为 `{ code, message, details }`。
+`POST /api/textures/convert` 用于把选中已扫描模组 `Textures/` 目录下的 PNG 批量转换为同目录同名 DDS。只处理已扫描模组，不提供任意本地图片 / 单张转换 / 上传入口。端点沿用 S0006 约定：要求 `X-Riman-Token`，成功返回 `202 + { task_id }`，错误体为 `{ code, message, details }`。
 
 ## 请求与响应
 
@@ -30,7 +30,7 @@
 
 ## 错误与门控
 
-- `backend = todds`（含默认缺省）时 TODDS 路径来自 `rimsort serve --todds <路径>`、环境变量 `RIMSORT_TODDS` 或随包目录；不可用文案不回显可执行文件路径。`backend = rust` 不检查 TODDS。
+- `backend = todds`（含默认缺省）时 TODDS 路径来自 `riman serve --todds <路径>`、环境变量 `RIMAN_TODDS` 或随包目录；不可用文案不回显可执行文件路径。`backend = rust` 不检查 TODDS。
 - 依赖口径（ADR 0023 P1 评审）：`png 0.18.1`（MIT OR Apache-2.0，MSRV 1.73）只做 PNG 解码；`rusty_dds 0.11.6`（MIT，MSRV 1.73）关闭默认 features 仅开 `encode`（不启用 `simd` / `decode` / `astc`，crate 内 `forbid(unsafe_code)`）；测试单独用 `decode` feature 做 DDS 往返断言，不进生产构建。
 - 任务执行中取消后，`/api/tasks` 中保持 `cancelled`，消息 `已取消`，目标目录不产生新 `.dds`。
 - 选项不写入 `settings.json`，不新增设置字段与单独的状态端点；前端能力探测复用 `GET /api/todds/status`。
@@ -39,6 +39,6 @@
 ## 前端契约
 
 - `ModsPage.svelte` 顶部操作栏的「更多」菜单提供「图片转 DDS」入口：选中 ≥ 1 个模组、非只读、无运行中任务时可用（否则置灰并给出 `no_selection` / `readonly` 提示）。入口只存在于模组页，不提供任意图片操作入口；弹窗无文件选择器、拖拽或上传，仅处理请求传入的已扫描模组。
-- `TextureConvertDialog.svelte`：打开时调用 `GET /api/todds/status`，加载中显示提示；`available = false` 时自动把编码后端切到 `rust`（仍可提交），若用户手动切回 `todds` 则禁用提交并提示用 `--todds` / `RIMSORT_TODDS` 配置；说明文案注明官方内容（本体 / DLC）默认跳过；表单含编码后端（`todds` / `rust`）、格式（`auto` / `bc1` / `bc7`）、目标 DDS 存在时（`skip` / `overwrite` / `rename`）、生成 mipmap、尺寸补齐到 4 的倍数五个选项；提交调用 `runTextureConvert`（`POST /api/textures/convert`，体含 `options.backend`），成功 toast「已提交图片转 DDS 任务」并关闭，失败在对话框内展示服务端错误。
+- `TextureConvertDialog.svelte`：打开时调用 `GET /api/todds/status`，加载中显示提示；`available = false` 时自动把编码后端切到 `rust`（仍可提交），若用户手动切回 `todds` 则禁用提交并提示用 `--todds` / `RIMAN_TODDS` 配置；说明文案注明官方内容（本体 / DLC）默认跳过；表单含编码后端（`todds` / `rust`）、格式（`auto` / `bc1` / `bc7`）、目标 DDS 存在时（`skip` / `overwrite` / `rename`）、生成 mipmap、尺寸补齐到 4 的倍数五个选项；提交调用 `runTextureConvert`（`POST /api/textures/convert`，体含 `options.backend`），成功 toast「已提交图片转 DDS 任务」并关闭，失败在对话框内展示服务端错误。
 - 类型（`types.ts`）：`TextureConvertBackend`、`TextureConvertFormat`、`TextureOverwritePolicy`、`TextureConvertOptions`、`TextureConvertRequest`、`TextureConvertEntry`、`TextureConvertDetail`（并入 `TaskDetail`）；任务 `kind = "texture_convert"` 的显示名为「图片转 DDS」。`api.ts` 新增 `runTextureConvert`，`mockApi.ts` 提供同形校验（含 `backend`）与任务模拟。
 - 中文 / 英文 i18n 文案位于 `apps/desktop/src/lib/i18n/{zh,en}.ts` 的 `mods.texture_convert.*` 与 `task.kind.texture_convert`。

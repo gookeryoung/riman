@@ -12,7 +12,7 @@ use std::path::Path;
 use axum::Json;
 use axum::body::{Body, to_bytes};
 use axum::extract::{Query, State};
-use rimsort_core::{CoreError, ModImportPlan, ModsConfig, parse_save_mod_ids, resolve_import};
+use riman_core::{CoreError, ModImportPlan, ModsConfig, parse_save_mod_ids, resolve_import};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

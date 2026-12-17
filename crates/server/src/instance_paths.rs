@@ -8,8 +8,8 @@
 
 use std::path::Path;
 
-use rimsort_core::settings::Settings;
-use rimsort_core::{Instance, Paths, SettingsStore, has_rimworld_executable};
+use riman_core::settings::Settings;
+use riman_core::{Instance, Paths, SettingsStore, has_rimworld_executable};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -220,7 +220,7 @@ pub fn persist(paths: &Paths, patch: &InstancePathsPatch) -> Result<InstancePath
 
 /// 按当前平台探测候选路径；只保留真实存在的目录。
 pub fn detect_suggestions() -> DetectedSuggestions {
-    let Some(detected) = rimsort_integrations::autodetect::detect() else {
+    let Some(detected) = riman_integrations::autodetect::detect() else {
         return DetectedSuggestions::default();
     };
     let existing = |path: &Path| {
@@ -275,7 +275,7 @@ mod tests {
         assert!(validate(&empty).is_ok());
 
         let root = std::env::temp_dir().join(format!(
-            "rimsort-instance-paths-{}-{}",
+            "riman-instance-paths-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

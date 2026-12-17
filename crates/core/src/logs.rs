@@ -287,7 +287,7 @@ mod tests {
     #[test]
     fn tail_keeps_real_line_numbers_and_stats() {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-log-{}-{}",
+            "riman-log-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

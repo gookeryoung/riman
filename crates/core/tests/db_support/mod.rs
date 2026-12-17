@@ -1,6 +1,6 @@
 //! 存储层集成测试的公共工具：临时目录与 fixture 路径。
 //!
-//! 测试一律用临时 `RIMSORT_HOME`，不碰真实用户目录（H14）。
+//! 测试一律用临时 `RIMAN_HOME`，不碰真实用户目录（H14）。
 
 #![allow(dead_code)]
 
@@ -17,10 +17,8 @@ impl TempDir {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("系统时间应晚于 UNIX_EPOCH")
             .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "rimsort-store-{tag}-{}-{unique}",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("riman-store-{tag}-{}-{unique}", std::process::id()));
         std::fs::create_dir_all(&path).expect("创建临时目录");
         Self { path }
     }

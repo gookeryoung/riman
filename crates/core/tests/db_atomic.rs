@@ -3,7 +3,7 @@
 mod db_support;
 
 use db_support::TempDir;
-use rimsort_core::db::{SteamDb, save_steam_db};
+use riman_core::db::{SteamDb, save_steam_db};
 
 #[test]
 fn successful_write_replaces_file_without_leftovers() {

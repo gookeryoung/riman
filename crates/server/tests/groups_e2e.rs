@@ -9,8 +9,8 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use rimsort_core::{AboutXml, AuxStore, ListedMod, ModType, PackageId, Paths, Rules};
-use rimsort_server::{AppState, Token, router};
+use riman_core::{AboutXml, AuxStore, ListedMod, ModType, PackageId, Paths, Rules};
+use riman_server::{AppState, Token, router};
 use serde_json::Value;
 use tower::ServiceExt;
 
@@ -43,10 +43,8 @@ fn unique_root(tag: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .expect("系统时间应晚于 UNIX_EPOCH")
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!(
-        "rimsort-groups-{tag}-{}-{nanos}",
-        std::process::id()
-    ));
+    let dir =
+        std::env::temp_dir().join(format!("riman-groups-{tag}-{}-{nanos}", std::process::id()));
     std::fs::create_dir_all(dir.join("instances")).expect("建实例目录");
     std::fs::create_dir_all(dir.join("backups").join("settings")).expect("建备份目录");
     dir
@@ -88,7 +86,7 @@ fn req(method: &str, uri: &str, body: Option<&Value>) -> Request<Body> {
     let builder = Request::builder()
         .method(method)
         .uri(uri)
-        .header("x-rimsort-token", TOKEN);
+        .header("x-riman-token", TOKEN);
     match body {
         Some(value) => builder
             .header("content-type", "application/json")

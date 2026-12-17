@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use rimsort_core::mods::{AboutXml, ListedMod, ModDependency, ModType, PackageId, Rules};
-use rimsort_core::sort::{
+use riman_core::mods::{AboutXml, ListedMod, ModDependency, ModType, PackageId, Rules};
+use riman_core::sort::{
     ExternalRule, SortAlgorithm, SortOptions, SortResult, SortWarnings, Sorter,
 };
 

@@ -1,6 +1,6 @@
 //! 只读体检（ADR 0004 D9、S0004 §8）。
 //!
-//! `rimsort db verify` 的判定逻辑放在领域层，CLI 只负责打印与退出码：
+//! `riman db verify` 的判定逻辑放在领域层，CLI 只负责打印与退出码：
 //! 这样同一套口径能被 server / UI 复用，也不会因为「命令行里手写一遍」而漂移。
 //! 这里**只读**——发现问题不修，修不修是用户的事。
 
@@ -243,7 +243,7 @@ mod tests {
 
     fn temp_file(name: &str, contents: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-verify-{}-{}",
+            "riman-verify-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

@@ -1,11 +1,11 @@
 [package]
-name = "rimsort-desktop"
+name = "riman-desktop"
 version = "0.1.1"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"
 publish = false
-description = "RimSort 桌面壳（Tauri 2）：起内嵌 server、注入 baseUrl + token、管窗口生命周期"
+description = "riman 桌面壳（Tauri 2）：起内嵌 server、注入 baseUrl + token、管窗口生命周期"
 
 # 独立 Cargo 项目（AGENTS.md §4）：不进 crates/ 的工作区，tauri 不能进领域层依赖图。
 [workspace]
@@ -19,8 +19,8 @@ strip = "symbols"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-rimsort-core = { path = "../../../crates/core" }
-rimsort-server = { path = "../../../crates/server" }
+riman-core = { path = "../../../crates/core" }
+riman-server = { path = "../../../crates/server" }
 tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
 # 导出模组的原生保存对话框（默认目录 Paths::modlists_dir()）。
@@ -30,7 +30,7 @@ rfd = { version = "=0.17.2", default-features = false, features = ["common-contr
 # ADR 0024：Windows 桌面构建默认编译 Steamworks（Steam 订阅 / DLC 依赖可用）；
 # Linux 仍保持可选，避免引入 libsteam_api.so 的发行依赖（ADR 0005 D4）。
 [target.'cfg(target_os = "windows")'.dependencies]
-rimsort-server = { path = "../../../crates/server", features = ["steamworks"] }
+riman-server = { path = "../../../crates/server", features = ["steamworks"] }
 
 [lints.rust]
 unsafe_code = "forbid"

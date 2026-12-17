@@ -1,7 +1,7 @@
 //! Steam 外部集成接线：SteamCMD 下载任务、合集导入与能力探测（ADR 0001 P3 / ADR 0005）。
 //!
-//! 领域与外部调用在 `rimsort-core` / `rimsort-integrations`；这里只做装配：
-//! - SteamCMD 可执行文件由 `rimsort serve --steamcmd` 或 `RIMSORT_STEAMCMD` 注入 `AppState`，
+//! 领域与外部调用在 `riman-core` / `riman-integrations`；这里只做装配：
+//! - SteamCMD 可执行文件由 `riman serve --steamcmd` 或 `RIMAN_STEAMCMD` 注入 `AppState`，
 //!   未配置 / 文件不存在时下载入口关闭（`GET /api/steam/status` 的 `download = false`）；
 //! - 下载目标目录取当前实例的 `steamcmd_install_path`，下载参数取设置里的
 //!   `steamcmd_validate_downloads` / `steamcmd_delete_before_update`；
@@ -15,23 +15,23 @@ use std::time::{Duration, UNIX_EPOCH};
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rimsort_core::{
+use riman_core::{
     AuxStore, ModType, Paths, SettingsStore, WorkshopUpdate, WorkshopUpdateInput,
     classify_workshop_updates,
 };
-use rimsort_integrations::CancelToken;
-use rimsort_integrations::Error as IntegrationError;
-use rimsort_integrations::http::HttpClientConfig;
-use rimsort_integrations::steam::ApiKey;
-use rimsort_integrations::steam::acf::AcfWorkshop;
-use rimsort_integrations::steam::acf_ops;
-use rimsort_integrations::steam::client::{SteamClient, SteamClientConfig};
-use rimsort_integrations::steam::cmd::{DownloadEvent, SteamCmd, SteamCmdConfig};
-use rimsort_integrations::steam::collection::{CollectionExpansion, extract_collection_id};
-use rimsort_integrations::steam::public_api::SteamPublicApi;
-use rimsort_integrations::steam::steamworks::{DownloadOutcome, SubscriptionOutcome};
-use rimsort_integrations::steam::validate_published_file_id;
-use rimsort_integrations::steam::worker;
+use riman_integrations::CancelToken;
+use riman_integrations::Error as IntegrationError;
+use riman_integrations::http::HttpClientConfig;
+use riman_integrations::steam::ApiKey;
+use riman_integrations::steam::acf::AcfWorkshop;
+use riman_integrations::steam::acf_ops;
+use riman_integrations::steam::client::{SteamClient, SteamClientConfig};
+use riman_integrations::steam::cmd::{DownloadEvent, SteamCmd, SteamCmdConfig};
+use riman_integrations::steam::collection::{CollectionExpansion, extract_collection_id};
+use riman_integrations::steam::public_api::SteamPublicApi;
+use riman_integrations::steam::steamworks::{DownloadOutcome, SubscriptionOutcome};
+use riman_integrations::steam::validate_published_file_id;
+use riman_integrations::steam::worker;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -42,7 +42,7 @@ use crate::state::AppState;
 use crate::task::TaskStatus;
 
 /// 覆盖 SteamCMD 可执行文件（或含 `steamcmd(.exe)` 的目录）的环境变量。
-pub const STEAMCMD_ENV: &str = "RIMSORT_STEAMCMD";
+pub const STEAMCMD_ENV: &str = "RIMAN_STEAMCMD";
 
 /// 托管目录与安装校验期望的 SteamCMD 可执行文件名。
 pub(crate) fn steamcmd_exe_name() -> &'static str {
@@ -75,7 +75,7 @@ pub fn resolve_steamcmd(path: impl AsRef<Path>) -> PathBuf {
     path.join(CANDIDATES[0])
 }
 
-/// 读 `RIMSORT_STEAMCMD`；空串视为未配置。
+/// 读 `RIMAN_STEAMCMD`；空串视为未配置。
 pub fn steamcmd_from_env() -> Option<PathBuf> {
     let raw = std::env::var_os(STEAMCMD_ENV)?;
     let text = raw.to_string_lossy();
@@ -105,7 +105,7 @@ fn executable_on_path(name: &str) -> Option<PathBuf> {
 /// PATH → 平台常见安装目录。只在 `steamcmd_path` 为空、且 CLI / 环境变量未注入时调用。
 pub fn autodetect_steamcmd(
     paths: &Paths,
-    settings: &rimsort_core::settings::Settings,
+    settings: &riman_core::settings::Settings,
 ) -> Option<PathBuf> {
     let name = steamcmd_exe_name();
     let mut dirs: Vec<PathBuf> = Vec::new();
@@ -247,7 +247,7 @@ fn require_steamcmd(
 ) -> Result<(PathBuf, SteamSettings), ApiError> {
     let Some(executable) = executable else {
         return Err(ApiError::invalid_request(
-            "SteamCMD 不可用：未检测到 SteamCMD（可在外部集成设置 steamcmd_path、用 `rimsort serve --steamcmd <路径>`、环境变量 RIMSORT_STEAMCMD 指定，或安装托管 SteamCMD）",
+            "SteamCMD 不可用：未检测到 SteamCMD（可在外部集成设置 steamcmd_path、用 `riman serve --steamcmd <路径>`、环境变量 RIMAN_STEAMCMD 指定，或安装托管 SteamCMD）",
         ));
     };
     if !executable.is_file() {
@@ -297,7 +297,7 @@ pub struct SteamStatus {
 /// `GET /api/steam/status`：能力探测，只返回布尔值与状态枚举，不回显 key 或路径（H12）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ImportLegacySteamKeyResult {
-    /// 是否从旧版（Python RimSort）配置中找到并写入了合法 key。
+    /// 是否从旧版（Python riman）配置中找到并写入了合法 key。
     pub imported: bool,
 }
 
@@ -858,8 +858,8 @@ fn parse_pfids_body(body: &Value) -> Result<Vec<String>, String> {
 
 /// 按 SteamDB 黑名单过滤 pfid（被忽略的 id 不进入 Steamworks 原生调用）。
 fn blacklisted_pfids(state: &AppState, pfids: &[String]) -> Vec<String> {
-    let path = rimsort_core::db::db_path(&state.paths().dbs_dir(), rimsort_core::db::DbKind::Steam);
-    let Ok(db) = rimsort_core::db::load_steam_db(&path) else {
+    let path = riman_core::db::db_path(&state.paths().dbs_dir(), riman_core::db::DbKind::Steam);
+    let Ok(db) = riman_core::db::load_steam_db(&path) else {
         return Vec::new();
     };
     pfids
@@ -1442,7 +1442,7 @@ mod tests {
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or_default();
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-steam-resolve-{}-{nanos}",
+            "riman-steam-resolve-{}-{nanos}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("建临时目录");
@@ -1517,7 +1517,7 @@ mod tests {
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or_default();
         let root = std::env::temp_dir().join(format!(
-            "rimsort-steam-blacklist-{}-{nanos}",
+            "riman-steam-blacklist-{}-{nanos}",
             std::process::id()
         ));
         let paths = Paths::from_root(root.clone());

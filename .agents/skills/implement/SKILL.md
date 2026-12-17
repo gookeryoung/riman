@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Use when implementing a confirmed RimSort change. Follow existing patterns, keep the diff minimal, write tests in the same round, keep make check-fast green, and commit to main.
+description: Use when implementing a confirmed riman change. Follow existing patterns, keep the diff minimal, write tests in the same round, keep make check-fast green, and commit to main.
 ---
 
 # 实现（implement）
@@ -17,7 +17,7 @@ description: Use when implementing a confirmed RimSort change. Follow existing p
 2. **沿用现有模式**：错误处理、模块划分、命名、测试位置都以邻近代码为准。
 3. **最小 diff**：只改与任务相关的行；不顺手重排、重命名或格式化无关代码。
 4. **测试同轮**：领域逻辑加单测；HTTP 行为加 `crates/server/tests/api_e2e.rs`；
-   CLI 行为加 `crates/cli/tests/cli_e2e.rs`。测试必须隔离 `RIMSORT_HOME`，
+   CLI 行为加 `crates/cli/tests/cli_e2e.rs`。测试必须隔离 `RIMAN_HOME`，
    不联网、不访问 Steam / 游戏目录（H14）。
 5. **对齐基线**：排序与 XML 写回改动必须跑 golden / round-trip 用例（H7 / H8）。
 6. **内环**：每改完跑 `make check-fast`；红了先修根因，不堆代码。

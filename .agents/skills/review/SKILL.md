@@ -1,6 +1,6 @@
 ---
 name: review
-description: Use to review a RimSort diff for defects, edge cases and regressions. Reports findings by severity with evidence; never writes code.
+description: Use to review a riman diff for defects, edge cases and regressions. Reports findings by severity with evidence; never writes code.
 ---
 
 # 审查（review）

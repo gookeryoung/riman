@@ -6,7 +6,7 @@
 相关 ADR：ADR 0006、ADR 0012、ADR 0022、ADR 0028
 相关约束：H1、H4、H5、H6、H12、H14、H18、H19
 
-GitHub Release 模组以 `aux.db` 的 `github_mods` 表为跟踪记录：安装 / 切换先通过 GitHub Releases 选出自定义 `.zip` 资产或 `HEAD` 浅克隆，在临时目录完成校验后再替换 `local_folder/<repo>` 并写跟踪行。端点受 token 保护，位于 `ready_only` 路由，错误体沿用 `{ code, message, details }`。Release 列表缓存持久化在 `<RIMSORT_HOME>/cache/github-releases.json`（ADR 0028 P1 / ADR 0029）。
+GitHub Release 模组以 `aux.db` 的 `github_mods` 表为跟踪记录：安装 / 切换先通过 GitHub Releases 选出自定义 `.zip` 资产或 `HEAD` 浅克隆，在临时目录完成校验后再替换 `local_folder/<repo>` 并写跟踪行。端点受 token 保护，位于 `ready_only` 路由，错误体沿用 `{ code, message, details }`。Release 列表缓存持久化在 `<RIMAN_HOME>/cache/github-releases.json`（ADR 0028 P1 / ADR 0029）。
 
 ## 跟踪表（`aux.db`）
 
@@ -28,14 +28,14 @@ CREATE TABLE IF NOT EXISTS github_mods (
 );
 ```
 
-- 路径：`<RIMSORT_HOME>/dbs/aux.db`；仅新增表，不改既有表与行。
+- 路径：`<RIMAN_HOME>/dbs/aux.db`；仅新增表，不改既有表与行。
 - Rust 模型 `GitHubModEntry`（`core` 导出）：`id`、`owner_repo`、`mod_path`、`installed_version`、`installed_asset_name: Option<String>`、`installed_commit_sha: Option<String>`、`auto_update: bool`、`created_at: Option<String>`、`updated_at: Option<String>`；布尔兼容 `0/1` 与 `'true'/'false'` 文本。
 - `AuxStore` 方法：`github_mods()`、`github_mod_by_path(path)`、`upsert_github_mod(owner_repo, mod_path, installed_version, asset_name, commit_sha)`（按 `(owner_repo, mod_path)` 写入或更新，保留已有 `auto_update` 与 `created_at`，刷新 `updated_at`）、`set_github_mod_auto_update(path, bool)`、`delete_github_mod_by_path(path)`。
 - 删除联动：`AuxStore::delete` 先删 `github_mods` 中同 `mod_path` 的行，再删主行，避免外键阻塞；`POST /api/mods/delete` 仅在 `aux_db_time_limit == 0` 删除 aux 行时走到该路径，删除失败时跟踪行保留。
 
 ## Release 缓存（`cache/github-releases.json`）
 
-- 路径：`<RIMSORT_HOME>/cache/github-releases.json`（`Paths::github_releases_cache_file()`），位于 `cache/`，full 迁移不复制。
+- 路径：`<RIMAN_HOME>/cache/github-releases.json`（`Paths::github_releases_cache_file()`），位于 `cache/`，full 迁移不复制。
 - 格式：`{ "schema_version": 1, "entries": { "<owner/repo>": [Release...] } }`，`Release` 字段与 GitHub API 返回值一致；不保存 token、本机模组路径或临时目录路径。
 - 加载：`AppState` 启动时读取；文件不存在、无法解析或 `schema_version` 不为 `1` 时记日志并降级为空缓存，不阻断启动。
 - 写入：`POST /api/github/mods/check`、安装 / 切换任务成功取得 Releases 后更新内存缓存并串行落盘（写临时文件后 rename）；落盘失败只记日志，不影响当前请求结果。`GET /api/github/mods` 在重启后可直接读取缓存中的 `latest_version` / `has_update` / `releases` / `release_notes`。
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS github_mods (
 - `select_zip_asset(release, requested?)`：在自定义 ZIP 资产中筛选；未指定时 0 个 → `NoAsset`，多个 → `Multiple { count }`，恰好 1 个自动选中；指定 `asset` 时按名称精确匹配，缺失 → `NotFound`。
 - `has_update(releases, installed_version)`：无 Release 返回 `false`；`installed_version == "HEAD"` 或当前列表中找不到已装 tag 返回 `true`；否则取最新稳定版与已装 Release：两者都有非空 `published_at` 时按 ISO 字符串比较 `latest > installed`，否则回退为 tag 不相等。
 - `MAX_RELEASE_ZIP_BYTES = 64 MiB`：声明大小超过上限在解析阶段报 `github_mod.too_large`；实际下载使用 `GitHubClient::download_limited` 流式计数，超限返回 `GitHubError::TooLarge`（HTTP 映射 `github.too_large`）。
-- `backup_path_for(target)`：`<target>.rimsort_backup`；`swap_mod_directory(staged, target)`：已有目标先移到备份，再把临时目录 rename 到目标；任一步失败恢复备份并清理半成品。临时目录位于 `local_folder/.rimsort-github-*`，任务结束由 RAII 清理。
+- `backup_path_for(target)`：`<target>.riman_backup`；`swap_mod_directory(staged, target)`：已有目标先移到备份，再把临时目录 rename 到目标；任一步失败恢复备份并清理半成品。临时目录位于 `local_folder/.riman-github-*`，任务结束由 RAII 清理。
 
 ## HTTP 端点
 
@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS github_mods (
      - 其它情况：查询 Releases 并写入内存缓存；显式 tag 走 `find_release`（无匹配失败 `github_mod.release_not_found`）；省略版本取 `latest_stable_release`，无任何 Release 时回退 HEAD 浅克隆；
      - ZIP 来源：选资产、检查声明大小与 URL scheme（仅 `http` / `https`），进度 `35`「正在下载 {资产名}」，`download_limited` 写入暂存目录；
      - HEAD 来源：进度 `45`「正在克隆仓库」，凭据只经现有 `resolve_github_token` 解析后交给 `install_from_git`（depth 1）。
-  3. 进度 `70`「正在校验并安装模组」：在 `local_folder/.rimsort-github-*` 内解压 / 克隆并校验 `About/About.xml`（复用 `install_from_zip` / `install_from_git`），随后检查取消、在非覆盖模式再次检查目标冲突、`swap_mod_directory` 原子替换。
+  3. 进度 `70`「正在校验并安装模组」：在 `local_folder/.riman-github-*` 内解压 / 克隆并校验 `About/About.xml`（复用 `install_from_zip` / `install_from_git`），随后检查取消、在非覆盖模式再次检查目标冲突、`swap_mod_directory` 原子替换。
   4. 写入 / 更新 `github_mods` 行（保留 `auto_update`，HEAD 写入 `installed_commit_sha`，ZIP 写入 `installed_asset_name`，另一字段清空）；`ConvertToGit` 动作改为删除该路径的 `github_mods` 行（`reclone=false` 时不进入克隆与重扫）。
   5. 重扫当前实例；成功更新 state、推送 `mods_changed` 事件并清理 TODDS 转换标记；重扫失败仍标记任务成功并在消息后追加「（刷新模组列表失败）」。
 - 成功终态：`status = "succeeded"`，`progress = 100`，消息 `已安装模组 <repo>（<version>）` / `已切换模组 <repo> 到 <version>` / `已将 <repo> 转换为 Git 跟踪`；`detail = { "id": "<path_hash>", "owner_repo": "owner/repo", "version": "<tag>|HEAD", "asset_name": "<name>|null" }`。

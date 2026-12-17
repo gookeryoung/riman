@@ -1,6 +1,6 @@
 ---
 name: env
-description: 'Use when maintaining RimSort build/CI/dev environment: .github/, .ide/, scripts/, docs/development.md. Keep them reproducible and mutually consistent.'
+description: 'Use when maintaining riman build/CI/dev environment: .github/, .ide/, scripts/, docs/development.md. Keep them reproducible and mutually consistent.'
 ---
 
 # 环境（env）

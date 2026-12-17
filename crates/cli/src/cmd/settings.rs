@@ -1,4 +1,4 @@
-//! `rimsort settings`：设置导出 / 导入（ADR 0008 D9）。
+//! `riman settings`：设置导出 / 导入（ADR 0008 D9）。
 //!
 //! 导出的是完整文档（含 `schema_version` 与未知字段），可直接给另一台机器导入，
 //! 也可以作为排障样本。导入前自动把现有 `settings.json` 备份到
@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use rimsort_core::Paths;
-use rimsort_core::settings::{SettingsStore, Warning};
+use riman_core::Paths;
+use riman_core::settings::{SettingsStore, Warning};
 
 #[derive(Debug, Args)]
 pub struct SettingsArgs {
@@ -23,7 +23,7 @@ enum SettingsCommand {
     Export {
         /// 目标文件；父目录不存在时自动创建
         file: PathBuf,
-        /// 数据根目录；不传时按 RIMSORT_HOME > RIMSORT_DEV > 平台目录解析
+        /// 数据根目录；不传时按 RIMAN_HOME > RIMAN_DEV > 平台目录解析
         #[arg(long, value_name = "DIR")]
         data_dir: Option<PathBuf>,
     },
@@ -31,7 +31,7 @@ enum SettingsCommand {
     Import {
         /// 要导入的 JSON 文件
         file: PathBuf,
-        /// 数据根目录；不传时按 RIMSORT_HOME > RIMSORT_DEV > 平台目录解析
+        /// 数据根目录；不传时按 RIMAN_HOME > RIMAN_DEV > 平台目录解析
         #[arg(long, value_name = "DIR")]
         data_dir: Option<PathBuf>,
     },

@@ -1,6 +1,6 @@
 //! 用户数据根目录迁移（ADR 0014）。
 //!
-//! 旧默认根（Python 版 / 0.1.0 使用的平台目录）只读复制到新的 `~/.rimsort-rs`：
+//! 旧默认根（Python 版平台目录 / 0.1.x 的 `~/.rimsort-rs`）只读复制到新的 `~/.riman`：
 //! 先写同父目录的暂存目录，校验通过后原子 rename；旧根全程不修改，失败只清理暂存。
 //! 迁移报告同时作为新根的 `migration.json` 清单。
 
@@ -903,7 +903,7 @@ mod tests {
     #[test]
     fn windows_prefix_match_ignores_ascii_case() {
         let prefix = Path::new(r"C:\Users\Tester\AppData\Local\RimSort");
-        let value = r"c:\users\tester\appdata\local\rimsort\instances\Default";
+        let value = r"c:\users\tester\appdata\local\RimSort\instances\Default";
         let rewritten = rewrite_path_value(value, prefix, Path::new(r"D:\new-root"));
         assert_eq!(rewritten.as_deref(), Some(r"D:\new-root\instances\Default"));
     }

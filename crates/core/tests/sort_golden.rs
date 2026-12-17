@@ -9,8 +9,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rimsort_core::mods::{AboutXml, ListedMod, ModDependency, ModType, PackageId, Rules};
-use rimsort_core::sort::{ExternalRule, SortAlgorithm, SortError, SortOptions, Sorter};
+use riman_core::mods::{AboutXml, ListedMod, ModDependency, ModType, PackageId, Rules};
+use riman_core::sort::{ExternalRule, SortAlgorithm, SortError, SortOptions, Sorter};
 
 #[derive(serde::Deserialize)]
 struct GoldenCase {

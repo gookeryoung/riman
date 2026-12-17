@@ -1,4 +1,4 @@
-//! `rimsort` 命令行：薄封装，只做参数解析与进程编排（H5）。
+//! `riman` 命令行：薄封装，只做参数解析与进程编排（H5）。
 //!
 //! 目前落地 `serve`、`version`、`db verify`、`settings export|import`、`sort`
 //! 与 `build-db`。
@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use rimsort_core::migration;
-use rimsort_core::{CoreError, InstanceLock, ModType, Paths, ScanOptions, scan_root};
-use rimsort_server::{AppState, bind_local, serve_with_shutdown};
+use riman_core::migration;
+use riman_core::{CoreError, InstanceLock, ModType, Paths, ScanOptions, scan_root};
+use riman_server::{AppState, bind_local, serve_with_shutdown};
 
 mod cmd;
 
@@ -20,7 +20,7 @@ const EXIT_LOCKED: u8 = 3;
 const EXIT_MIGRATION_REQUIRED: u8 = 4;
 
 #[derive(Debug, Parser)]
-#[command(name = "rimsort", version, about = "RimSort 命令行")]
+#[command(name = "riman", version, about = "riman 命令行")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -45,10 +45,10 @@ enum Command {
         /// 前端构建产物目录；缺省自动查找 apps/desktop/dist
         #[arg(long = "static-dir", value_name = "DIR")]
         static_dir: Option<PathBuf>,
-        /// SteamCMD 可执行文件或安装目录；缺省读 RIMSORT_STEAMCMD
+        /// SteamCMD 可执行文件或安装目录；缺省读 RIMAN_STEAMCMD
         #[arg(long = "steamcmd", value_name = "PATH")]
         steamcmd: Option<PathBuf>,
-        /// TODDS 可执行文件或含 todds(.exe) 的目录；缺省读 RIMSORT_TODDS 或随包目录
+        /// TODDS 可执行文件或含 todds(.exe) 的目录；缺省读 RIMAN_TODDS 或随包目录
         #[arg(long = "todds", value_name = "PATH")]
         todds: Option<PathBuf>,
     },
@@ -93,7 +93,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     match cli.command {
         Command::Version => {
             let paths = Paths::resolve()?;
-            println!("rimsort {}", env!("CARGO_PKG_VERSION"));
+            println!("riman {}", env!("CARGO_PKG_VERSION"));
             println!("data {}", paths.root().display());
             println!("source {}", paths.root_source().as_str());
             Ok(ExitCode::SUCCESS)
@@ -127,7 +127,7 @@ async fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             cmd::db::run(args)
         }
         Command::SteamworksWorker { action, pfids } => Ok(ExitCode::from(
-            rimsort_integrations::steam::worker::run_worker_command(&action, &pfids),
+            riman_integrations::steam::worker::run_worker_command(&action, &pfids),
         )),
         Command::BuildDb(args) => {
             if !args.explicit_data_dir()
@@ -167,7 +167,7 @@ fn migration_gate(paths: &Paths) -> Option<ExitCode> {
     if let Some(old) = &status.pending_legacy {
         eprintln!("error: 检测到需要迁移的旧数据目录：{}", old.display());
         eprintln!(
-            "提示: 运行 `rimsort data migrate --from \"{}\"` 完成迁移，或设置 RIMSORT_HOME 指定数据根",
+            "提示: 运行 `riman data migrate --from \"{}\"` 完成迁移，或设置 RIMAN_HOME 指定数据根",
             old.display()
         );
     }
@@ -206,15 +206,15 @@ async fn serve(
     };
 
     let state = AppState::new(paths.clone());
-    state.set_player_log(rimsort_server::default_player_log_path());
+    state.set_player_log(riman_server::default_player_log_path());
     let steamcmd = match steamcmd {
-        Some(path) => Some(rimsort_server::resolve_steamcmd(path)),
-        None => rimsort_server::steamcmd_from_env(),
+        Some(path) => Some(riman_server::resolve_steamcmd(path)),
+        None => riman_server::steamcmd_from_env(),
     };
     state.set_steamcmd(steamcmd.clone());
     let todds = match todds {
-        Some(path) => Some(rimsort_server::resolve_todds(path)),
-        None => rimsort_server::todds_from_env_or_bundled(),
+        Some(path) => Some(riman_server::resolve_todds(path)),
+        None => riman_server::todds_from_env_or_bundled(),
     };
     state.set_todds(todds.clone());
     state.set_static_dir(static_dir.clone());
@@ -228,7 +228,7 @@ async fn serve(
         0
     } else if let Some(name) = instance {
         let boot =
-            rimsort_server::instance::bootstrap_named(&paths, name).map_err(anyhow::Error::msg)?;
+            riman_server::instance::bootstrap_named(&paths, name).map_err(anyhow::Error::msg)?;
         for warning in &boot.warnings {
             eprintln!("warning: {warning}");
         }
@@ -258,7 +258,7 @@ async fn serve(
     let listener = bind_local(port).await?;
     let addr = listener.local_addr()?;
 
-    println!("rimsort {}", env!("CARGO_PKG_VERSION"));
+    println!("riman {}", env!("CARGO_PKG_VERSION"));
     println!("data {}", paths.root().display());
     println!("api http://{addr}");
     println!("token {}", state.token().as_str());

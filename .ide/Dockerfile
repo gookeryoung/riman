@@ -1,4 +1,4 @@
-# RimSort 云原生 / 容器开发基础镜像。
+# riman 云原生 / 容器开发基础镜像。
 #
 # 固定 Node 22（Vite 7 与前端工具链要求现代 Node），预装 Tauri 2 在 Linux 上
 # 需要的 webkit2gtk 等系统库；Rust 工具链由 rust-toolchain.toml 在首次 cargo

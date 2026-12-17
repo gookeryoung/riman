@@ -1,7 +1,7 @@
 //! `POST /api/steamcmd/install`：托管 SteamCMD 的安装 / 重装（ADR 0024）。
 //!
 //! 只写托管目录 `<root>/steamcmd/`，不动 `settings.json` 的 `steamcmd_path` 指向的自定义路径；
-//! 下载与安全解压在 `rimsort_integrations::steam::install`，本模块只做协议校验、任务互斥与
+//! 下载与安全解压在 `riman_integrations::steam::install`，本模块只做协议校验、任务互斥与
 //! 取消 watcher（与 `git.rs` 的安装任务同形）。
 
 use std::path::PathBuf;
@@ -10,9 +10,9 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rimsort_integrations::CancelToken;
-use rimsort_integrations::Error as IntegrationError;
-use rimsort_integrations::steam::install::{self, SteamCmdInstallOptions, install_error_message};
+use riman_integrations::CancelToken;
+use riman_integrations::Error as IntegrationError;
+use riman_integrations::steam::install::{self, SteamCmdInstallOptions, install_error_message};
 use serde_json::Value;
 
 use crate::api::TaskRef;

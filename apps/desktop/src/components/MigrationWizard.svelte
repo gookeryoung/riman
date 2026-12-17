@@ -214,7 +214,7 @@
       <p>{t("migration.keep_old")}</p>
       <p>
         {t("migration.use_legacy_prefix")}
-        <code>RIMSORT_HOME={legacyRoot || "<旧目录>"}</code>
+        <code>RIMAN_HOME={legacyRoot || "<旧目录>"}</code>
       </p>
     </div>
   </div>

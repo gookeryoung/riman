@@ -1,4 +1,4 @@
-# AGENTS.md — RimSort (Rust + Tauri) 仓库工作规则
+# AGENTS.md — riman (Rust + Tauri) 仓库工作规则
 
 本文件约束本仓库全部 agent 与开发者。优先级（高 → 低）：平台与系统安全规则 > 用户当轮明确指令 > 本文件 > 个人偏好与全局 agent 配置。
 
@@ -18,7 +18,7 @@
 
 ## 1. 项目是什么（30 秒）
 
-RimSort 是 RimWorld 的跨平台模组管理器。本仓库是用 **Rust + Tauri 2** 重写 Python + PySide6 版本的迁移工程：领域层 Rust，桌面壳 Tauri，界面 Svelte 5 + TS。
+riman 是 RimWorld 的跨平台模组管理器。本仓库是用 **Rust + Tauri 2** 重写 Python + PySide6 版本的迁移工程：领域层 Rust，桌面壳 Tauri，界面 Svelte 5 + TS。
 
 三条不可破坏的约束：**安装包 ≤ 25 MB（H1）· 2000 模组扫描 ≤ 2 s / 排序 ≤ 300 ms（H3）· 排序与 Python 版对齐（H7）**。
 
@@ -69,7 +69,7 @@ RimSort 是 RimWorld 的跨平台模组管理器。本仓库是用 **Rust + Taur
 | `crates/core` | 领域层：模组模型、About.xml、排序、规则、数据库、配置、路径 | 不依赖 UI / Tauri / HTTP / 网络（H4）；可单测 |
 | `crates/integrations` | Steam WebAPI / SteamCMD / ACF、GitHub、git、TODDS 等外部适配 | 不复制领域规则（H5）；网络与子进程只在这里 |
 | `crates/server` | axum HTTP/SSE 面与静态资源 | 只做协议与装配；协议变更补 E2E |
-| `crates/cli` | `rimsort` 命令行（`serve` / `sort` / `build-db` / `db verify`） | 薄封装，不含领域逻辑 |
+| `crates/cli` | `riman` 命令行（`serve` / `sort` / `build-db` / `db verify`） | 薄封装，不含领域逻辑 |
 | `apps/desktop` | Svelte 5 + TS + Vite 界面 | 不引入 UI 框架/组件库（H2）；不进运行时 Node |
 | `apps/desktop/src-tauri` | Tauri 壳 | 独立 Cargo 项目（建 workspace 时 exclude），只做窗口、IPC 与更新 |
 | `scripts/` | 门禁与构建工具 | 不削弱校验；dry-run 友好 |
@@ -108,7 +108,7 @@ RimSort 是 RimWorld 的跨平台模组管理器。本仓库是用 **Rust + Taur
 
 - 领域逻辑加单测；HTTP 行为加 `crates/server/tests/api_e2e.rs`；CLI 行为加 `crates/cli/tests/cli_e2e.rs`。
 - 排序、XML 读写必须有 golden / round-trip 用例（H7 / H8）。
-- 测试隔离 `RIMSORT_HOME`（H14）、不联网 / 不依赖 Steam 与游戏安装、不弱化断言（H15）。
+- 测试隔离 `RIMAN_HOME`（H14）、不联网 / 不依赖 Steam 与游戏安装、不弱化断言（H15）。
 
 ### 5.5 安全与隐私
 
@@ -186,7 +186,7 @@ RimSort 是 RimWorld 的跨平台模组管理器。本仓库是用 **Rust + Taur
 ## 11. 环境与配置
 
 - 开发环境、依赖、环境变量与配置优先级见 `docs/development.md`。
-- 运行时变量：`RIMSORT_HOME`（数据目录覆盖）、`RIMSORT_DEV`（开发数据隔离）、`RIMSORT_PORT`（serve）、`RUST_LOG`。
+- 运行时变量：`RIMAN_HOME`（数据目录覆盖）、`RIMAN_DEV`（开发数据隔离）、`RIMAN_PORT`（serve）、`RUST_LOG`。
 - 配置优先级：CLI 参数 > 环境变量 > `settings.json` > 内置默认。
 
 ## 12. 修改本文件

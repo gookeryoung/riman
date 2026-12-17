@@ -1,9 +1,9 @@
 {
-  "name": "rimsort-desktop",
+  "name": "riman-desktop",
   "private": true,
   "version": "0.1.1",
   "type": "module",
-  "description": "RimSort 桌面界面（Svelte 5 + TypeScript + Vite）",
+  "description": "riman 桌面界面（Svelte 5 + TypeScript + Vite）",
   "scripts": {
     "dev": "vite --port 1420 --strictPort",
     "build": "vite build",

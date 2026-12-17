@@ -1,4 +1,4 @@
-//! `rimsort db verify` 的端到端行为（S0004 §8）：输出与退出码。
+//! `riman db verify` 的端到端行为（S0004 §8）：输出与退出码。
 //!
 //! 单独一份文件，避免与 `cli_e2e.rs`（serve / version）互相耦合：退出码 1 与 2
 //! 是这条命令的核心契约，值得独立断言。
@@ -17,7 +17,7 @@ impl TempDir {
             .expect("时间")
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "rimsort-cli-db-{tag}-{}-{unique}",
+            "riman-cli-db-{tag}-{}-{unique}",
             std::process::id()
         ));
         std::fs::create_dir_all(path.join("dbs")).expect("建目录");
@@ -36,14 +36,14 @@ impl Drop for TempDir {
 }
 
 fn verify(data_dir: &Path, target: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rimsort"))
+    Command::new(env!("CARGO_BIN_EXE_riman"))
         .arg("db")
         .arg("verify")
         .arg(target)
         .arg("--data-dir")
         .arg(data_dir)
         .output()
-        .expect("运行 rimsort")
+        .expect("运行 riman")
 }
 
 fn code(output: &Output) -> i32 {

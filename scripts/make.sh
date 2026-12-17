@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RimSort 本地任务入口：Makefile 只做目标映射，实际逻辑都在这里。
+# riman 本地任务入口：Makefile 只做目标映射，实际逻辑都在这里。
 # 兼容 Windows（Git Bash）与 Linux；CI 直接调用同名目标。
 #
 # 约定：
@@ -29,7 +29,7 @@ pick_node() {
   command -v node 2>/dev/null || true
 }
 
-NODE="${RIMSORT_NODE:-$(pick_node)}"
+NODE="${RIMAN_NODE:-$(pick_node)}"
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
@@ -65,7 +65,7 @@ skip_step() { printf '  skip %-16s %s\n' "$1" "$2"; }
 
 require_node() {
   if [ -z "$NODE" ] || [ ! -x "$NODE" ]; then
-    printf '  FAIL %-16s %s\n' "node" "找不到可用的 node（可用 RIMSORT_NODE 指定）"
+    printf '  FAIL %-16s %s\n' "node" "找不到可用的 node（可用 RIMAN_NODE 指定）"
     RC=1
     return 1
   fi
@@ -76,7 +76,7 @@ require_node() {
 
 cmd_help() {
   cat <<'EOF'
-RimSort 开发任务入口（make <target>）
+riman 开发任务入口（make <target>）
 
 开工 / 内环
   help              显示本帮助
@@ -180,7 +180,7 @@ cmd_bench() {
   mkdir -p "$BENCH_OUT"
   for bench in sort scan save import check mods_config db logs; do
     printf '\n基准 %s\n' "$bench"
-    cargo bench -p rimsort-core --bench "$bench" -- \
+    cargo bench -p riman-core --bench "$bench" -- \
       "$@" --out "$BENCH_OUT/$bench.json" --runs "$BENCH_RUNS" || rc=1
   done
   return $rc
@@ -323,7 +323,7 @@ cmd_hooks() {
 }
 
 cmd_preflight() {
-  printf 'RimSort preflight\n'
+  printf 'riman preflight\n'
   printf '  目录   %s\n' "$ROOT"
   printf '  版本   %s\n' "$(version_string)"
   printf '  分支   %s\n' "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '(未初始化 git)')"

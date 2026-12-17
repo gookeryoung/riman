@@ -180,11 +180,11 @@ pub fn has_update(releases: &[Release], installed_version: &str) -> bool {
     }
 }
 
-/// 备份目录：`<parent>/<name>.rimsort_backup`（与 Python 版一致）。
+/// 备份目录：`<parent>/<name>.riman_backup`（与 Python 版一致）。
 pub fn backup_path_for(target: &Path) -> Option<PathBuf> {
     let parent = target.parent()?;
     let name = target.file_name()?.to_string_lossy();
-    Some(parent.join(format!("{name}.rimsort_backup")))
+    Some(parent.join(format!("{name}.riman_backup")))
 }
 
 /// 用已校验的 `staged` 目录原子替换 `target`；失败时恢复原目录。

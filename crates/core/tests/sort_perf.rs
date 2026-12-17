@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use common::listed;
-use rimsort_core::mods::ListedMod;
-use rimsort_core::sort::{SortAlgorithm, Sorter};
+use riman_core::mods::ListedMod;
+use riman_core::sort::{SortAlgorithm, Sorter};
 
 const MOD_COUNT: usize = 2000;
 const EDGES: [usize; 3] = [1, 3, 7];
@@ -29,7 +29,7 @@ fn build_mods() -> Vec<ListedMod> {
                         about
                             .rules
                             .load_after
-                            .push(rimsort_core::mods::PackageId::new(format!(
+                            .push(riman_core::mods::PackageId::new(format!(
                                 "perf.mod.{:04}",
                                 index - gap
                             )));

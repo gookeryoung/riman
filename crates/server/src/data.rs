@@ -7,8 +7,8 @@ use std::path::PathBuf;
 
 use axum::Json;
 use axum::extract::State;
-use rimsort_core::Paths;
-use rimsort_core::migration::{self, MigrationMode, MigrationReport};
+use riman_core::Paths;
+use riman_core::migration::{self, MigrationMode, MigrationReport};
 use serde::Serialize;
 use serde_json::Value;
 

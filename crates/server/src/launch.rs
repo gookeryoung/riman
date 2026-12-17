@@ -7,8 +7,8 @@
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rimsort_core::backups::backup_saves;
-use rimsort_integrations::steam::launch::launch_game;
+use riman_core::backups::backup_saves;
+use riman_integrations::steam::launch::launch_game;
 use serde_json::{Value, json};
 
 use crate::api::TaskRef;
@@ -148,7 +148,7 @@ async fn run_launch(state: AppState, task_id: String, instance: InstanceRuntime)
         let enabled = summary.steam_client_integration;
         let target_folder = game_folder.clone();
         let appid_detail = match tokio::task::spawn_blocking(move || {
-            rimsort_integrations::steam::launch::sync_steam_appid_txt(&target_folder, enabled)
+            riman_integrations::steam::launch::sync_steam_appid_txt(&target_folder, enabled)
         })
         .await
         {
@@ -180,7 +180,7 @@ async fn run_launch(state: AppState, task_id: String, instance: InstanceRuntime)
                 .await
                 .map_err(|error| error.to_string()),
             LaunchRequest::Direct { game_folder, args } => {
-                rimsort_integrations::launch::launch_direct(game_folder, args)
+                riman_integrations::launch::launch_direct(game_folder, args)
                     .await
                     .map_err(|error| error.to_string())
             }

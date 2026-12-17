@@ -8,7 +8,7 @@
 //! - [`merge_workshop_items`]：合并 Steam 客户端与 SteamCMD 两个来源的条目（SteamCMD 优先）。
 //!
 //! 与 Python 版的刻意差异：
-//! - 写盘统一走 [`rimsort_core::fs::atomic_write`]（H9）；写失败时旧文件保持原样；
+//! - 写盘统一走 [`riman_core::fs::atomic_write`]（H9）；写失败时旧文件保持原样；
 //! - 写回时转义 `\\`、`\"`、换行、制表符（Python 版直接拼接字符串）；
 //! - [`purge_mods`] 没匹配到任何条目时不重写文件（Python 版总是重写）；
 //! - 读取到缺失或无法解析的 ACF 时返回空报告而不是抛异常（沿用 Python 的静默跳过口径）。
@@ -434,7 +434,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-acf-ops-{tag}-{}-{}",
+            "riman-acf-ops-{tag}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

@@ -14,14 +14,14 @@ use std::path::Path;
 use axum::Json;
 use axum::extract::State;
 use futures_util::future::join_all;
-use rimsort_core::availability::{
+use riman_core::availability::{
     AVAILABILITY_SCHEMA_VERSION, AvailabilityRecord, AvailabilitySnapshot, AvailabilityStatus,
     instance_paths_fingerprint, load_availability_file, save_availability_file, source_fingerprint,
 };
-use rimsort_core::db::source::{
+use riman_core::db::source::{
     external_repo_dir_name, is_configured_file_source, is_disabled_source,
 };
-use rimsort_core::{Instance, Paths, Settings, SettingsStore, has_rimworld_executable};
+use riman_core::{Instance, Paths, Settings, SettingsStore, has_rimworld_executable};
 use serde::Serialize;
 
 use crate::api::{validate_download_url, validate_git_repo_url};
@@ -483,7 +483,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-settings-availability-{tag}-{}-{}",
+            "riman-settings-availability-{tag}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

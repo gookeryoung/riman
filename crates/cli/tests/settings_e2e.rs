@@ -1,4 +1,4 @@
-//! `rimsort settings export|import` 的端到端行为（ADR 0008 D9）：导出文件可导入、
+//! `riman settings export|import` 的端到端行为（ADR 0008 D9）：导出文件可导入、
 //! 导入前有备份、未知字段不丢。
 
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ impl TempDir {
             .expect("时间")
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "rimsort-cli-settings-{tag}-{}-{unique}",
+            "riman-cli-settings-{tag}-{}-{unique}",
             std::process::id()
         ));
         std::fs::create_dir_all(&path).expect("建目录");
@@ -34,10 +34,10 @@ impl Drop for TempDir {
 }
 
 fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_rimsort"))
+    Command::new(env!("CARGO_BIN_EXE_riman"))
         .args(args)
         .output()
-        .expect("运行 rimsort")
+        .expect("运行 riman")
 }
 
 fn stdout(output: &Output) -> String {

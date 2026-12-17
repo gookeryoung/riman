@@ -14,9 +14,9 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
-rimsort-core = { path = "crates/core" }
-rimsort-integrations = { path = "crates/integrations" }
-rimsort-server = { path = "crates/server" }
+riman-core = { path = "crates/core" }
+riman-integrations = { path = "crates/integrations" }
+riman-server = { path = "crates/server" }
 
 [workspace.lints.rust]
 # H6：非测试代码不使用 unsafe；用编译器把这条约束钉死。

@@ -12,18 +12,18 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use axum::Json;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
-use rimsort_core::hash::path_hash;
-use rimsort_core::{AuxStore, GitHubModEntry, Paths, SettingsStore};
-use rimsort_integrations::CancelToken;
-use rimsort_integrations::git::install::{InstallOptions, install_from_git, install_from_zip};
-use rimsort_integrations::git::{BasicCredentials, GitError, GitErrorKind, GitOptions};
-use rimsort_integrations::github::auth::ResolvedToken;
-use rimsort_integrations::github::mods::{
+use riman_core::hash::path_hash;
+use riman_core::{AuxStore, GitHubModEntry, Paths, SettingsStore};
+use riman_integrations::CancelToken;
+use riman_integrations::git::install::{InstallOptions, install_from_git, install_from_zip};
+use riman_integrations::git::{BasicCredentials, GitError, GitErrorKind, GitOptions};
+use riman_integrations::github::auth::ResolvedToken;
+use riman_integrations::github::mods::{
     AssetSelection, GitHubRepoRef, MAX_RELEASE_ZIP_BYTES, Url as HttpUrl, find_release, has_update,
     is_custom_zip_asset, latest_stable_release, parse_github_repo, select_zip_asset,
     swap_mod_directory,
 };
-use rimsort_integrations::github::{
+use riman_integrations::github::{
     GitHubClient, GitHubConfig, GitHubError, Release as GitHubRelease,
 };
 use serde::{Deserialize, Serialize};
@@ -689,7 +689,7 @@ impl StagingDir {
             .as_nanos();
         for attempt in 0..32u32 {
             let path = parent.join(format!(
-                ".rimsort-github-{}-{nanos}-{attempt}",
+                ".riman-github-{}-{nanos}-{attempt}",
                 std::process::id()
             ));
             match fs::create_dir(&path) {
@@ -1252,10 +1252,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("时间")
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "rimsort-github-head-{}-{nanos}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("riman-github-head-{}-{nanos}", std::process::id()));
         let local = root.join("game").join("Mods");
         fs::create_dir_all(&local).expect("建本地模组目录");
         let settings_doc = json!({
@@ -1286,7 +1284,7 @@ mod tests {
         index.write().expect("写索引");
         let tree_id = index.write_tree().expect("写树");
         let tree = repo.find_tree(tree_id).expect("读树");
-        let signature = git2::Signature::now("RimSort Test", "test@example.com").expect("签名");
+        let signature = git2::Signature::now("riman Test", "test@example.com").expect("签名");
         repo.commit(Some("HEAD"), &signature, &signature, "init", &tree, &[])
             .expect("提交");
 
@@ -1333,7 +1331,7 @@ mod tests {
             "head"
         );
         assert!(local.join("Repo").join("About").join("About.xml").is_file());
-        assert!(!local.join("Repo.rimsort_backup").exists());
+        assert!(!local.join("Repo.riman_backup").exists());
         let store = AuxStore::open(root.join("dbs").join("aux.db")).expect("aux");
         let entries = store.github_mods().expect("跟踪行");
         assert_eq!(entries.len(), 1);

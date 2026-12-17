@@ -6,7 +6,7 @@
 //! 调用都放在短命子进程里执行：由当前可执行文件的隐藏子命令 `steamworks-worker` 启动，
 //! 完成一次性动作并打印一行 JSON 后退出，Steam 随即提交清理。
 //!
-//! 子进程结果协议：stdout 打印一行 `RIMSORT_STEAMWORKS_RESULT {json}`，其中 JSON 为
+//! 子进程结果协议：stdout 打印一行 `RIMAN_STEAMWORKS_RESULT {json}`，其中 JSON 为
 //! `{ "ok": bool, "detail": ..., "error": ... }`。
 
 use std::collections::BTreeMap;
@@ -21,9 +21,9 @@ use super::RIMWORLD_APP_ID;
 use super::steamworks::{Steamworks, SteamworksStatus};
 
 /// 子进程结果行前缀。
-pub const RESULT_PREFIX: &str = "RIMSORT_STEAMWORKS_RESULT ";
+pub const RESULT_PREFIX: &str = "RIMAN_STEAMWORKS_RESULT ";
 /// 指定 worker 可执行文件的环境变量（缺省用当前可执行文件）。
-pub const WORKER_ENV: &str = "RIMSORT_STEAMWORKS_WORKER";
+pub const WORKER_ENV: &str = "RIMAN_STEAMWORKS_WORKER";
 
 /// 串行化父进程里的子进程调用，避免多个任务同时初始化 Steamworks。
 static WORKER_LOCK: Mutex<()> = Mutex::new(());
@@ -70,7 +70,7 @@ pub fn app_dependencies(pfids: &[String]) -> Result<BTreeMap<String, Vec<u32>>, 
     serde_json::from_value(dependencies).map_err(|error| format!("解析 DLC 依赖结果失败：{error}"))
 }
 
-/// 隐藏子命令 `rimsort steamworks-worker <action> [pfid...]` 的入口：打印结果行并返回退出码。
+/// 隐藏子命令 `riman steamworks-worker <action> [pfid...]` 的入口：打印结果行并返回退出码。
 pub fn run_worker_command(action: &str, pfids: &[String]) -> u8 {
     let result = execute_worker(action, pfids);
     let succeeded = result.is_ok();
@@ -215,9 +215,9 @@ mod tests {
     #[test]
     fn parse_worker_output_reads_result_line() {
         let result = parse_worker_output(
-            Path::new("rimsort"),
+            Path::new("riman"),
             &output(
-                "noise\nRIMSORT_STEAMWORKS_RESULT {\"ok\":true,\"detail\":{\"results\":[]}}\n",
+                "noise\nRIMAN_STEAMWORKS_RESULT {\"ok\":true,\"detail\":{\"results\":[]}}\n",
                 "",
                 0,
             ),
@@ -229,9 +229,9 @@ mod tests {
     #[test]
     fn parse_worker_output_surfaces_worker_error() {
         let error = parse_worker_output(
-            Path::new("rimsort"),
+            Path::new("riman"),
             &output(
-                "RIMSORT_STEAMWORKS_RESULT {\"ok\":false,\"error\":\"Steam 未运行\"}\n",
+                "RIMAN_STEAMWORKS_RESULT {\"ok\":false,\"error\":\"Steam 未运行\"}\n",
                 "",
                 1,
             ),
@@ -242,7 +242,7 @@ mod tests {
 
     #[test]
     fn parse_worker_output_reports_missing_result_line() {
-        let error = parse_worker_output(Path::new("rimsort"), &output("", "crash", 2))
+        let error = parse_worker_output(Path::new("riman"), &output("", "crash", 2))
             .expect_err("缺少结果行应报错");
         assert!(error.contains("退出码 2"), "{error}");
         assert!(error.contains("crash"), "{error}");

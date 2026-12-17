@@ -3147,7 +3147,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "rimsort-core"
+name = "riman-core"
 version = "0.1.1"
 dependencies = [
  "flate2",
@@ -3162,19 +3162,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "rimsort-desktop"
+name = "riman-desktop"
 version = "0.1.1"
 dependencies = [
  "rfd",
- "rimsort-core",
- "rimsort-server",
+ "riman-core",
+ "riman-server",
  "tauri",
  "tauri-build",
  "tokio",
 ]
 
 [[package]]
-name = "rimsort-integrations"
+name = "riman-integrations"
 version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
@@ -3182,8 +3182,8 @@ dependencies = [
  "keyring",
  "png",
  "reqwest 0.12.28",
- "rimsort-core",
- "rimsort-steamworks-ffi",
+ "riman-core",
+ "riman-steamworks-ffi",
  "rusty_dds",
  "serde",
  "serde_json",
@@ -3198,21 +3198,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "rimsort-server"
+name = "riman-server"
 version = "0.1.1"
 dependencies = [
  "axum",
  "futures-util",
- "rimsort-core",
- "rimsort-integrations",
+ "riman-core",
+ "riman-integrations",
  "serde",
  "serde_json",
  "tokio",
  "tracing",
+ "zip",
 ]
 
 [[package]]
-name = "rimsort-steamworks-ffi"
+name = "riman-steamworks-ffi"
 version = "0.1.0"
 dependencies = [
  "steamworks",

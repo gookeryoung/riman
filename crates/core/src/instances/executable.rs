@@ -66,7 +66,7 @@ mod tests {
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or_default();
         std::env::temp_dir().join(format!(
-            "rimsort-game-exe-{tag}-{}-{nanos}",
+            "riman-game-exe-{tag}-{}-{nanos}",
             std::process::id()
         ))
     }

@@ -296,9 +296,9 @@ fn escape_component(raw: &str) -> String {
 /// 原子写回 ACF 文档；把 core 的 IO 错误还原成集成层的 [`Error::Io`]。
 pub(crate) fn write_document(path: &Path, document: &AcfWorkshop) -> Result<()> {
     let text = document.to_acf_string();
-    rimsort_core::fs::atomic_write(path, text.as_bytes()).map_err(|error| {
+    riman_core::fs::atomic_write(path, text.as_bytes()).map_err(|error| {
         let source = match error {
-            rimsort_core::CoreError::Io { source, .. } => source,
+            riman_core::CoreError::Io { source, .. } => source,
             other => std::io::Error::other(other.to_string()),
         };
         Error::io(path, source)
@@ -606,7 +606,7 @@ mod tests {
     #[test]
     fn write_to_file_roundtrips_atomically() {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-acf-{}-{}",
+            "riman-acf-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

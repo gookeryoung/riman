@@ -8,9 +8,9 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use rimsort_core::check::check;
-use rimsort_core::mods::{AboutXml, ListedMod, ModDependency, ModType, PackageId, Rules};
-use rimsort_core::sort::SortOptions;
+use riman_core::check::check;
+use riman_core::mods::{AboutXml, ListedMod, ModDependency, ModType, PackageId, Rules};
+use riman_core::sort::SortOptions;
 
 const MOD_COUNT: usize = 2000;
 const BUDGET_MS: f64 = 100.0;
@@ -50,7 +50,7 @@ fn synthetic_mods() -> Vec<ListedMod> {
             about: Some(AboutXml {
                 package_id: PackageId::new(format!("bench.mod{index:04}")),
                 name: format!("Bench Mod {index:04}"),
-                authors: vec!["RimSort Bench".to_string()],
+                authors: vec!["riman Bench".to_string()],
                 mod_version: Some("1.0".to_string()),
                 supported_versions: vec!["1.5".to_string()],
                 url: None,

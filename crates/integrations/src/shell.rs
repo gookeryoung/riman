@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn missing_path_is_reported_as_launch_error() {
-        let error = open_path(Path::new("/definitely/not/here/rimsort.txt"), false)
+        let error = open_path(Path::new("/definitely/not/here/riman.txt"), false)
             .expect_err("不存在的路径应报错");
         assert!(matches!(error, Error::Launch { .. }));
     }

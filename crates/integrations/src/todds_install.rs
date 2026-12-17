@@ -3,7 +3,7 @@
 //! 与 SteamCMD 同形：从 GitHub 最新 release 选择当前平台资产（只支持官方发布的
 //! Windows / Linux x86_64 / macOS 包），下载 ZIP 到临时文件，严格解压到暂存目录，
 //! 校验 `todds(.exe)` 后原子替换托管目录 `<数据根>/todds/`；失败 / 取消保留旧安装。
-//! 版本号写在托管目录的 `.rimsort-version` 文件里，供更新检查比较。
+//! 版本号写在托管目录的 `.riman-version` 文件里，供更新检查比较。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,7 +21,9 @@ pub const RELEASE_OWNER: &str = "todds-encoder";
 /// TODDS 官方仓库名。
 pub const RELEASE_REPO: &str = "todds";
 /// 托管目录中的版本标记文件。
-pub const VERSION_FILE: &str = ".rimsort-version";
+pub const VERSION_FILE: &str = ".riman-version";
+/// 更名前（RimSort 时期）的版本标记文件；只读兼容，避免老托管安装被当成未安装（ADR 0033）。
+pub const LEGACY_VERSION_FILE: &str = ".rimsort-version";
 /// 单次下载上限：64 MiB（官方压缩包约 2–4 MiB）。
 pub const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;
 /// 解压上限：2000 条目 / 256 MiB。
@@ -304,14 +306,18 @@ impl Drop for DirGuard {
     }
 }
 
-/// 读取托管目录中的版本标记；缺失或非法时返回 `None`。
+/// 读取托管目录中的版本标记；优先新标记，缺失时回退旧标记（ADR 0033）。
 pub fn installed_version(destination: &Path) -> Option<String> {
-    let raw = fs::read_to_string(destination.join(VERSION_FILE)).ok()?;
-    let value = raw.trim();
-    if value.is_empty() || value.len() > 64 || value.chars().any(char::is_control) {
-        return None;
+    for name in [VERSION_FILE, LEGACY_VERSION_FILE] {
+        let Ok(raw) = fs::read_to_string(destination.join(name)) else {
+            continue;
+        };
+        let value = raw.trim();
+        if !value.is_empty() && value.len() <= 64 && !value.chars().any(char::is_control) {
+            return Some(value.to_string());
+        }
     }
-    Some(value.to_string())
+    None
 }
 
 /// 把集成层错误归入安装任务消息（`ToddsInstall` 已带前缀，其余补前缀）。
@@ -329,7 +335,7 @@ mod tests {
 
     fn temp_root(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-todds-install-{tag}-{}-{}",
+            "riman-todds-install-{tag}-{}-{}",
             std::process::id(),
             unique_suffix()
         ));
@@ -379,6 +385,20 @@ mod tests {
         assert_eq!(select_asset_name("0.4.1", "android", "x86_64"), None);
         assert_eq!(select_asset_name("", "windows", "x86_64"), None);
         assert_eq!(select_asset_name("0.4\n1", "windows", "x86_64"), None);
+    }
+
+    #[test]
+    fn installed_version_reads_legacy_marker_when_new_marker_absent() {
+        let root = temp_root("legacy-version");
+        fs::write(root.join(LEGACY_VERSION_FILE), "0.3.2\n").expect("写旧版本标记");
+        assert_eq!(installed_version(&root).as_deref(), Some("0.3.2"));
+        fs::write(root.join(VERSION_FILE), "0.4.1\n").expect("写新版本标记");
+        assert_eq!(
+            installed_version(&root).as_deref(),
+            Some("0.4.1"),
+            "新标记优先于旧标记"
+        );
+        fs::remove_dir_all(&root).ok();
     }
 
     #[test]

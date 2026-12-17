@@ -96,8 +96,8 @@ pub struct SortResult {
 /// ```no_run
 /// # use std::collections::BTreeSet;
 /// # use std::path::PathBuf;
-/// # use rimsort_core::mods::ListedMod;
-/// # use rimsort_core::sort::{SortAlgorithm, Sorter};
+/// # use riman_core::mods::ListedMod;
+/// # use riman_core::sort::{SortAlgorithm, Sorter};
 /// # fn demo(mods: &[ListedMod], active: &BTreeSet<PathBuf>) {
 /// let result = Sorter::new(mods, active)
 ///     .with_algorithm(SortAlgorithm::Topological)

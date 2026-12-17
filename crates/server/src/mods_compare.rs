@@ -7,8 +7,8 @@ use std::io::Read;
 use std::path::Path;
 use std::time::SystemTime;
 
-use rimsort_core::ListedMod;
-use rimsort_core::parse_save_mod_ids;
+use riman_core::ListedMod;
+use riman_core::parse_save_mod_ids;
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

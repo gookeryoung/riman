@@ -1,6 +1,6 @@
 [package]
-name = "rimsort-integrations"
-description = "RimSort 外部适配层：Steam、SteamCMD、GitHub、git、TODDS、内置纹理编码"
+name = "riman-integrations"
+description = "riman 外部适配层：Steam、SteamCMD、GitHub、git、TODDS、内置纹理编码"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,7 +17,7 @@ default = ["keyring-store"]
 keyring-store = ["dep:keyring"]
 # 可选 Steamworks 通道（ADR 0005 P2 / D4）：默认不编译，避免 ABI 与打包硬依赖。
 # 打开后增加约 310 KB 的 steam_api64.dll（Windows）并需要 Steam 客户端运行。
-steamworks = ["dep:steamworks", "dep:rimsort-steamworks-ffi"]
+steamworks = ["dep:steamworks", "dep:riman-steamworks-ffi"]
 
 [dependencies]
 base64 = "0.22"
@@ -25,8 +25,8 @@ git2 = "0.21"
 keyring = { version = "3.6", default-features = false, features = ["windows-native", "apple-native"], optional = true }
 png = "0.18.1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
-rimsort-core = { path = "../core" }
-rimsort-steamworks-ffi = { path = "../steamworks-ffi", optional = true }
+riman-core = { path = "../core" }
+riman-steamworks-ffi = { path = "../steamworks-ffi", optional = true }
 rusty_dds = { version = "0.11.6", default-features = false, features = ["encode"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

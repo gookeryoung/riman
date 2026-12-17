@@ -1,8 +1,8 @@
-//! RimSort 领域层。
+//! riman 领域层。
 //!
 //! 这层只依赖 serde / quick-xml / thiserror / tracing / rayon 一类的库，
 //! 不出现 Tauri、axum、reqwest、tokio 运行时（H4，ADR 0001 I1）：
-//! `cargo tree -p rimsort-core` 与 `scripts/check-deps.mjs` 一起守住这条边界。
+//! `cargo tree -p riman-core` 与 `scripts/check-deps.mjs` 一起守住这条边界。
 //!
 //! 当前落地的是 ADR 0001 的 P0：模组模型、About.xml 读取、扫描、错误模型，
 //! 以及所有落盘要经过的路径 / 原子写基础设施（ADR 0001 I2）；

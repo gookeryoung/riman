@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use rimsort_core::parse_save_mod_ids;
+use riman_core::parse_save_mod_ids;
 
 #[test]
 fn parses_mod_ids_from_save_fixture() {

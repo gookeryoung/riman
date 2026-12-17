@@ -29,7 +29,7 @@ pub enum CoreError {
     #[error("缺少必填字段 `{field}`：{path}")]
     MissingField { path: PathBuf, field: &'static str },
 
-    #[error("另一个 RimSort 实例正在使用 {path}")]
+    #[error("另一个 riman 实例正在使用 {path}")]
     InstanceLocked { path: PathBuf },
 }
 

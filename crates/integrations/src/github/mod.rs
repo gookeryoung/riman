@@ -1001,7 +1001,7 @@ mod tests {
 
     #[test]
     fn validates_repository_slugs() {
-        assert!(validate_slug("RimSort", "repo").is_ok());
+        assert!(validate_slug("riman", "repo").is_ok());
         assert!(validate_slug("rimworld-versions", "repo").is_ok());
         assert!(validate_slug("bad/name", "repo").is_err());
         assert!(validate_slug("", "repo").is_err());

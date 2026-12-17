@@ -325,7 +325,7 @@ mod tests {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let seq = SEQ.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "rimsort-core-textures-{tag}-{}-{seq}",
+            "riman-core-textures-{tag}-{}-{seq}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&root);

@@ -10,7 +10,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rimsort_core::analyze_player_log;
+use riman_core::analyze_player_log;
 
 const LOG_LINES: usize = 60_000;
 const BUDGET_MS: f64 = 60.0;
@@ -21,7 +21,7 @@ fn temp_file() -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     std::env::temp_dir().join(format!(
-        "rimsort-bench-log-{}-{stamp}.log",
+        "riman-bench-log-{}-{stamp}.log",
         std::process::id()
     ))
 }

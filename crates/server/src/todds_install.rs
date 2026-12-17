@@ -1,7 +1,7 @@
 //! TODDS 下载安装 / 更新、更新检查与打开文件夹（ADR 0024）。
 //!
 //! 只写托管目录 `<root>/todds/`，不改 `settings.json` 的 `todds_path` 指向的自定义路径；
-//! 下载与严格解压在 `rimsort_integrations::todds_install`，release 查询复用 GitHub 适配层
+//! 下载与严格解压在 `riman_integrations::todds_install`，release 查询复用 GitHub 适配层
 //! （基地址来自 `AppState::github_base()`，测试指向本地 stub）。
 
 use std::path::{Path, PathBuf};
@@ -10,9 +10,9 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
-use rimsort_integrations::CancelToken;
-use rimsort_integrations::Error as IntegrationError;
-use rimsort_integrations::todds_install::{self, ToddsInstallOptions, install_error_message};
+use riman_integrations::CancelToken;
+use riman_integrations::Error as IntegrationError;
+use riman_integrations::todds_install::{self, ToddsInstallOptions, install_error_message};
 use serde::Serialize;
 use serde_json::Value;
 

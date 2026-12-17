@@ -2,7 +2,7 @@
 //!
 //! 所有写操作统一走 `202 + task_id`，任务 kind = `instance`；响应与任务 detail 只含
 //! 实例名 / 受管归档文件名 / 数量，不回显本机绝对路径（H12）。删除与覆盖恢复只触碰
-//! `<RIMSORT_HOME>/instances/<name>` 与受管归档目录，绝不删除外部游戏 / 模组目录。
+//! `<RIMAN_HOME>/instances/<name>` 与受管归档目录，绝不删除外部游戏 / 模组目录。
 
 use std::fs;
 use std::io::{Read as _, Write as _};
@@ -12,10 +12,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use axum::Json;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::StatusCode;
-use rimsort_core::settings::{Settings, Warning};
-use rimsort_core::{Instance, Paths, SettingsStore};
-use rimsort_integrations::CancelToken;
-use rimsort_integrations::archive::{ExtractLimits, extract_zip_strict};
+use riman_core::settings::{Settings, Warning};
+use riman_core::{Instance, Paths, SettingsStore};
+use riman_integrations::CancelToken;
+use riman_integrations::archive::{ExtractLimits, extract_zip_strict};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -34,7 +34,15 @@ const INSTANCE_TASK_KINDS: &[&str] = &[
     "github-mod",
     "instance",
 ];
-const ARCHIVE_MANIFEST: &str = "rimsort-instance.json";
+const ARCHIVE_MANIFEST: &str = "riman-instance.json";
+/// 更名前（RimSort 时期）的归档清单文件名；恢复时只读兼容旧归档（ADR 0033）。
+const LEGACY_ARCHIVE_MANIFEST: &str = "rimsort-instance.json";
+
+/// 读取归档清单：优先新文件名，缺失时回退旧文件名（只读兼容，ADR 0033）。
+fn read_archive_manifest(extracted: &Path) -> std::io::Result<Vec<u8>> {
+    fs::read(extracted.join(ARCHIVE_MANIFEST))
+        .or_else(|_| fs::read(extracted.join(LEGACY_ARCHIVE_MANIFEST)))
+}
 const ARCHIVE_WORKSPACE: &str = "workspace";
 const ARCHIVE_SCHEMA_VERSION: u32 = 1;
 const INSTANCE_ARCHIVE_LIMITS: ExtractLimits = ExtractLimits {
@@ -1165,8 +1173,7 @@ fn restore_instance_task(
         .map_err(|_| Failure::InvalidArchive)?;
     check_cancel(cancel)?;
 
-    let manifest_path = extracted.join(ARCHIVE_MANIFEST);
-    let manifest_bytes = fs::read(&manifest_path).map_err(|_| Failure::InvalidArchive)?;
+    let manifest_bytes = read_archive_manifest(&extracted).map_err(|_| Failure::InvalidArchive)?;
     let manifest: ArchiveManifest =
         serde_json::from_slice(&manifest_bytes).map_err(|_| Failure::InvalidArchive)?;
     if manifest.schema_version != ARCHIVE_SCHEMA_VERSION {
@@ -1391,8 +1398,33 @@ mod tests {
     }
 
     #[test]
+    fn archive_manifest_accepts_legacy_name() {
+        let base = std::env::temp_dir().join(format!(
+            "riman-manifest-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).expect("建临时目录");
+        fs::write(base.join(LEGACY_ARCHIVE_MANIFEST), b"{\"legacy\":true}").expect("写旧清单");
+        assert_eq!(
+            read_archive_manifest(&base).expect("读取旧清单"),
+            b"{\"legacy\":true}"
+        );
+        fs::write(base.join(ARCHIVE_MANIFEST), b"{\"current\":true}").expect("写新清单");
+        assert_eq!(
+            read_archive_manifest(&base).expect("读取新清单"),
+            b"{\"current\":true}"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn rewrite_under_replaces_prefix_only() {
-        let base = std::env::temp_dir().join("rimsort-rewrite-test");
+        let base = std::env::temp_dir().join("riman-rewrite-test");
         let old = base.join("instances").join("Old");
         let new = base.join("instances").join("New");
         assert_eq!(

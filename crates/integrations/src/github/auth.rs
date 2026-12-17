@@ -62,15 +62,20 @@ pub fn resolve_token(
     settings_token: Option<&str>,
     env_token: Option<&str>,
 ) -> ResolvedToken {
-    if !account.trim().is_empty()
-        && let Ok(Some(secret)) = store.get(crate::secret::KEYRING_SERVICE, account.trim())
-    {
-        let secret = secret.trim();
-        if !secret.is_empty() {
-            return ResolvedToken {
-                token: Some(SecretToken::new(secret)),
-                source: TokenSource::Keyring,
-            };
+    if !account.trim().is_empty() {
+        for service in [
+            crate::secret::KEYRING_SERVICE,
+            crate::secret::LEGACY_KEYRING_SERVICE,
+        ] {
+            if let Ok(Some(secret)) = store.get(service, account.trim()) {
+                let secret = secret.trim();
+                if !secret.is_empty() {
+                    return ResolvedToken {
+                        token: Some(SecretToken::new(secret)),
+                        source: TokenSource::Keyring,
+                    };
+                }
+            }
         }
     }
 
@@ -144,6 +149,24 @@ mod tests {
         let resolved = resolve_token(&store, "octocat", Some("from-settings"), Some("from-env"));
         assert_eq!(resolved.source, TokenSource::Keyring);
         assert_eq!(resolved.token.expect("token").expose(), "from-keyring");
+    }
+
+    #[test]
+    fn legacy_keyring_service_still_resolves() {
+        let store = MemoryStore::new();
+        store
+            .set(
+                crate::secret::LEGACY_KEYRING_SERVICE,
+                "octocat",
+                "from-legacy-keyring",
+            )
+            .expect("预置旧服务名");
+        let resolved = resolve_token(&store, "octocat", Some("from-settings"), None);
+        assert_eq!(resolved.source, TokenSource::Keyring);
+        assert_eq!(
+            resolved.token.expect("token").expose(),
+            "from-legacy-keyring"
+        );
     }
 
     #[test]

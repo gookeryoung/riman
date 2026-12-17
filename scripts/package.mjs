@@ -46,7 +46,7 @@ const OS_ALIAS = { win32: "windows", linux: "linux" };
 
 /**
  * 交付矩阵的唯一实现：目标平台 + 架构 + 版本 → 打包命令与产物清单。
- * 产物名格式 `RimSort-<version>-<os>-<arch>[-setup].<ext>`，改这里等于改下载页契约。
+ * 产物名格式 `riman-<version>-<os>-<arch>[-setup].<ext>`，改这里等于改下载页契约。
  */
 export function planFor({ os, arch, version }) {
   if (!["windows", "linux"].includes(os)) {
@@ -55,7 +55,7 @@ export function planFor({ os, arch, version }) {
   if (!["x64", "arm64"].includes(arch)) {
     throw new Error(`不支持的架构：${arch}（只支持 x64 / arm64）`);
   }
-  const base = `RimSort-${version}-${os}-${arch}`;
+  const base = `riman-${version}-${os}-${arch}`;
 
   if (os === "windows") {
     return {
@@ -193,9 +193,9 @@ function tauriReleaseDir() {
 /**
  * 桌面壳的 bin 名（来自 cargo metadata，`--no-deps` 只剩桌面壳自己）。
  *
- * 不能拿 productName 猜 exe 名：Windows 文件系统大小写不敏感，productName 是 `RimSort`，
- * 而同一 target 目录里还有 CLI 的 `rimsort.exe`——`existsSync("RimSort.exe")` 会命中它，
- * 便携 zip 于是把命令行程序当成桌面壳打了进去（0.1.0 实测 zip 里的 RimSort.exe 只有 3.6 MB）。
+ * 不能拿 productName 猜 exe 名：Windows 文件系统大小写不敏感，按 productName `riman` 猜的 `riman.exe`
+ * 会命中同一 target 目录里的 CLI `riman.exe`——便携 zip 于是把命令行程序当成桌面壳打了进去
+ * （0.1.0 实测 zip 里的 CLI 只有 3.6 MB）。
  */
 export function desktopBinNames(meta) {
   const pkg = meta?.packages?.[0];
@@ -288,7 +288,7 @@ export function trimAppImageDir(appDir) {
 
 /** 解包 Tauri 产出的 AppImage 到临时 AppDir（不依赖 FUSE，也不需要 Tauri 保留中间目录）。 */
 function extractAppImage(appImage) {
-  const workDir = mkdtempSync(join(tmpdir(), "rimsort-appimage-"));
+  const workDir = mkdtempSync(join(tmpdir(), "riman-appimage-"));
   const result = spawnSync(appImage, ["--appimage-extract"], { cwd: workDir, encoding: "utf8" });
   if (result.status !== 0 || !existsSync(join(workDir, "squashfs-root"))) {
     rmSync(workDir, { recursive: true, force: true });
@@ -334,7 +334,7 @@ function cachedAppImagesMatching(tauriCache, pattern) {
 }
 
 function extractToolAppImage(appImage) {
-  const workDir = mkdtempSync(join(tmpdir(), "rimsort-appimagetool-"));
+  const workDir = mkdtempSync(join(tmpdir(), "riman-appimagetool-"));
   const result = spawnSync(appImage, ["--appimage-extract"], { cwd: workDir, encoding: "utf8" });
   if (result.status !== 0 || !existsSync(join(workDir, "squashfs-root"))) {
     rmSync(workDir, { recursive: true, force: true });

@@ -250,10 +250,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("系统时间应晚于 UNIX_EPOCH")
             .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "rimsort-delete-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("riman-delete-{tag}-{}-{nanos}", std::process::id()));
         let mod_dir = root.join("mods").join("Sample");
         std::fs::create_dir_all(mod_dir.join("Textures")).expect("建测试目录");
         std::fs::write(mod_dir.join("About.xml"), "<ModMetaData/>").expect("写 About.xml");

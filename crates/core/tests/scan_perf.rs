@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use rimsort_core::{ModType, ScanOptions, scan_root};
+use riman_core::{ModType, ScanOptions, scan_root};
 
 const MOD_COUNT: usize = 2000;
 
@@ -16,7 +16,7 @@ struct TempTree(PathBuf);
 impl TempTree {
     fn new(tag: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "rimsort-scan-{tag}-{}-{}",
+            "riman-scan-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

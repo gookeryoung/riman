@@ -10,7 +10,7 @@ use std::hash::{BuildHasher, Hash, Hasher};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 鉴权请求头；除 `/api/health` 外的端点都要求它。
-pub const HEADER: &str = "x-rimsort-token";
+pub const HEADER: &str = "x-riman-token";
 
 #[derive(Clone)]
 pub struct Token(String);

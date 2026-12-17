@@ -8,8 +8,8 @@ mod common;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use rimsort_core::mods::{AboutXml, ListedMod, ModType, PackageId, Rules};
-use rimsort_core::sort::{SortAlgorithm, Sorter};
+use riman_core::mods::{AboutXml, ListedMod, ModType, PackageId, Rules};
+use riman_core::sort::{SortAlgorithm, Sorter};
 
 /// H3：2000 模组单次排序 ≤ 300 ms。
 const MOD_COUNT: usize = 2000;
@@ -45,7 +45,7 @@ fn synthetic_mods() -> (Vec<ListedMod>, BTreeSet<PathBuf>) {
             about: Some(AboutXml {
                 package_id,
                 name: format!("Bench Mod {i:04}"),
-                authors: vec!["RimSort Bench".to_string()],
+                authors: vec!["riman Bench".to_string()],
                 mod_version: Some("1.0".to_string()),
                 supported_versions: vec!["1.5".to_string()],
                 url: None,

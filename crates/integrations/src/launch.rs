@@ -47,10 +47,9 @@ pub fn parse_launch_args(args: &str) -> ParsedLaunchArgs {
 
 /// 直接启动游戏可执行文件；返回后不等待游戏退出。
 pub async fn launch_direct(game_folder: &Path, args: &str) -> Result<()> {
-    let executable =
-        rimsort_core::rimworld_executable(game_folder).ok_or_else(|| Error::Launch {
-            message: "游戏目录中找不到可执行的 RimWorld 程序".to_string(),
-        })?;
+    let executable = riman_core::rimworld_executable(game_folder).ok_or_else(|| Error::Launch {
+        message: "游戏目录中找不到可执行的 RimWorld 程序".to_string(),
+    })?;
     let parsed = parse_launch_args(args);
 
     #[cfg(target_os = "macos")]
@@ -176,8 +175,7 @@ mod tests {
 
     #[tokio::test]
     async fn direct_launch_rejects_missing_executable_without_spawning() {
-        let dir =
-            std::env::temp_dir().join(format!("rimsort-launch-missing-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("riman-launch-missing-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("建临时目录");
         let error = launch_direct(&dir, "")
             .await

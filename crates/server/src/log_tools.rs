@@ -1,20 +1,20 @@
 //! 日志页工具端点（ADR 0019 P0）：ACF 读取、文件搜索与 token 打开。
 //!
 //! 装配层只做协议、路径 token 与脱敏；匹配 / 过滤 / 正则判定在
-//! `rimsort_core::search`，ACF 解析在 `rimsort_integrations::steam::acf`，
-//! 系统打开在 `rimsort_integrations::shell`（H5）。
+//! `riman_core::search`，ACF 解析在 `riman_integrations::steam::acf`，
+//! 系统打开在 `riman_integrations::shell`（H5）。
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use axum::Json;
 use axum::extract::State;
-use rimsort_core::search::{
+use riman_core::search::{
     DEFAULT_RESULTS_LIMIT, FileSearchReport, MAX_RESULTS_LIMIT, SearchError, SearchOptions,
     SearchRoot, search_files as search_core,
 };
-use rimsort_core::{ListedMod, Paths, SettingsStore};
-use rimsort_integrations::steam::acf::AcfWorkshop;
+use riman_core::{ListedMod, Paths, SettingsStore};
+use riman_integrations::steam::acf::AcfWorkshop;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -66,7 +66,7 @@ impl EntryBuilder {
     fn merge_from(
         &mut self,
         source: &'static str,
-        item: &rimsort_integrations::steam::acf::WorkshopItem,
+        item: &riman_integrations::steam::acf::WorkshopItem,
     ) {
         if !self.sources.contains(&source) {
             self.sources.push(source);
