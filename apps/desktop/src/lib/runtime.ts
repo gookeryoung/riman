@@ -9,11 +9,24 @@ export interface RuntimeConfig {
   migrationDemo: boolean;
 }
 
+/** 桌面壳注入的原生保存：弹出文件对话框并写盘，取消返回 null，成功返回保存路径。 */
+export type SaveModlistExportFn = (content: string) => Promise<string | null>;
+
 declare global {
   interface Window {
     /** Tauri 壳通过 initialization_script 注入（S0001 §5 第 5 步）。 */
-    __RIMSORT__?: { baseUrl?: string; token?: string };
+    __RIMSORT__?: {
+      baseUrl?: string;
+      token?: string;
+      saveModlistExport?: SaveModlistExportFn;
+    };
   }
+}
+
+/** 桌面壳原生保存导出；浏览器 / mock 模式缺省，调用方需回退浏览器下载。 */
+export function nativeSaveModlistExport(): SaveModlistExportFn | undefined {
+  if (typeof window === "undefined") return undefined;
+  return window.__RIMSORT__?.saveModlistExport;
 }
 
 export function readRuntimeConfig(): RuntimeConfig {

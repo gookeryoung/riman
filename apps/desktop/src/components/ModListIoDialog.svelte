@@ -6,6 +6,7 @@
   import { errorMessage } from "$lib/errors";
   import { formatBytes } from "$lib/format";
   import { i18n, t } from "$lib/i18n/index.svelte";
+  import { nativeSaveModlistExport } from "$lib/runtime";
   import { app } from "$lib/stores/app.svelte";
   import { mods } from "$lib/stores/mods.svelte";
   import { settings } from "$lib/stores/settings.svelte";
@@ -47,9 +48,11 @@
   let importResult = $state<ModListImportResult | null>(null);
 
   let exporting = $state(false);
+  let savingExport = $state(false);
   let exportError = $state<string | null>(null);
   let exportResult = $state<ModListExportResult | null>(null);
   let exportArea = $state<HTMLTextAreaElement | undefined>(undefined);
+  const saveNativeExport = nativeSaveModlistExport();
 
   let steam = $state<SteamStatus | null>(null);
   let steamLoading = $state(true);
@@ -203,6 +206,23 @@
     }
   }
 
+  async function saveExport(): Promise<void> {
+    if (!exportResult || !saveNativeExport) return;
+    savingExport = true;
+    exportError = null;
+    try {
+      const savedPath = await saveNativeExport(exportResult.content);
+      if (savedPath) {
+        toasts.push(t("modio.export.saved", { path: savedPath }), "success", 2400);
+      }
+    } catch (error) {
+      exportError = errorMessage(error);
+      toasts.push(t("modio.export.error", { message: exportError }), "error");
+    } finally {
+      savingExport = false;
+    }
+  }
+
   function downloadExport(): void {
     if (!exportResult) return;
     try {
@@ -264,10 +284,22 @@
         <Icon name="copy" size={14} />
         {t("modio.export.copy")}
       </button>
-      <button class="btn primary" type="button" onclick={downloadExport}>
-        <Icon name="download" size={14} />
-        {t("modio.export.download")}
-      </button>
+      {#if saveNativeExport}
+        <button
+          class="btn primary"
+          type="button"
+          onclick={() => void saveExport()}
+          disabled={savingExport}
+        >
+          <Icon name="download" size={14} />
+          {savingExport ? t("modio.export.saving") : t("modio.export.save_file")}
+        </button>
+      {:else}
+        <button class="btn primary" type="button" onclick={downloadExport}>
+          <Icon name="download" size={14} />
+          {t("modio.export.download")}
+        </button>
+      {/if}
     {:else}
       <button
         class="btn primary"

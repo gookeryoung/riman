@@ -35,7 +35,7 @@ crates/cli -----------------------------------------+
 | `rimsort-integrations` | core、reqwest、git2、tokio、tracing | tauri、axum |
 | `rimsort-server` | core、integrations、axum、tokio、tower | tauri |
 | `rimsort-cli` | core、integrations、server、clap、tokio | tauri |
-| `apps/desktop/src-tauri` | tauri、server | 领域逻辑 |
+| `apps/desktop/src-tauri` | tauri、server、rfd（仅原生保存对话框） | 领域逻辑 |
 
 H4 的可判定口径：`cargo tree -p rimsort-core` 的输出里不出现上表「禁止」列的任何 crate。
 
@@ -75,7 +75,7 @@ token 检查得 `401`）。SSE 的 `GET /api/events` 同样带 `Access-Control-A
 | 2 | 已初始化或全新安装时取单实例锁；`migration_required` 时不写盘、不取实例锁，进入迁移模式（只开放健康 / SSE / 迁移 / 初始化端点） | 已有实例：提示并退出（退出码 3） |
 | 3 | 读设置 + 迁移 | 失败：只读模式启动（ADR 0008） |
 | 4 | 起 tokio runtime 与 axum（端口 0） | 端口不可用：重试 3 次，失败则退出 |
-| 5 | 打开窗口并注入 `baseUrl` + `token` | 前端加载失败：显示内置错误页 |
+| 5 | 打开窗口并注入 `baseUrl` + `token` + `saveModlistExport` 原生桥（仅 `save_modlist_export` 自定义命令：弹原生保存对话框，默认目录 `Paths::modlists_dir()` 即 `~/.rimsort-rs/modlists`，默认文件名 `ModsConfig.xml`，原子写入后返回路径；浏览器 / mock 模式无此桥，回退下载） | 前端加载失败：显示内置错误页 |
 | 6 | 后台预扫描（可取消） | 扫描失败：列表为空 + 错误横幅 |
 
 关闭：窗口关闭事件 → 通知 server（SSE 长连接随之结束）→ 等待写任务（≤ 5 s）→ 释放锁 → 退出；重复关窗共享同一次收尾，不跳过等待。

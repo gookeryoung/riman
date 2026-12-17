@@ -23,6 +23,9 @@ rimsort-core = { path = "../../../crates/core" }
 rimsort-server = { path = "../../../crates/server" }
 tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
+# 导出模组的原生保存对话框（默认目录 Paths::modlists_dir()）。
+# 固定 0.17.2：rfd 0.18 要求 Rust 1.92，超 MSRV 1.90（H17）；gtk3 复用 Linux 既有 GTK 依赖。
+rfd = { version = "=0.17.2", default-features = false, features = ["common-controls-v6", "gtk3"] }
 
 # ADR 0024：Windows 桌面构建默认编译 Steamworks（Steam 订阅 / DLC 依赖可用）；
 # Linux 仍保持可选，避免引入 libsteam_api.so 的发行依赖（ADR 0005 D4）。

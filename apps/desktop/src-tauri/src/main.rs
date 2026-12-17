@@ -9,9 +9,11 @@
 // 调试构建保留控制台，方便看 `eprintln!` 诊断输出。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use rimsort_core::fs::atomic_write;
 use rimsort_core::migration;
 use rimsort_core::{InstanceLock, Paths};
 use rimsort_server::{AppState, bind_local, instance, serve_with_shutdown};
@@ -20,6 +22,9 @@ use tokio::sync::{OnceCell, oneshot};
 
 /// 关窗时给 server 的收尾预算（S0001 §5：≤ 5 s）。
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
+/// 导出模组的默认文件名（`GET /api/mods/export` 返回的 ModsConfig.xml 文本）。
+const EXPORT_FILE_NAME: &str = "ModsConfig.xml";
 
 struct Shell {
     /// 单实例锁活到进程结束（ADR 0001 D7）；迁移态不取锁，为 `None`。
@@ -65,6 +70,7 @@ fn main() {
         std::process::exit(code);
     }
     let app = match tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![save_modlist_export])
         .setup(setup)
         .build(tauri::generate_context!())
     {
@@ -133,7 +139,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("info: 扫描到 {scanned} 个模组，激活 {active} 个");
     }
     state.set_player_log(rimsort_server::default_player_log_path());
-
+    // 导出模组的默认目录来自 Paths::modlists_dir()（默认 ~/.rimsort-rs/modlists）。
+    app.manage(paths);
     // 端口 0 由系统分配：同一台机器开两个实例也不会撞端口。
     let listener = tauri::async_runtime::block_on(bind_local(0))?;
     let base_url = format!("http://{}", listener.local_addr()?);
@@ -153,8 +160,12 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         let _ = done_tx.send(());
     });
 
-    // S0001 §5 第 5 步：把 baseUrl 与 token 注入 webview，前端从 window.__RIMSORT__ 读。
-    let script = format!("window.__RIMSORT__ = {{ baseUrl: {base_url:?}, token: {token:?} }};");
+    // S0001 §5 第 5 步：把 baseUrl / token 与原生命令桥注入 webview，前端从 window.__RIMSORT__ 读。
+    // 文件落盘不经 HTTP：保存对话框只在壳里弹，前端只拿返回的保存路径。
+    let script = format!(
+        "window.__RIMSORT__ = {{ baseUrl: {base_url:?}, token: {token:?}, \
+         saveModlistExport: (content) => window.__TAURI_INTERNALS__.invoke('save_modlist_export', {{ content }}) }};"
+    );
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("RimSort")
         .inner_size(1280.0, 800.0)
@@ -185,4 +196,90 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     });
 
     Ok(())
+}
+
+/// 前端 `saveModlistExport(content)` 对应的原生命令：弹出保存对话框并写入导出文本。
+///
+/// 默认目录取 [`Paths::modlists_dir`]（默认 `~/.rimsort-rs/modlists`，受 `RIMSORT_HOME` 覆盖），
+/// 默认文件名 `ModsConfig.xml`；用户取消返回 `Ok(None)`，成功返回保存路径。
+#[tauri::command]
+async fn save_modlist_export(
+    app: tauri::AppHandle,
+    content: String,
+) -> Result<Option<String>, String> {
+    let modlists_dir = app.state::<Paths>().modlists_dir();
+    let parent = app.get_webview_window("main");
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        save_export_with_dialog(&modlists_dir, parent.as_ref(), &content)
+    })
+    .await
+    .map_err(|error| format!("保存对话框任务失败：{error}"))??;
+    Ok(saved.map(|path| path.display().to_string()))
+}
+
+/// 弹原生保存对话框并原子写入内容；取消返回 `Ok(None)`。
+fn save_export_with_dialog(
+    modlists_dir: &Path,
+    parent: Option<&tauri::WebviewWindow>,
+    content: &str,
+) -> Result<Option<PathBuf>, String> {
+    std::fs::create_dir_all(modlists_dir)
+        .map_err(|error| format!("创建默认导出目录 {} 失败：{error}", modlists_dir.display()))?;
+    let mut dialog = rfd::FileDialog::new()
+        .set_title("导出 ModsConfig.xml")
+        .set_directory(modlists_dir)
+        .set_file_name(EXPORT_FILE_NAME)
+        .add_filter("ModsConfig.xml", &["xml"]);
+    if let Some(window) = parent {
+        dialog = dialog.set_parent(window);
+    }
+    let Some(path) = dialog.save_file() else {
+        return Ok(None);
+    };
+    write_export_file(&path, content)?;
+    Ok(Some(path))
+}
+
+fn write_export_file(path: &Path, content: &str) -> Result<(), String> {
+    atomic_write(path, content.as_bytes())
+        .map_err(|error| format!("写入 {} 失败：{error}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rimsort-shell-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("系统时间应晚于 UNIX_EPOCH")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("创建临时目录");
+        dir
+    }
+
+    #[test]
+    fn write_export_file_creates_and_replaces_atomically() {
+        let dir = temp_dir("export");
+        let target = dir.join(EXPORT_FILE_NAME);
+        write_export_file(&target, "<ModsConfigData />").expect("首次写");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("读取"),
+            "<ModsConfigData />"
+        );
+        write_export_file(
+            &target,
+            "<ModsConfigData><version>1.5</version></ModsConfigData>",
+        )
+        .expect("覆盖写");
+        assert_eq!(
+            std::fs::read_to_string(&target).expect("读取"),
+            "<ModsConfigData><version>1.5</version></ModsConfigData>"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
