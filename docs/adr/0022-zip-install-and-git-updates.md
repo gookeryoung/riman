@@ -1,6 +1,6 @@
 # ADR 0022：ZIP 模组安装与 Git 模组更新（ADR 0012 P4 子 ADR 之二）
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-17
 Related: ADR 0012（D2 / P4）、ADR 0015（D4 / archive 工具）、ADR 0021；S0006、S0007
 
@@ -81,13 +81,13 @@ ADR 0012 P4 把「Git / GitHub 生命周期、zip 安装」列为剩余范围，
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `crates/integrations/src/git/sync.rs`、`crates/server/src/git.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/GitUpdateDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/gitUpdate.ts` | `crates/server/tests/api_e2e.rs`、`crates/integrations/tests/git_sync.rs`、`apps/desktop/src/lib/gitUpdate.test.ts` | `1ec63f4` |
-| P1 | 未开始 | `crates/integrations/src/git/install.rs`、`crates/server/src/mods_zip.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/ZipInstallDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/zipInstall.ts` | `crates/server/tests/api_e2e.rs`、`crates/integrations/tests/git_local.rs`、`apps/desktop/src/lib/zipInstall.test.ts` | — |
+| P1 | 已落地 | `crates/integrations/src/git/install.rs`、`crates/server/src/mods_zip.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/ZipInstallDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/zipInstall.ts` | `crates/server/tests/api_e2e.rs`、`crates/integrations/tests/git_local.rs`、`apps/desktop/src/lib/zipInstall.test.ts` | `e9bdecc` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted，P0 已落地，P1 未开始。
-- 已完成：现状核对与契约草案；P0（`check_repository`、`POST /api/git/check`、`POST /api/git/update`、任务 detail / 互斥 / 重扫、前端 Git 更新弹窗与入口、类型 / mock / i18n、规格书）。
-- 下一步：按 P1（ZIP 安装）实现、验证并回填；GitHub Release 模组生命周期另起草后续子 ADR，TODDS 首选项与应用更新再另开子 ADR。
-- 已知坑：Git 模组靠 `.git` 目录识别；`sync_repository` 对脏工作区 / 分叉拒绝发生在写工作区前；ZIP lenient 解压会静默跳过越界条目；上传端点使用原始字节而非 multipart；任务 detail 不得含真实路径。
+- 当前阶段：Implemented，P0（`1ec63f4`）与 P1（`e9bdecc`）均已落地。
+- 已完成：现状核对与契约草案；P0（`check_repository`、`POST /api/git/check`、`POST /api/git/update`、任务 detail / 互斥 / 重扫、前端 Git 更新弹窗与入口、类型 / mock / i18n、规格书）；P1（ZIP 布局识别与 `abort` / `skip` / `overwrite` 冲突策略、备份与失败回滚、`POST /api/mods/install-zip` 与上传端点、`ZipInstallDialog` / ModsPage 入口、类型 / API / mock / i18n / `zipInstall.ts`、S0006 / S0007 更新）。
+- 下一步：为 P4 其余项另起草子 ADR（GitHub Release 模组生命周期、TODDS 首选项、应用更新下载替换），并推进 ADR 0012 P5。
+- 已知坑：Git 模组靠 `.git` 目录识别；`sync_repository` 对脏工作区 / 分叉拒绝发生在写工作区前；ZIP lenient 解压会静默跳过越界条目；上传端点使用原始字节而非 multipart，受 64 MiB 限制；`zip_conflict` detail 只含目录名 / 数量；覆盖备份留在 `backups/mods/zip-*` 不自动清理；任务 detail 不得含真实路径；S0006 / S0007 已逼近 32KB 上限，新增契约需同步压缩既有文案；前端暂无组件测试框架，交互门控由纯函数单测与 api / mock 测试覆盖。
