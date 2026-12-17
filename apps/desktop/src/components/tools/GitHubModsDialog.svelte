@@ -266,14 +266,14 @@
   footer={footer}
 >
   {#if readonly}
-    <p class="field-hint readonly-note">{t("github.mods.readonly")}</p>
+    <p class="field-hint gm-readonly-note">{t("github.mods.readonly")}</p>
   {/if}
 
-  <section class="install-box">
-    <h3 class="section-title">{t("github.mods.install.title")}</h3>
-    <div class="form-grid">
-      <label class="field url-field">
-        <span class="field-label">{t("github.mods.install.url")}</span>
+  <section class="gm-install-box">
+    <h3 class="gm-section-title">{t("github.mods.install.title")}</h3>
+    <div class="gm-form-grid">
+      <label class="gm-field gm-url-field">
+        <span class="gm-field-label">{t("github.mods.install.url")}</span>
         <input
           class="input"
           type="text"
@@ -288,8 +288,8 @@
           }}
         />
       </label>
-      <label class="field">
-        <span class="field-label">{t("github.mods.install.version")}</span>
+      <label class="gm-field">
+        <span class="gm-field-label">{t("github.mods.install.version")}</span>
         <input
           class="input"
           type="text"
@@ -298,8 +298,8 @@
           disabled={installDisabled}
         />
       </label>
-      <label class="field">
-        <span class="field-label">{t("github.mods.install.asset")}</span>
+      <label class="gm-field">
+        <span class="gm-field-label">{t("github.mods.install.asset")}</span>
         <input
           class="input"
           type="text"
@@ -309,8 +309,8 @@
         />
       </label>
     </div>
-    <div class="install-actions">
-      <label class="check-line">
+    <div class="gm-install-actions">
+      <label class="gm-check-line">
         <input type="checkbox" bind:checked={overwrite} disabled={installDisabled} />
         <span>{t("github.mods.install.overwrite")}</span>
       </label>
@@ -319,12 +319,12 @@
       </button>
     </div>
     {#if installError}
-      <p class="error-banner" role="alert">{installError}</p>
+      <p class="gm-error" role="alert">{installError}</p>
     {/if}
   </section>
 
-  <div class="list-head">
-    <h3 class="section-title">
+  <div class="gm-list-head">
+    <h3 class="gm-section-title">
       {t("github.mods.tracked", { count: items.length })}
     </h3>
     <button
@@ -339,56 +339,56 @@
   </div>
 
   {#if error}
-    <p class="error-banner" role="alert">{error}</p>
+    <p class="gm-error" role="alert">{error}</p>
   {/if}
 
   {#if loading}
-    <p class="field-hint loading">{t("github.mods.loading")}</p>
+    <p class="field-hint gm-loading">{t("github.mods.loading")}</p>
   {:else if items.length === 0}
-    <p class="field-hint empty">{t("github.mods.empty")}</p>
+    <p class="field-hint gm-empty">{t("github.mods.empty")}</p>
   {:else}
-    <ul class="mod-list">
+    <ul class="gm-list">
       {#each items as item (item.id)}
         {@const selectedTag = versions[item.id] ?? defaultVersion(item)}
         {@const selectedRelease = item.releases.find((release) => release.tag === selectedTag)}
         {@const assetChoices = selectedRelease?.assets ?? []}
         {@const options = versionChoices(item)}
-        <li class="mod-row">
-          <div class="row-head">
-            <div class="row-title">
-              <span class="mod-name">{item.name}</span>
-              <span class="repo">{item.owner_repo}</span>
+        <li class="gm-row">
+          <div class="gm-row-head">
+            <div class="gm-row-title">
+              <span class="gm-name">{item.name}</span>
+              <span class="gm-repo">{item.owner_repo}</span>
             </div>
-            <div class="row-badges">
+            <div class="gm-row-badges">
               {#if item.has_update}
-                <span class="badge warning">{t("github.mods.update_available")}</span>
+                <span class="gm-pill gm-pill-warning">{t("github.mods.update_available")}</span>
               {:else if item.latest_version}
-                <span class="badge success">{t("github.mods.up_to_date")}</span>
+                <span class="gm-pill gm-pill-ok">{t("github.mods.up_to_date")}</span>
               {/if}
               {#if !item.installed}
-                <span class="badge danger">{t("github.mods.not_installed")}</span>
+                <span class="gm-pill gm-pill-danger">{t("github.mods.not_installed")}</span>
               {/if}
             </div>
           </div>
 
-          <div class="row-meta">
+          <div class="gm-row-meta">
             <span>{t("github.mods.installed", { version: item.installed_version })}</span>
             {#if item.latest_version}
               <span>{t("github.mods.latest", { version: item.latest_version })}</span>
             {/if}
             {#if item.check_error}
-              <span class="check-error">
+              <span class="gm-check-error">
                 {t("github.mods.check.error", { code: item.check_error })}
               </span>
             {/if}
           </div>
 
           {#if item.release_notes}
-            <p class="notes" title={item.release_notes}>{item.release_notes}</p>
+            <p class="gm-notes" title={item.release_notes}>{item.release_notes}</p>
           {/if}
 
-          <div class="row-actions">
-            <label class="toggle">
+          <div class="gm-row-actions">
+            <label class="gm-toggle">
               <input
                 type="checkbox"
                 checked={item.auto_update}
@@ -397,11 +397,11 @@
               />
               <span>{t("github.mods.auto_update")}</span>
             </label>
-            <div class="switch-controls">
-              <label class="inline-field">
+            <div class="gm-switch-controls">
+              <label class="gm-inline-field">
                 <span>{t("github.mods.version")}</span>
                 <select
-                  class="input compact"
+                  class="input gm-compact"
                   value={selectedTag}
                   disabled={busy || readonly}
                   onchange={(event) => {
@@ -415,10 +415,10 @@
                 </select>
               </label>
               {#if assetChoices.length > 1}
-                <label class="inline-field">
+                <label class="gm-inline-field">
                   <span>{t("github.mods.asset")}</span>
                   <select
-                    class="input compact"
+                    class="input gm-compact"
                     value={assets[item.id] ?? assetChoices[0]?.name ?? ""}
                     disabled={busy || readonly}
                     onchange={(event) => {
@@ -448,53 +448,62 @@
 </Modal>
 
 <style>
-  .readonly-note {
+  .gm-readonly-note {
     margin: 0 0 12px;
     padding: 8px 10px;
-    border-radius: 6px;
-    background: var(--warn-bg, rgba(217, 119, 6, 0.12));
-    color: var(--warn-text, inherit);
+    border-radius: var(--radius);
+    background: var(--warning-soft);
+    color: var(--warning);
   }
 
-  .install-box {
+  .gm-install-box {
     padding: 12px;
-    border: 1px solid var(--border, #d4d4d8);
-    border-radius: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
     margin-bottom: 16px;
   }
 
-  .section-title {
+  .gm-section-title {
     margin: 0;
-    font-size: 13px;
-    font-weight: 600;
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--muted);
   }
 
-  .form-grid {
+  .gm-form-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 10px;
     margin-top: 10px;
   }
 
-  @media (max-width: 720px) {
-    .form-grid {
+  .gm-url-field {
+    grid-column: 1 / -1;
+  }
+
+  @media (max-width: 620px) {
+    .gm-form-grid {
       grid-template-columns: 1fr;
+    }
+
+    .gm-url-field {
+      grid-column: auto;
     }
   }
 
-  .field {
+  .gm-field {
     display: flex;
     flex-direction: column;
     gap: 4px;
     min-width: 0;
   }
 
-  .field-label {
-    font-size: 12px;
-    opacity: 0.8;
+  .gm-field-label {
+    font-size: 11.5px;
+    color: var(--muted);
   }
 
-  .install-actions {
+  .gm-install-actions {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -502,19 +511,25 @@
     margin-top: 10px;
   }
 
-  .check-line {
+  .gm-check-line {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     font-size: 12px;
+    color: var(--muted);
     cursor: pointer;
   }
 
-  .error-banner {
+  .gm-error {
     margin: 10px 0 0;
+    padding: 8px 10px;
+    border-radius: var(--radius);
+    background: var(--danger-soft);
+    color: var(--danger);
+    font-size: 12px;
   }
 
-  .list-head {
+  .gm-list-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -522,12 +537,12 @@
     margin-bottom: 10px;
   }
 
-  .loading,
-  .empty {
+  .gm-loading,
+  .gm-empty {
     margin: 8px 0;
   }
 
-  .mod-list {
+  .gm-list {
     list-style: none;
     margin: 0;
     padding: 0;
@@ -536,23 +551,26 @@
     gap: 8px;
   }
 
-  .mod-row {
+  .gm-row {
+    height: auto;
+    align-items: stretch;
     padding: 10px 12px;
-    border: 1px solid var(--border, #d4d4d8);
-    border-radius: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+    background: var(--panel);
     display: flex;
     flex-direction: column;
     gap: 6px;
   }
 
-  .row-head {
+  .gm-row-head {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
     gap: 8px;
   }
 
-  .row-title {
+  .gm-row-title {
     display: flex;
     align-items: baseline;
     gap: 8px;
@@ -560,59 +578,68 @@
     flex-wrap: wrap;
   }
 
-  .mod-name {
+  .gm-name {
     font-weight: 600;
+    color: var(--text);
     overflow-wrap: anywhere;
   }
 
-  .repo {
-    font-size: 12px;
-    opacity: 0.7;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  .gm-repo {
+    font-size: 11.5px;
+    color: var(--muted);
+    font-family: var(--mono);
   }
 
-  .row-badges {
+  .gm-row-badges {
     display: flex;
     gap: 6px;
     flex-shrink: 0;
   }
 
-  .badge {
+  .gm-pill {
+    display: inline-flex;
+    align-items: center;
     font-size: 11px;
-    padding: 2px 6px;
+    line-height: 1;
+    padding: 3px 7px;
     border-radius: 999px;
     white-space: nowrap;
   }
 
-  .badge.warning {
-    background: rgba(217, 119, 6, 0.15);
+  .gm-pill-warning {
+    background: var(--warning-soft);
+    color: var(--warning);
   }
 
-  .badge.success {
-    background: rgba(22, 163, 74, 0.15);
+  .gm-pill-ok {
+    background: var(--ok-soft);
+    color: var(--ok);
   }
 
-  .badge.danger {
-    background: rgba(220, 38, 38, 0.15);
+  .gm-pill-danger {
+    background: var(--danger-soft);
+    color: var(--danger);
   }
 
-  .row-meta {
+  .gm-row-meta {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 12px;
     font-size: 12px;
-    opacity: 0.85;
+    color: var(--muted);
   }
 
-  .check-error {
-    opacity: 1;
-    color: var(--danger, #dc2626);
+  .gm-check-error {
+    color: var(--danger);
   }
 
-  .notes {
+  .gm-notes {
     margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
     font-size: 12px;
-    opacity: 0.75;
+    color: var(--muted);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
@@ -621,7 +648,7 @@
     white-space: pre-wrap;
   }
 
-  .row-actions {
+  .gm-row-actions {
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -630,31 +657,33 @@
     margin-top: 2px;
   }
 
-  .toggle {
+  .gm-toggle {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     font-size: 12px;
+    color: var(--muted);
     cursor: pointer;
     min-width: 0;
   }
 
-  .switch-controls {
+  .gm-switch-controls {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
   }
 
-  .inline-field {
+  .gm-inline-field {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     font-size: 12px;
+    color: var(--muted);
     min-width: 0;
   }
 
-  .input.compact {
+  .gm-compact {
     height: 28px;
     padding: 0 6px;
     font-size: 12px;
