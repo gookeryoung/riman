@@ -1,6 +1,6 @@
 # ADR 0022：ZIP 模组安装与 Git 模组更新（ADR 0012 P4 子 ADR 之二）
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-17
 Related: ADR 0012（D2 / P4）、ADR 0015（D4 / archive 工具）、ADR 0021；S0006、S0007
 
@@ -87,7 +87,7 @@ ADR 0012 P4 把「Git / GitHub 生命周期、zip 安装」列为剩余范围，
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Proposed，待人工评审。
+- 当前阶段：Accepted，P0 / P1 未开始。
 - 已完成：现状核对与契约草案（Git 检查 / 更新端点、ZIP URL / 上传与冲突策略、前端入口、测试与分期）。
-- 下一步：评审通过后转 `Accepted`，按 P0（Git 检查 / 更新）→ P1（ZIP 安装）逐期实现、验证并回填；GitHub Release 模组生命周期另起草后续子 ADR，TODDS 首选项与应用更新再另开子 ADR。
+- 下一步：按 P0（Git 检查 / 更新）→ P1（ZIP 安装）逐期实现、验证并回填；GitHub Release 模组生命周期另起草后续子 ADR，TODDS 首选项与应用更新再另开子 ADR。
 - 已知坑：Git 模组靠 `.git` 目录识别；`sync_repository` 对脏工作区 / 分叉拒绝发生在写工作区前；ZIP lenient 解压会静默跳过越界条目；上传端点使用原始字节而非 multipart；任务 detail 不得含真实路径。
