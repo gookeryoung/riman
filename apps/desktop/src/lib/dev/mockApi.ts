@@ -33,6 +33,7 @@ import type {
   TroubleshootReport,
   WorkshopUpdateItem,
   WorkshopUpdateState,
+  ZipConflictPolicy,
 } from "../types";
 import { createFixture, createPlayerLog, createRulesDocuments, filterAndSort } from "./fixtures";
 import { computeLogStats } from "../logs";
@@ -230,19 +231,45 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     return activeOrder.map((id) => byId.get(id)).filter((mod): mod is ModSummary => Boolean(mod));
   }
 
-  function demoTask(kind: string, message: string): { task_id: string } {
+  function demoTask(
+    kind: string,
+    message: string,
+    extra: { status?: Task["status"]; detail?: Task["detail"] } = {},
+  ): { task_id: string } {
     const now = Math.floor(Date.now() / 1000);
+    const status = extra.status ?? "succeeded";
     const task: Task = {
       id: `demo-${kind}-${tasks.length + 1}`,
       kind,
-      status: "succeeded",
-      progress: 100,
+      status,
+      progress: status === "succeeded" ? 100 : 0,
       message,
+      ...(extra.detail !== undefined ? { detail: extra.detail } : {}),
       started_at: now,
       finished_at: now,
     };
     tasks.unshift(task);
     return { task_id: task.id };
+  }
+
+  function mockZipInstall(name: string, bytes: Uint8Array, conflict: ZipConflictPolicy): { task_id: string } {
+    if (conflict === "abort" && byId.has(name)) {
+      return demoTask("zip-install", "目标模组目录已存在，未写入任何文件", {
+        status: "failed",
+        detail: { code: "zip_conflict", conflicts: [name], conflict_count: 1 },
+      });
+    }
+    if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b || bytes[2] !== 0x03 || bytes[3] !== 0x04) {
+      throw new ApiError("invalid_request", "上传内容不是有效 ZIP 文件", 400);
+    }
+    return demoTask("zip-install", "Demo ZIP install finished", {
+      detail: {
+        installed: [name],
+        skipped_files: conflict === "skip" ? 1 : 0,
+        overwritten_files: conflict === "overwrite" ? 1 : 0,
+        ...(conflict === "overwrite" ? { backup_name: "zip-demo" } : {}),
+      },
+    });
   }
 
   function inactiveMods(): ModSummary[] {
@@ -1374,6 +1401,39 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         throw new ApiError("invalid_request", "未知的 TODDS 操作", 400);
       }
       return demoTask("todds", `Demo TODDS ${action} finished`);
+    },
+
+    async installZipFromUrl(request) {
+      await wait(DELAY_MS);
+      const url = request.url.trim();
+      if (!/^https?:\/\//i.test(url) || /\s/.test(url)) {
+        throw new ApiError("invalid_request", "ZIP 地址仅支持 http / https", 400);
+      }
+      const conflict = request.conflict ?? "abort";
+      if (conflict !== "abort" && conflict !== "skip" && conflict !== "overwrite") {
+        throw new ApiError("invalid_request", "conflict 只接受 abort / skip / overwrite", 400);
+      }
+      const afterScheme = url.slice(url.indexOf("://") + 3);
+      const slash = afterScheme.indexOf("/");
+      const path = slash < 0 ? "" : (afterScheme.slice(slash).split(/[?#]/, 1)[0] ?? "");
+      const segment = path.split("/").filter(Boolean).pop() ?? "";
+      const derived = (request.name?.trim() || segment.replace(/\.zip$/i, "")).trim();
+      if (!derived || derived === "." || derived === ".." || derived.includes("..") || derived.includes("/") || derived.includes("\\")) {
+        throw new ApiError("invalid_request", "无法从地址推导模组目录名，请提供合法 name", 400);
+      }
+      return mockZipInstall(derived, new Uint8Array([0x50, 0x4b, 0x03, 0x04]), conflict);
+    },
+
+    async installZipUpload(name, bytes, conflict = "abort") {
+      await wait(DELAY_MS);
+      const trimmed = name.trim();
+      if (!trimmed || trimmed.includes("/") || trimmed.includes("\\") || trimmed.includes("..")) {
+        throw new ApiError("invalid_request", "ZIP 文件名包含非法字符或路径分隔符", 400);
+      }
+      if (conflict !== "abort" && conflict !== "skip" && conflict !== "overwrite") {
+        throw new ApiError("invalid_request", "conflict 只接受 abort / skip / overwrite", 400);
+      }
+      return mockZipInstall(trimmed.replace(/\.zip$/i, ""), bytes, conflict);
     },
 
     async runTextureConvert(request) {

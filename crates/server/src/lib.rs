@@ -21,6 +21,7 @@ mod log_tools;
 mod mods_delete;
 mod mods_io;
 mod mods_view;
+mod mods_zip;
 pub mod player_log;
 pub mod rentry;
 mod settings;
@@ -83,6 +84,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/mods", get(api::list_mods))
         .route("/api/mods/active", post(api::set_active_mods))
         .route("/api/mods/delete", post(mods_delete::delete_mods))
+        .route("/api/mods/install-zip", post(mods_zip::install_from_url))
+        .route(
+            "/api/mods/install-zip/upload",
+            post(mods_zip::install_from_upload),
+        )
         .route("/api/mods/import", post(mods_io::import_mods))
         .route("/api/mods/export", get(mods_io::export_mods))
         .route("/api/launch", post(launch::start))

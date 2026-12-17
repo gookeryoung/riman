@@ -349,6 +349,42 @@ describe("外部集成端点", () => {
   });
 });
 
+describe("ZIP 安装 API 契约", () => {
+  it("URL 安装发送 JSON；上传发送原始字节并保留 application/zip", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ task_id: "t-1" }, 202));
+    const api = createApi({ baseUrl: "http://x", token: "tok", fetchImpl });
+    await api.installZipFromUrl({ url: "https://example.com/Mod.zip", conflict: "skip" });
+    const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
+    await api.installZipUpload("Local Mod.zip", bytes, "overwrite");
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    const urlCall = calls[0];
+    const uploadCall = calls[1];
+    expect(urlCall).toBeTruthy();
+    expect(uploadCall).toBeTruthy();
+    if (!urlCall || !uploadCall) return;
+    expect(urlCall[0]).toBe("http://x/api/mods/install-zip");
+    expect(urlCall[1].method).toBe("POST");
+    expect(urlCall[1].body).toBe(
+      JSON.stringify({ url: "https://example.com/Mod.zip", conflict: "skip" }),
+    );
+    expect(new Headers(urlCall[1].headers).get("Content-Type")).toBe("application/json");
+
+    expect(uploadCall[0]).toBe(
+      "http://x/api/mods/install-zip/upload?name=Local+Mod.zip&conflict=overwrite",
+    );
+    expect(uploadCall[1].method).toBe("POST");
+    const uploadHeaders = new Headers(uploadCall[1].headers);
+    expect(uploadHeaders.get("Content-Type")).toBe("application/zip");
+    expect(uploadHeaders.get(TOKEN_HEADER)).toBe("tok");
+    expect(uploadCall[1].body).toBeInstanceOf(Uint8Array);
+    expect([...(uploadCall[1].body as Uint8Array)]).toEqual([...bytes]);
+  });
+});
+
 describe("resolveMediaUrl", () => {
   it("相对地址拼 baseUrl，绝对地址原样返回", () => {
     expect(resolveMediaUrl("http://127.0.0.1:1", "/api/mods/x/preview")).toBe(

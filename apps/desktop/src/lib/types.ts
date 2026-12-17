@@ -305,6 +305,8 @@ export type TaskDetail =
   | SteamWorkshopUpdateDetail
   | GitCheckDetail
   | GitUpdateDetail
+  | ZipInstallDetail
+  | ZipConflictDetail
   | TextureConvertDetail;
 
 export function isSortWarningsDetail(
@@ -984,6 +986,31 @@ export interface GitUpdateDetail {
   items: GitUpdateItem[];
   updated: number;
   failed: number;
+}
+
+/** ZIP 安装遇到同名目标目录时的冲突策略（ADR 0022）。 */
+export type ZipConflictPolicy = "abort" | "skip" | "overwrite";
+
+/** `POST /api/mods/install-zip` 请求体（202 返回 `{ task_id }`，kind = `zip-install`）。 */
+export interface ZipInstallRequest {
+  url: string;
+  name?: string;
+  conflict?: ZipConflictPolicy;
+}
+
+/** `zip-install` 成功终态 `detail`（不含真实路径）。 */
+export interface ZipInstallDetail {
+  installed: string[];
+  skipped_files: number;
+  overwritten_files: number;
+  backup_name?: string;
+}
+
+/** `zip-install` 冲突失败 `detail`（默认 abort 策略遇到已有目标）。 */
+export interface ZipConflictDetail {
+  code: "zip_conflict";
+  conflicts: string[];
+  conflict_count: number;
 }
 
 /** `GET /api/todds/status`：TODDS 可执行文件是否可用。 */

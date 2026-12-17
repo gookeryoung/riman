@@ -5005,6 +5005,249 @@ async fn git_check_and_update_validate_and_respect_read_only() {
     std::fs::remove_dir_all(&readonly_root).ok();
 }
 
+fn zip_test_bytes(entries: &[(&str, &str)]) -> Vec<u8> {
+    let mut cursor = std::io::Cursor::new(Vec::new());
+    {
+        let mut writer = zip::ZipWriter::new(&mut cursor);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, content) in entries {
+            writer.start_file(*name, options).expect("start_file");
+            use std::io::Write as _;
+            writer.write_all(content.as_bytes()).expect("写 zip 条目");
+        }
+        writer.finish().expect("完成 zip");
+    }
+    cursor.into_inner()
+}
+
+fn post_zip_upload(name: &str, conflict: Option<&str>, bytes: Vec<u8>) -> Request<Body> {
+    let mut uri = format!("/api/mods/install-zip/upload?name={name}");
+    if let Some(conflict) = conflict {
+        uri.push_str(&format!("&conflict={conflict}"));
+    }
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("x-rimsort-token", TOKEN)
+        .header("content-type", "application/zip")
+        .body(Body::from(bytes))
+        .expect("构造上传请求")
+}
+
+async fn zip_download_stub(path: &'static str, bytes: Vec<u8>) -> String {
+    use axum::extract::State as AxumState;
+    use axum::response::IntoResponse;
+    use axum::routing::get;
+
+    async fn handler(AxumState(bytes): AxumState<Vec<u8>>) -> impl IntoResponse {
+        (
+            [(axum::http::header::CONTENT_TYPE, "application/zip")],
+            bytes,
+        )
+    }
+
+    let app = Router::new().route(path, get(handler)).with_state(bytes);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定 zip stub 端口");
+    let addr = listener.local_addr().expect("zip stub 地址");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("zip stub 服务");
+    });
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn zip_install_upload_conflict_policies_and_backup() {
+    let root = unique_root("zip-upload");
+    let local = root.join("game").join("Mods");
+    std::fs::create_dir_all(&local).expect("建本地模组目录");
+    write_github_settings(&root, None, true, Some(&local));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    let mut events = state.subscribe();
+    let app = router(state.clone());
+
+    let zip_v1 = zip_test_bytes(&[("About/About.xml", "<ModMetaData/>"), ("Defs/a.xml", "v1")]);
+    let (status, response) = call(
+        app.clone(),
+        post_zip_upload("BareZip.zip", None, zip_v1.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["kind"], "zip-install", "实际：{task}");
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["installed"], serde_json::json!(["BareZip"]));
+    assert_eq!(task["detail"]["skipped_files"], 0);
+    assert_eq!(task["detail"]["overwritten_files"], 0);
+    assert!(local.join("BareZip/About/About.xml").is_file());
+    assert!(!task.to_string().contains(&root.display().to_string()));
+    let mut saw_mods_changed = false;
+    while let Ok(event) = events.try_recv() {
+        if let ServerEvent::ModsChanged { .. } = event {
+            saw_mods_changed = true;
+        }
+    }
+    assert!(saw_mods_changed, "安装后应推送 mods_changed");
+
+    // 默认 abort：已有非空目标时不写盘，任务失败并给出结构化冲突 detail。
+    let zip_v2 = zip_test_bytes(&[
+        ("About/About.xml", "<ModMetaData/>"),
+        ("Defs/a.xml", "v2"),
+        ("Defs/new.xml", "new"),
+    ]);
+    let (status, response) = call(
+        app.clone(),
+        post_zip_upload("BareZip.zip", None, zip_v2.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "实际：{task}");
+    assert_eq!(task["detail"]["code"], "zip_conflict");
+    assert_eq!(task["detail"]["conflicts"], serde_json::json!(["BareZip"]));
+    assert_eq!(task["detail"]["conflict_count"], 1);
+    assert_eq!(
+        std::fs::read_to_string(local.join("BareZip/Defs/a.xml")).expect("旧内容"),
+        "v1"
+    );
+    assert!(!local.join("BareZip/Defs/new.xml").exists());
+
+    // skip：只写归档中不存在的新文件。
+    let (status, response) = call(
+        app.clone(),
+        post_zip_upload("BareZip.zip", Some("skip"), zip_v2.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["skipped_files"], 2);
+    assert_eq!(
+        std::fs::read_to_string(local.join("BareZip/Defs/a.xml")).expect("旧内容保留"),
+        "v1"
+    );
+    assert!(local.join("BareZip/Defs/new.xml").is_file());
+
+    // overwrite：备份受影响目标后覆盖同名文件，保留归档外旧文件。
+    std::fs::write(local.join("BareZip/keep.txt"), "keep").expect("写归档外文件");
+    let (status, response) = call(
+        app.clone(),
+        post_zip_upload("BareZip.zip", Some("overwrite"), zip_v2),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["overwritten_files"], 3);
+    assert_eq!(
+        std::fs::read_to_string(local.join("BareZip/Defs/a.xml")).expect("覆盖后"),
+        "v2"
+    );
+    assert_eq!(
+        std::fs::read_to_string(local.join("BareZip/keep.txt")).expect("保留"),
+        "keep"
+    );
+    let backup_name = task["detail"]["backup_name"].as_str().expect("backup_name");
+    assert!(root.join("backups/mods").join(backup_name).is_dir());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn zip_install_url_and_validation_and_read_only() {
+    let root = unique_root("zip-url");
+    let local = root.join("game").join("Mods");
+    std::fs::create_dir_all(&local).expect("建本地模组目录");
+    write_github_settings(&root, None, true, Some(&local));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    let app = router(state.clone());
+
+    let bytes = zip_test_bytes(&[
+        ("CoolMod/About/About.xml", "<ModMetaData/>"),
+        ("CoolMod/Defs/a.xml", "a"),
+    ]);
+    let base = zip_download_stub("/files/CoolMod.zip", bytes.clone()).await;
+    let body = serde_json::json!({"url": format!("{base}/files/CoolMod.zip")}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/install-zip", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["installed"], serde_json::json!(["CoolMod"]));
+    assert!(local.join("CoolMod/About/About.xml").is_file());
+
+    // 非法 URL / 文件名 / 冲突策略 / 非 ZIP 魔数 400。
+    for body in [
+        r#"{"url":"ftp://example.com/a.zip"}"#,
+        r#"{"url":"https://example.com/a.zip","conflict":"bad"}"#,
+        r#"{"url":"https://example.com/a.zip","extra":1}"#,
+        r#"{"url":"https://example.com/"}"#,
+    ] {
+        let (status, response) = call(
+            app.clone(),
+            post_json_with_token("/api/mods/install-zip", body),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "body={body} 实际：{response}"
+        );
+        assert_eq!(response["code"], "invalid_request");
+    }
+    let (status, response) = call(
+        app.clone(),
+        post_zip_upload("..%2Fevil.zip", None, bytes.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+    let (status, response) = call(
+        app.clone(),
+        post_zip_upload("Bad.zip", None, b"not-zip".to_vec()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+
+    // 同一时间只允许一个 zip-install 任务。
+    let blocker = state.create_task("zip-install");
+    let (status, response) = call(app.clone(), post_zip_upload("Another.zip", None, bytes)).await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{response}");
+    assert_eq!(response["code"], "conflict");
+    state.cancel_task(&blocker.id);
+
+    // 只读设置 409。
+    let readonly_root = unique_root("zip-readonly");
+    std::fs::write(
+        readonly_root.join("settings.json"),
+        r#"{"schema_version": 99}"#,
+    )
+    .expect("未来版本设置");
+    let readonly = AppState::with_token(Paths::from_root(readonly_root.clone()), Token::new(TOKEN));
+    readonly.set_github_env_token(None);
+    let readonly_app = router(readonly);
+    let (status, response) = call(
+        readonly_app,
+        post_zip_upload(
+            "ReadOnly.zip",
+            None,
+            zip_test_bytes(&[("About/About.xml", "x")]),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{response}");
+    assert_eq!(response["code"], "conflict");
+
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&readonly_root).ok();
+}
+
 // ---------------------------------------------------------------------------
 // TODDS 纹理优化 / 清理（ADR 0001 P3）
 // ---------------------------------------------------------------------------

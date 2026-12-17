@@ -11,6 +11,7 @@
   import SteamBrowserDialog from "../tools/SteamBrowserDialog.svelte";
   import TextureConvertDialog from "../tools/TextureConvertDialog.svelte";
   import WorkshopUpdatesDialog from "../tools/WorkshopUpdatesDialog.svelte";
+  import ZipInstallDialog from "../tools/ZipInstallDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
   import ModList from "$lib/list/ModList.svelte";
   import {
@@ -56,6 +57,7 @@
   let steamBrowserOpen = $state(false);
   let textureConvertIds = $state<string[] | null>(null);
   let gitUpdateOpen = $state(false);
+  let zipInstallOpen = $state(false);
   let ioMode = $state<"import" | "export" | null>(null);
   let checkOpen = $state(false);
   let narrowList = $state<ListId>("active");
@@ -192,6 +194,7 @@
     else if (steamBrowserOpen) steamBrowserOpen = false;
     else if (textureConvertIds) textureConvertIds = null;
     else if (gitUpdateOpen) gitUpdateOpen = false;
+    else if (zipInstallOpen) zipInstallOpen = false;
     else if (checkOpen) checkOpen = false;
     else if (detailOpen) closeDetail();
   }
@@ -258,6 +261,15 @@
       >
         <Icon name="layers" size={15} />
         <span class="label">{t("mods.git_update.action")}</span>
+      </button>
+      <button
+        class="btn ghost"
+        title={t("mods.zip_install.action")}
+        aria-label={t("mods.zip_install.action")}
+        onclick={() => (zipInstallOpen = true)}
+      >
+        <Icon name="upload" size={15} />
+        <span class="label">{t("mods.zip_install.action")}</span>
       </button>
       <button
         class="btn ghost"
@@ -466,6 +478,10 @@
 
 {#if gitUpdateOpen}
   <GitUpdateDialog onclose={() => (gitUpdateOpen = false)} />
+{/if}
+
+{#if zipInstallOpen}
+  <ZipInstallDialog onclose={() => (zipInstallOpen = false)} />
 {/if}
 
 {#if pendingDelete}

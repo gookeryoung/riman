@@ -61,6 +61,8 @@ import type {
   TroubleshootReport,
   UpdateCheckResult,
   WorkshopUpdateList,
+  ZipConflictPolicy,
+  ZipInstallRequest,
 } from "./types";
 
 export const TOKEN_HEADER = "X-RimSort-Token";
@@ -237,6 +239,14 @@ export interface ApiClient {
   checkGitMods(ids?: string[]): Promise<TaskRef>;
   /** 对指定 Git 模组执行 fast-forward 更新（返回 202 + task_id，kind = git-update）。 */
   updateGitMods(ids: string[]): Promise<TaskRef>;
+  /** 提交 ZIP 下载安装任务（返回 202 + task_id，kind = zip-install）。 */
+  installZipFromUrl(request: ZipInstallRequest): Promise<TaskRef>;
+  /** 上传本地 ZIP 原始字节并提交安装任务（kind = zip-install）。 */
+  installZipUpload(
+    name: string,
+    bytes: Uint8Array,
+    conflict?: ZipConflictPolicy,
+  ): Promise<TaskRef>;
   /** TODDS 可执行文件是否可用。 */
   getToddsStatus(): Promise<ToddsStatus>;
   /** 提交 TODDS 优化 / 清理任务（返回 202 + task_id）。 */
@@ -252,7 +262,9 @@ export function createApi(options: ApiOptions): ApiClient {
     const headers = new Headers(init.headers);
     headers.set("Accept", "application/json");
     if (options.token) headers.set(TOKEN_HEADER, options.token);
-    if (init.body !== undefined) headers.set("Content-Type", "application/json");
+    if (init.body !== undefined && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
 
     let response: Response;
     try {
@@ -450,6 +462,20 @@ export function createApi(options: ApiOptions): ApiClient {
         method: "POST",
         body: JSON.stringify({ ids }),
       }),
+    installZipFromUrl: (requestBody) =>
+      request<TaskRef>("/api/mods/install-zip", {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      }),
+    installZipUpload: (name, bytes, conflict = "abort") =>
+      request<TaskRef>(
+        `/api/mods/install-zip/upload?${new URLSearchParams({ name, conflict }).toString()}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/zip" },
+          body: new Uint8Array(bytes),
+        },
+      ),
     getToddsStatus: () => request<ToddsStatus>("/api/todds/status"),
     runTodds: (action = "optimize") =>
       request<TaskRef>("/api/todds/run", {

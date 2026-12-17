@@ -218,4 +218,55 @@ describe("mockApi ADR 0016", () => {
       });
     }
   });
+
+  it("ZIP 安装 mock 支持 URL / 上传、冲突 detail 与参数校验", async () => {
+    const api = createMockApi();
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const page = await api.listMods({ ...defaultQuery("inactive") });
+    const existing = page.items[0];
+    expect(existing).toBeTruthy();
+    if (!existing) return;
+
+    const urlRef = await api.installZipFromUrl({
+      url: "https://example.com/files/CoolMod.zip",
+      conflict: "skip",
+    });
+    const urlTask = (await api.listTasks()).items.find((item) => item.id === urlRef.task_id);
+    expect(urlTask?.kind).toBe("zip-install");
+    expect(urlTask?.detail).toMatchObject({ installed: ["CoolMod"], skipped_files: 1 });
+
+    const bytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
+    const conflictRef = await api.installZipUpload(
+      `${existing.id}.zip`,
+      bytes,
+      "abort",
+    );
+    const conflictTask = (await api.listTasks()).items.find(
+      (item) => item.id === conflictRef.task_id,
+    );
+    expect(conflictTask?.status).toBe("failed");
+    expect(conflictTask?.detail).toMatchObject({
+      code: "zip_conflict",
+      conflicts: [existing.id],
+      conflict_count: 1,
+    });
+
+    const overwriteRef = await api.installZipUpload(`${existing.id}.zip`, bytes, "overwrite");
+    const overwriteTask = (await api.listTasks()).items.find(
+      (item) => item.id === overwriteRef.task_id,
+    );
+    expect(overwriteTask?.status).toBe("succeeded");
+    expect(overwriteTask?.detail).toMatchObject({
+      installed: [existing.id],
+      overwritten_files: 1,
+      backup_name: "zip-demo",
+    });
+
+    await expect(api.installZipFromUrl({ url: "ftp://example.com/a.zip" })).rejects.toMatchObject({
+      code: "invalid_request",
+    });
+    await expect(api.installZipUpload("Bad.zip", new Uint8Array([1, 2, 3, 4]))).rejects.toMatchObject(
+      { code: "invalid_request" },
+    );
+  });
 });
