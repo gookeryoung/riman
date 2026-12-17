@@ -42,7 +42,7 @@ Related: ADR 0007、ADR 0018；S0006、S0007、S0009
 - core 单测：`crates/core/src/mods/delete.rs`（动作解析；整目录删除；保留 `.dds`；仅删 `.dds`；越界 / 嵌套 / 缺失拒绝；只读文件；unix 符号链接不跟随）。
 - HTTP E2E：`crates/server/tests/api_e2e.rs`（`mods_delete_*`：请求 / 只读 / 未知 id / Steam 门控校验；五个动作磁盘结果、aux 删除与 `outdated`、SteamCMD purge、跳过官方内容、`mods_changed` 事件）。
 - 前端：`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`；`make ui`。
-- 手动验证：`make check`、`make ui` 全绿；Steam 订阅联动完整成功路径依赖启用 Steamworks feature 与运行中的 Steam 客户端，本地仅验证门控与删除结果。
+- 手动验证（2026-12-17，Windows 本机 + 运行中的 Steam 客户端）：`make check`、`make ui` 全绿；真实前端（headless Edge 加载同一份 `dist`）验证删除下拉五项顺序与分隔线、无独立「订阅」入口、本地模组订阅项置灰、工坊模组在 Steamworks 就绪后启用、二次确认文案正确；隔离目录实测五个删除动作（含只读文件、官方内容跳过、SteamCMD ACF 与 depotcache 清理）；真实工坊模组实测 `delete_unsubscribe`（任务 `取消订阅完成：1 个条目`，Steam 日志 `Unsubscribed from item 3679611484`，目录已删除）与 `delete_resubscribe`（任务 `重新订阅完成：1 个条目`，Steam 日志 `Subscribed to item` / `Download item result : OK`，重新下载的 7 个文件 SHA256 与删除前一致）；`rimsort-desktop.exe` 桌面壳可启动并加载 WebView2。已知行为：`delete_resubscribe` 的 Steam 重新下载完成后服务端不自动重扫，需重启或重扫后该模组才会重新出现在列表。
 
 ## 分期
 
