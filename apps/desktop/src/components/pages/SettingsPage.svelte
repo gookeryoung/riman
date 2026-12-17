@@ -2,6 +2,7 @@
   import IntegrationsPanel from "../IntegrationsPanel.svelte";
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
+  import { formatUnixSeconds } from "$lib/format";
   import { t } from "$lib/i18n/index.svelte";
   import { app } from "$lib/stores/app.svelte";
   import { settings } from "$lib/stores/settings.svelte";
@@ -301,6 +302,16 @@
     }
     if (item.state === "unavailable") return availabilityReasonText(item);
     return undefined;
+  }
+
+  const availabilityLocale = $derived(draft.locale === "zh" ? "zh-CN" : "en-US");
+
+  function availabilityCheckedText(): string {
+    const checkedAt = availability?.checked_at ?? null;
+    if (checkedAt === null) return t("settings.availability.never_checked");
+    return t("settings.availability.last_checked", {
+      time: formatUnixSeconds(checkedAt, availabilityLocale),
+    });
   }
 
   // 打开路径 / 数据库来源分组或切换实例时读取快照；过期或配置变动会自动重新检测。
@@ -862,6 +873,7 @@
                   </button>
                 </div>
               </div>
+              <p class="settings-hint availability-checked">{availabilityCheckedText()}</p>
               {#if availabilityError}
                 <p class="settings-hint settings-warning availability-error">{availabilityError}</p>
               {/if}
@@ -889,6 +901,7 @@
                   : t("settings.availability.recheck")}
               </button>
             </div>
+            <p class="settings-hint availability-checked">{availabilityCheckedText()}</p>
             {#if availabilityError}
               <p class="settings-hint settings-warning availability-error">{availabilityError}</p>
             {/if}

@@ -29,6 +29,19 @@ export function formatUnix(seconds: number | null, locale = "zh-CN"): string {
   }).format(new Date(seconds * 1000));
 }
 
+/** 精确到秒的 Unix 秒格式化（设置页上次检测时间等）；0 与非正数显示 —。 */
+export function formatUnixSeconds(seconds: number | null, locale = "zh-CN"): string {
+  if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return "—";
+  return new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).format(new Date(seconds * 1000));
+}
+
 /** 只接受 #rgb/#rrggbb/#rrggbbaa，避免把任意字符串塞进 style。 */
 export function safeCssColor(value: string | null | undefined): string | null {
   if (!value) return null;

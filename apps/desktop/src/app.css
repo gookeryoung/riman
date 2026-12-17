@@ -945,6 +945,10 @@ input[type="radio"]:disabled {
   line-height: 1.45;
 }
 
+.settings-hint.availability-checked {
+  margin: 6px 0 2px;
+}
+
 .settings-warning {
   padding: 6px 10px;
   border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);

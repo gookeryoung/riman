@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatBytes,
   formatUnix,
+  formatUnixSeconds,
   formatVersionTag,
   normalizeProgress,
   safeCssColor,
@@ -30,6 +31,16 @@ describe("formatUnix", () => {
     expect(formatUnix(null)).toBe("—");
     expect(formatUnix(0)).toBe("—");
     expect(formatUnix(1_700_000_000, "en-US")).toMatch(/2023/);
+  });
+});
+
+describe("formatUnixSeconds", () => {
+  it("精确到秒；0 与 null 显示 —", () => {
+    expect(formatUnixSeconds(null)).toBe("—");
+    expect(formatUnixSeconds(0)).toBe("—");
+    expect(formatUnixSeconds(-1)).toBe("—");
+    expect(formatUnixSeconds(1_700_000_000, "en-US")).toMatch(/2023/);
+    expect(formatUnixSeconds(1_700_000_000, "en-US")).toMatch(/\d{2}:\d{2}:\d{2}/);
   });
 });
 

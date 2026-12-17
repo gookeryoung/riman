@@ -1,7 +1,7 @@
 # S0012 设置页路径与数据库来源可用性
 
 规格编号：S0012
-来源代码：`crates/core/src/availability.rs`、`crates/core/src/paths.rs`、`crates/integrations/src/availability.rs`、`crates/server/src/settings_availability.rs`、`crates/server/src/state.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/app.css`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`
+来源代码：`crates/core/src/availability.rs`、`crates/core/src/paths.rs`、`crates/integrations/src/availability.rs`、`crates/server/src/settings_availability.rs`、`crates/server/src/state.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/app.css`、`apps/desktop/src/lib/format.ts`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`
 最后核对：2026-12-17
 相关 ADR：ADR 0015、ADR 0016、ADR 0026
 相关约束：H4、H5、H9、H12、H14、H18、H19
@@ -71,5 +71,6 @@
 - 类型：`AvailabilityState`、`PathAvailabilityKey`、`MetadataSourceId`、`AvailabilityItem`、`SettingsAvailability`；`api.ts` 提供 `getSettingsAvailability` / `checkSettingsAvailability`，`mockApi.ts` 同形模拟并在配置变动后失效快照。
 - `SettingsPage.svelte`：路径标签行 `.settings-label-row` 与来源卡片头 `.settings-card-head` 渲染 `.availability-tag`（`ok` / `bad` / `muted` / `pending`）；路径显示「可用 / 不可用」，来源显示「可访问 / 不可访问」，通用状态「已禁用 / 未设置 / 未检测 / 检测中…」；不可用 / 不可访问时在字段或卡片下显示原因文案，`title` 同步原因 / 状态说明。
 - 检测时机：进入「路径」或「数据库来源」分组、切换实例、连接就绪时 GET 快照；`stale=true` 自动 POST 重检；两处均有「重新检测」按钮；保存成功后强制重检；请求在途复用同一 Promise（强检排队在在途请求之后）；检测失败以行内 `.settings-warning` 提示，不用全局 toast。
+- 检测时间：两处分组均以 `.availability-checked` 显示「上次检测：YYYY/MM/DD HH:mm:ss」（`AvailabilityReport.checked_at`，精确到秒，`formatUnixSeconds`）；从未检测时显示「尚未检测」。不新增后端保存后自动检测（前端保存成功已强制重检）。
 - 样式（`apps/desktop/src/app.css`）：`.availability-tag` 四种状态、`.settings-label-row`、`.settings-card-actions`、`.settings-availability-bar`、`.availability-reason`、`.availability-error`；`select.settings-input { padding-right: 24px; }` 用更高优先级覆盖 `.settings-input { padding: 0 9px; }`，恢复全局 `select` 的箭头预留宽度（同时修复 `DbBuilderTab.svelte` 中同类下拉框）。
 - i18n：`settings.availability.*`、`settings.paths.tag.*`、`settings.sources.tag.*` 与 16 个原因码文案；`settings.desc.sources` 同步说明检测时机与持久化。

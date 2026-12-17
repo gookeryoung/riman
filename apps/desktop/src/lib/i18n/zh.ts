@@ -718,6 +718,8 @@ export const zh: Record<string, string> = {
   "settings.sources.option.disabled": "禁用",
   "settings.availability.hint": "标签反映已保存配置的检测结果；配置变动或超过 60 秒会自动重新检测，结果会持久化。",
   "settings.availability.recheck": "重新检测",
+  "settings.availability.last_checked": "上次检测：{time}",
+  "settings.availability.never_checked": "尚未检测",
   "settings.availability.checking": "检测中…",
   "settings.availability.rechecking_title": "正在重新检测",
   "settings.availability.unknown_title": "尚未检测，稍后会自动检测或点击「重新检测」",

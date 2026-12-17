@@ -718,6 +718,8 @@ export const en: Record<string, string> = {
   "settings.sources.option.disabled": "Disabled",
   "settings.availability.hint": "Tags reflect the saved configuration. Stale or changed entries are re-checked automatically, and results are persisted.",
   "settings.availability.recheck": "Re-check",
+  "settings.availability.last_checked": "Last checked: {time}",
+  "settings.availability.never_checked": "Not checked yet",
   "settings.availability.checking": "Checking…",
   "settings.availability.rechecking_title": "Re-checking",
   "settings.availability.unknown_title": "Not checked yet; it will run automatically or click Re-check",
