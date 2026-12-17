@@ -1,7 +1,7 @@
 {
   "name": "rimsort-desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "RimSort 桌面界面（Svelte 5 + TypeScript + Vite）",
   "scripts": {

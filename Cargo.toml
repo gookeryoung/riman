@@ -7,7 +7,7 @@ members = ["crates/core", "crates/integrations", "crates/server", "crates/cli"]
 exclude = ["apps/desktop/src-tauri", "crates/steamworks-ffi"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.90"
 license = "MIT"

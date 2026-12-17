@@ -3111,7 +3111,7 @@ dependencies = [
 
 [[package]]
 name = "rimsort-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "indexmap 2.15.0",
@@ -3126,7 +3126,7 @@ dependencies = [
 
 [[package]]
 name = "rimsort-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rimsort-core",
  "rimsort-server",
@@ -3137,7 +3137,7 @@ dependencies = [
 
 [[package]]
 name = "rimsort-integrations"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "git2",
@@ -3159,7 +3159,7 @@ dependencies = [
 
 [[package]]
 name = "rimsort-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "futures-util",
