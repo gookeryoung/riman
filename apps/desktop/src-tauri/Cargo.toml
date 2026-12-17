@@ -10,6 +10,11 @@ description = "RimSort 桌面壳（Tauri 2）：起内嵌 server、注入 baseUr
 # 独立 Cargo 项目（AGENTS.md §4）：不进 crates/ 的工作区，tauri 不能进领域层依赖图。
 [workspace]
 
+# 工作区的 [profile.release] 管不到独立项目：不 strip 的话桌面壳带 8 MB 符号表，
+# Linux AppImage 会超 H1 的 35 MB 预算（ADR 0009 D2）。
+[profile.release]
+strip = "symbols"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
@@ -18,6 +23,7 @@ rimsort-core = { path = "../../../crates/core" }
 rimsort-server = { path = "../../../crates/server" }
 tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
+
 
 [lints.rust]
 unsafe_code = "forbid"

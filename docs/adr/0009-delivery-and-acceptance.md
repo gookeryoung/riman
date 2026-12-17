@@ -91,7 +91,7 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `VERSION`、`scripts/version.mjs`、`scripts/package.mjs`、`.github/workflows/ci.yml` | `make check-fast`、`make dist DRY=1` | 901f1ce |
-| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths,instance}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/components/ShellHeader.svelte`、`apps/desktop/src/lib/stores/app.svelte.ts` | `make check`、`make ui`、`cargo test -p rimsort-server --test api_e2e instance`（8 passed）、`apps/desktop/src/lib/api.test.ts`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过）、§7（便携包全新目录首启、冷启动 0.516 s）、§8（NSIS 安装 + 旧版回退实跑）、§9（合成 2000 模组排序 / 写回 / 备份）、§10（规则库接入排序修复 + 规则生效复测）、§11（第 4 项完整 UI 链路通过）与 §12（第 5 项模拟断网）；Linux 部分记录见 `docs/releases/smoke-2026-12-16-linux.md`（deb 重建、CLI 排序、Xvfb 下 GUI 启动）；第 3 项已由 ADR 0011 实现并做过真实 serve / mock UI 冒烟（`2d0851f`），第 2 项进游戏确认、第 3 项真机记录与 Linux 完整桌面待首个 tag | 0ddde64、d331d67、00da332、8cd3914、c0ca35f、5dd2a99、2d0851f |
+| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths,instance}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/components/ShellHeader.svelte`、`apps/desktop/src/lib/stores/app.svelte.ts` | `make check`、`make ui`、`cargo test -p rimsort-server --test api_e2e instance`（8 passed）、`apps/desktop/src/lib/api.test.ts`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过）、§7（便携包全新目录首启、冷启动 0.516 s）、§8（NSIS 安装 + 旧版回退实跑）、§9（合成 2000 模组排序 / 写回 / 备份）、§10（规则库接入排序修复 + 规则生效复测）、§11（第 4 项完整 UI 链路通过）与 §12（第 5 项模拟断网）；Linux 部分记录见 `docs/releases/smoke-2026-12-16-linux.md`（deb 重建、CLI 排序、Xvfb 下 GUI 启动）；第 3 项已由 ADR 0011 实现并做过真实 serve / mock UI 冒烟（`2d0851f`），第 2 项进游戏确认、第 3 项真机记录与 Linux 完整桌面待首个 tag；2026-12-17 补齐 `scripts/package.mjs` 内置 AppImage 裁剪/重打与桌面壳 release strip（WSL Ubuntu 26.04 实测 AppImage 36,325,880 B / deb 8,574,516 B） | 0ddde64、d331d67、00da332、8cd3914、c0ca35f、5dd2a99、2d0851f；2026-12-17 AppImage 裁剪/重打 |
 | P2 | 已落地 | `crates/core/benches/sort.rs`、`crates/core/benches/scan.rs`、`scripts/check-bench.mjs`、`docs/benchmarks/README.md`、`docs/releases/README.md` | `make bench`、`make bench-check`（基线 `docs/benchmarks/baseline.json`） | 88a0976 |
 
 > P1 预检（2026-12-16，Windows 真机，记录见 `docs/releases/smoke-2026-12-16-windows.md`）：**未通过，不进 beta**。
@@ -137,6 +137,14 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
 > 未写回）。Linux 侧修复 `parse_reg_install_path` 的平台 cfg（Linux `clippy -D warnings` 通过），重建
 > deb 7,258,060 B；合成 2000 CLI 排序中位 22.3 ms；Xvfb 下 GUI 窗口 `RimSort` 1280x800 创建并扫描
 > 2000 模组存活（无真实桌面交互；AppImage 未做）。
+>
+> P1 打包补齐（2026-12-17）：`scripts/package.mjs` 内置 Linux AppImage 裁剪与重打（解包 → 移除随包
+> WebKitGTK / JavaScriptCore / ICU → `chmod -R a+rX` → 复用原 AppImage runtime 段 → 用 Tauri 缓存
+> `linuxdeploy-plugin-appimage` 自带的 appimagetool 重打；裁剪/重打阶段不联网），并给独立 Cargo 项目的
+> 桌面壳加 `[profile.release] strip = "symbols"`（去掉约 8 MB 符号表）；同时修复 Linux 专属
+> `availability.rs::run_status` 的按值 / `&mut` 不匹配（Linux 编译原先失败）。WSL2 Ubuntu 26.04 实测：
+> Tauri 默认 AppImage 87.98 MiB → 裁剪重打 **36,325,880 B（34.6 MiB，≤ 35 MB）**，deb 8,574,516 B（8.18 MiB）；
+> AppImage 在 Xvfb 下扫描 2000 模组存活；`node --test scripts/tests/package.test.mjs` 11 passed。
 
 ## 交接（会话结束更新）
 
@@ -144,7 +152,8 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
   真实进游戏确认），第 5 项模拟断网通过（部分）；第 3 项（切换实例保存/恢复模组列表）产品功能已实现
   （ADR 0011，`2d0851f`：`GET /api/instances`、`POST /api/instances/switch`、页头实例切换与未保存拦截；
   真实 `rimsort serve` 冒烟与 `?mock=1` 无头 UI 通过，待把真机两实例记录补进 `docs/releases/smoke-*`）；
-  Linux 有部分记录（`docs/releases/smoke-2026-12-16-linux.md`）
+  Linux 有部分记录（`docs/releases/smoke-2026-12-16-linux.md`）；AppImage 裁剪/重打已内置 `scripts/package.mjs`，
+  打包脚本可在 Linux 离线产出 ≤ 35 MB 的 AppImage
 - 已完成：
   - P0：版本号单一来源（`VERSION` + 校验 / 升版脚本）、Windows / Linux 打包脚本与 H1 体积判定、CI 版本一致与打包计划作业；
   - P1：`tauri.conf.json` 打开 bundle 并补齐五件套图标与元数据；`packaging/` 定义随包资产边界，
@@ -161,6 +170,12 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
     `POST /api/instances/switch`（写前备份、按目标实例重扫并恢复激活顺序、`mods_changed`、只读 / 排序写回中
     409、未知实例 404）、页头多实例下拉与未保存拦截、设置页路径表单随实例重读；E2E 2 例、前端契约测试、
     真实 serve 冒烟与无头 UI 三档核验通过；
+  - P1（续，2026-12-17 打包补齐）：`scripts/package.mjs` 内置 Linux AppImage 裁剪与重打（解包 → 去除随包
+    WebKitGTK / JavaScriptCore / ICU → `chmod -R a+rX` → 复用原 runtime → 用 Tauri 缓存
+    `linuxdeploy-plugin-appimage` 自带 appimagetool 重打，`APPIMAGETOOL` 可覆盖）；桌面壳独立 Cargo 项目加
+    `[profile.release] strip = "symbols"`；修复 `availability.rs::run_status` 在 Linux 的编译错误；
+    单测 `scripts/tests/package.test.mjs` 11 passed；WSL2 Ubuntu 26.04 实测 AppImage 36,325,880 B（34.6 MiB）/
+    deb 8,574,516 B，AppImage（Xvfb）扫描 2000 模组存活；
   - P2：`crates/core/benches/`（sort / scan，自写 harness，三次取中位数）、`docs/benchmarks/`（口径 + 基线）、
     `scripts/check-bench.mjs`（超 H3 预算失败；同平台相对基线退化 > 20% 失败）、`make bench` /
     `make bench-check`、CI `bench` 作业、`docs/releases/README.md`（灰度三阶段 / 回退演练 / 发布说明模板）。
@@ -176,14 +191,15 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
      保存/恢复模组列表）功能已落地（ADR 0011，`2d0851f`），需在真机两实例上补一条冒烟记录；第 5 项已以代理黑洞模拟断网通过（§12），可在物理
      断网下复跑；第 4 项已通过（§10 修复排序读取外置规则库，§11 完整 UI 链路）；第 6 项旧版实跑已做（§8）；
      Linux 部分记录见 `docs/releases/smoke-2026-12-16-linux.md`（deb / CLI 排序 / Xvfb GUI 启动）；
-  3. 推 tag 触发 `release.yml`，确认 AppImage（本地因 GitHub 下载 linuxdeploy 不可达未能出包）真实出包，
-     并检查 AppImage ≤ 35 MB；顺带在真实 Linux 桌面复跑六项清单；
+  3. ~~把 AppImage 裁剪/重打内置进 `scripts/package.mjs`~~（2026-12-17 完成，见上）；仍待下一次 tag 在 CI
+     实跑 `release.yml` 确认 Windows / Linux 四产物上传，并检查 AppImage ≤ 35 MB；顺带在真实 Linux 桌面复跑六项清单；
   4. 在 Linux CI 上录一份稳定基线，再把该平台的相对退化判定打开（当前只有 Windows 判 20% 退化）。
 - 已知坑：`CARGO_TARGET_DIR` 被指到工作区外，任何「按默认 `target/` 找产物」的脚本都会静默找不到包；
   该 target 目录还被多个项目共用，`release/nsis/x64/installer.nsi` 会被别的构建覆盖，核对 NSIS 配置要在刚构建完时看；
   Windows 文件系统大小写不敏感，CLI 的 `rimsort.exe` 会被 `RimSort.exe` 命中，找桌面壳只能靠 `cargo metadata` 的 bin 名；
   与 Python 版交替运行：Rust 写回 `schema_version` 后 Python 保存时会丢掉它，下次 Rust 启动会再补一次并多一份备份；
-  Linux 的 AppImage 打包要现下 `linuxdeploy`，本机到 GitHub 不通，只能在 CI 出包（deb 不受影响）；
+  Linux AppImage 首次打包仍需 Tauri 下载 `linuxdeploy` 与 `linuxdeploy-plugin-appimage`（本机直连 GitHub 不通时
+  先经镜像预置到 `~/.cache/tauri`；CI runner 直连即可），`scripts/package.mjs` 的裁剪/重打只用缓存工具与原 runtime；
   Tauri 在 Linux 依赖系统 WebKitGTK（`release.yml` 已装依赖，但发行版差异仍需实机验证）；
   `release.yml` 只上传 artifact，不建 Release。
   实例切换的边界与冒烟结果见 ADR 0011 交接（当前实例只换设置与内存，不写 `ModsConfig.xml`；有活动 `sort` / `apply` 任务时 409）。

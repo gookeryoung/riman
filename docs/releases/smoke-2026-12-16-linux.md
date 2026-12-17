@@ -59,3 +59,8 @@ release `rimsort` 跑 `rimsort sort --mods game/Mods --config config/ModsConfig.
   警告不影响启动；截图中文标签因最小化环境缺 CJK 字体显示为方框，非应用崩溃。
 - 上传：以上 deb / AppImage 已挂到 CNB Release `v0.1.0`（与 Windows 两个产物共 4 个附件）。
 - 未做：真实 Linux 桌面（非 Xvfb）六项清单、冷启动计时、真实桌面安装 deb 后的启动项与字体验证。
+
+> 2026-12-17 补齐：`scripts/package.mjs` 已内置上述 AppImage 裁剪与重打（不再需要手工从 `RimSort.AppDir` 删库；
+> 裁剪/重打阶段不联网），桌面壳独立 Cargo 项目加 `[profile.release] strip = "symbols"`，并修复 Linux 专属
+> `availability.rs::run_status` 编译错误；WSL2 Ubuntu 26.04 复跑 `node scripts/package.mjs` 得 AppImage
+> 36,325,880 B（34.6 MiB，≤ 35 MB）/ deb 8,574,516 B，AppImage 在 Xvfb 下扫描 2000 模组存活。

@@ -162,7 +162,13 @@
 > 合成 2000 CLI 排序中位数 **20.5 ms**（20.2–21.3 ms）；AppImage 与 deb 二进制在 Xvfb 下均创建
 > 1280x800 `RimSort` 窗口并扫描 2000 模组存活（详见 `docs/releases/smoke-2026-12-16-linux.md` §4）。
 > `scripts/package.mjs` 尚未内置 AppImage 裁剪步骤，后续 CI 出包前需补齐。
-
+>
+> 2026-12-17 打包补齐（WSL2 Ubuntu 26.04，ext4，当前 main + 打包改动）：`scripts/package.mjs` 内置 AppImage
+> 裁剪与重打（解包 → 移除随包 WebKitGTK / JavaScriptCore / ICU → `chmod -R a+rX` → 复用原 runtime →
+> 用 Tauri 缓存 `linuxdeploy-plugin-appimage` 自带 appimagetool 重打，裁剪/重打阶段不联网）；桌面壳独立
+> Cargo 项目加 `[profile.release] strip = "symbols"`（去掉约 8 MB 符号表）；同步修复 Linux 专属
+> `availability.rs::run_status` 的按值 / `&mut` 编译错误。实测 Tauri 默认 AppImage 87.98 MiB →
+> **36,325,880 B（34.6 MiB，≤ 35 MB）**，deb **8,574,516 B（8.18 MiB）**；AppImage 在 Xvfb 下扫描 2000 模组存活。
 ## 9. 交付物清单
 
 | 交付物 | 位置 | 状态 |

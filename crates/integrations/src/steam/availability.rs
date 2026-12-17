@@ -197,7 +197,7 @@ fn launch_protocol(uri: &str) -> Result<()> {
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn run_status(command: &mut std::process::Command, label: &str) -> Result<()> {
+fn run_status(mut command: std::process::Command, label: &str) -> Result<()> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())

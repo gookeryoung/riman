@@ -18,8 +18,22 @@
 //   node scripts/package.mjs --out dist --dry-run
 //
 // 退出码：0 成功 / 1 构建失败、产物缺失或超预算 / 2 用法错误
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import {
+  closeSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  readSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { ROOT, inspect, problemsOf } from "./version.mjs";
@@ -237,6 +251,230 @@ function makePortableZip(artifact, outFile) {
   return artifact;
 }
 
+/**
+ * Linux 产物口径（ADR 0009 D2 / H1，docs/development.md §1）：Linux 依赖系统 WebKitGTK，
+ * 安装包不随包携带 WebKitGTK、JavaScriptCore 与 ICU。Tauri 的 linuxdeploy 默认会把它们
+ * 一起打进 AppDir（0.1.0 实测 82.52 MiB，超出 35 MB 预算），重打前按文件名剔除。
+ */
+export function shouldTrimAppImageEntry(relativePath) {
+  const parts = relativePath.split(/[\\/]+/).filter(Boolean);
+  const base = parts[parts.length - 1] ?? "";
+  if (parts.includes("webkit2gtk-4.1")) return true;
+  if (/^(libwebkit2gtk-4\.1|libjavascriptcoregtk-4\.1)\.so(\.|$)/.test(base)) return true;
+  if (/^libicu[a-z0-9]*\.so(\.|$)/.test(base)) return true;
+  if (/^(WebKit2|WebKit2WebExtension|JavaScriptCore)-4\.1\.typelib$/.test(base)) return true;
+  return false;
+}
+
+function collectTrimmable(dir, prefix, hits) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (shouldTrimAppImageEntry(rel)) {
+      hits.push(rel);
+      continue;
+    }
+    if (entry.isDirectory()) collectTrimmable(full, rel, hits);
+  }
+}
+
+/** 就地从 AppDir 删除应交给系统提供的库与 typelib，返回被删除的相对路径。 */
+export function trimAppImageDir(appDir) {
+  const hits = [];
+  collectTrimmable(appDir, "", hits);
+  for (const rel of hits) rmSync(join(appDir, ...rel.split("/")), { recursive: true, force: true });
+  return hits;
+}
+
+/** 解包 Tauri 产出的 AppImage 到临时 AppDir（不依赖 FUSE，也不需要 Tauri 保留中间目录）。 */
+function extractAppImage(appImage) {
+  const workDir = mkdtempSync(join(tmpdir(), "rimsort-appimage-"));
+  const result = spawnSync(appImage, ["--appimage-extract"], { cwd: workDir, encoding: "utf8" });
+  if (result.status !== 0 || !existsSync(join(workDir, "squashfs-root"))) {
+    rmSync(workDir, { recursive: true, force: true });
+    const detail = (result.stderr || "").trim().split("\n").slice(-3).join(" ");
+    throw new Error(`解包 AppImage 失败（退出码 ${result.status ?? "?"}）：${detail || "未生成 squashfs-root"}`);
+  }
+  return {
+    appDir: join(workDir, "squashfs-root"),
+    cleanup: () => rmSync(workDir, { recursive: true, force: true }),
+  };
+}
+
+function executableOnPath(name) {
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    const candidate = join(dir, name);
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * 找 appimagetool：优先环境变量与 PATH；否则从 Tauri 缓存的 linuxdeploy AppImage 里解出
+ * 自带的 appimagetool（与 Tauri 自己打包用的是同一个，不额外下载工具）。
+ *
+ * Tauri 2.13 的缓存布局：`~/.cache/tauri/linuxdeploy-<commit>-<arch>/linuxdeploy-<commit>-<arch>.AppImage`；
+ * 旧版/手工预置的 `~/.cache/tauri/linuxdeploy*.AppImage` 也兼容，取最新修改的一份。
+ */
+function cachedAppImagesMatching(tauriCache, pattern) {
+  if (!existsSync(tauriCache)) return [];
+  const hits = [];
+  for (const entry of readdirSync(tauriCache, { withFileTypes: true })) {
+    const full = join(tauriCache, entry.name);
+    if (entry.isFile() && pattern.test(entry.name)) {
+      hits.push(full);
+    } else if (entry.isDirectory() && entry.name.startsWith("linuxdeploy")) {
+      for (const child of readdirSync(full)) {
+        if (pattern.test(child)) hits.push(join(full, child));
+      }
+    }
+  }
+  return hits.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+}
+
+function extractToolAppImage(appImage) {
+  const workDir = mkdtempSync(join(tmpdir(), "rimsort-appimagetool-"));
+  const result = spawnSync(appImage, ["--appimage-extract"], { cwd: workDir, encoding: "utf8" });
+  if (result.status !== 0 || !existsSync(join(workDir, "squashfs-root"))) {
+    rmSync(workDir, { recursive: true, force: true });
+    return null;
+  }
+  return { workDir, root: join(workDir, "squashfs-root") };
+}
+
+/**
+ * 找 appimagetool：优先环境变量与 PATH；否则从 Tauri 缓存的工具 AppImage 里解出。
+ *
+ * 首选 `linuxdeploy-plugin-appimage`：它自带 appimagetool 及其依赖的
+ * desktop-file-validate / mksquashfs（`appimagetool-prefix/usr/bin`，需挂到 PATH）。
+ * 回退到 linuxdeploy AppImage 自带的 appimagetool（此时构建机需要系统提供
+ * desktop-file-validate / mksquashfs，GitHub ubuntu runner 与 release.yml 已装）。
+ *
+ * Tauri 2.13 的缓存布局：`~/.cache/tauri/linuxdeploy-<commit>-<arch>/linuxdeploy-<commit>-<arch>.AppImage`
+ * 与 `~/.cache/tauri/linuxdeploy-plugin-appimage-<arch>/linuxdeploy-plugin-appimage.AppImage`；
+ * 也兼容旧版 / 手工预置的 `~/.cache/tauri/linuxdeploy*.AppImage`。
+ */
+function resolveAppImageTool() {
+  const explicit = process.env.APPIMAGETOOL;
+  if (explicit) {
+    if (!existsSync(explicit)) throw new Error(`APPIMAGETOOL 指向的文件不存在：${explicit}`);
+    return { tool: explicit, pathPrefix: null, cleanup: () => {} };
+  }
+  const onPath = executableOnPath("appimagetool");
+  if (onPath) return { tool: onPath, pathPrefix: null, cleanup: () => {} };
+
+  const cacheRoot = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+  const tauriCache = join(cacheRoot, "tauri");
+
+  const plugin = cachedAppImagesMatching(tauriCache, /^linuxdeploy-plugin-appimage.*\.AppImage$/)[0];
+  if (plugin) {
+    const extracted = extractToolAppImage(plugin);
+    if (extracted) {
+      const prefixBin = join(extracted.root, "appimagetool-prefix/usr/bin");
+      const tool = [
+        join(prefixBin, "appimagetool"),
+        join(extracted.root, "usr/bin/appimagetool"),
+      ].find(existsSync);
+      if (tool) {
+        return {
+          tool,
+          pathPrefix: existsSync(join(prefixBin, "desktop-file-validate")) ? prefixBin : null,
+          cleanup: () => rmSync(extracted.workDir, { recursive: true, force: true }),
+        };
+      }
+      rmSync(extracted.workDir, { recursive: true, force: true });
+    }
+  }
+
+  const linuxdeploy = cachedAppImagesMatching(tauriCache, /^linuxdeploy-(?!plugin).*\.AppImage$/)[0];
+  if (!linuxdeploy) {
+    throw new Error(
+      `找不到 appimagetool：${tauriCache} 下没有 linuxdeploy*.AppImage（先让 Tauri 完成一次 appimage 打包，或设置 APPIMAGETOOL）`,
+    );
+  }
+  const extracted = extractToolAppImage(linuxdeploy);
+  const prefixBin = extracted ? join(extracted.root, "plugins/linuxdeploy-plugin-appimage/appimagetool-prefix/usr/bin") : null;
+  const tool = extracted
+    ? [
+      prefixBin && join(prefixBin, "appimagetool"),
+      join(extracted.root, "plugins/linuxdeploy-plugin-appimage/usr/bin/appimagetool"),
+    ].filter(Boolean).find(existsSync)
+    : null;
+  if (!tool) {
+    if (extracted) rmSync(extracted.workDir, { recursive: true, force: true });
+    throw new Error("linuxdeploy AppImage 里找不到 appimagetool：确认 Tauri 缓存未被清理，或设置 APPIMAGETOOL");
+  }
+  return {
+    tool,
+    pathPrefix: prefixBin && existsSync(join(prefixBin, "desktop-file-validate")) ? prefixBin : null,
+    cleanup: () => rmSync(extracted.workDir, { recursive: true, force: true }),
+  };
+}
+
+/**
+ * 重打时显式复用原 AppImage 的 runtime 段（`--appimage-offset` 是 runtime 字节数）：
+ * 不传 `--runtime-file` 时 appimagetool 会去 GitHub 现下 runtime，离线构建会卡住失败。
+ */
+function extractAppImageRuntime(appImage, dir) {
+  const result = spawnSync(appImage, ["--appimage-offset"], { encoding: "utf8" });
+  const offset = Number.parseInt((result.stdout ?? "").trim(), 10);
+  if (result.status !== 0 || !Number.isInteger(offset) || offset <= 0) {
+    const detail = (result.stderr || "").trim();
+    throw new Error(`无法读取 AppImage runtime 偏移（${appImage}）：${detail || "无输出"}`);
+  }
+  const buffer = Buffer.alloc(offset);
+  const fd = openSync(appImage, "r");
+  try {
+    readSync(fd, buffer, 0, offset, 0);
+  } finally {
+    closeSync(fd);
+  }
+  const runtimeFile = join(dir, "runtime");
+  writeFileSync(runtimeFile, buffer);
+  return runtimeFile;
+}
+
+function repackAppImage(appDir, outFile, arch, runtimeFile) {
+  const { tool, pathPrefix, cleanup } = resolveAppImageTool();
+  try {
+    const archName = arch === "x64" ? "x86_64" : arch === "arm64" ? "aarch64" : arch;
+    const args = [...(runtimeFile ? ["--runtime-file", runtimeFile] : []), appDir, outFile];
+    console.log(`\n$ ${tool} ${args.join(" ")}`);
+    const env = { ...process.env, ARCH: archName, NO_STRIP: "1" };
+    if (pathPrefix) env.PATH = `${pathPrefix}${delimiter}${process.env.PATH ?? ""}`;
+    const result = spawnSync(tool, args, { cwd: ROOT, stdio: "inherit", env });
+    if (result.status !== 0) throw new Error(`appimagetool 重打失败（退出码 ${result.status ?? "?"}）`);
+  } finally {
+    cleanup();
+  }
+}
+
+/** 把 Tauri 产出的 AppImage 裁剪掉随包 WebKitGTK / JavaScriptCore / ICU 后重打到 outFile。 */
+function trimAndRepackAppImage(source, outFile, arch) {
+  const { appDir, cleanup } = extractAppImage(source);
+  try {
+    const trimmed = trimAppImageDir(appDir);
+    if (trimmed.length === 0) {
+      // 布局变化或 Tauri 以后默认不再随包 WebKitGTK：保留原产物，交给 H1 体积判定。
+      console.log("\nAppImage 未包含随包 WebKitGTK / JavaScriptCore / ICU，直接使用 Tauri 产物。");
+      cpSync(source, outFile);
+      return;
+    }
+    console.log(`\nAppImage 裁剪：移除 ${trimmed.length} 项随包系统库（Linux 依赖系统 WebKitGTK）`);
+    // 解包出来的 AppDir 保留包内目录模式（本地 umask 077 时是 0700），appimagetool
+    // 会以「其他用户不可读」拒绝打包；按它的建议统一补成 a+rX。
+    const chmod = spawnSync("chmod", ["-R", "a+rX", appDir], { encoding: "utf8" });
+    if (chmod.status !== 0) {
+      throw new Error(`修正 AppDir 权限失败：${(chmod.stderr || "").trim() || "无输出"}`);
+    }
+    const runtimeFile = extractAppImageRuntime(source, dirname(appDir));
+    repackAppImage(appDir, outFile, arch, runtimeFile);
+  } finally {
+    cleanup();
+  }
+}
+
 function collect(plan, outDir) {
   const results = [];
   for (const artifact of plan.artifacts) {
@@ -246,7 +484,11 @@ function collect(plan, outDir) {
     } else {
       const source = newestWithExt(join(tauriReleaseDir(), "bundle", artifact.bundleDir), artifact.ext);
       if (!source) throw new Error(`tauri 没有产出 ${artifact.kind} 包（找 ${artifact.ext}）：检查 --bundles 与构建日志`);
-      cpSync(source, target);
+      if (artifact.kind === "appimage") {
+        trimAndRepackAppImage(source, target, plan.arch);
+      } else {
+        cpSync(source, target);
+      }
     }
     const { mb, over } = budgetVerdict(statSync(target).size, artifact.budgetMb);
     results.push({ name: artifact.name, mb, budgetMb: artifact.budgetMb, over });

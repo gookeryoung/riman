@@ -146,8 +146,15 @@ cargo run -p rimsort-cli -- serve --instance Default --open
   `CARGO_TARGET_DIR` 指到工作区外（`F:\DevCache\cargo-target`），写死 `apps/desktop/src-tauri/target`
   会「构建成功但脚本找不到包」。
 - Windows 实测（0.1.0，2026-12-16 修正后）：NSIS 安装包 4.7 MB、便携 zip 6.3 MB（zip 内是 17.9 MB 的
-  `rimsort-desktop.exe`；早先的 1.4 MB 包误把 CLI 的 `rimsort.exe` 当成桌面壳打了进去）；Linux 由
-  `release.yml` 在 tag 时构建，本机不出 Linux 产物。
+  `rimsort-desktop.exe`；早先的 1.4 MB 包误把 CLI 的 `rimsort.exe` 当成桌面壳打了进去）。
+- Linux AppImage 不随包携带 WebKitGTK / JavaScriptCore / ICU（§1：Linux 依赖系统 WebKitGTK）。
+  Tauri 的 linuxdeploy 默认会把它们打进 AppDir（0.1.0 实测 82.5–88 MiB，超 35 MB 预算）：`scripts/package.mjs`
+  在 Tauri 打包后解包 AppImage，删除 `libwebkit2gtk-4.1.so*`、`libjavascriptcoregtk-4.1.so*`、`libicu*.so*`、
+  `webkit2gtk-4.1/` 目录与 WebKit / JavaScriptCore typelib，再复用原 AppImage 的 runtime 段、
+  用 Tauri 缓存 `linuxdeploy-plugin-appimage` 自带的 appimagetool 重打（不再联网下载 runtime；`APPIMAGETOOL`
+  可覆盖，回退到 linuxdeploy 自带工具时需要系统 `desktop-file-validate` 与 `mksquashfs`），最后照常做 H1 体积判定。
+  桌面壳独立 Cargo 项目的 `[profile.release] strip = "symbols"` 去掉约 8 MB 符号表，避免超预算。
+- Linux 由 `release.yml` 在 tag 时构建，本机不出 Linux 产物（WSL2 Ubuntu 可复跑 `node scripts/package.mjs` 验证）。
 
 性能基准与回归门禁（ADR 0009 D7）的入口、口径与基线维护见
 [`docs/benchmarks/README.md`](benchmarks/README.md)：`make bench` 记录、`make bench-check` 与基线比对，

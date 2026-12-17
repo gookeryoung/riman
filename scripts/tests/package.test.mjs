@@ -6,10 +6,24 @@
 //   3. 体积超 H1 却没人拦，用户装完发现安装包又回到 Python 版的量级。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { ROOT } from "../version.mjs";
-import { BUDGET_MB, budgetVerdict, buildCommand, currentTarget, desktopBinNames, formatMb, megabytes, padDisplay, planFor, portablePlan } from "../package.mjs";
+import {
+  BUDGET_MB,
+  budgetVerdict,
+  buildCommand,
+  currentTarget,
+  desktopBinNames,
+  formatMb,
+  megabytes,
+  padDisplay,
+  planFor,
+  portablePlan,
+  shouldTrimAppImageEntry,
+  trimAppImageDir,
+} from "../package.mjs";
 
 test("Windows：NSIS 安装包 + 便携 zip，安装包受 25 MB 预算约束", () => {
   const plan = planFor({ os: "windows", arch: "x64", version: "0.1.0" });
@@ -90,4 +104,47 @@ test("打包命令：优先 package.json 脚本，其次本地 CLI，都没有�
     args: ["--no-install", "tauri", "build"],
   });
   assert.equal(buildCommand({ scripts: { build: "vite build" }, devDependencies: {} }), null);
+});
+
+test("AppImage 裁剪规则：只移除随包的 WebKitGTK / JavaScriptCore / ICU", () => {
+  assert.equal(shouldTrimAppImageEntry("usr/lib/libwebkit2gtk-4.1.so.0"), true);
+  assert.equal(shouldTrimAppImageEntry("usr/lib/libjavascriptcoregtk-4.1.so.0"), true);
+  assert.equal(shouldTrimAppImageEntry("usr/lib/libicui18n.so.74"), true);
+  assert.equal(shouldTrimAppImageEntry("usr/lib/libicudata.so.74"), true);
+  assert.equal(shouldTrimAppImageEntry("usr/lib/libicuuc.so.74"), true);
+  assert.equal(
+    shouldTrimAppImageEntry("usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/injected-bundle/libwebkit2gtkinjectedbundle.so"),
+    true,
+  );
+  assert.equal(shouldTrimAppImageEntry("usr/lib/x86_64-linux-gnu/girepository-1.0/WebKit2-4.1.typelib"), true);
+  assert.equal(shouldTrimAppImageEntry("usr/lib/x86_64-linux-gnu/girepository-1.0/JavaScriptCore-4.1.typelib"), true);
+  // 系统 GTK / 应用自身文件不能误删
+  assert.equal(shouldTrimAppImageEntry("usr/lib/libgtk-3.so.0"), false);
+  assert.equal(shouldTrimAppImageEntry("usr/lib/libwebkit2gtk-4.0.so.0"), false);
+  assert.equal(shouldTrimAppImageEntry("usr/bin/rimsort-desktop"), false);
+});
+
+test("trimAppImageDir 删除匹配项与整个 injected-bundle 目录，保留其余文件", () => {
+  const dir = mkdtempSync(join(tmpdir(), "rimsort-appimage-test-"));
+  const write = (rel) => {
+    const full = join(dir, ...rel.split("/"));
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, "x");
+  };
+  try {
+    write("usr/lib/libwebkit2gtk-4.1.so.0");
+    write("usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/injected-bundle/libwebkit2gtkinjectedbundle.so");
+    write("usr/lib/x86_64-linux-gnu/girepository-1.0/WebKit2-4.1.typelib");
+    write("usr/lib/libgtk-3.so.0");
+    write("usr/bin/rimsort-desktop");
+    const trimmed = trimAppImageDir(dir);
+    assert.equal(trimmed.length, 3);
+    assert.equal(existsSync(join(dir, "usr/lib/libwebkit2gtk-4.1.so.0")), false);
+    assert.equal(existsSync(join(dir, "usr/lib/x86_64-linux-gnu/webkit2gtk-4.1")), false);
+    assert.equal(existsSync(join(dir, "usr/lib/x86_64-linux-gnu/girepository-1.0/WebKit2-4.1.typelib")), false);
+    assert.equal(existsSync(join(dir, "usr/lib/libgtk-3.so.0")), true);
+    assert.equal(existsSync(join(dir, "usr/bin/rimsort-desktop")), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
