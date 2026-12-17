@@ -9,6 +9,8 @@
 > 当晚重打产物复测（见 §7）：`dist/` 的 NSIS 与便携 zip 已用修复后的代码重打；便携 zip 在全新目录 +
 > 空数据根下首次启动自动探测并显示首屏，冷启动到首屏中位数 0.516 s；NSIS 双击安装随后由人工复测通过（§8），
 > 同节记录旧版回退实跑。
+>
+> 2026-12-17 补记：第 3 项已在真机桌面壳上以两实例完成切换 / 保存 / 恢复，见 §13。
 
 ## 1. 结果
 
@@ -16,7 +18,7 @@
 |---|---|---|---|
 | 1 | 全新安装 → 首次启动 | 不通过 | 见 §2；另缺 RimWorld 目录自动探测与设置页路径编辑（§5） |
 | 2 | 2000+ 模组：扫描 → 排序 → 写回 | 未执行 | 真机只有 325 个模组（4 本地 + 321 创意工坊），没有 2000+ 列表；性能数字见 [基准口径](../benchmarks/README.md) |
-| 3 | 切换实例 | 未执行 | 界面打不开（第 1 项） |
+| 3 | 切换实例 | 通过（2026-12-17 真机两实例） | 见 §13：页头下拉切换两实例，排序保存只写目标实例，切回恢复原激活顺序 |
 | 4 | 更新数据库 → 规则编辑器改一条 → 重新排序 | 未执行 | 同上 |
 | 5 | 断网启动 | 未执行 | — |
 | 6 | 回退旧版 | 数据层通过，未实跑旧版 | 见 §3 |
@@ -223,3 +225,35 @@ packageId `Synth.*`，初始激活顺序即字母序），`external_steam_metada
 - **未做**：物理断网（拔网卡 / 断路由）未验证；WebView2 自身的外部请求未触发；Steam 公开详情在线更新因
   合成模组无 pfid 仅验证到拉取失败提示；在线社区规则更新未测。判定：**第 5 项按模拟断网通过（部分）**，
   建议在真实离线环境复跑一次。
+
+## 13. 第 3 项（真机两实例：切换 → 保存 → 恢复；2026-12-17）
+
+环境：Windows x64 真机；隔离夹具 `F:\DevCache\rimsort-smoke\two-instances-1217`（独立 `RIMSORT_HOME=home`、
+独立 `WEBVIEW2_USER_DATA_FOLDER=webview2-new`，不碰真机数据根与真实 `ModsConfig.xml`）。使用最新 release 桌面壳
+（`F:\DevCache\cargo-target\release\rimsort-desktop.exe`，24,134,656 B，2026-12-17 14:54 构建，复制到夹具目录并随
+`steam_api64.dll`），经 WebView2 远程调试端口 `9335` 驱动真实界面。
+
+两实例共用真机模组目录（`E:\SteamLibrary\steamapps\common\RimWorld` 本地模组 +
+`E:\SteamLibrary\steamapps\workshop\content\294100`，当前扫描 329 个模组，含 6 个官方本体 / DLC）。
+`config_folder` 使用真实 `Config\ModsConfig.xml` 的两份隔离副本：`config-a`（16 个激活项，源文件逐字副本）与
+`config-b`（删除 `joseasoler.TradingOptions`，15 个激活项）；`settings.json` 从真机副本出发，只替换两实例的
+`config_folder` 与隔离实例目录。
+
+1. **首屏（Default）**：页头下拉显示「实例：Default / 实例：原版1.6」，首屏 `活动 [16] / 未活动 [313] / 总计 329`，
+   警告 0 / 错误 0；`GET /api/instance` 的 `config_folder = config-a`，`GET /api/instances` 当前为 Default。
+2. **切换到原版1.6**：在页头下拉选「实例：原版1.6」，`/api/instances.current` 变为 `原版1.6`、`config_folder = config-b`，
+   `bootstrap.counts = { active: 15, inactive: 314, total: 329 }`；`/api/mods/export` 的 15 个激活项不含
+   `joseasoler.tradingoptions`；`settings.json` 写回 `current_instance = 原版1.6` 并生成 `backups/settings` 备份；
+   `config-b\ModsConfig.xml` 尚未被改写。
+3. **排序并保存**：点「排序」后保存按钮变为「保存更改」，激活顺序变化（`cqss.keyzallowutilities` 移到最后）；
+   点「保存更改」→ 状态栏「已写回 ModsConfig.xml」；`config-b\ModsConfig.xml` 改写（mtime 17:56:18）且 `activeMods`
+   仍为 15 项，生成 `home\backups\mods_config\ModsConfig-1797501378.xml`（912 B）。
+4. **切回 Default 恢复**：页头下拉选回 Default，`/api/instance.config_folder = config-a`，`bootstrap.counts` 恢复
+   `{ active: 16, inactive: 313, total: 329 }`，`/api/mods/export` 逐项恢复为 `config-a` 的 16 项原顺序（末项
+   `joseasoler.tradingoptions`）；`config-a\ModsConfig.xml` 与源真机文件 SHA-256 一致、mtime 未变化（13:45:46），
+   证明原版1.6 的保存未串写另一实例。
+5. **隔离核对**：真机 `%LOCALAPPDATA%\RimSort\settings.json` 保持 2026-12-16 21:39:11 不变，真实
+   `C:\Users\zhou\AppData\LocalLow\...\Config\ModsConfig.xml` 未被改写；本次所有读写均在夹具内。
+
+判定：**第 3 项通过**——真机桌面壳 + 真机 329 模组库、两实例配置隔离，页头切换、排序保存、切回恢复与
+写前备份均符合 ADR 0011；未触碰真机数据。

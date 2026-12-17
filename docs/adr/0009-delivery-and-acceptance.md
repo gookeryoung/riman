@@ -91,7 +91,7 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `VERSION`、`scripts/version.mjs`、`scripts/package.mjs`、`.github/workflows/ci.yml` | `make check-fast`、`make dist DRY=1` | 901f1ce |
-| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths,instance}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/components/ShellHeader.svelte`、`apps/desktop/src/lib/stores/app.svelte.ts` | `make check`、`make ui`、`cargo test -p rimsort-server --test api_e2e instance`（8 passed）、`apps/desktop/src/lib/api.test.ts`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过）、§7（便携包全新目录首启、冷启动 0.516 s）、§8（NSIS 安装 + 旧版回退实跑）、§9（合成 2000 模组排序 / 写回 / 备份）、§10（规则库接入排序修复 + 规则生效复测）、§11（第 4 项完整 UI 链路通过）与 §12（第 5 项模拟断网）；Linux 部分记录见 `docs/releases/smoke-2026-12-16-linux.md`（deb 重建、CLI 排序、Xvfb 下 GUI 启动）；第 3 项已由 ADR 0011 实现并做过真实 serve / mock UI 冒烟（`2d0851f`），第 2 项进游戏确认、第 3 项真机记录与 Linux 完整桌面待首个 tag；2026-12-17 补齐 `scripts/package.mjs` 内置 AppImage 裁剪/重打与桌面壳 release strip（WSL Ubuntu 26.04 实测 AppImage 36,325,880 B / deb 8,574,516 B） | 0ddde64、d331d67、00da332、8cd3914、c0ca35f、5dd2a99、2d0851f；2026-12-17 AppImage 裁剪/重打 |
+| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths,instance}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/components/ShellHeader.svelte`、`apps/desktop/src/lib/stores/app.svelte.ts` | `make check`、`make ui`、`cargo test -p rimsort-server --test api_e2e instance`（8 passed）、`apps/desktop/src/lib/api.test.ts`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过）、§7（便携包全新目录首启、冷启动 0.516 s）、§8（NSIS 安装 + 旧版回退实跑）、§9（合成 2000 模组排序 / 写回 / 备份）、§10（规则库接入排序修复 + 规则生效复测）、§11（第 4 项完整 UI 链路通过）、§12（第 5 项模拟断网）与 §13（第 3 项真机两实例切换 / 保存 / 恢复）；Linux 部分记录见 `docs/releases/smoke-2026-12-16-linux.md`（deb 重建、CLI 排序、Xvfb 下 GUI 启动）；第 3 项已由 ADR 0011 实现并做过真实 serve / mock UI 冒烟（`2d0851f`），第 2 项进游戏确认、Linux 完整桌面待首个 tag；2026-12-17 补齐 `scripts/package.mjs` 内置 AppImage 裁剪/重打与桌面壳 release strip（WSL Ubuntu 26.04 实测 AppImage 36,325,880 B / deb 8,574,516 B） | 0ddde64、d331d67、00da332、8cd3914、c0ca35f、5dd2a99、2d0851f；2026-12-17 AppImage 裁剪/重打 |
 | P2 | 已落地 | `crates/core/benches/sort.rs`、`crates/core/benches/scan.rs`、`scripts/check-bench.mjs`、`docs/benchmarks/README.md`、`docs/releases/README.md` | `make bench`、`make bench-check`（基线 `docs/benchmarks/baseline.json`） | 88a0976 |
 
 > P1 预检（2026-12-16，Windows 真机，记录见 `docs/releases/smoke-2026-12-16-windows.md`）：**未通过，不进 beta**。
@@ -145,13 +145,17 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
 > `availability.rs::run_status` 的按值 / `&mut` 不匹配（Linux 编译原先失败）。WSL2 Ubuntu 26.04 实测：
 > Tauri 默认 AppImage 87.98 MiB → 裁剪重打 **36,325,880 B（34.6 MiB，≤ 35 MB）**，deb 8,574,516 B（8.18 MiB）；
 > AppImage 在 Xvfb 下扫描 2000 模组存活；`node --test scripts/tests/package.test.mjs` 11 passed。
+>
+> P1 第 3 项真机记录（2026-12-17，记录见同一文档 §13）：隔离 `RIMSORT_HOME` + 真机 329 模组库，两个实例
+> 分别指向真机 `ModsConfig.xml` 的隔离副本（Default 16 激活 / 原版1.6 15 激活）；页头下拉切换后计数随配置切换，
+> 在「原版1.6」排序 → 保存 → 仅写 `config-b` 并生成改前备份，切回 Default 恢复 16 项原顺序（`config-a` 与源文件
+> SHA-256 一致、真机数据未动）。第 3 项通过。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 / P2 已落地；P1 进行中——Windows 第 1、4、6 项通过，第 2 项合成 2000 链路通过（仅缺
-  真实进游戏确认），第 5 项模拟断网通过（部分）；第 3 项（切换实例保存/恢复模组列表）产品功能已实现
-  （ADR 0011，`2d0851f`：`GET /api/instances`、`POST /api/instances/switch`、页头实例切换与未保存拦截；
-  真实 `rimsort serve` 冒烟与 `?mock=1` 无头 UI 通过，待把真机两实例记录补进 `docs/releases/smoke-*`）；
+- 当前阶段：P0 / P2 已落地；P1 进行中——Windows 第 1、3、4、6 项通过，第 2 项合成 2000 链路通过（仅缺
+  真实进游戏确认），第 5 项模拟断网通过（部分）；第 3 项已补真机两实例记录（ADR 0011，`2d0851f`，见
+  `docs/releases/smoke-2026-12-16-windows.md` §13）；
   Linux 有部分记录（`docs/releases/smoke-2026-12-16-linux.md`）；AppImage 裁剪/重打已内置 `scripts/package.mjs`，
   打包脚本可在 Linux 离线产出 ≤ 35 MB 的 AppImage
 - 已完成：
@@ -170,6 +174,9 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
     `POST /api/instances/switch`（写前备份、按目标实例重扫并恢复激活顺序、`mods_changed`、只读 / 排序写回中
     409、未知实例 404）、页头多实例下拉与未保存拦截、设置页路径表单随实例重读；E2E 2 例、前端契约测试、
     真实 serve 冒烟与无头 UI 三档核验通过；
+  - P1（续，2026-12-17 第 3 项真机复测）：隔离 `RIMSORT_HOME` + 真机 329 模组库 + 两个 `ModsConfig.xml` 隔离副本，
+    页头切换两实例（Default 16 / 原版1.6 15 激活）、排序保存只写目标实例并生成改前备份、切回恢复原顺序；
+    记录见 `docs/releases/smoke-2026-12-16-windows.md` §13；
   - P1（续，2026-12-17 打包补齐）：`scripts/package.mjs` 内置 Linux AppImage 裁剪与重打（解包 → 去除随包
     WebKitGTK / JavaScriptCore / ICU → `chmod -R a+rX` → 复用原 runtime → 用 Tauri 缓存
     `linuxdeploy-plugin-appimage` 自带 appimagetool 重打，`APPIMAGETOOL` 可覆盖）；桌面壳独立 Cargo 项目加
@@ -187,8 +194,8 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
 - 下一步（首个 tag 之前）：
   1. ~~重打 `dist/` 的便携 zip 与 NSIS 安装包并实跑便携包；计冷启动到首屏；NSIS 双击安装人工复测~~（2026-12-16 晚完成：
      便携 zip 全新目录 + 空数据根首启通过，冷启动中位数 0.516 s；人工提权完成 NSIS 安装并启动，见 §8）；
-  2. 补第 2 项的「进游戏确认」（合成 2000 模组的扫描 / 排序 / 写回 / 备份链路见 §9）；第 3 项（切换实例 →
-     保存/恢复模组列表）功能已落地（ADR 0011，`2d0851f`），需在真机两实例上补一条冒烟记录；第 5 项已以代理黑洞模拟断网通过（§12），可在物理
+  2. 补第 2 项的「进游戏确认」（合成 2000 模组的扫描 / 排序 / 写回 / 备份链路见 §9）；第 3 项真机两实例记录已补齐
+     （§13，2026-12-17）；第 5 项已以代理黑洞模拟断网通过（§12），可在物理
      断网下复跑；第 4 项已通过（§10 修复排序读取外置规则库，§11 完整 UI 链路）；第 6 项旧版实跑已做（§8）；
      Linux 部分记录见 `docs/releases/smoke-2026-12-16-linux.md`（deb / CLI 排序 / Xvfb GUI 启动）；
   3. ~~把 AppImage 裁剪/重打内置进 `scripts/package.mjs`~~（2026-12-17 完成，见上）；仍待下一次 tag 在 CI

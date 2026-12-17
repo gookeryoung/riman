@@ -53,6 +53,6 @@ ADR 0009 P1 的冒烟清单第 3 项要求「切换实例 → 保存 / 恢复模
 - 当前阶段：P0–P1 已落地，ADR 0011 完成；ADR 0009 P1 第 3 项（切换实例保存 / 恢复模组列表）的产品功能缺口已由本 ADR 补齐。
 - 已完成：`GET /api/instances`、`POST /api/instances/switch`（落盘备份 + 重扫 + 恢复激活顺序 + `mods_changed`）；页头实例下拉（多实例时）与未保存拦截；切换后重拉 bootstrap / 列表并清空详情选择；设置页路径表单随实例变化重读；mock 两实例与 i18n；S0001 / S0002 / S0005 已同步。
 - 未做 / 边界：只做列表与切换，不做实例的克隆 / 删除 / 备份 / 恢复（S0005 验收矩阵 #17 仍在）；不新增 SSE `instance_changed` 事件，沿用 `mods_changed`；切换不写 `ModsConfig.xml`（保存仍走 `/api/sort/apply`，写当前实例）；`GET /api/instances` 在 `settings.json` 读不出（如未来 schema）时返回 `500`，只读横幅仍按 `/api/settings/health` 展示。
-- 下一步：在 `docs/releases/smoke-*.md` 的六项清单里把第 3 项记为「自动化 / 真实 serve 冒烟通过」，并补一条真机两实例记录；其余属于 ADR 0009 P1 的进游戏确认、Linux 完整桌面与首个 tag。
+- 下一步：六项清单第 3 项已补真机两实例记录（见 `docs/releases/smoke-2026-12-16-windows.md` §13，2026-12-17）；其余属于 ADR 0009 P1 的进游戏确认、Linux 完整桌面与首个 tag。
 - 已知坑：切换时 `active_order` 为空（缺 `ModsConfig.xml` 或全禁用）沿用启动语义回落到全部有效模组激活；用 `PATCH /api/instance` 改路径后不会改变 `current_instance`；前端未保存拦截只在 UI 层，其他客户端直接调 API 不会校验 `mods.dirty`。
 - 验证（2026-12-16）：`cargo test -p rimsort-server --test api_e2e instance`（8 passed）、`npm run check`（0 errors / 0 warnings）、`npm test`（80 passed）、`make ui`、`make check` 全绿；无头 Edge + Vite 开发模式 `?mock=1`：实例下拉 2 项，切到 Alt 成功、未保存改动后切换被拦截并提示，设置页 4 张集成卡片在 760 / 1024 / 1440 三档 `scrollWidth` 等于视口宽、无横向溢出；真实 `rimsort serve` 临时数据根冒烟：`instances: current=Alpha names=Alpha:True,Beta:False`，切 Beta 后 `bootstrap instance=Beta active=1 total=2`、`settings.current_instance=Beta`、`backups=2`，切回 Alpha 活动顺序 `Alpha.Two,Alpha.One`，未知实例 `404`。
