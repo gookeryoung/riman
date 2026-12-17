@@ -1,6 +1,6 @@
 # ADR 0025: TODDS 已转换标签与结果持久化
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-17
 Related: ADR 0001（TODDS 集成）、ADR 0014（数据根与迁移）、ADR 0020（模组删除）、ADR 0021（工坊更新）、ADR 0022（ZIP / Git 安装）、ADR 0023（图片转 DDS）、ADR 0024（TODDS 工具）；S0002、S0006、S0007、S0009、S0010、S0011
 相关约束：H2、H3、H4、H5、H9、H14、H18
@@ -110,14 +110,14 @@ TODDS 转换模组纹理后目前没有持久化的“已转换”状态，用�
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `crates/core/src/textures/state.rs`、`crates/core/src/{hash.rs,lib.rs,paths.rs,mods/mod.rs,mods/scan.rs,textures/mod.rs}`、`crates/server/src/{state.rs,mods_view.rs,api.rs,textures.rs,todds.rs,mods_delete.rs,mods_zip.rs,git.rs,steam.rs}`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/components/DetailDrawer.svelte`、`apps/desktop/src/lib/{types.ts,dev/fixtures.ts,dev/mockApi.ts,dev/mockApi.test.ts,stores/mods.test.ts,stores/selection.test.ts,i18n/zh.ts,i18n/en.ts}` | `crates/core/src/textures/state.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/dev/mockApi.test.ts` | — |
+| P0 | 已落地 | `crates/core/src/textures/state.rs`、`crates/core/src/hash.rs`、`crates/core/src/lib.rs`、`crates/core/src/paths.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/mods/scan.rs`、`crates/core/src/textures/mod.rs`、`crates/server/src/state.rs`、`crates/server/src/mods_view.rs`、`crates/server/src/api.rs`、`crates/server/src/textures.rs`、`crates/server/src/todds.rs`、`crates/server/src/mods_delete.rs`、`crates/server/src/mods_zip.rs`、`crates/server/src/git.rs`、`crates/server/src/steam.rs`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/components/DetailDrawer.svelte`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/dev/fixtures.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`、`apps/desktop/src/lib/stores/mods.test.ts`、`apps/desktop/src/lib/stores/selection.test.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `crates/core/src/textures/state.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/dev/mockApi.test.ts` | `0c1ed3e` / `2ad2065` / `556dbc7` |
 | P1 | 未开始 | 待评估 | 待评估 | — |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted，P0 已实现并通过定向测试；因工作区有他人在途改动，按 AGENTS.md §6.2 停在提交前，仅 `git add` 本次路径
+- 当前阶段：Implemented，P0 已落地；分层提交：`0c1ed3e`（core）→ `303fa91`（integrations）→ `2ad2065`（server/cli）→ `556dbc7`（desktop）→ `6e57aa7`（packaging/scripts）→ `ea10270`（docs）
 - 已完成：D1–D7 落地（core 状态 / 指纹 / 原子写，server 三处标记与全部清除入口，`ModSummary.todds_converted`，前端徽标 / 详情 chip / mock / i18n，S0002 / S0006 / S0007 / S0009 / S0010 / S0011 回填，core 单测 + E2E + mockApi 测试）
-- 下一步：待工作区并行改动收敛后按本次路径提交并更新落地状态 `提交` 列；P1 待评估
+- 下一步：P1 待评估；S0007 / S0006 已收紧，新契约先转引 S0009–S0012 或拆文件
 - 已知坑：工作区存在并行会话的在途改动（ADR 0024 等），提交时只应 `git add` 本次路径；S0007 已接近 32 KB 上限（本次压缩了两处无关实现细节措辞才容纳 ADR 0025 摘要句），后续回填 S0007 前先拆文件或转引 S0009–S0011；S0006 也已逼近上限。

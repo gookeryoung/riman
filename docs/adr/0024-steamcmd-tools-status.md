@@ -1,6 +1,6 @@
 # ADR 0024: SteamCMD 外部集成、工具可用性状态与订阅门控修复
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-17
 Related: ADR 0005（Steam 集成）、ADR 0018（Steam 对齐收口）、ADR 0020（模组删除）；S0002、S0007、S0011
 
@@ -83,13 +83,13 @@ Related: ADR 0005（Steam 集成）、ADR 0018（Steam 对齐收口）、ADR 002
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `crates/integrations/src/steam/install.rs`、`crates/integrations/src/todds_install.rs`、`crates/server/src/{steam.rs,todds.rs,todds_install.rs,steamcmd.rs,tools.rs,state.rs,settings.rs,lib.rs}`、`crates/core/src/settings/mod.rs`、`apps/desktop/src/components/{IntegrationsPanel.svelte,StatusBar.svelte}`、`apps/desktop/src-tauri/{Cargo.toml,build.rs,src/main.rs,tauri.windows.conf.json}`、`crates/cli/build.rs`、`packaging/windows/steam_api64.dll`、`scripts/package.mjs` | `crates/integrations/src/steam/install.rs`、`crates/integrations/src/todds_install.rs`、`crates/server/tests/api_e2e.rs`（含 `steam_apikey_import_legacy_*`）、`crates/server/src/settings.rs`、`apps/desktop/src/lib/dev/mockApi.test.ts`、`apps/desktop/src/lib/api.test.ts`、`npm run check` / `npm run build` / `npm test`、桌面壳 `cargo check --release`、worker `probe` 真实运行 | — |
+| P0 | 已落地 | `crates/integrations/src/steam/install.rs`、`crates/integrations/src/todds_install.rs`、`crates/server/src/steam.rs`、`crates/server/src/todds.rs`、`crates/server/src/todds_install.rs`、`crates/server/src/steamcmd.rs`、`crates/server/src/tools.rs`、`crates/server/src/state.rs`、`crates/server/src/settings.rs`、`crates/server/src/lib.rs`、`crates/core/src/settings/mod.rs`、`apps/desktop/src/components/IntegrationsPanel.svelte`、`apps/desktop/src/components/StatusBar.svelte`、`apps/desktop/src-tauri/Cargo.toml`、`apps/desktop/src-tauri/build.rs`、`apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/tauri.windows.conf.json`、`crates/cli/build.rs`、`packaging/windows/steam_api64.dll`、`scripts/package.mjs` | `crates/integrations/src/steam/install.rs`、`crates/integrations/src/todds_install.rs`、`crates/server/tests/api_e2e.rs`（含 `steam_apikey_import_legacy_*`）、`crates/server/src/settings.rs`、`apps/desktop/src/lib/dev/mockApi.test.ts`、`apps/desktop/src/lib/api.test.ts`、`npm run check` / `npm run build` / `npm test`、桌面壳 `cargo check --release`、worker `probe` 真实运行 | `2ad2065` / `556dbc7` |
 | P1 | 未开始 | 待评估 | 待评估 | — |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0（含 D8 TODDS 打开文件夹 / 官方 release 下载安装与更新、D6 Steam API key 半自动引导与旧配置 `steam_apikey` 导入）实现、前后端定向测试、桌面壳 `cargo check --release`、worker `probe` 与文档（ADR 0024、S0002 / S0007 / S0011、`docs/development.md`）已完成。纯本任务路径与共享文件的本任务 hunk 已 `git add` 暂存；工作区同时存在并行会话的在途改动（`crates/core/src/mods/save_list.rs`、`crates/server/src/{mods_io,rentry,sort_detail,textures}.rs`、`mockApi.ts` / `types.ts` 中 `changed` 字段等），按 `AGENTS.md` §6.2 停在提交前：共享文件里尚未暂存的本任务 hunk 与并行改动留在工作区，等并行改动落库后再合并提交。
-- 下一步：等并行改动落库后合并共享文件、提交本次路径（含共享文件里本次 hunk），回填 P0 提交 sha 并将 `Status` 改为 `Implemented`（同时把本行「进行中」改为「已落地」）。
+- 当前阶段：Implemented，P0 已落地；分层提交：`0c1ed3e`（core）→ `303fa91`（integrations）→ `2ad2065`（server/cli）→ `556dbc7`（desktop）→ `6e57aa7`（packaging/scripts）→ `ea10270`（docs）
+- 下一步：P1 待评估；新契约继续放 S0011（S0006 / S0007 接近 32 KB 上限）
 - 已知坑：S0006 / S0007 接近 32 KB 上限，新契约放 S0011；unix tar.gz 解压依赖系统 `tar`；Windows 重装替换前需先清理旧目录；共享文件（`DetailDrawer.svelte`、i18n、S0007）中同时有他人已暂存改动，提交时需只挑本次 hunk 或等对方先落库；Windows 上 `tauri dev` 运行中会锁住 `target/debug` 的 `steam_api64.dll` / `WebView2Loader.dll`，`cargo check` 可能因 tauri-build 重写后者报 os error 32，验证桌面改动可用 `--release`（独立 profile 目录）；`steamcmd_install_path` 指实例内容根而非 SteamCMD 安装根，自动识别同时查它自身与它的 `steamcmd/` 子目录。
