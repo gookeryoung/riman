@@ -13,7 +13,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use rusqlite::types::ValueRef;
-use rusqlite::{Connection, OpenFlags, Row, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params};
 
 use crate::db::{DbError, DbResult};
 
@@ -105,7 +105,35 @@ CREATE TABLE IF NOT EXISTS github_mods (
     UNIQUE (owner_repo, mod_path),
     FOREIGN KEY(mod_path) REFERENCES auxiliary_metadata (path)
 );
+CREATE TABLE IF NOT EXISTS mod_groups (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    name VARCHAR NOT NULL UNIQUE,
+    color_hex VARCHAR,
+    sort_order INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS mod_group_members (
+    path VARCHAR NOT NULL PRIMARY KEY,
+    group_id INTEGER NOT NULL,
+    FOREIGN KEY(path) REFERENCES auxiliary_metadata (path),
+    FOREIGN KEY(group_id) REFERENCES mod_groups (id)
+);
+CREATE TABLE IF NOT EXISTS mod_links (
+    link_id INTEGER NOT NULL,
+    path VARCHAR NOT NULL PRIMARY KEY,
+    FOREIGN KEY(path) REFERENCES auxiliary_metadata (path)
+);
+CREATE INDEX IF NOT EXISTS idx_mod_group_members_group ON mod_group_members (group_id);
+CREATE INDEX IF NOT EXISTS idx_mod_links_link ON mod_links (link_id);
 "#;
+
+/// `mod_groups` 一行（ADR 0031）：用户自定义分组，单属、有序、可带颜色。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModGroup {
+    pub id: i64,
+    pub name: String,
+    pub color_hex: Option<String>,
+    pub sort_order: i64,
+}
 
 /// `github_mods` 一行（ADR 0028）：按 GitHub Release 跟踪的模组。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -282,6 +310,14 @@ impl AuxStore {
             params![mod_path],
         )
         .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        // 分组归属与联动成员同样挂在 auxiliary_metadata 外键下（ADR 0031）。
+        conn.execute(
+            "DELETE FROM mod_group_members WHERE path = ?1",
+            params![mod_path],
+        )
+        .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        conn.execute("DELETE FROM mod_links WHERE path = ?1", params![mod_path])
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
         let removed = conn
             .execute(
                 "DELETE FROM auxiliary_metadata WHERE path = ?1",
@@ -293,7 +329,307 @@ impl AuxStore {
             [],
         )
         .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        cleanup_singleton_links(&conn, &self.path)?;
         Ok(removed > 0)
+    }
+
+    // ---- 分组（ADR 0031）----
+
+    /// 全部分组，按 `sort_order, id` 排序。
+    pub fn groups(&self) -> DbResult<Vec<ModGroup>> {
+        let conn = self.conn()?;
+        read_groups(&conn, &self.path)
+    }
+
+    /// 新建分组；`sort_order` 取当前最大值 + 1。名称 / 颜色合法性由调用方校验。
+    pub fn create_group(&self, name: &str, color_hex: Option<&str>) -> DbResult<ModGroup> {
+        let conn = self.conn()?;
+        let next_order: i64 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM mod_groups",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        conn.execute(
+            "INSERT INTO mod_groups (name, color_hex, sort_order) VALUES (?1, ?2, ?3)",
+            params![name, color_hex, next_order],
+        )
+        .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let id = conn.last_insert_rowid();
+        Ok(ModGroup {
+            id,
+            name: name.to_string(),
+            color_hex: color_hex.map(str::to_string),
+            sort_order: next_order,
+        })
+    }
+
+    /// 改名称 / 颜色；`color_hex` 外层 `None` = 不改，`Some(None)` = 清空。分组不存在返回 `None`。
+    pub fn update_group(
+        &self,
+        id: i64,
+        name: Option<&str>,
+        color_hex: Option<Option<&str>>,
+    ) -> DbResult<Option<ModGroup>> {
+        let conn = self.conn()?;
+        if let Some(name) = name {
+            conn.execute(
+                "UPDATE mod_groups SET name = ?2 WHERE id = ?1",
+                params![id, name],
+            )
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        }
+        if let Some(color) = color_hex {
+            conn.execute(
+                "UPDATE mod_groups SET color_hex = ?2 WHERE id = ?1",
+                params![id, color],
+            )
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        }
+        let mut stmt = conn
+            .prepare("SELECT id, name, color_hex, sort_order FROM mod_groups WHERE id = ?1")
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let mut rows = stmt
+            .query(params![id])
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        match rows
+            .next()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?
+        {
+            Some(row) => Ok(Some(
+                read_group(row).map_err(|err| DbError::sqlite(&self.path, &err))?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    /// 删除分组及其成员归属（成员变未分组）；分组不存在返回 `false`。
+    pub fn delete_group(&self, id: i64) -> DbResult<bool> {
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        tx.execute(
+            "DELETE FROM mod_group_members WHERE group_id = ?1",
+            params![id],
+        )
+        .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let removed = tx
+            .execute("DELETE FROM mod_groups WHERE id = ?1", params![id])
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        tx.commit()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        Ok(removed > 0)
+    }
+
+    /// 按 `ids` 顺序重排 `sort_order = 0..n-1`；未在 `ids` 里的现存组按原相对顺序追加在后。
+    pub fn reorder_groups(&self, ids: &[i64]) -> DbResult<Vec<ModGroup>> {
+        let mut conn = self.conn()?;
+        let existing = read_groups(&conn, &self.path)?;
+        let mut final_ids: Vec<i64> = Vec::with_capacity(existing.len());
+        for id in ids {
+            if existing.iter().any(|group| group.id == *id) && !final_ids.contains(id) {
+                final_ids.push(*id);
+            }
+        }
+        for group in &existing {
+            if !final_ids.contains(&group.id) {
+                final_ids.push(group.id);
+            }
+        }
+        let tx = conn
+            .transaction()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        for (index, id) in final_ids.iter().enumerate() {
+            tx.execute(
+                "UPDATE mod_groups SET sort_order = ?2 WHERE id = ?1",
+                params![id, i64::try_from(index).unwrap_or(i64::MAX)],
+            )
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        }
+        tx.commit()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        read_groups(&conn, &self.path)
+    }
+
+    /// 批量设组：`group_id = Some(id)` 逐路径写入（已有归属则改）；`None` 删除归属（幂等）。
+    /// 返回处理的不同路径数。分组不存在或路径为空时返回领域错误。
+    pub fn set_mod_group(&self, mod_paths: &[String], group_id: Option<i64>) -> DbResult<usize> {
+        let mut paths: Vec<&str> = Vec::with_capacity(mod_paths.len());
+        for path in mod_paths {
+            let path = path.as_str();
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        if paths.is_empty() {
+            return Ok(0);
+        }
+        for path in &paths {
+            self.ensure_row(path)?;
+        }
+        let mut conn = self.conn()?;
+        if let Some(group_id) = group_id {
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM mod_groups WHERE id = ?1)",
+                    params![group_id],
+                    |row| row.get(0),
+                )
+                .map_err(|err| DbError::sqlite(&self.path, &err))?;
+            if !exists {
+                return Err(DbError::schema(
+                    &self.path,
+                    format!("没有 id = {group_id} 的分组"),
+                ));
+            }
+        }
+        let tx = conn
+            .transaction()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        for path in &paths {
+            match group_id {
+                Some(group_id) => {
+                    tx.execute(
+                        "INSERT INTO mod_group_members (path, group_id) VALUES (?1, ?2)
+                         ON CONFLICT(path) DO UPDATE SET group_id = excluded.group_id",
+                        params![path, group_id],
+                    )
+                    .map_err(|err| DbError::sqlite(&self.path, &err))?;
+                }
+                None => {
+                    tx.execute(
+                        "DELETE FROM mod_group_members WHERE path = ?1",
+                        params![path],
+                    )
+                    .map_err(|err| DbError::sqlite(&self.path, &err))?;
+                }
+            }
+        }
+        tx.commit()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        Ok(paths.len())
+    }
+
+    /// 全部分组归属：`(path, group_id)`。
+    pub fn group_memberships(&self) -> DbResult<Vec<(String, i64)>> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare("SELECT path, group_id FROM mod_group_members ORDER BY path")
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|err| DbError::sqlite(&self.path, &err))?);
+        }
+        Ok(out)
+    }
+
+    // ---- 联动（ADR 0031）----
+
+    /// 全部联动成员：`(path, link_id)`，按 `link_id, path`。
+    pub fn mod_links(&self) -> DbResult<Vec<(String, i64)>> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare("SELECT path, link_id FROM mod_links ORDER BY link_id, path")
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|err| DbError::sqlite(&self.path, &err))?);
+        }
+        Ok(out)
+    }
+
+    /// 把一组路径合并成同一个联动集：已有联动成员并入同一集合（取最小的既有 `link_id`），
+    /// 否则新建。去重后少于 2 个路径返回领域错误。返回该 `link_id`。
+    pub fn link_mods(&self, mod_paths: &[String]) -> DbResult<i64> {
+        let mut paths: Vec<&str> = Vec::with_capacity(mod_paths.len());
+        for path in mod_paths {
+            let path = path.as_str();
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+        if paths.len() < 2 {
+            return Err(DbError::schema(&self.path, "联动集至少需要 2 个模组"));
+        }
+        for path in &paths {
+            self.ensure_row(path)?;
+        }
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let mut existing: Vec<i64> = Vec::new();
+        for path in &paths {
+            let mut stmt = tx
+                .prepare("SELECT link_id FROM mod_links WHERE path = ?1")
+                .map_err(|err| DbError::sqlite(&self.path, &err))?;
+            let mut rows = stmt
+                .query(params![path])
+                .map_err(|err| DbError::sqlite(&self.path, &err))?;
+            if let Some(row) = rows
+                .next()
+                .map_err(|err| DbError::sqlite(&self.path, &err))?
+            {
+                let id: i64 = row
+                    .get(0)
+                    .map_err(|err| DbError::sqlite(&self.path, &err))?;
+                if !existing.contains(&id) {
+                    existing.push(id);
+                }
+            }
+        }
+        let link_id = match existing.iter().min() {
+            Some(id) => *id,
+            None => tx
+                .query_row(
+                    "SELECT COALESCE(MAX(link_id), 0) + 1 FROM mod_links",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|err| DbError::sqlite(&self.path, &err))?,
+        };
+        for path in &paths {
+            tx.execute(
+                "INSERT INTO mod_links (link_id, path) VALUES (?1, ?2)
+                 ON CONFLICT(path) DO UPDATE SET link_id = excluded.link_id",
+                params![link_id, path],
+            )
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        }
+        cleanup_singleton_links(&tx, &self.path)?;
+        tx.commit()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        Ok(link_id)
+    }
+
+    /// 解除所选路径的联动；返回删除的成员行数。不足 2 个成员的集合自动清除。
+    pub fn unlink_mods(&self, mod_paths: &[String]) -> DbResult<usize> {
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let mut removed = 0usize;
+        for path in mod_paths {
+            removed += tx
+                .execute("DELETE FROM mod_links WHERE path = ?1", params![path])
+                .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        }
+        cleanup_singleton_links(&tx, &self.path)?;
+        tx.commit()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        Ok(removed)
     }
 
     // ---- GitHub Release 模组跟踪（ADR 0028）----
@@ -582,6 +918,134 @@ impl AuxStore {
         .map_err(|err| DbError::sqlite(&self.path, &err))
     }
 
+    /// 全量标签引用：`(tag, mod_path)`，按 `tag, path`。供标签管理与计数（ADR 0032 D7）。
+    pub fn tag_refs(&self) -> DbResult<Vec<(String, String)>> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT t.tag, tt.left_id FROM mod_tags t
+                   JOIN tags_table tt ON tt.right_id = t.id
+                  ORDER BY t.tag, tt.left_id",
+            )
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|err| DbError::sqlite(&self.path, &err))?);
+        }
+        Ok(out)
+    }
+
+    /// 重命名标签（`to` 按 `normalize_tags` 去空白转小写）；目标已存在时合并引用并去重。
+    /// 返回原先挂在 `from` 下的引用数；`from` 不存在、规范化后为空或与 `to` 相同都返回 0。
+    pub fn rename_tag(&self, from: &str, to: &str) -> DbResult<usize> {
+        let from = normalize_tags(&[from.to_string()]);
+        let to = normalize_tags(&[to.to_string()]);
+        let (Some(from), Some(to)) = (from.first(), to.first()) else {
+            return Ok(0);
+        };
+        if from == to {
+            return Ok(0);
+        }
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let from_id: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM mod_tags WHERE tag = ?1",
+                params![from],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let Some(from_id) = from_id else {
+            return Ok(0);
+        };
+        let affected: i64 = tx
+            .query_row(
+                "SELECT COUNT(*) FROM tags_table WHERE right_id = ?1",
+                params![from_id],
+                |row| row.get(0),
+            )
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let to_id: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM mod_tags WHERE tag = ?1",
+                params![to],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        match to_id {
+            Some(to_id) => {
+                tx.execute(
+                    "INSERT INTO tags_table (left_id, right_id)
+                     SELECT tt.left_id, ?2 FROM tags_table tt
+                      WHERE tt.right_id = ?1
+                        AND NOT EXISTS (
+                              SELECT 1 FROM tags_table other
+                               WHERE other.left_id = tt.left_id AND other.right_id = ?2
+                        )",
+                    params![from_id, to_id],
+                )
+                .map_err(|err| DbError::sqlite(&self.path, &err))?;
+                tx.execute(
+                    "DELETE FROM tags_table WHERE right_id = ?1",
+                    params![from_id],
+                )
+                .map_err(|err| DbError::sqlite(&self.path, &err))?;
+                tx.execute("DELETE FROM mod_tags WHERE id = ?1", params![from_id])
+                    .map_err(|err| DbError::sqlite(&self.path, &err))?;
+            }
+            None => {
+                tx.execute(
+                    "UPDATE mod_tags SET tag = ?2 WHERE id = ?1",
+                    params![from_id, to],
+                )
+                .map_err(|err| DbError::sqlite(&self.path, &err))?;
+            }
+        }
+        tx.commit()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        Ok(usize::try_from(affected).unwrap_or(0))
+    }
+
+    /// 删除标签及其全部模组引用；返回删除的引用数。
+    pub fn delete_tag(&self, tag: &str) -> DbResult<usize> {
+        let normalized = normalize_tags(&[tag.to_string()]);
+        let Some(tag) = normalized.first() else {
+            return Ok(0);
+        };
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let id: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM mod_tags WHERE tag = ?1",
+                params![tag],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let Some(id) = id else {
+            return Ok(0);
+        };
+        let affected = tx
+            .execute("DELETE FROM tags_table WHERE right_id = ?1", params![id])
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        tx.execute("DELETE FROM mod_tags WHERE id = ?1", params![id])
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        tx.commit()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        Ok(affected)
+    }
+
     fn ensure_row(&self, mod_path: &str) -> DbResult<()> {
         let conn = self.conn()?;
         conn.execute(
@@ -688,6 +1152,41 @@ fn read_github_mod(row: &Row<'_>) -> rusqlite::Result<GitHubModEntry> {
         created_at: read_string(row, 7)?,
         updated_at: read_string(row, 8)?,
     })
+}
+
+fn read_group(row: &Row<'_>) -> rusqlite::Result<ModGroup> {
+    Ok(ModGroup {
+        id: row.get(0)?,
+        name: read_string(row, 1)?.unwrap_or_default(),
+        color_hex: read_string(row, 2)?,
+        sort_order: row.get(3)?,
+    })
+}
+
+fn read_groups(conn: &Connection, path: &Path) -> DbResult<Vec<ModGroup>> {
+    let mut stmt = conn
+        .prepare("SELECT id, name, color_hex, sort_order FROM mod_groups ORDER BY sort_order, id")
+        .map_err(|err| DbError::sqlite(path, &err))?;
+    let rows = stmt
+        .query_map([], read_group)
+        .map_err(|err| DbError::sqlite(path, &err))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|err| DbError::sqlite(path, &err))?);
+    }
+    Ok(out)
+}
+
+/// 联动集成员数恒 ≥ 2（ADR 0031 I2）：删除只剩 1 个成员的集合。
+fn cleanup_singleton_links(conn: &Connection, path: &Path) -> DbResult<()> {
+    conn.execute(
+        "DELETE FROM mod_links WHERE link_id IN (
+            SELECT link_id FROM mod_links GROUP BY link_id HAVING COUNT(*) < 2
+        )",
+        [],
+    )
+    .map_err(|err| DbError::sqlite(path, &err))?;
+    Ok(())
 }
 
 fn read_string(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<String>> {
@@ -1027,6 +1526,193 @@ mod tests {
 
         let after = std::fs::metadata(&db_path).expect("元数据").len();
         assert_eq!(before, after);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn groups_crud_reorder_and_membership() {
+        let dir = temp_dir("groups");
+        let store = AuxStore::open(dir.join("aux.db")).expect("打开");
+
+        assert!(store.groups().expect("列表").is_empty());
+        let a = store.create_group("UI", Some("#4c9aff")).expect("建 A");
+        let b = store.create_group("QoL", None).expect("建 B");
+        assert_eq!((a.sort_order, b.sort_order), (0, 1));
+        assert_eq!(a.color_hex.as_deref(), Some("#4c9aff"));
+        assert!(b.color_hex.is_none());
+
+        // 重名由 UNIQUE 约束拒绝（server 先校验转 400）。
+        assert!(store.create_group("UI", None).is_err());
+
+        let renamed = store
+            .update_group(a.id, Some("界面"), Some(None))
+            .expect("改名改色")
+            .expect("应存在");
+        assert_eq!(renamed.name, "界面");
+        assert!(renamed.color_hex.is_none());
+        assert!(
+            store
+                .update_group(999, Some("x"), None)
+                .expect("改不存在")
+                .is_none()
+        );
+
+        let reordered = store.reorder_groups(&[b.id]).expect("重排");
+        assert_eq!(
+            reordered.iter().map(|g| g.id).collect::<Vec<_>>(),
+            vec![b.id, a.id]
+        );
+        // 未知 id 忽略；未列出的现存组追加在后。
+        let reordered = store.reorder_groups(&[999, a.id]).expect("重排 2");
+        assert_eq!(reordered[0].id, a.id);
+        assert_eq!(reordered[1].id, b.id);
+
+        // 批量设组 / 改属 / 清空。
+        let paths = vec!["/mods/x".to_string(), "/mods/y".to_string()];
+        assert_eq!(store.set_mod_group(&paths, Some(a.id)).expect("设组"), 2);
+        assert_eq!(
+            store.group_memberships().expect("归属"),
+            vec![("/mods/x".to_string(), a.id), ("/mods/y".to_string(), a.id)]
+        );
+        let only_x = vec!["/mods/x".to_string()];
+        assert_eq!(store.set_mod_group(&only_x, Some(b.id)).expect("改组"), 1);
+        let groups = store.groups().expect("分组");
+        assert_eq!(groups.len(), 2);
+        // 重复路径去重；空列表返回 0。
+        assert_eq!(
+            store
+                .set_mod_group(&["/mods/x".to_string(), "/mods/x".to_string()], Some(a.id))
+                .expect("重复"),
+            1
+        );
+        assert_eq!(store.set_mod_group(&[], Some(a.id)).expect("空列表"), 0);
+        assert!(store.set_mod_group(&only_x, Some(999)).is_err());
+
+        // 删除分组：成员归属解除，其他组不受影响。
+        assert!(store.delete_group(a.id).expect("删组"));
+        assert!(!store.delete_group(a.id).expect("再删"));
+        let memberships = store.group_memberships().expect("归属");
+        assert!(memberships.is_empty());
+
+        // 删除模组同步删除归属。
+        store.set_mod_group(&paths, Some(b.id)).expect("重新设组");
+        assert!(store.delete("/mods/x").expect("删模组"));
+        assert_eq!(
+            store.group_memberships().expect("归属"),
+            vec![("/mods/y".to_string(), b.id)]
+        );
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn links_merge_unlink_and_singleton_cleanup() {
+        let dir = temp_dir("links");
+        let store = AuxStore::open(dir.join("aux.db")).expect("打开");
+        let paths = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+
+        assert!(store.mod_links().expect("列表").is_empty());
+        assert!(store.link_mods(&paths(&["/mods/a"])).is_err());
+
+        let id1 = store
+            .link_mods(&paths(&["/mods/a", "/mods/b"]))
+            .expect("建联动");
+        assert_eq!(
+            store.mod_links().expect("列表"),
+            vec![("/mods/a".to_string(), id1), ("/mods/b".to_string(), id1)]
+        );
+
+        // 新的集合：已有成员 b 把 c 并入既有集合 id1（取最小既有 link_id）。
+        let merged = store
+            .link_mods(&paths(&["/mods/b", "/mods/c"]))
+            .expect("合并");
+        assert_eq!(merged, id1);
+        assert_eq!(store.mod_links().expect("列表").len(), 3);
+
+        // 解除 a、b：剩余 c 单独一个 -> 整集清除。
+        assert_eq!(
+            store
+                .unlink_mods(&paths(&["/mods/a", "/mods/b"]))
+                .expect("解除"),
+            2
+        );
+        assert!(store.mod_links().expect("列表").is_empty());
+
+        // 删除模组后也会清理只剩 1 个成员的集合。
+        let id2 = store
+            .link_mods(&paths(&["/mods/a", "/mods/b"]))
+            .expect("再建");
+        assert!(id2 > 0);
+        assert!(store.delete("/mods/a").expect("删模组"));
+        assert!(store.mod_links().expect("列表").is_empty());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn tags_rename_merge_and_delete() {
+        let dir = temp_dir("tag-admin");
+        let store = AuxStore::open(dir.join("aux.db")).expect("打开");
+        store
+            .add_tags("/mods/a", &["UI".to_string(), "qol".to_string()])
+            .expect("加标签");
+        store
+            .add_tags("/mods/b", &["ui".to_string()])
+            .expect("加标签");
+        assert_eq!(
+            store.tag_refs().expect("引用"),
+            vec![
+                ("qol".to_string(), "/mods/a".to_string()),
+                ("ui".to_string(), "/mods/a".to_string()),
+                ("ui".to_string(), "/mods/b".to_string()),
+            ]
+        );
+
+        // 改名到新名称：to 去空白转小写。
+        assert_eq!(store.rename_tag("UI", "  界面 ").expect("改名"), 2);
+        assert_eq!(
+            store.tags("/mods/a").expect("标签"),
+            vec!["qol".to_string(), "界面".to_string()]
+        );
+        // 与 to 相同 / 不存在 / 空名称：不生效。
+        assert_eq!(store.rename_tag("界面", "界面").expect("同名"), 0);
+        assert_eq!(store.rename_tag("missing", "x").expect("不存在"), 0);
+        assert_eq!(store.rename_tag("界面", "  ").expect("空名称"), 0);
+
+        // 合并到已存在标签：去重引用，原标签删除。
+        store
+            .add_tags("/mods/a", &["界面".to_string(), "视觉".to_string()])
+            .expect("加标签");
+        store
+            .add_tags("/mods/c", &["视觉".to_string()])
+            .expect("加标签");
+        assert_eq!(store.rename_tag("界面", "视觉").expect("合并"), 2);
+        assert_eq!(
+            store.tags("/mods/a").expect("标签"),
+            vec!["qol".to_string(), "视觉".to_string()]
+        );
+        assert_eq!(
+            store.tags("/mods/b").expect("标签"),
+            vec!["视觉".to_string()]
+        );
+        assert_eq!(
+            store.tags("/mods/c").expect("标签"),
+            vec!["视觉".to_string()]
+        );
+        assert!(
+            store
+                .all_tags()
+                .expect("全部")
+                .iter()
+                .all(|tag| tag != "界面")
+        );
+
+        // 删除标签：引用一并清除，其他标签不受影响。
+        assert_eq!(store.delete_tag("视觉").expect("删标签"), 3);
+        assert_eq!(store.delete_tag("视觉").expect("再删"), 0);
+        assert!(store.tags("/mods/a").expect("标签") == vec!["qol".to_string()]);
+        assert!(store.tags("/mods/b").expect("标签").is_empty());
+
         std::fs::remove_dir_all(&dir).ok();
     }
 }
