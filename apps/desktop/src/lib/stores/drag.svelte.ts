@@ -112,11 +112,34 @@ class DragStore {
     const rect = viewport.getBoundingClientRect();
     if (y < rect.top || y > rect.bottom) return null;
     const count = Number(viewport.dataset.count ?? "0");
+    const safeCount = Number.isFinite(count) ? count : 0;
+    // 活动列表含分隔线行时，用可见 `.mod-row` 的真实位置换算模组插入下标，
+    // 不能按「总行数 = 模组数」估算（否则分隔线会让落点偏移）。
+    if (list === "active" && viewport.querySelector(".divider-row")) {
+      const modRows = [...viewport.querySelectorAll<HTMLElement>(".mod-row")];
+      let index = safeCount;
+      for (const row of modRows) {
+        const rowRect = row.getBoundingClientRect();
+        if (y < rowRect.top + rowRect.height / 2) {
+          const rowIndex = Number(row.dataset.index);
+          index = Number.isInteger(rowIndex) ? rowIndex : safeCount;
+          break;
+        }
+      }
+      const last = modRows.at(-1);
+      if (last) {
+        const lastIndex = Number(last.dataset.index);
+        if (Number.isInteger(lastIndex) && y > last.getBoundingClientRect().bottom) {
+          index = lastIndex + 1;
+        }
+      }
+      return { list, index };
+    }
     const index = insertionIndexAt(
       y - rect.top,
       viewport.scrollTop,
       DEFAULT_ROW_HEIGHT,
-      Number.isFinite(count) ? count : 0,
+      safeCount,
     );
     return { list, index };
   }

@@ -25,6 +25,8 @@ import type {
   MigrationReport,
   ModDetail,
   ModDeleteResult,
+  ModDivider,
+  ModDividerList,
   ModListFormat,
   ModListImportResult,
   ModSummary,
@@ -90,12 +92,36 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
   const mods: ModSummary[] = fixture.mods;
   const byId = new Map(mods.map((mod) => [mod.id, mod]));
   let activeOrder = mods.filter((mod) => mod.active).map((mod) => mod.id);
+  let dividers: ModDivider[] = [
+    { id: "divider-1", label: "框架与库", after: activeOrder[9] ?? null },
+    { id: "divider-2", label: "玩法扩展", after: activeOrder[39] ?? null },
+  ];
+  function normalizeDividers(items: ModDivider[]): ModDividerList {
+    const seen = new Set<string>();
+    for (const item of items) {
+      if (!item.id.trim() || item.id.length > 128 || seen.has(item.id)) {
+        throw new ApiError("invalid_request", "分隔线 id 不能为空且必须唯一", 400);
+      }
+      seen.add(item.id);
+      if (item.label.length > 80) {
+        throw new ApiError("invalid_request", "分隔线名称最多 80 字符", 400);
+      }
+      if (item.after !== null && !activeOrder.includes(item.after)) {
+        throw new ApiError("invalid_request", "分隔线 after 必须属于当前激活列表", 400);
+      }
+    }
+    return { items: items.map((item) => ({ ...item })) };
+  }
   let settings: SettingsSummary = {
     theme: "light",
     locale: "zh",
     mod_type_filter: true,
     show_tags: false,
     show_startup_impact: false,
+    color_background_instead_of_text_toggle: true,
+    include_mod_notes_in_mod_name_filter: false,
+    enable_backup_before_update: true,
+    enable_themes: true,
     sorting_algorithm: "Topological",
     use_moddependencies_as_loadTheseBefore: false,
     use_alternative_package_ids_as_satisfying_dependencies: true,
@@ -573,7 +599,32 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         offset: query.offset,
         limit: query.limit,
         items: ordered.slice(query.offset, query.offset + query.limit),
+        ...(query.list === "active"
+          ? {
+              save_comparison: {
+                has_save: true,
+                differs: true,
+                missing_in_active: 2,
+                extra_in_active: 1,
+                order_changed: true,
+                save_mod_count: Math.max(activeOrder.length - 1, 0),
+                active_mod_count: activeOrder.length,
+              },
+            }
+          : {}),
       };
+    },
+
+    async getModDividers() {
+      await wait(DELAY_MS / 3);
+      return { items: dividers.map((item) => ({ ...item })) };
+    },
+
+    async putModDividers(payload) {
+      await wait(DELAY_MS / 3);
+      const next = normalizeDividers(payload.items);
+      dividers = next.items;
+      return { items: dividers.map((item) => ({ ...item })) };
     },
 
     async getMod(id) {

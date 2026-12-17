@@ -12,9 +12,10 @@
     selected: boolean;
     showTags: boolean;
     showKind: boolean;
+    colorBackground: boolean;
   }
 
-  let { mod, index, selected, showTags, showKind }: Props = $props();
+  let { mod, index, selected, showTags, showKind, colorBackground }: Props = $props();
 
   const SOURCE_SHORT: Record<ModSource, string> = {
     workshop: "WS",
@@ -64,6 +65,9 @@
   class="mod-row {selected ? 'selected' : ''} {mod.valid ? '' : 'invalid'}"
   class:official={isOfficial}
   class:version-mismatch={versionMismatch}
+  class:color-bg={Boolean(color) && colorBackground}
+  class:color-text={Boolean(color) && !colorBackground}
+  style={color ? `--mod-color: ${color}` : undefined}
   role="option"
   aria-selected={selected}
   data-id={mod.id}
@@ -89,6 +93,11 @@
     {/if}
     {#if mod.todds_converted}
       <span class="badge todds" title={t("mods.todds_converted_hint")}>TODDS</span>
+    {/if}
+    {#if mod.translation_missing}
+      <span class="badge translation-missing" title={t("list.translation_missing")}>
+        {t("list.translation_missing_badge")}
+      </span>
     {/if}
     {#if showTags}
       {#each mod.tags.slice(0, 2) as tag (tag)}

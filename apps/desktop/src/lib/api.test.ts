@@ -1039,4 +1039,26 @@ describe("数据根迁移端点（ADR 0014）", () => {
     const headers = calls[0]?.[1].headers as Headers;
     expect(headers.get("X-RimSort-Token")).toBe("secret");
   });
+  it("活动列表分隔线 GET / PUT 走受保护端点并提交 items", async () => {
+    const payload = { items: [{ id: "d1", label: "核心", after: null }] };
+    const fetchImpl = vi.fn(async () => jsonResponse(payload)) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    await expect(api.getModDividers()).resolves.toEqual(payload);
+    await expect(api.putModDividers(payload)).resolves.toEqual(payload);
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/mods/dividers",
+      "http://x/api/mods/dividers",
+    ]);
+    expect(calls[0]?.[1].method).toBeUndefined();
+    expect(calls[1]?.[1].method).toBe("PUT");
+    expect(JSON.parse(String(calls[1]?.[1].body))).toEqual(payload);
+    expect(new Headers(calls[1]?.[1].headers).get(TOKEN_HEADER)).toBe("secret");
+  });
+
 });

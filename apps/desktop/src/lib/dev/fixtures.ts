@@ -212,6 +212,7 @@ export function createFixture(count = 2000, seed = 20261215): Fixture {
       todds_converted_at: i % 7 === 0 ? 1_763_600_000 + i * 600 : null,
       todds_converted_source:
         i % 7 !== 0 ? null : i % 14 === 0 ? "texture_convert" : "todds_optimize",
+      translation_missing: source !== "expansion" && i % 5 === 4,
     };
     mods.push(mod);
     byId.set(mod.id, mod);

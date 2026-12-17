@@ -93,6 +93,8 @@ export interface ModSummary {
   todds_converted_at: number | null;
   /** 转换来源；未转换或旧记录为 null。 */
   todds_converted_source: ToddsConvertedSource | null;
+  /** 当前界面语言缺少本模组翻译（只读判断，ADR 0030）。 */
+  translation_missing?: boolean;
 }
 
 export interface DependencyRef {
@@ -137,6 +139,31 @@ export interface ModListResponse {
   offset: number;
   limit: number;
   items: ModSummary[];
+  /** 最新存档与当前激活列表的只读对比（仅 active 列表且开启提示时下发）。 */
+  save_comparison?: SaveComparison;
+}
+
+/** `GET /api/mods/dividers` 单项（ADR 0030 D5）。 */
+export interface ModDivider {
+  id: string;
+  label: string;
+  /** `path_hash`；null 表示放在激活列表最前。 */
+  after: string | null;
+}
+
+export interface ModDividerList {
+  items: ModDivider[];
+}
+
+/** 最新存档 vs 当前激活列表（只读，仅布尔与计数）。 */
+export interface SaveComparison {
+  has_save: boolean;
+  differs: boolean;
+  missing_in_active: number;
+  extra_in_active: number;
+  order_changed: boolean;
+  save_mod_count: number;
+  active_mod_count: number;
 }
 
 export interface InstanceInfo {
@@ -199,6 +226,11 @@ export interface SettingsSummary {
   /** 是否在列表行尾显示用户标签。 */
   show_tags: boolean;
   show_startup_impact: boolean;
+  /** ADR 0030 P1：既有设置键的行为接线字段。 */
+  color_background_instead_of_text_toggle: boolean;
+  include_mod_notes_in_mod_name_filter: boolean;
+  enable_backup_before_update: boolean;
+  enable_themes: boolean;
   sorting_algorithm: "Topological" | "Alphabetical";
   /** P0（ADR 0012 D6）：与 settings.json 同名的排序 / 扫描开关。 */
   use_moddependencies_as_loadTheseBefore: boolean;

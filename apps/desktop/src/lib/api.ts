@@ -35,6 +35,7 @@ import type {
   ModDeleteRequest,
   ModDeleteResult,
   ModDetail,
+  ModDividerList,
   ModListFormat,
   ModListImportRequest,
   ModListImportResult,
@@ -161,6 +162,8 @@ export interface ApiClient {
   /** 迁移态下跳过旧数据，新建空根并写默认设置。 */
   initializeData(): Promise<InitializeResult>;
   listMods(query: ModQuery, signal?: AbortSignal): Promise<ModListResponse>;
+  getModDividers(): Promise<ModDividerList>;
+  putModDividers(body: ModDividerList): Promise<ModDividerList>;
   getMod(id: string): Promise<ModDetail>;
   /** 编辑颜色 / 标签 / 备注 / 忽略警告，返回更新后的详情。 */
   patchModAux(id: string, patch: ModAuxPatch): Promise<ModDetail>;
@@ -361,6 +364,12 @@ export function createApi(options: ApiOptions): ApiClient {
       }),
     listMods: (query, signal) =>
       request<ModListResponse>(`/api/mods?${encodeModQuery(query).toString()}`, { signal }),
+    getModDividers: () => request<ModDividerList>("/api/mods/dividers"),
+    putModDividers: (body) =>
+      request<ModDividerList>("/api/mods/dividers", {
+        method: "PUT",
+        body: JSON.stringify(body),
+      }),
     getMod: (id) => request<ModDetail>(`/api/mods/${encodeURIComponent(id)}`),
     patchModAux: (id, patch) =>
       request<ModDetail>(`/api/mods/${encodeURIComponent(id)}/aux`, {

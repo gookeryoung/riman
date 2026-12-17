@@ -50,3 +50,6 @@
 - 类型（`types.ts`）：`AppUpdateInstaller = "windows-exe" | "windows-msi" | "appimage"`、`AppUpdateDetail`（成功 / 失败并集）、`AppUpdateInstallOutcome = "installer_started" | "appimage_replaced"`；`TaskDetail` 并入 `AppUpdateDetail`。`runtime.ts` 增加 `InstallAppUpdateFn` / `nativeInstallAppUpdate`。
 - `api.ts` 增加 `downloadGithubUpdate(): Promise<TaskRef>`；`mockApi.ts` 返回一个立即 `succeeded` 的演示 `app-update` 任务（`detail = { asset_name: "RimSort-demo.AppImage", installer: "appimage", sha256: "00" }`），不执行真实安装。
 - i18n：`task.kind.app-update` 中文「应用更新」/ 英文「App update」；`integrations.github.update.*` 新增下载 / 下载中 / 任务消息 / 安装提示 / 取消 / 自动安装不可用 / 原生桥缺失文案（zh、en 同步）。
+## 更新前备份（ADR 0030 P1）
+
+`enable_backup_before_update = true`（默认）时，下载并校验更新包成功、任务标 `succeeded` 前，把现有 `settings.json` 与 `ui-prefs.json`（若存在）复制到 `backups/app_update/<unix_millis>/`；源文件只读不改，备份失败仅记录告警、不阻断桌面壳安装交接。见 S0017 §1。

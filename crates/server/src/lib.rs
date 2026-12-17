@@ -21,7 +21,9 @@ mod instance_lifecycle;
 mod instance_paths;
 mod launch;
 mod log_tools;
+mod mods_compare;
 mod mods_delete;
+mod mods_dividers;
 mod mods_io;
 mod mods_view;
 mod mods_zip;
@@ -115,6 +117,10 @@ pub fn router(state: AppState) -> Router {
             delete(instance_lifecycle::delete_instance),
         )
         .route("/api/mods", get(api::list_mods))
+        .route(
+            "/api/mods/dividers",
+            get(mods_dividers::get).put(mods_dividers::put),
+        )
         .route("/api/mods/active", post(api::set_active_mods))
         .route("/api/mods/delete", post(mods_delete::delete_mods))
         .route("/api/mods/install-zip", post(mods_zip::install_from_url))

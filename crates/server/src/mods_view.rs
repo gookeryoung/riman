@@ -43,6 +43,8 @@ pub struct ModSummary {
     pub todds_converted_at: Option<i64>,
     /// 转换来源（`texture_convert` / `todds_optimize` / `launch_hook`）；未转换或旧记录为 `null`。
     pub todds_converted_source: Option<&'static str>,
+    /// 当前界面语言缺少本模组 `Languages/` 翻译目录（只读判断，ADR 0030 D6）。
+    pub translation_missing: bool,
 }
 
 /// 依赖 / 被依赖条目。
@@ -180,6 +182,9 @@ pub struct ModListResponse {
     pub offset: usize,
     pub limit: usize,
     pub items: Vec<ModSummary>,
+    /// 最新存档与当前激活列表的只读对比（仅 `list=active` 且开启设置时下发）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub save_comparison: Option<crate::mods_compare::SaveComparison>,
 }
 
 // ---- 查询参数（与前端 `ModQuery` 对应）----
@@ -337,6 +342,8 @@ pub struct ListQuery {
     pub tag_mode: TagMatchMode,
     pub include_no_tags: bool,
     pub todds: ToddsFilter,
+    /// 按名称搜索时是否同时匹配用户备注（settings.include_mod_notes_in_mod_name_filter）。
+    pub include_notes_in_name: bool,
     /// `None` = 保持传入顺序（active 列表即加载顺序）。
     pub sort: Option<SortKey>,
     pub desc: bool,
@@ -353,6 +360,7 @@ impl Default for ListQuery {
             tag_mode: TagMatchMode::Any,
             include_no_tags: false,
             todds: ToddsFilter::All,
+            include_notes_in_name: false,
             sort: None,
             desc: false,
         }
@@ -450,6 +458,28 @@ fn filesystem_modified(item: &ListedMod) -> Option<i64> {
         .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
 }
 
+/// 当前语言是否缺少模组自带翻译目录。中文检查 `Languages/ChineseSimplified*`；
+/// 英文是游戏默认语言，不提示缺失；官方内容（Ludeon）视为内置多语言。
+fn translation_missing(item: &ListedMod, locale: &str) -> bool {
+    if locale != "zh" || item.mod_type == ModType::Ludeon {
+        return false;
+    }
+    let languages = item.path.join("Languages");
+    let Ok(entries) = std::fs::read_dir(&languages) else {
+        return true;
+    };
+    let found = entries.flatten().any(|entry| {
+        if !entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false) {
+            return false;
+        }
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        name.starts_with("chinesesimplified")
+            || name.starts_with("chinese (simplified")
+            || name == "chinese"
+    });
+    !found
+}
+
 fn summarize(
     item: &ListedMod,
     active: bool,
@@ -457,6 +487,7 @@ fn summarize(
     aux: &AuxFacts,
     hints: &HintView,
     todds: Option<&ToddsConvertedEntry>,
+    translation_locale: &str,
 ) -> ModSummary {
     let about = item.about.as_ref();
     ModSummary {
@@ -486,6 +517,7 @@ fn summarize(
         todds_converted: todds.is_some(),
         todds_converted_at: todds.map(|entry| entry.converted_at),
         todds_converted_source: todds.and_then(|entry| entry.source.map(|source| source.as_str())),
+        translation_missing: translation_missing(item, translation_locale),
     }
 }
 
@@ -493,6 +525,8 @@ pub struct ListContext<'a> {
     pub dbs_dir: &'a Path,
     pub hint_options: &'a HintOptions,
     pub todds_converted: &'a ToddsConvertedState,
+    /// 当前界面语言（`zh` / `en`），用于只读翻译缺失标记。
+    pub translation_locale: &'a str,
 }
 
 /// 过滤、排序并分页。`mods` 的传入顺序就是 `sort = None` 时的输出顺序。
@@ -507,6 +541,7 @@ pub fn list(
     let dbs_dir = context.dbs_dir;
     let hint_options = context.hint_options;
     let todds_converted = context.todds_converted;
+    let translation_locale = context.translation_locale;
     let aux = AuxView::open(dbs_dir);
     let hints = HintView::load(dbs_dir, hint_options);
     let needle = query.needle.as_deref().map(str::to_lowercase);
@@ -549,9 +584,17 @@ pub fn list(
             &facts,
             &hints,
             converted,
+            translation_locale,
         );
         if let Some(needle) = &needle
-            && !matches_needle(item, &summary, &facts, query.field, needle)
+            && !matches_needle(
+                item,
+                &summary,
+                &facts,
+                query.field,
+                needle,
+                query.include_notes_in_name,
+            )
         {
             continue;
         }
@@ -623,6 +666,7 @@ pub fn list(
         offset,
         limit,
         items,
+        save_comparison: None,
     }
 }
 
@@ -655,7 +699,12 @@ fn matches_needle(
     facts: &AuxFacts,
     field: SearchField,
     needle: &str,
+    include_notes_in_name: bool,
 ) -> bool {
+    if field == SearchField::Name && include_notes_in_name {
+        return summary.name.to_lowercase().contains(needle)
+            || facts.notes.to_lowercase().contains(needle);
+    }
     let haystack = match field {
         SearchField::Name => summary.name.to_lowercase(),
         SearchField::Notes => facts.notes.to_lowercase(),
@@ -717,6 +766,7 @@ pub fn detail(
     dbs_dir: &Path,
     hint_options: &HintOptions,
     todds_converted: Option<ToddsConvertedEntry>,
+    translation_locale: &str,
 ) -> ModDetail {
     let aux = AuxView::open(dbs_dir);
     let hints = HintView::load(dbs_dir, hint_options);
@@ -731,6 +781,7 @@ pub fn detail(
         &facts,
         &hints,
         todds_converted.as_ref(),
+        translation_locale,
     );
     let replacement = if summary
         .warnings

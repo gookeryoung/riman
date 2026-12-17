@@ -1750,6 +1750,101 @@ select.settings-input {
   color: var(--text);
 }
 
+.mod-row.color-bg:not(.selected):not(:hover) {
+  background: color-mix(in srgb, var(--mod-color) 32%, var(--bg));
+}
+
+.mod-row.color-text:not(.selected):not(.version-mismatch):not(.invalid) .mod-name {
+  color: var(--mod-color);
+}
+
+.divider-row {
+  height: var(--row-height);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 14px;
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+  border-top: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  border-bottom: 1px solid var(--border);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: grab;
+}
+
+.divider-row.dragging {
+  opacity: 0.5;
+}
+
+.divider-grip {
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.divider-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.divider-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.divider-row:hover .divider-actions,
+.divider-row:focus-within .divider-actions {
+  opacity: 1;
+}
+
+.divider-input {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.save-compare-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.save-compare-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.save-compare-chip {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.save-compare-chip.warn {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
 .mod-color {
   position: absolute;
   left: 0;
@@ -1805,6 +1900,13 @@ select.settings-input {
 .badge.mismatch {
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+.badge.translation-missing {
+  background: var(--warning-soft);
+  color: var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+  font-weight: 600;
 }
 
 .badge.error {

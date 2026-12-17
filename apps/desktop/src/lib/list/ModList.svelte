@@ -3,6 +3,7 @@
 
   import ConfirmDialog from "../../components/ConfirmDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
+  import { activeDisplayRows, type ActiveDisplayRow } from "./dividers";
   import { countSelectedIssues } from "./issues";
   import { computeWindow, DEFAULT_ROW_HEIGHT, maxScrollTop } from "./windowing";
   import ModRow from "./ModRow.svelte";
@@ -22,6 +23,7 @@
   import {
     ALL_SOURCES,
     type ListId,
+    type ModDivider,
     type ModQuery,
     type SearchField,
     type SortKey,
@@ -78,6 +80,9 @@
     const id = menu.id;
     return listState.items.find((item) => item.id === id) ?? null;
   });
+  let draggingDividerId = $state<string | null>(null);
+  let editingDividerId = $state<string | null>(null);
+  let editingDividerLabel = $state("");
   let confirmSub = $state<{
     action: "unsubscribe" | "resubscribe";
     pfids: string[];
@@ -99,18 +104,30 @@
     void steamStatus.load();
   });
 
+  const displayRows: ActiveDisplayRow[] = $derived(
+    list === "active"
+      ? activeDisplayRows(listState.items, mods.dividers)
+      : listState.items.map((mod, index) => ({ kind: "mod", mod, index })),
+  );
   const win = $derived(
     computeWindow({
       scrollTop,
       viewportHeight,
       rowHeight: DEFAULT_ROW_HEIGHT,
-      count: listState.items.length,
+      count: displayRows.length,
     }),
   );
-  const visible = $derived(listState.items.slice(win.start, win.end));
+  const visible = $derived(displayRows.slice(win.start, win.end));
   const dropIndex = $derived(
     drag.session?.moved && drag.session.target?.list === list ? drag.session.target.index : null,
   );
+  const dropDisplayIndex = $derived.by(() => {
+    if (dropIndex === null) return null;
+    if (list !== "active" || mods.dividers.length === 0) return dropIndex;
+    const at = displayRows.findIndex((row) => row.kind === "mod" && row.index === dropIndex);
+    if (at >= 0) return at;
+    return dropIndex >= listState.items.length ? displayRows.length : null;
+  });
   const filterCount = $derived(countFilters(listState.query));
 
   function countFilters(query: ModQuery): number {
@@ -146,7 +163,7 @@
 
   $effect(() => {
     if (!viewport) return;
-    const max = maxScrollTop(listState.items.length, DEFAULT_ROW_HEIGHT, viewportHeight);
+    const max = maxScrollTop(displayRows.length, DEFAULT_ROW_HEIGHT, viewportHeight);
     if (viewport.scrollTop > max) {
       viewport.scrollTop = max;
       scrollTop = max;
@@ -298,7 +315,8 @@
   function scrollRowIntoView(index: number): void {
     const element = viewport;
     if (!element) return;
-    const top = index * DEFAULT_ROW_HEIGHT;
+    const displayIndex = displayRows.findIndex((row) => row.kind === "mod" && row.index === index);
+    const top = (displayIndex >= 0 ? displayIndex : index) * DEFAULT_ROW_HEIGHT;
     if (top < element.scrollTop) element.scrollTop = top;
     else if (top + DEFAULT_ROW_HEIGHT > element.scrollTop + element.clientHeight) {
       element.scrollTop = top + DEFAULT_ROW_HEIGHT - element.clientHeight;
@@ -372,6 +390,66 @@
     scrollRowIntoView(next);
   }
 
+  function startDividerDrag(event: DragEvent, id: string): void {
+    if (settings.readOnly) {
+      event.preventDefault();
+      return;
+    }
+    draggingDividerId = id;
+    event.dataTransfer?.setData("text/plain", id);
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+  }
+
+  function endDividerDrag(): void {
+    draggingDividerId = null;
+  }
+
+  function handleDragOver(event: DragEvent): void {
+    if (list !== "active" || !draggingDividerId) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+  }
+
+  function handleDrop(event: DragEvent): void {
+    if (list !== "active" || !draggingDividerId) return;
+    event.preventDefault();
+    const id = draggingDividerId;
+    draggingDividerId = null;
+    const target = event.target instanceof Element ? event.target : null;
+    const modRow = target?.closest<HTMLElement>(".mod-row");
+    if (modRow && viewport?.contains(modRow)) {
+      const after = modRow.dataset.id ?? null;
+      void mods.moveDivider(id, after);
+      return;
+    }
+    const dividerRow = target?.closest<HTMLElement>(".divider-row");
+    if (dividerRow && viewport?.contains(dividerRow)) {
+      const otherId = dividerRow.dataset.dividerId;
+      const other = mods.dividers.find((item) => item.id === otherId);
+      void mods.moveDivider(id, other?.after ?? null);
+      return;
+    }
+    void mods.moveDivider(id, null);
+  }
+
+  function startRenameDivider(divider: ModDivider): void {
+    if (settings.readOnly) return;
+    editingDividerId = divider.id;
+    editingDividerLabel = divider.label;
+  }
+
+  function commitDividerRename(): void {
+    const id = editingDividerId;
+    if (!id) return;
+    const label = editingDividerLabel;
+    editingDividerId = null;
+    void mods.renameDivider(id, label);
+  }
+
+  function cancelDividerRename(): void {
+    editingDividerId = null;
+  }
+
   function handleScroll(event: Event): void {
     scrollTop = (event.currentTarget as HTMLElement).scrollTop;
     if (menu) menu = null;
@@ -440,6 +518,17 @@
           <Icon name="eye" size={15} />
         </button>
       {/if}
+      {#if list === "active"}
+        <button
+          class="icon-btn tiny"
+          title={t("dividers.add")}
+          aria-label={t("dividers.add")}
+          disabled={settings.readOnly}
+          onclick={() => void mods.addDivider()}
+        >
+          <Icon name="plus" size={14} />
+        </button>
+      {/if}
       <div class="search-box">
         <Icon name="search" size={13} />
         <input
@@ -483,6 +572,27 @@
     </div>
   </div>
 
+  {#if list === "active" && listState.saveComparison?.has_save && listState.saveComparison.differs}
+    {@const compare = listState.saveComparison}
+    <div class="save-compare-bar" role="status" title={t("save_compare.hint")}>
+      <Icon name="info" size={13} />
+      <span class="save-compare-title">{t("save_compare.title")}</span>
+      {#if compare.missing_in_active > 0}
+        <span class="save-compare-chip warn">
+          {t("save_compare.missing", { count: compare.missing_in_active })}
+        </span>
+      {/if}
+      {#if compare.extra_in_active > 0}
+        <span class="save-compare-chip">
+          {t("save_compare.extra", { count: compare.extra_in_active })}
+        </span>
+      {/if}
+      {#if compare.order_changed}
+        <span class="save-compare-chip">{t("save_compare.order")}</span>
+      {/if}
+    </div>
+  {/if}
+
   <div
     class="list-viewport"
     class:drop-target={drag.session?.moved && drag.session.target?.list === list}
@@ -499,23 +609,107 @@
     ondblclick={handleDoubleClick}
     oncontextmenu={handleContextMenu}
     onkeydown={handleKeyDown}
+    ondragover={handleDragOver}
+    ondrop={handleDrop}
   >
-    {#if listState.items.length > 0}
+    {#if displayRows.length > 0}
       <div class="list-spacer" style:height={`${win.total}px`}>
         <div class="list-rows" style:transform={`translateY(${win.offset}px)`}>
-          {#each visible as mod, index (mod.id)}
-            <ModRow
-              {mod}
-              index={win.start + index}
-              selected={selection.list === list && selection.has(mod.id)}
-              showTags={listState.showTags}
-              {showKind}
-            />
+          {#each visible as row (row.kind === "mod" ? `mod:${row.mod.id}` : `divider:${row.divider.id}`)}
+            {#if row.kind === "mod"}
+              <ModRow
+                mod={row.mod}
+                index={row.index}
+                selected={selection.list === list && selection.has(row.mod.id)}
+                showTags={listState.showTags}
+                {showKind}
+                colorBackground={settings.data.color_background_instead_of_text_toggle}
+              />
+            {:else}
+              <div
+                class="divider-row"
+                class:dragging={draggingDividerId === row.divider.id}
+                data-divider-id={row.divider.id}
+                draggable={!settings.readOnly}
+                role="separator"
+                title={t("dividers.row_hint")}
+                ondragstart={(event) => startDividerDrag(event, row.divider.id)}
+                ondragend={endDividerDrag}
+                ondblclick={(event) => {
+                  event.stopPropagation();
+                  startRenameDivider(row.divider);
+                }}
+              >
+                <span class="divider-grip"><Icon name="drag" size={13} /></span>
+                {#if editingDividerId === row.divider.id}
+                  <input
+                    class="divider-input"
+                    maxlength="80"
+                    bind:value={editingDividerLabel}
+                    onkeydown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        commitDividerRename();
+                      } else if (event.key === "Escape") {
+                        event.preventDefault();
+                        cancelDividerRename();
+                      }
+                    }}
+                  />
+                  <span class="divider-actions">
+                    <button
+                      class="icon-btn tiny"
+                      title={t("dividers.save")}
+                      aria-label={t("dividers.save")}
+                      onclick={commitDividerRename}
+                    >
+                      <Icon name="check" size={13} />
+                    </button>
+                    <button
+                      class="icon-btn tiny"
+                      title={t("dividers.cancel")}
+                      aria-label={t("dividers.cancel")}
+                      onclick={cancelDividerRename}
+                    >
+                      <Icon name="close" size={13} />
+                    </button>
+                  </span>
+                {:else}
+                  <span class="divider-label">{row.divider.label}</span>
+                  <span class="divider-actions">
+                    <button
+                      class="icon-btn tiny"
+                      title={t("dividers.rename")}
+                      aria-label={t("dividers.rename")}
+                      disabled={settings.readOnly}
+                      onclick={(event) => {
+                        event.stopPropagation();
+                        startRenameDivider(row.divider);
+                      }}
+                    >
+                      ✎
+                    </button>
+                    <button
+                      class="icon-btn tiny"
+                      title={t("dividers.remove")}
+                      aria-label={t("dividers.remove")}
+                      disabled={settings.readOnly}
+                      onclick={(event) => {
+                        event.stopPropagation();
+                        void mods.removeDivider(row.divider.id);
+                      }}
+                    >
+                      <Icon name="trash" size={12} />
+                    </button>
+                  </span>
+                {/if}
+              </div>
+            {/if}
           {/each}
-          {#if dropIndex !== null && dropIndex >= win.start && dropIndex <= win.end}
+          {#if dropDisplayIndex !== null && dropDisplayIndex >= win.start && dropDisplayIndex <= win.end}
             <div
               class="drop-line"
-              style:top={`${dropIndex * DEFAULT_ROW_HEIGHT - win.offset}px`}
+              style:top={`${dropDisplayIndex * DEFAULT_ROW_HEIGHT - win.offset}px`}
             ></div>
           {/if}
         </div>

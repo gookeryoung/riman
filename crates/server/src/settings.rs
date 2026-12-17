@@ -42,6 +42,14 @@ pub struct SettingsSummary {
     pub mod_type_filter: bool,
     pub show_tags: bool,
     pub show_startup_impact: bool,
+    /// ADR 0030 P1：界面显示与搜索行为接线字段（均为 settings.json 已有键）。
+    pub color_background_instead_of_text_toggle: bool,
+    pub include_mod_notes_in_mod_name_filter: bool,
+    /// D6 存档对比开关：内部读取，不进入 `SettingsSummary` 的对外 4 字段白名单。
+    #[serde(skip)]
+    pub show_save_comparison_indicators: bool,
+    pub enable_backup_before_update: bool,
+    pub enable_themes: bool,
     pub sorting_algorithm: String,
     /// 以下 5 个开关与 `settings.json` 同名（ADR 0012 D6 / P0）。
     #[allow(non_snake_case)]
@@ -173,6 +181,12 @@ impl SettingsSummary {
             mod_type_filter: settings.mod_type_filter,
             show_tags: prefs.show_tags,
             show_startup_impact: settings.mod_list_startup_impact,
+            color_background_instead_of_text_toggle: settings
+                .color_background_instead_of_text_toggle,
+            include_mod_notes_in_mod_name_filter: settings.include_mod_notes_in_mod_name_filter,
+            show_save_comparison_indicators: settings.show_save_comparison_indicators,
+            enable_backup_before_update: settings.enable_backup_before_update,
+            enable_themes: settings.enable_themes,
             sorting_algorithm: settings.sorting_algorithm.clone(),
             use_moddependencies_as_loadTheseBefore: settings.use_moddependencies_as_loadTheseBefore,
             use_alternative_package_ids_as_satisfying_dependencies: settings
@@ -536,6 +550,10 @@ pub struct SettingsPatch {
     pub mod_type_filter: Option<bool>,
     pub show_tags: Option<bool>,
     pub show_startup_impact: Option<bool>,
+    pub color_background_instead_of_text_toggle: Option<bool>,
+    pub include_mod_notes_in_mod_name_filter: Option<bool>,
+    pub enable_backup_before_update: Option<bool>,
+    pub enable_themes: Option<bool>,
     pub sorting_algorithm: Option<String>,
     #[allow(non_snake_case)]
     pub use_moddependencies_as_loadTheseBefore: Option<bool>,
@@ -601,6 +619,16 @@ impl SettingsPatch {
                 "mod_type_filter" => patch.mod_type_filter = Some(expect_bool(key, value)?),
                 "show_tags" => patch.show_tags = Some(expect_bool(key, value)?),
                 "show_startup_impact" => patch.show_startup_impact = Some(expect_bool(key, value)?),
+                "color_background_instead_of_text_toggle" => {
+                    patch.color_background_instead_of_text_toggle = Some(expect_bool(key, value)?);
+                }
+                "include_mod_notes_in_mod_name_filter" => {
+                    patch.include_mod_notes_in_mod_name_filter = Some(expect_bool(key, value)?);
+                }
+                "enable_backup_before_update" => {
+                    patch.enable_backup_before_update = Some(expect_bool(key, value)?);
+                }
+                "enable_themes" => patch.enable_themes = Some(expect_bool(key, value)?),
                 "sorting_algorithm" => {
                     let raw = expect_str(key, value)?;
                     if !valid_sorting_algorithm(raw) {
@@ -785,6 +813,10 @@ impl SettingsPatch {
         self.locale.is_some()
             || self.mod_type_filter.is_some()
             || self.show_startup_impact.is_some()
+            || self.color_background_instead_of_text_toggle.is_some()
+            || self.include_mod_notes_in_mod_name_filter.is_some()
+            || self.enable_backup_before_update.is_some()
+            || self.enable_themes.is_some()
             || self.sorting_algorithm.is_some()
             || self.use_moddependencies_as_loadTheseBefore.is_some()
             || self
@@ -829,6 +861,17 @@ impl SettingsPatch {
             show_startup_impact: self
                 .show_startup_impact
                 .unwrap_or(current.show_startup_impact),
+            color_background_instead_of_text_toggle: self
+                .color_background_instead_of_text_toggle
+                .unwrap_or(current.color_background_instead_of_text_toggle),
+            include_mod_notes_in_mod_name_filter: self
+                .include_mod_notes_in_mod_name_filter
+                .unwrap_or(current.include_mod_notes_in_mod_name_filter),
+            show_save_comparison_indicators: current.show_save_comparison_indicators,
+            enable_backup_before_update: self
+                .enable_backup_before_update
+                .unwrap_or(current.enable_backup_before_update),
+            enable_themes: self.enable_themes.unwrap_or(current.enable_themes),
             sorting_algorithm: self
                 .sorting_algorithm
                 .clone()
@@ -1047,6 +1090,18 @@ pub fn persist(
         }
         if let Some(value) = patch.show_startup_impact {
             settings.mod_list_startup_impact = value;
+        }
+        if let Some(value) = patch.color_background_instead_of_text_toggle {
+            settings.color_background_instead_of_text_toggle = value;
+        }
+        if let Some(value) = patch.include_mod_notes_in_mod_name_filter {
+            settings.include_mod_notes_in_mod_name_filter = value;
+        }
+        if let Some(value) = patch.enable_backup_before_update {
+            settings.enable_backup_before_update = value;
+        }
+        if let Some(value) = patch.enable_themes {
+            settings.enable_themes = value;
         }
         if let Some(value) = &patch.sorting_algorithm {
             settings.sorting_algorithm = value.clone();

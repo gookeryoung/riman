@@ -12,8 +12,10 @@ import {
   type ModDeleteAction,
   type ModDeleteResult,
   type ModDetail,
+  type ModDivider,
   type ModQuery,
   type ModSummary,
+  type SaveComparison,
   type SearchScope,
 } from "../types";
 import { toasts } from "./toast.svelte";
@@ -67,6 +69,8 @@ export class ModListState {
   query = $state<ModQuery>(defaultQuery("inactive"));
   /** 列表行尾是否显示用户标签；与设置里的默认值解耦，切换是临时的。 */
   showTags = $state(false);
+  /** 活动列表最近一次响应里的只读存档对比（其他列表为 null）。 */
+  saveComparison = $state<SaveComparison | null>(null);
   onLoaded: ((items: ModSummary[]) => void) | null = null;
 
   private controller: AbortController | null = null;
@@ -121,6 +125,7 @@ export class ModListState {
       if (controller.signal.aborted) return;
       this.items = response.items;
       this.total = response.total;
+      this.saveComparison = response.save_comparison ?? null;
       this.onLoaded?.(response.items);
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -146,6 +151,8 @@ export class ModsStore {
   searchScope = $state<SearchScope>("all");
   /** 内存里的活动列表或顺序已偏离磁盘上的 ModsConfig.xml；保存成功后清零（ADR 0010 I3）。 */
   dirty = $state(false);
+  /** 活动列表分隔线（settings.json 的 active_mods_dividers，独立于 ModsConfig）。 */
+  dividers = $state<ModDivider[]>([]);
   /** 移动后通知外层刷新 bootstrap 计数；由 App 注入，避免 store 之间循环依赖。 */
   onChanged: (() => void) | null = null;
 
@@ -212,13 +219,71 @@ export class ModsStore {
   }
 
   async loadAll(): Promise<void> {
-    await Promise.all([this.active.load(), this.inactive.load()]);
+    await Promise.all([this.active.load(), this.inactive.load(), this.loadDividers()]);
     this.maybeCheckWorkshopUpdates();
   }
 
   async refreshAll(): Promise<void> {
-    await Promise.all([this.active.load(true), this.inactive.load(true)]);
+    await Promise.all([
+      this.active.load(true),
+      this.inactive.load(true),
+      this.loadDividers(),
+    ]);
     this.maybeCheckWorkshopUpdates();
+  }
+
+  async loadDividers(): Promise<void> {
+    try {
+      const response = await getApi().getModDividers();
+      this.dividers = response.items;
+    } catch {
+      // 分隔线读取失败不阻塞模组列表；下次刷新或修改会再试。
+    }
+  }
+
+  private async putDividers(next: ModDivider[]): Promise<boolean> {
+    try {
+      const saved = await getApi().putModDividers({ items: next });
+      this.dividers = saved.items;
+      return true;
+    } catch (error) {
+      toasts.push(errorMessage(error), "error");
+      return false;
+    }
+  }
+
+  async addDivider(): Promise<void> {
+    const id = `divider-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    const after = this.active.items.at(-1)?.id ?? null;
+    await this.putDividers([
+      ...this.dividers.map((item) => ({ ...item })),
+      { id, label: t("dividers.default_label"), after },
+    ]);
+  }
+
+  async renameDivider(id: string, rawLabel: string): Promise<void> {
+    const label = rawLabel.trim();
+    if (!label || label.length > 80) {
+      toasts.push(t("dividers.error.label"), "error");
+      return;
+    }
+    const next = this.dividers.map((item) => (item.id === id ? { ...item, label } : { ...item }));
+    await this.putDividers(next);
+  }
+
+  async removeDivider(id: string): Promise<void> {
+    await this.putDividers(
+      this.dividers.filter((item) => item.id !== id).map((item) => ({ ...item })),
+    );
+  }
+
+  async moveDivider(id: string, after: string | null): Promise<void> {
+    const current = this.dividers.find((item) => item.id === id);
+    if (!current || current.after === after) return;
+    const next = this.dividers.map((item) =>
+      item.id === id ? { ...item, after } : { ...item },
+    );
+    await this.putDividers(next);
   }
 
   private workshopCheckInFlight = false;

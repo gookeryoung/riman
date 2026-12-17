@@ -14874,3 +14874,275 @@ async fn github_mods_error_cases_degrade_check_and_task_mutex() {
     std::fs::remove_dir_all(&root).ok();
     std::fs::remove_dir_all(&slow_root).ok();
 }
+
+#[tokio::test]
+async fn p1_settings_fields_persist_and_control_list_insights() {
+    let root = unique_root("p1-settings-list");
+    let mods_dir = root.join("mods");
+    let alpha_dir = mods_dir.join("Alpha.Core");
+    let beta_dir = mods_dir.join("Beta.Notes");
+    std::fs::create_dir_all(
+        alpha_dir
+            .join("Languages")
+            .join("ChineseSimplified (简体中文)"),
+    )
+    .expect("建中文翻译目录");
+    std::fs::create_dir_all(&beta_dir).expect("建 Beta 目录");
+    let config_dir = root.join("Config");
+    let saves_dir = root.join("Saves");
+    std::fs::create_dir_all(&config_dir).expect("建 Config");
+    std::fs::create_dir_all(&saves_dir).expect("建 Saves");
+    std::fs::write(
+        saves_dir.join("latest.rws"),
+        "<savegame><meta><modIds><li>Beta.Notes</li><li>Alpha.Core</li><li>Ghost.Mod</li></modIds></meta></savegame>",
+    )
+    .expect("写最新存档");
+    {
+        let aux = rimsort_core::AuxStore::open(root.join("dbs").join("aux.db")).expect("开 aux");
+        aux.set_notes(&beta_dir.to_string_lossy(), "hidden keyword")
+            .expect("写备注");
+    }
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed_at(&alpha_dir, "Alpha.Core"),
+        listed_at(&beta_dir, "Beta.Notes"),
+    ]);
+    state.set_active_order(vec![alpha_dir.clone(), beta_dir.clone()]);
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config: root.join("ModsConfig.xml"),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let app = router(state.clone());
+
+    let (status, patched) = call(
+        app.clone(),
+        patch_json_with_token(
+            r#"{"locale":"zh","color_background_instead_of_text_toggle":false,"include_mod_notes_in_mod_name_filter":true,"enable_backup_before_update":false,"enable_themes":false}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{patched}");
+    assert_eq!(patched["color_background_instead_of_text_toggle"], false);
+    assert_eq!(patched["include_mod_notes_in_mod_name_filter"], true);
+    assert!(patched.get("show_save_comparison_indicators").is_none());
+    assert_eq!(patched["enable_backup_before_update"], false);
+    assert_eq!(patched["enable_themes"], false);
+
+    let saved: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("settings.json")).expect("读设置"))
+            .expect("JSON");
+    assert_eq!(saved["color_background_instead_of_text_toggle"], false);
+    assert_eq!(saved["include_mod_notes_in_mod_name_filter"], true);
+    assert_eq!(saved["enable_backup_before_update"], false);
+    assert_eq!(saved["enable_themes"], false);
+
+    // 名称搜索：开启备注匹配后命中备注关键词；关闭时名称不命中。
+    let (status, hits) = call(
+        app.clone(),
+        get_with_token("/api/mods?query=hidden%20keyword&field=name"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{hits}");
+    assert_eq!(hits["total"], 1, "开启备注搜索应命中：{hits}");
+    assert_eq!(hits["items"][0]["package_id"], "Beta.Notes");
+
+    let (status, off) = call(
+        app.clone(),
+        patch_json_with_token(r#"{"include_mod_notes_in_mod_name_filter":false}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{off}");
+    let (_, none) = call(
+        app,
+        get_with_token("/api/mods?query=hidden%20keyword&field=name"),
+    )
+    .await;
+    assert_eq!(none["total"], 0, "关闭备注搜索不应命中：{none}");
+
+    // 翻译缺失：中文下有无 ChineseSimplified 目录只读区分。
+    let app = router(state.clone());
+    let (_, list) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    let items = list["items"].as_array().expect("items");
+    let alpha = items
+        .iter()
+        .find(|item| item["package_id"] == "Alpha.Core")
+        .expect("Alpha");
+    let beta = items
+        .iter()
+        .find(|item| item["package_id"] == "Beta.Notes")
+        .expect("Beta");
+    assert_eq!(alpha["translation_missing"], false, "{alpha}");
+    assert_eq!(beta["translation_missing"], true, "{beta}");
+    assert!(list.get("path").is_none(), "响应不回显绝对路径");
+
+    let beta_id = beta["id"].as_str().expect("beta id");
+    let (status, detail) = call(app.clone(), get_with_token(&format!("/api/mods/{beta_id}"))).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["translation_missing"], true);
+
+    // 存档对比：只读提示缺失 / 多出 / 顺序不同。
+    let compare = &list["save_comparison"];
+    assert_eq!(compare["has_save"], true, "{list}");
+    assert_eq!(compare["missing_in_active"], 1, "{list}");
+    assert_eq!(compare["extra_in_active"], 0, "{list}");
+    assert_eq!(compare["order_changed"], true, "{list}");
+    assert_eq!(compare["differs"], true, "{list}");
+    assert_eq!(compare["save_mod_count"], 3);
+    assert_eq!(compare["active_mod_count"], 2);
+    assert!(
+        !compare
+            .to_string()
+            .contains(root.to_string_lossy().as_ref()),
+        "对比响应不得含绝对路径"
+    );
+
+    // 不在 4 字段白名单内的 show_save_comparison_indicators 被 PATCH 拒绝。
+    let (status, rejected) = call(
+        app.clone(),
+        patch_json_with_token(r#"{"show_save_comparison_indicators":false}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{rejected}");
+
+    // 既有 settings.json 字段为 false 时（直接改盘）重启后不再下发 save_comparison。
+    let mut on_disk: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("settings.json")).expect("读设置"))
+            .expect("JSON");
+    on_disk["show_save_comparison_indicators"] = Value::Bool(false);
+    std::fs::write(
+        root.join("settings.json"),
+        serde_json::to_string_pretty(&on_disk).expect("序列化"),
+    )
+    .expect("写设置");
+    let restarted = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    restarted.set_mods(vec![
+        listed_at(&alpha_dir, "Alpha.Core"),
+        listed_at(&beta_dir, "Beta.Notes"),
+    ]);
+    restarted.set_active_order(vec![alpha_dir.clone(), beta_dir.clone()]);
+    restarted.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: root.join("Config"),
+        mods_config: root.join("ModsConfig.xml"),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let (_, hidden) = call(
+        router(restarted.clone()),
+        get_with_token("/api/mods?list=active"),
+    )
+    .await;
+    assert!(hidden.get("save_comparison").is_none(), "{hidden}");
+
+    // 重启后设置仍在。
+    let (_, summary) = call(router(restarted), get_with_token("/api/settings")).await;
+    assert_eq!(summary["color_background_instead_of_text_toggle"], false);
+    assert_eq!(summary["include_mod_notes_in_mod_name_filter"], false);
+    assert_eq!(summary["enable_backup_before_update"], false);
+    assert_eq!(summary["enable_themes"], false);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn p1_dividers_endpoint_validates_and_persists_without_touching_modsconfig() {
+    let root = unique_root("p1-dividers");
+    std::fs::write(
+        root.join("settings.json"),
+        r#"{"schema_version":1,"my_future_field":"keep-me"}"#,
+    )
+    .expect("预置设置");
+    let mods_dir = root.join("mods");
+    let alpha_dir = mods_dir.join("Alpha.Core");
+    let beta_dir = mods_dir.join("Beta.Notes");
+    std::fs::create_dir_all(&alpha_dir).expect("建 Alpha");
+    std::fs::create_dir_all(&beta_dir).expect("建 Beta");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed_at(&alpha_dir, "Alpha.Core"),
+        listed_at(&beta_dir, "Beta.Notes"),
+    ]);
+    state.set_active_order(vec![alpha_dir.clone(), beta_dir.clone()]);
+    let app = router(state);
+
+    let (status, empty) = call(app.clone(), get_with_token("/api/mods/dividers")).await;
+    assert_eq!(status, StatusCode::OK, "{empty}");
+    assert_eq!(empty["items"], serde_json::json!([]));
+
+    let (_, active) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    let alpha_id = active["items"][0]["id"]
+        .as_str()
+        .expect("alpha path hash")
+        .to_string();
+    for bad in [
+        r#"{"items":[{"id":"d1","label":"x","after":"missing"}]}"#.to_string(),
+        r#"{"items":[{"id":"d1","label":"a","after":null},{"id":"d1","label":"b","after":null}]}"#
+            .to_string(),
+        format!(
+            r#"{{"items":[{{"id":"d1","label":"{}","after":null}}]}}"#,
+            "x".repeat(81)
+        ),
+        r#"{"items":[{"id":"d1","label":"x","after":null,"extra":1}]}"#.to_string(),
+    ] {
+        let (status, body) =
+            call(app.clone(), put_json_with_token("/api/mods/dividers", &bad)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad} => {body}");
+        assert_eq!(body["code"], "invalid_request");
+    }
+
+    let body = serde_json::json!({
+        "items": [
+            {"id": "top", "label": "开始", "after": null},
+            {"id": "d1", "label": "核心之后", "after": alpha_id}
+        ]
+    })
+    .to_string();
+    let (status, saved) = call(
+        app.clone(),
+        put_json_with_token("/api/mods/dividers", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["items"][1]["label"], "核心之后");
+    assert_eq!(saved["items"][1]["after"], alpha_id);
+
+    let on_disk: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("settings.json")).expect("读设置"))
+            .expect("JSON");
+    assert_eq!(on_disk["my_future_field"], "keep-me", "未知字段保留");
+    assert_eq!(on_disk["active_mods_dividers"][1]["id"], "d1");
+    assert!(
+        !root.join("ModsConfig.xml").exists(),
+        "分隔线不写 ModsConfig.xml"
+    );
+
+    // 重启后 GET 仍返回已保存分隔线（只读不依赖内存）。
+    let restarted = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (status, reloaded) = call(router(restarted), get_with_token("/api/mods/dividers")).await;
+    assert_eq!(status, StatusCode::OK, "{reloaded}");
+    assert_eq!(reloaded, saved);
+
+    // 只读模式拒绝更新。
+    let readonly_root = unique_root("p1-dividers-readonly");
+    std::fs::write(
+        readonly_root.join("settings.json"),
+        r#"{"schema_version":99}"#,
+    )
+    .expect("未来版本设置");
+    let readonly = AppState::with_token(Paths::from_root(readonly_root.clone()), Token::new(TOKEN));
+    let (status, conflict) = call(
+        router(readonly),
+        put_json_with_token("/api/mods/dividers", r#"{"items":[]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{conflict}");
+    assert_eq!(conflict["code"], "conflict");
+    std::fs::remove_dir_all(&readonly_root).ok();
+    std::fs::remove_dir_all(&root).ok();
+}

@@ -307,6 +307,16 @@
         {/if}
       </div>
 
+      {#if detail.translation_missing}
+        <div class="detail-alert warning" role="status">
+          <Icon name="info" size={14} />
+          <div class="detail-alert-body">
+            <div class="detail-alert-title">{t("detail.translation_missing_title")}</div>
+            <div class="settings-hint">{t("detail.translation_missing_hint")}</div>
+          </div>
+        </div>
+      {/if}
+
       {#if hasIssues}
         <div
           class="detail-alert"

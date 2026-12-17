@@ -9,6 +9,10 @@ const DEFAULTS: SettingsSummary = {
   mod_type_filter: true,
   show_tags: false,
   show_startup_impact: false,
+  color_background_instead_of_text_toggle: true,
+  include_mod_notes_in_mod_name_filter: false,
+  enable_backup_before_update: true,
+  enable_themes: true,
   sorting_algorithm: "Topological",
   use_moddependencies_as_loadTheseBefore: false,
   use_alternative_package_ids_as_satisfying_dependencies: true,
@@ -72,7 +76,7 @@ class SettingsStore {
   /** 把 server 的摘要应用到界面；主题与语言立即生效。 */
   apply(next: SettingsSummary): void {
     this.data = { ...this.data, ...next };
-    theme.apply(this.data.theme);
+    theme.apply(this.data.enable_themes ? this.data.theme : "light");
     i18n.setLocale(this.data.locale);
   }
 
@@ -83,6 +87,7 @@ class SettingsStore {
 
   /** 主题切换：先本地生效，再写回 server，避免侧栏开关与设置页 / bootstrap 不一致。 */
   async setTheme(next: ThemeName): Promise<void> {
+    if (!this.data.enable_themes) return;
     this.apply({ ...this.data, theme: next });
     try {
       this.apply(await getApi().patchSettings({ theme: next }));

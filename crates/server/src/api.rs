@@ -444,6 +444,16 @@ pub async fn list_mods(
     };
     // 活动列表按激活顺序展示，忽略 sort / desc（S0006）。
     let active_only = list == Some("active");
+    let summary = state.settings_summary();
+    let include_notes_in_name = summary.include_mod_notes_in_mod_name_filter;
+    let translation_locale = summary.locale;
+    let saves_dir = (active_only && summary.show_save_comparison_indicators)
+        .then(|| {
+            state
+                .instance()
+                .and_then(|instance| instance.config_folder.parent().map(|p| p.join("Saves")))
+        })
+        .flatten();
 
     let params = ListQuery {
         needle,
@@ -454,6 +464,7 @@ pub async fn list_mods(
         tag_mode,
         include_no_tags: query.include_no_tags.unwrap_or(false),
         todds,
+        include_notes_in_name,
         sort: if active_only { None } else { sort },
         desc: !active_only && query.desc.unwrap_or(false),
     };
@@ -461,12 +472,18 @@ pub async fn list_mods(
     let hint_options = hint_options_for(&state);
     let todds_converted = state.todds_converted_state();
     let result = tokio::task::spawn_blocking(move || {
+        let save_comparison = saves_dir
+            .as_deref()
+            .map(|dir| crate::mods_compare::latest_save_comparison(dir, &mods));
         let context = mods_view::ListContext {
             dbs_dir: &dbs_dir,
             hint_options: &hint_options,
             todds_converted: &todds_converted,
+            translation_locale,
         };
-        mods_view::list(mods, &active_paths, &context, &params, offset, limit)
+        let mut response = mods_view::list(mods, &active_paths, &context, &params, offset, limit);
+        response.save_comparison = save_comparison;
+        response
     })
     .await
     .map_err(|error| ApiError::internal(format!("读取模组列表失败：{error}")))?;
@@ -515,6 +532,7 @@ pub async fn get_mod(
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
     let hint_options = hint_options_for(&state);
     let todds_converted = state.todds_converted_entry(&item);
+    let translation_locale = state.settings_summary().locale;
     let detail = tokio::task::spawn_blocking(move || {
         mods_view::detail(
             &item,
@@ -523,6 +541,7 @@ pub async fn get_mod(
             &dbs_dir,
             &hint_options,
             todds_converted,
+            translation_locale,
         )
     })
     .await
@@ -622,6 +641,7 @@ pub async fn patch_mod_aux(
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
     let hint_options = hint_options_for(&state);
     let todds_converted = state.todds_converted_entry(&item);
+    let translation_locale = state.settings_summary().locale;
     let detail = tokio::task::spawn_blocking(move || {
         let write_error = |error: rimsort_core::DbError| {
             tracing::warn!(%error, "写入 aux 元数据失败");
@@ -653,6 +673,7 @@ pub async fn patch_mod_aux(
             &dbs_dir,
             &hint_options,
             todds_converted,
+            translation_locale,
         ))
     })
     .await

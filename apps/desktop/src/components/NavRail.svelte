@@ -46,7 +46,13 @@
   </div>
 
   <div class="rail-foot">
-    <button class="rail-item" title={themeHint} aria-label={themeHint} onclick={toggleTheme}>
+    <button
+      class="rail-item"
+      title={settings.data.enable_themes ? themeHint : t("settings.enable_themes_hint")}
+      aria-label={themeHint}
+      disabled={!settings.data.enable_themes}
+      onclick={toggleTheme}
+    >
       <Icon name={theme.current === "dark" ? "sun" : "moon"} size={17} />
       <span class="rail-label">
         {theme.current === "dark" ? t("settings.theme.dark") : t("settings.theme.light")}

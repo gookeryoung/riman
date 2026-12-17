@@ -22,6 +22,7 @@
 
   type SectionId =
     | "general"
+    | "appearance"
     | "sorting"
     | "launch"
     | "backup"
@@ -41,7 +42,7 @@
 
   const GENERAL_SECTION: SectionDef = {
     id: "general",
-    icon: "sun",
+    icon: "settings",
     labelKey: "settings.section.general",
     hintKey: "settings.rail_hint.general",
     descKey: "settings.desc.general",
@@ -49,6 +50,13 @@
 
   const SECTIONS: readonly SectionDef[] = [
     GENERAL_SECTION,
+    {
+      id: "appearance",
+      icon: "sun",
+      labelKey: "settings.section.appearance",
+      hintKey: "settings.rail_hint.appearance",
+      descKey: "settings.desc.appearance",
+    },
     {
       id: "sorting",
       icon: "sort",
@@ -505,7 +513,47 @@
         <div class="settings-cards">
           {#if section === "general"}
             <section class="settings-card">
+              <h3 class="settings-card-title">{t("settings.card.general")}</h3>
+              <label class="settings-row settings-row-toggle">
+                <span class="settings-row-copy">
+                  <span class="settings-label">{t("settings.include_mod_notes_in_name")}</span>
+                  <span class="settings-hint">{t("settings.include_mod_notes_in_name_hint")}</span>
+                </span>
+                <input
+                  class="settings-switch"
+                  type="checkbox"
+                  bind:checked={draft.include_mod_notes_in_mod_name_filter}
+                  disabled={saving || settings.readOnly}
+                />
+              </label>
+              <label class="settings-row settings-row-toggle">
+                <span class="settings-row-copy">
+                  <span class="settings-label">{t("settings.enable_backup_before_update")}</span>
+                  <span class="settings-hint">{t("settings.enable_backup_before_update_hint")}</span>
+                </span>
+                <input
+                  class="settings-switch"
+                  type="checkbox"
+                  bind:checked={draft.enable_backup_before_update}
+                  disabled={saving || settings.readOnly}
+                />
+              </label>
+            </section>
+          {:else if section === "appearance"}
+            <section class="settings-card">
               <h3 class="settings-card-title">{t("settings.card.appearance")}</h3>
+              <label class="settings-row settings-row-toggle">
+                <span class="settings-row-copy">
+                  <span class="settings-label">{t("settings.enable_themes")}</span>
+                  <span class="settings-hint">{t("settings.enable_themes_hint")}</span>
+                </span>
+                <input
+                  class="settings-switch"
+                  type="checkbox"
+                  bind:checked={draft.enable_themes}
+                  disabled={saving || settings.readOnly}
+                />
+              </label>
               <div class="settings-row">
                 <span class="settings-label" id="settings-theme-label">
                   {t("settings.theme")}
@@ -518,7 +566,7 @@
                   <button
                     type="button"
                     class:active={draft.theme === "light"}
-                    disabled={saving || settings.readOnly}
+                    disabled={saving || settings.readOnly || !draft.enable_themes}
                     onclick={() => (draft.theme = "light")}
                   >
                     {t("settings.theme.light")}
@@ -526,7 +574,7 @@
                   <button
                     type="button"
                     class:active={draft.theme === "dark"}
-                    disabled={saving || settings.readOnly}
+                    disabled={saving || settings.readOnly || !draft.enable_themes}
                     onclick={() => (draft.theme = "dark")}
                   >
                     {t("settings.theme.dark")}
@@ -565,6 +613,18 @@
 
             <section class="settings-card">
               <h3 class="settings-card-title">{t("settings.card.list_display")}</h3>
+              <label class="settings-row settings-row-toggle">
+                <span class="settings-row-copy">
+                  <span class="settings-label">{t("settings.color_background_instead_of_text")}</span>
+                  <span class="settings-hint">{t("settings.color_background_instead_of_text_hint")}</span>
+                </span>
+                <input
+                  class="settings-switch"
+                  type="checkbox"
+                  bind:checked={draft.color_background_instead_of_text_toggle}
+                  disabled={saving || settings.readOnly}
+                />
+              </label>
               <label class="settings-row settings-row-toggle">
                 <span class="settings-row-copy">
                   <span class="settings-label">{t("settings.mod_type_filter")}</span>

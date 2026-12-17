@@ -112,6 +112,15 @@ async fn run_download(state: AppState, task_id: String, client: Arc<GitHubClient
                 let _ = std::fs::remove_file(&prepared.path);
                 return;
             }
+            if state.settings_summary().enable_backup_before_update {
+                let paths = state.paths().clone();
+                let backed_up =
+                    tokio::task::spawn_blocking(move || backup_settings_before_update(&paths))
+                        .await;
+                if !matches!(backed_up, Ok(Ok(_))) {
+                    tracing::warn!("应用更新前备份设置失败，继续交接安装包");
+                }
+            }
             let detail = AppUpdateSuccessDetail {
                 asset_name: prepared.asset_name.clone(),
                 installer: prepared.installer.as_str(),
@@ -198,6 +207,33 @@ fn finish_failure(state: &AppState, task_id: &str, code: &str, message: &str) {
     }
     let detail = serde_json::json!({ "code": code });
     state.update_task_with_detail(task_id, TaskStatus::Failed, None, message, Some(detail));
+}
+
+/// ADR 0030 P1：`enable_backup_before_update` 开启时，在交接安装包前把
+/// `settings.json` 与 `ui-prefs.json` 复制到 `backups/app_update/<时间戳>/`（只读源文件）。
+fn backup_settings_before_update(paths: &rimsort_core::Paths) -> std::io::Result<bool> {
+    let sources = [
+        (paths.settings_file(), "settings.json"),
+        (paths.ui_prefs_file(), "ui-prefs.json"),
+    ];
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let dir = paths
+        .backups_dir()
+        .join("app_update")
+        .join(stamp.to_string());
+    let mut copied = false;
+    for (source, name) in sources {
+        if !source.is_file() {
+            continue;
+        }
+        std::fs::create_dir_all(&dir)?;
+        std::fs::copy(&source, dir.join(name))?;
+        copied = true;
+    }
+    Ok(copied)
 }
 
 fn clear_update_cache(dir: &Path) -> std::io::Result<()> {
@@ -350,5 +386,31 @@ mod tests {
         let missing = dir.join("missing");
         clear_update_cache(&missing).expect("目录不存在应忽略");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_settings_before_update_copies_existing_files() {
+        let root = temp_dir("backup");
+        let paths = rimsort_core::Paths::from_root(root.clone());
+        assert!(!backup_settings_before_update(&paths).expect("无文件时不报错"));
+        std::fs::write(paths.settings_file(), "{\"schema_version\":1}").expect("写 settings");
+        std::fs::write(paths.ui_prefs_file(), "{}").expect("写 ui-prefs");
+        assert!(backup_settings_before_update(&paths).expect("备份"));
+        let dir = paths.backups_dir().join("app_update");
+        let stamp = std::fs::read_dir(&dir)
+            .expect("备份目录")
+            .next()
+            .expect("至少一个时间戳目录")
+            .expect("条目")
+            .path();
+        assert_eq!(
+            std::fs::read_to_string(stamp.join("settings.json")).expect("备份 settings"),
+            "{\"schema_version\":1}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(stamp.join("ui-prefs.json")).expect("备份 ui-prefs"),
+            "{}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

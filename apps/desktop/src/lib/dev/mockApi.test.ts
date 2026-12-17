@@ -571,4 +571,58 @@ describe("mockApi ADR 0016", () => {
     });
     expect((await api.listInstances()).items.map((item) => item.name)).not.toContain("Alt");
   });
-});
+})
+  it("P1 设置字段往返、备注开关与存档对比提示受开关控制（ADR 0030）", async () => {
+    const api = createMockApi();
+    const patched = await api.patchSettings({
+      color_background_instead_of_text_toggle: false,
+      include_mod_notes_in_mod_name_filter: true,
+      enable_backup_before_update: false,
+      enable_themes: false,
+    });
+    expect(patched).toMatchObject({
+      color_background_instead_of_text_toggle: false,
+      include_mod_notes_in_mod_name_filter: true,
+      enable_backup_before_update: false,
+      enable_themes: false,
+    });
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const active = await api.listMods(defaultQuery("active"));
+    expect(active.save_comparison).toMatchObject({ has_save: true, differs: true });
+  });
+
+  it("分隔线 mock 支持读写、校验与 after 属于激活列表（ADR 0030）", async () => {
+    const api = createMockApi();
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const active = await api.listMods(defaultQuery("active"));
+    const first = active.items[0];
+    expect(first).toBeTruthy();
+    const before = await api.getModDividers();
+    expect(before.items.length).toBeGreaterThan(0);
+    const saved = await api.putModDividers({
+      items: [
+        { id: "top", label: "最前", after: null },
+        { id: "after-first", label: "第一项之后", after: first?.id ?? null },
+      ],
+    });
+    expect(saved.items).toEqual([
+      { id: "top", label: "最前", after: null },
+      { id: "after-first", label: "第一项之后", after: first?.id ?? null },
+    ]);
+    expect((await api.getModDividers()).items).toEqual(saved.items);
+    await expect(
+      api.putModDividers({ items: [{ id: "bad", label: "x", after: "missing" }] }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      api.putModDividers({
+        items: [
+          { id: "a", label: "x", after: null },
+          { id: "a", label: "y", after: null },
+        ],
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      api.putModDividers({ items: [{ id: "long", label: "x".repeat(81), after: null }] }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+;
