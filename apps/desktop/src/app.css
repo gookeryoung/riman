@@ -1205,6 +1205,11 @@ select.settings-input {
   font-variant-numeric: tabular-nums;
 }
 
+.pane-issue {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+
 .pane-tools {
   display: flex;
   align-items: center;

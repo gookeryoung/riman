@@ -3,6 +3,7 @@
 
   import ConfirmDialog from "../../components/ConfirmDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
+  import { countSelectedIssues } from "./issues";
   import { computeWindow, DEFAULT_ROW_HEIGHT, maxScrollTop } from "./windowing";
   import ModRow from "./ModRow.svelte";
   import Icon from "$lib/ui/Icon.svelte";
@@ -59,6 +60,12 @@
 
   const listState = $derived(list === "active" ? mods.active : mods.inactive);
   const showKind = $derived(settings.data.mod_type_filter);
+  const selectionInList = $derived(selection.list === list && selection.count > 0);
+  const selectedIssues = $derived(
+    selectionInList
+      ? countSelectedIssues(listState.items, selection.ids)
+      : { warnings: 0, errors: 0 },
+  );
 
   let viewport = $state<HTMLDivElement | null>(null);
   let viewportHeight = $state(0);
@@ -378,8 +385,26 @@
       <span class="pane-title">
         {t(list === "active" ? "list.active" : "list.inactive", { count: listState.total })}
       </span>
-      {#if selection.list === list && selection.count > 0}
+      {#if selectionInList}
         <span class="pane-selected">{t("list.selected", { count: selection.count })}</span>
+        {#if selectedIssues.warnings > 0}
+          <span
+            class="badge warn pane-issue"
+            title={t("list.badge.warning", { count: selectedIssues.warnings })}
+          >
+            <Icon name="warning" size={11} />
+            {selectedIssues.warnings}
+          </span>
+        {/if}
+        {#if selectedIssues.errors > 0}
+          <span
+            class="badge error pane-issue"
+            title={t("list.badge.error", { count: selectedIssues.errors })}
+          >
+            <Icon name="error" size={11} />
+            {selectedIssues.errors}
+          </span>
+        {/if}
       {/if}
     </div>
 
@@ -404,7 +429,7 @@
           <Icon name={listState.query.desc ? "chevron-down" : "chevron-up"} size={14} />
         </button>
       {/if}
-      {#if selection.list === list && selection.count > 0}
+      {#if selectionInList}
         <button
           class="icon-btn tiny pane-detail-btn"
           title={t("action.toggle_detail")}
