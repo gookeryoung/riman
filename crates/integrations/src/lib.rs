@@ -13,6 +13,7 @@
 
 pub mod archive;
 pub mod autodetect;
+pub mod availability;
 pub mod cancel;
 pub mod error;
 pub mod git;
@@ -24,6 +25,7 @@ pub mod secret;
 pub mod shell;
 pub mod steam;
 pub mod todds;
+pub mod todds_install;
 pub mod update;
 
 pub use cancel::CancelToken;

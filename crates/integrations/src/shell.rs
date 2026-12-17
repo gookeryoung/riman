@@ -20,17 +20,34 @@ pub fn open_path(path: &Path, reveal: bool) -> Result<()> {
         });
     }
     let show_in_folder = reveal && path.is_file();
-    let mut command = platform_command(path, show_in_folder)?;
+    let launch = platform_command(path, show_in_folder)?;
+    let mut command = launch.command;
     let status = command.status().map_err(|error| Error::Launch {
         message: format!("无法调用系统打开程序：{error}"),
     })?;
-    if status.success() {
+    if exit_code_succeeded(status.code(), launch.explorer_launcher) {
         Ok(())
     } else {
         Err(Error::Launch {
             message: format!("系统打开程序返回失败（退出码 {:?}）", status.code()),
         })
     }
+}
+
+/// 打开命令的退出码是否代表成功。
+///
+/// Windows 的 `explorer.exe` 即使成功打开目录或在资源管理器中定位文件，也常返回
+/// 退出码 `1`（进程无法启动时 `status()` 才会直接报错），因此 explorer 启动路径把
+/// `0` / `1` 都视为成功；其余启动器仍只认退出码 `0`。
+fn exit_code_succeeded(code: Option<i32>, explorer_launcher: bool) -> bool {
+    code == Some(0) || (explorer_launcher && code == Some(1))
+}
+
+/// 平台打开命令及其启动器类型。
+struct LaunchCommand {
+    command: Command,
+    /// 由 Windows `explorer.exe` 启动（其退出码 1 也可能代表成功）。
+    explorer_launcher: bool,
 }
 
 /// 用系统默认处理器打开 URI（例如 `steam://validate/294100`）。
@@ -92,7 +109,7 @@ fn parent_or_self(path: &Path) -> &Path {
 }
 
 #[cfg(windows)]
-fn platform_command(path: &Path, show_in_folder: bool) -> Result<Command> {
+fn platform_command(path: &Path, show_in_folder: bool) -> Result<LaunchCommand> {
     use std::os::windows::process::CommandExt;
 
     if show_in_folder {
@@ -100,32 +117,44 @@ fn platform_command(path: &Path, show_in_folder: bool) -> Result<Command> {
         // explorer 的 `/select,` 需要和带引号的路径作为同一个原始参数传入，
         // 用普通 arg 会在含空格路径上被额外加一层引号。
         command.raw_arg(format!("/select,\"{}\"", path.display()));
-        Ok(command)
+        Ok(LaunchCommand {
+            command,
+            explorer_launcher: true,
+        })
     } else if path.is_dir() {
         let mut command = Command::new("explorer.exe");
         command.arg(path);
-        Ok(command)
+        Ok(LaunchCommand {
+            command,
+            explorer_launcher: true,
+        })
     } else {
         let mut command = Command::new("cmd");
         command.args(["/C", "start", ""]);
         command.arg(path);
-        Ok(command)
+        Ok(LaunchCommand {
+            command,
+            explorer_launcher: false,
+        })
     }
 }
 
 #[cfg(target_os = "macos")]
-fn platform_command(path: &Path, show_in_folder: bool) -> Result<Command> {
+fn platform_command(path: &Path, show_in_folder: bool) -> Result<LaunchCommand> {
     let mut command = Command::new("open");
     if show_in_folder {
         command.arg("-R").arg(path);
     } else {
         command.arg(path);
     }
-    Ok(command)
+    Ok(LaunchCommand {
+        command,
+        explorer_launcher: false,
+    })
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn platform_command(path: &Path, show_in_folder: bool) -> Result<Command> {
+fn platform_command(path: &Path, show_in_folder: bool) -> Result<LaunchCommand> {
     let target = if show_in_folder {
         parent_or_self(path)
     } else {
@@ -133,7 +162,10 @@ fn platform_command(path: &Path, show_in_folder: bool) -> Result<Command> {
     };
     let mut command = Command::new("xdg-open");
     command.arg(target);
-    Ok(command)
+    Ok(LaunchCommand {
+        command,
+        explorer_launcher: false,
+    })
 }
 
 #[cfg(test)]
@@ -147,6 +179,16 @@ mod tests {
             Path::new("/tmp/dir")
         );
         assert_eq!(parent_or_self(Path::new("/")), Path::new("/"));
+    }
+
+    #[test]
+    fn explorer_exit_code_one_counts_as_success_only_for_explorer() {
+        assert!(exit_code_succeeded(Some(0), false));
+        assert!(exit_code_succeeded(Some(0), true));
+        assert!(exit_code_succeeded(Some(1), true));
+        assert!(!exit_code_succeeded(Some(1), false));
+        assert!(!exit_code_succeeded(Some(2), true));
+        assert!(!exit_code_succeeded(None, true));
     }
 
     #[test]

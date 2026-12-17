@@ -11,6 +11,7 @@ pub mod cache;
 pub mod client;
 pub mod cmd;
 pub mod collection;
+pub mod install;
 pub mod launch;
 pub mod public_api;
 pub mod steamworks;

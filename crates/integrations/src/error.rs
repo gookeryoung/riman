@@ -71,6 +71,14 @@ pub enum Error {
     #[error("SteamCMD 不可用：{path}")]
     SteamCmdUnavailable { path: PathBuf },
 
+    /// SteamCMD 安装 / 重装失败（下载后的解压、校验或落盘）。
+    #[error("SteamCMD 安装失败：{message}")]
+    SteamCmdInstall { message: String },
+
+    /// TODDS 下载安装 / 更新失败（查询版本、下载、解压、校验或落盘）。
+    #[error("TODDS 安装失败：{message}")]
+    ToddsInstall { message: String },
+
     /// SteamCMD 退出码非 0，或下载条目缺失。
     #[error("SteamCMD 执行失败（退出码 {code:?}）：{tail}")]
     SteamCmdFailed { code: Option<i32>, tail: String },
