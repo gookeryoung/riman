@@ -27,6 +27,9 @@ import type {
   SettingsHealth,
   SettingsSummary,
   Task,
+  TroubleshootAction,
+  TroubleshootApplyResult,
+  TroubleshootReport,
 } from "../types";
 import { createFixture, createPlayerLog, createRulesDocuments, filterAndSort } from "./fixtures";
 import { computeLogStats } from "../logs";
@@ -1003,6 +1006,41 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       }
       return { opened: true };
     },
+    async getTroubleshootAudit(): Promise<TroubleshootReport> {
+      await wait(DELAY_MS);
+      return {
+        checks: [
+          { key: "instance_paths", status: "ok", detail: "实例路径可用" },
+          { key: "mods_config", status: "ok", count: activeMods().length, detail: "ModsConfig.xml 可读" },
+          { key: "steamcmd_depotcache", status: "warning", count: 2, detail: "depotcache 存在" },
+          { key: "workshop_orphans", status: "warning", count: 1, detail: "存在孤儿条目" },
+          { key: "acf_readable", status: "ok", count: 1, detail: "ACF 可读" },
+        ],
+      };
+    },
+
+    async applyTroubleshoot(
+      action: TroubleshootAction,
+      confirm: boolean,
+    ): Promise<TroubleshootApplyResult> {
+      await wait(DELAY_MS * 2);
+      if (!confirm) {
+        throw new ApiError("invalid_request", "执行排查动作需要 confirm: true", 400);
+      }
+      const messages: Record<TroubleshootAction, string> = {
+        clear_depotcache: "已清理 SteamCMD 下载缓存",
+        cleanup_orphans: "已清理 Workshop 孤儿条目",
+        reset_mods_config: "已重置 ModsConfig.xml 为原版基线",
+        verify_game_files: "已请求 Steam 校验游戏文件",
+        clear_mods: "已清空本地模组并重置 ModsConfig.xml",
+      };
+      return {
+        action,
+        message: messages[action],
+        detail: action === "verify_game_files" ? undefined : "已创建排查备份",
+      };
+    },
+
 
     async importRentry(link) {
       await wait(DELAY_MS * 2);

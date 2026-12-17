@@ -263,3 +263,35 @@ fn backup_retention_is_capped() {
 
     fs::remove_dir_all(&home).ok();
 }
+
+#[test]
+fn load_read_only_never_writes_settings_or_backups() {
+    let home = temp_home("load-readonly");
+    let store = SettingsStore::new(Paths::from_root(&home));
+    let settings_file = home.join("settings.json");
+
+    // 缺失时返回默认设置，但不创建 settings.json 或目录。
+    let defaults = store.load_read_only().expect("只读加载默认设置");
+    assert_eq!(defaults.current_instance, "Default");
+    assert!(!settings_file.exists(), "只读加载不应创建 settings.json");
+
+    // 已有文件即使需要归一化，也只读不写、不做备份。
+    let raw = r#"{"schema_version":1,"current_instance":"Main","instances":{"Main":{"name":"Main","config_folder":"C:/cfg"}}}"#;
+    fs::write(&settings_file, raw).expect("写原始设置");
+    let loaded = store.load_read_only().expect("只读加载已有设置");
+    assert_eq!(loaded.current_instance, "Main");
+    assert_eq!(
+        loaded
+            .active_instance()
+            .map(|instance| instance.config_folder.as_str()),
+        Some("C:/cfg")
+    );
+    assert_eq!(
+        fs::read_to_string(&settings_file).expect("重读设置"),
+        raw,
+        "只读加载不应改写原文件"
+    );
+    assert!(!home.join("backups").exists(), "只读加载不应创建备份目录");
+
+    fs::remove_dir_all(&home).ok();
+}

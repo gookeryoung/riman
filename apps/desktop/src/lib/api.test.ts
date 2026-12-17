@@ -750,6 +750,39 @@ describe("数据根迁移端点（ADR 0014）", () => {
     });
     expect(JSON.parse(String(calls[2]?.[1].body))).toEqual({ token: "f1", reveal: true });
   });
+  it("问题排查 API 读取审计并携带 confirm 执行动作", async () => {
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.endsWith("/api/troubleshoot/audit")) {
+        return jsonResponse({ checks: [{ key: "acf_readable", status: "ok" }] });
+      }
+      return jsonResponse({ action: "verify_game_files", message: "ok" });
+    }) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    await expect(api.getTroubleshootAudit()).resolves.toEqual({
+      checks: [{ key: "acf_readable", status: "ok" }],
+    });
+    await expect(api.applyTroubleshoot("verify_game_files", true)).resolves.toEqual({
+      action: "verify_game_files",
+      message: "ok",
+    });
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/troubleshoot/audit",
+      "http://x/api/troubleshoot/apply",
+    ]);
+    expect(calls[0]?.[1].method).toBeUndefined();
+    expect(calls[1]?.[1].method).toBe("POST");
+    expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({
+      action: "verify_game_files",
+      confirm: true,
+    });
+  });
+
 
   it("SSE 解析 migration_progress（含失败 error 字段）", () => {
     const parser = new SseParser();

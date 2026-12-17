@@ -4779,3 +4779,205 @@ input[type="radio"]:disabled {
     min-width: 720px;
   }
 }
+
+/* 问题排查（ADR 0019 P2 / D7） */
+.troubleshoot-panel {
+  gap: 14px;
+}
+
+.ts-result {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  border-color: var(--accent);
+}
+
+.ts-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.ts-check {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  min-width: 0;
+}
+
+.ts-check.warning {
+  border-color: var(--warning, #b7791f);
+}
+
+.ts-check.error {
+  border-color: var(--danger);
+}
+
+.ts-check.skipped {
+  opacity: 0.78;
+}
+
+.ts-check-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ts-check-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ts-status {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.ts-status.ok {
+  color: var(--success, #2f855a);
+}
+
+.ts-status.warning {
+  color: var(--warning, #b7791f);
+}
+
+.ts-status.error {
+  color: var(--danger);
+}
+
+.ts-check-detail {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.ts-actions-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ts-section-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.ts-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ts-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ts-action {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+  min-width: 0;
+}
+
+.ts-action.confirming {
+  border-color: var(--accent);
+}
+
+.ts-action-main {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ts-action-text {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ts-action-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ts-action-desc,
+.ts-action-impact {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.ts-action-impact {
+  padding: 6px 8px;
+  border-left: 2px solid var(--border);
+  background: var(--panel);
+  border-radius: 4px;
+}
+
+.ts-impact-label {
+  display: inline-block;
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ts-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.ts-confirm-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ts-confirm-hint,
+.ts-confirm-impact {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.ts-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}

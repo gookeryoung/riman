@@ -9205,3 +9205,384 @@ async fn file_search_respects_scope_regex_and_issues_openable_tokens() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[tokio::test]
+async fn troubleshoot_audit_reports_checks_without_leaking_paths() {
+    let root = unique_root("troubleshoot-audit");
+    let steamcmd_dir = root.join("steamcmd");
+    let config_dir = root.join("Config");
+    let game_dir = root.join("Game");
+    let local_mods = game_dir.join("Mods");
+    let workshop_content = steamcmd_dir
+        .join("steamapps")
+        .join("workshop")
+        .join("content")
+        .join("294100");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    std::fs::create_dir_all(&local_mods).expect("建 Mods 目录");
+    std::fs::create_dir_all(workshop_content.join("1001")).expect("建工坊内容目录");
+    let depotcache = steamcmd_dir.join("depotcache");
+    std::fs::create_dir_all(&depotcache).expect("建 depotcache");
+    std::fs::write(depotcache.join("294100_111.manifest"), b"manifest").expect("写缓存文件");
+    std::fs::write(
+        config_dir.join("ModsConfig.xml"),
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<ModsConfigData>
+  <version>1.4</version>
+  <activeMods>
+    <li>ludeon.rimworld</li>
+    <li>example.mod</li>
+  </activeMods>
+  <knownExpansions />
+</ModsConfigData>
+"#,
+    )
+    .expect("写 ModsConfig");
+    let steamcmd_acf = steamcmd_dir
+        .join("steamapps")
+        .join("workshop")
+        .join("appworkshop_294100.acf");
+    write_workshop_acf(
+        &steamcmd_acf,
+        r#"
+"AppWorkshop"
+{
+    "appid" "294100"
+    "WorkshopItemsInstalled"
+    {
+        "1001"
+        {
+            "manifestid" "111"
+            "size" "2048"
+            "timeupdated" "1700000001"
+        }
+        "2002"
+        {
+            "manifestid" "222"
+            "size" "4096"
+            "timeupdated" "1700000002"
+        }
+    }
+    "WorkshopItemDetails"
+    {
+        "1001"
+        {
+            "manifestid" "111"
+        }
+        "2002"
+        {
+            "manifestid" "222"
+        }
+    }
+}
+"#,
+    );
+    let document = serde_json::json!({
+        "schema_version": 1,
+        "current_instance": "Default",
+        "instances": {
+            "Default": {
+                "name": "Default",
+                "game_folder": game_dir.display().to_string(),
+                "config_folder": config_dir.display().to_string(),
+                "local_folder": local_mods.display().to_string(),
+                "workshop_folder": "",
+                "steamcmd_install_path": steamcmd_dir.display().to_string()
+            }
+        }
+    });
+    std::fs::write(root.join("settings.json"), document.to_string()).expect("写设置");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+    let acf_before = std::fs::read(&steamcmd_acf).expect("读 ACF");
+
+    let (status, body) = call(app.clone(), get_with_token("/api/troubleshoot/audit")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let checks = body["checks"].as_array().expect("checks 数组");
+    let by_key = |key: &str| {
+        checks
+            .iter()
+            .find(|item| item["key"] == key)
+            .unwrap_or_else(|| panic!("缺少检查项 {key}: {body}"))
+    };
+    assert_eq!(checks.len(), 5, "{body}");
+    assert_eq!(by_key("instance_paths")["status"], "ok", "{body}");
+    assert_eq!(by_key("mods_config")["status"], "ok", "{body}");
+    assert_eq!(by_key("mods_config")["count"], 2, "{body}");
+    assert_eq!(by_key("steamcmd_depotcache")["status"], "ok", "{body}");
+    assert_eq!(by_key("steamcmd_depotcache")["count"], 1, "{body}");
+    assert_eq!(by_key("workshop_orphans")["status"], "warning", "{body}");
+    assert_eq!(by_key("workshop_orphans")["count"], 1, "{body}");
+    assert_eq!(by_key("acf_readable")["status"], "ok", "{body}");
+    assert_eq!(by_key("acf_readable")["count"], 1, "{body}");
+    assert!(
+        !body.to_string().contains(root.to_string_lossy().as_ref()),
+        "审计响应不应回显路径：{body}"
+    );
+    assert_eq!(std::fs::read(&steamcmd_acf).expect("再读 ACF"), acf_before);
+    assert!(
+        !root.join("backups").join("troubleshoot").exists(),
+        "审计不应写备份"
+    );
+
+    let (status, _) = call(
+        router(AppState::with_token(
+            Paths::from_root(root.clone()),
+            Token::new(TOKEN),
+        )),
+        Request::builder()
+            .method("GET")
+            .uri("/api/troubleshoot/audit")
+            .body(Body::empty())
+            .expect("构造未鉴权请求"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn troubleshoot_apply_requires_confirm_and_creates_recoverable_backups() {
+    let root = unique_root("troubleshoot-apply");
+    let steamcmd_dir = root.join("steamcmd");
+    let config_dir = root.join("Config");
+    let game_dir = root.join("Game");
+    let local_mods = game_dir.join("Mods");
+    let old_mod = local_mods.join("OldMod").join("About");
+    std::fs::create_dir_all(&old_mod).expect("建本地模组目录");
+    std::fs::write(old_mod.join("About.xml"), b"<ModMetaData />").expect("写本地模组");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    std::fs::write(
+        config_dir.join("ModsConfig.xml"),
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<ModsConfigData>
+  <version>1.4</version>
+  <activeMods>
+    <li>ludeon.rimworld</li>
+    <li>example.mod</li>
+  </activeMods>
+  <knownExpansions>
+    <li>ludeon.rimworld.royalty</li>
+  </knownExpansions>
+</ModsConfigData>
+"#,
+    )
+    .expect("写 ModsConfig");
+    let depotcache = steamcmd_dir.join("depotcache");
+    std::fs::create_dir_all(&depotcache).expect("建 depotcache");
+    std::fs::write(depotcache.join("294100_111.manifest"), b"cached").expect("写缓存文件");
+    let workshop_content = steamcmd_dir
+        .join("steamapps")
+        .join("workshop")
+        .join("content")
+        .join("294100");
+    std::fs::create_dir_all(workshop_content.join("1001")).expect("建工坊内容目录");
+    let steamcmd_acf = steamcmd_dir
+        .join("steamapps")
+        .join("workshop")
+        .join("appworkshop_294100.acf");
+    write_workshop_acf(
+        &steamcmd_acf,
+        r#"
+"AppWorkshop"
+{
+    "appid" "294100"
+    "WorkshopItemsInstalled"
+    {
+        "1001"
+        {
+            "manifestid" "111"
+            "size" "2048"
+            "timeupdated" "1700000001"
+        }
+        "2002"
+        {
+            "manifestid" "222"
+            "size" "4096"
+            "timeupdated" "1700000002"
+        }
+    }
+    "WorkshopItemDetails"
+    {
+        "1001"
+        {
+            "manifestid" "111"
+        }
+        "2002"
+        {
+            "manifestid" "222"
+        }
+    }
+}
+"#,
+    );
+    let settings = serde_json::json!({
+        "schema_version": 1,
+        "current_instance": "Default",
+        "instances": {
+            "Default": {
+                "name": "Default",
+                "game_folder": game_dir.display().to_string(),
+                "config_folder": config_dir.display().to_string(),
+                "local_folder": local_mods.display().to_string(),
+                "workshop_folder": "",
+                "steamcmd_install_path": steamcmd_dir.display().to_string()
+            }
+        }
+    });
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+
+    for body in [
+        r#"{"action":"clear_depotcache","confirm":false}"#,
+        r#"{"action":"clear_depotcache"}"#,
+        r#"{"action":"clear_depotcache","confirm":true,"extra":1}"#,
+        r#"{"action":"unknown","confirm":true}"#,
+    ] {
+        let (status, response) = call(
+            app.clone(),
+            post_json_with_token("/api/troubleshoot/apply", body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body} -> {response}");
+        assert_eq!(response["code"], "invalid_request");
+    }
+    assert!(depotcache.is_dir(), "拒绝请求时不应执行动作");
+
+    let (status, cleared) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/troubleshoot/apply",
+            r#"{"action":"clear_depotcache","confirm":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["action"], "clear_depotcache");
+    assert!(!depotcache.exists(), "depotcache 应被移除");
+    let backup_root = root.join("backups").join("troubleshoot");
+    let backup_dirs = |action: &str| -> Vec<std::path::PathBuf> {
+        std::fs::read_dir(&backup_root)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| entry.file_name().to_string_lossy().contains(action))
+                    .map(|entry| entry.path())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let depot_backups = backup_dirs("clear_depotcache");
+    assert_eq!(depot_backups.len(), 1, "应有 depotcache 备份");
+    assert!(
+        depot_backups[0]
+            .join("depotcache")
+            .join("294100_111.manifest")
+            .is_file(),
+        "清理前应备份缓存文件"
+    );
+
+    let (status, reset) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/troubleshoot/apply",
+            r#"{"action":"reset_mods_config","confirm":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reset}");
+    let config_text = std::fs::read_to_string(config_dir.join("ModsConfig.xml")).expect("读配置");
+    assert!(config_text.contains("ludeon.rimworld"), "{config_text}");
+    assert!(!config_text.contains("example.mod"), "{config_text}");
+    assert!(
+        config_text.contains("ludeon.rimworld.royalty"),
+        "{config_text}"
+    );
+    let reset_backups = backup_dirs("reset_mods_config");
+    assert_eq!(reset_backups.len(), 1, "应有 ModsConfig 备份");
+    let reset_backup =
+        std::fs::read_to_string(reset_backups[0].join("ModsConfig.xml")).expect("读配置备份");
+    assert!(reset_backup.contains("example.mod"), "备份应保留原激活列表");
+
+    let (status, cleared_mods) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/troubleshoot/apply",
+            r#"{"action":"clear_mods","confirm":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cleared_mods}");
+    assert!(local_mods.is_dir(), "应保留空的 Mods 目录");
+    assert_eq!(
+        std::fs::read_dir(&local_mods)
+            .expect("读 Mods 目录")
+            .count(),
+        0,
+        "本地 Mods 目录应被清空"
+    );
+    let mod_backups = backup_dirs("clear_mods");
+    assert_eq!(mod_backups.len(), 1, "应有本地模组备份");
+    assert!(
+        mod_backups[0]
+            .join("Mods")
+            .join("OldMod")
+            .join("About")
+            .join("About.xml")
+            .is_file(),
+        "清理前应备份本地模组"
+    );
+    assert!(mod_backups[0].join("ModsConfig.xml").is_file());
+
+    let (status, cleaned_orphans) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/troubleshoot/apply",
+            r#"{"action":"cleanup_orphans","confirm":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cleaned_orphans}");
+    let acf_after = std::fs::read_to_string(&steamcmd_acf).expect("读 ACF");
+    assert!(!acf_after.contains("2002"), "孤儿条目应被移除：{acf_after}");
+    assert!(acf_after.contains("1001"), "已安装条目应保留：{acf_after}");
+    let orphan_backups = backup_dirs("cleanup_orphans");
+    assert_eq!(orphan_backups.len(), 1, "应有 ACF 备份");
+    assert!(orphan_backups[0].join("appworkshop_0.acf").is_file());
+    for response in [&cleared, &reset, &cleared_mods, &cleaned_orphans] {
+        assert!(
+            !response
+                .to_string()
+                .contains(root.to_string_lossy().as_ref()),
+            "动作响应不应回显路径：{response}"
+        );
+    }
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn troubleshoot_apply_is_rejected_in_read_only_mode() {
+    let root = unique_root("troubleshoot-readonly");
+    std::fs::write(root.join("settings.json"), r#"{"schema_version": 99}"#).expect("未来版本设置");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (status, body) = call(
+        router(state),
+        post_json_with_token(
+            "/api/troubleshoot/apply",
+            r#"{"action":"clear_depotcache","confirm":true}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["code"], "conflict");
+    assert!(
+        !root.join("backups").join("troubleshoot").exists(),
+        "只读模式不应创建排查备份"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}

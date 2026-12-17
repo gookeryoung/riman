@@ -4,14 +4,16 @@
   import AcfReaderTab from "../tools/AcfReaderTab.svelte";
   import FileSearchTab from "../tools/FileSearchTab.svelte";
   import LogTab from "../tools/LogTab.svelte";
+  import TroubleshootTab from "../tools/TroubleshootTab.svelte";
 
-  type LogSubTab = "player" | "acf" | "search";
+  type LogSubTab = "player" | "acf" | "search" | "troubleshoot";
 
   let tab = $state<LogSubTab>("player");
   const tabs: Array<{ id: LogSubTab; label: string }> = [
     { id: "player", label: "log.tab.player" },
     { id: "acf", label: "log.tab.acf" },
     { id: "search", label: "log.tab.search" },
+    { id: "troubleshoot", label: "log.tab.troubleshoot" },
   ];
 </script>
 
@@ -42,8 +44,10 @@
       <LogTab />
     {:else if tab === "acf"}
       <AcfReaderTab />
-    {:else}
+    {:else if tab === "search"}
       <FileSearchTab />
+    {:else}
+      <TroubleshootTab />
     {/if}
   </div>
 </div>

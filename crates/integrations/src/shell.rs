@@ -33,6 +33,57 @@ pub fn open_path(path: &Path, reveal: bool) -> Result<()> {
     }
 }
 
+/// 用系统默认处理器打开 URI（例如 `steam://validate/294100`）。
+///
+/// 只由 server 传入固定的 `steam://` 校验地址；拒绝空白与控制字符，避免被当作
+/// shell 参数注入。错误文案不回显 URI 内容。
+pub fn open_uri(uri: &str) -> Result<()> {
+    if uri.is_empty() || uri.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return Err(Error::Launch {
+            message: "URI 不能为空且不能包含空白或控制字符".to_string(),
+        });
+    }
+    let mut command = platform_uri_command(uri)?;
+    let status = command.status().map_err(|error| Error::Launch {
+        message: format!("无法调用系统 URI 处理器：{error}"),
+    })?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::Launch {
+            message: format!("系统 URI 处理器返回失败（退出码 {:?}）", status.code()),
+        })
+    }
+}
+
+#[cfg(windows)]
+fn platform_uri_command(uri: &str) -> Result<Command> {
+    let mut command = Command::new("cmd");
+    command.args(["/C", "start", "", uri]);
+    Ok(command)
+}
+
+#[cfg(target_os = "macos")]
+fn platform_uri_command(uri: &str) -> Result<Command> {
+    let mut command = Command::new("open");
+    command.arg(uri);
+    Ok(command)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn platform_uri_command(uri: &str) -> Result<Command> {
+    let mut command = Command::new("xdg-open");
+    command.arg(uri);
+    Ok(command)
+}
+
+#[cfg(not(any(windows, target_os = "macos", unix)))]
+fn platform_uri_command(_uri: &str) -> Result<Command> {
+    Err(Error::Launch {
+        message: "当前平台不支持打开 URI".to_string(),
+    })
+}
+
 #[cfg_attr(windows, allow(dead_code))]
 fn parent_or_self(path: &Path) -> &Path {
     path.parent()
@@ -103,5 +154,19 @@ mod tests {
         let error = open_path(Path::new("/definitely/not/here/rimsort.txt"), false)
             .expect_err("不存在的路径应报错");
         assert!(matches!(error, Error::Launch { .. }));
+    }
+
+    #[test]
+    fn open_uri_rejects_empty_or_whitespace_uri() {
+        for uri in [
+            "",
+            "steam://validate/294100 extra",
+            "steam://validate/294100\n",
+        ] {
+            assert!(
+                matches!(open_uri(uri), Err(Error::Launch { .. })),
+                "应拒绝非法 URI：{uri:?}"
+            );
+        }
     }
 }

@@ -942,3 +942,39 @@ export interface RentryUploadResult {
   mod_count: number;
   truncated: boolean;
 }
+/** `GET /api/troubleshoot/audit` 的检查项状态。 */
+export type TroubleshootCheckStatus = "ok" | "warning" | "error" | "skipped";
+
+/** 问题排查审计的单个检查项（server 只回状态、计数与固定说明，不回路径）。 */
+export interface TroubleshootCheck {
+  key: string;
+  status: TroubleshootCheckStatus;
+  count?: number;
+  detail?: string;
+}
+
+/** `GET /api/troubleshoot/audit` 响应。 */
+export interface TroubleshootReport {
+  checks: TroubleshootCheck[];
+}
+
+/** `POST /api/troubleshoot/apply` 支持的排查动作（ADR 0019 D7）。 */
+export type TroubleshootAction =
+  | "clear_depotcache"
+  | "cleanup_orphans"
+  | "reset_mods_config"
+  | "verify_game_files"
+  | "clear_mods";
+
+/** `POST /api/troubleshoot/apply` 请求体：必须显式带 `confirm: true`。 */
+export interface TroubleshootApplyRequest {
+  action: TroubleshootAction;
+  confirm: boolean;
+}
+
+/** `POST /api/troubleshoot/apply` 成功响应。 */
+export interface TroubleshootApplyResult {
+  action: TroubleshootAction;
+  message: string;
+  detail?: string;
+}

@@ -30,6 +30,7 @@ pub mod steam;
 mod task;
 pub mod todds;
 mod token;
+mod troubleshoot;
 
 use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -98,6 +99,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/logs/acf", get(log_tools::acf_log))
         .route("/api/search/files", post(log_tools::search_files))
         .route("/api/files/open", post(log_tools::open_file))
+        .route("/api/troubleshoot/audit", get(troubleshoot::audit))
+        .route("/api/troubleshoot/apply", post(troubleshoot::apply))
         .route("/api/rentry/import", post(rentry::import))
         .route("/api/rentry/upload", post(rentry::upload))
         .route("/api/steam/status", get(steam::status))

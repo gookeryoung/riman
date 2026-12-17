@@ -52,6 +52,9 @@ import type {
   TaskRef,
   ToddsAction,
   ToddsStatus,
+  TroubleshootAction,
+  TroubleshootApplyResult,
+  TroubleshootReport,
   UpdateCheckResult,
 } from "./types";
 
@@ -189,6 +192,10 @@ export interface ApiClient {
   searchFiles(options: FileSearchRequest): Promise<FileSearchReport>;
   /** 按 server 签发的 token 打开文件或目录（ADR 0019 D5）。 */
   openFile(token: string, reveal?: boolean): Promise<OpenFileResponse>;
+  /** 问题排查只读审计（ADR 0019 D7）。 */
+  getTroubleshootAudit(): Promise<TroubleshootReport>;
+  /** 执行问题排查动作；必须显式 confirm（server 会校验并先备份）。 */
+  applyTroubleshoot(action: TroubleshootAction, confirm: boolean): Promise<TroubleshootApplyResult>;
   /** 从 Rentry 页面导入 packageid 并按导入顺序替换内存活动列表。 */
   importRentry(link: string): Promise<RentryImportResult>;
   /** 生成当前活动列表报告并上传到 Rentry。 */
@@ -349,6 +356,12 @@ export function createApi(options: ApiOptions): ApiClient {
       request<OpenFileResponse>("/api/files/open", {
         method: "POST",
         body: JSON.stringify({ token, reveal }),
+      }),
+    getTroubleshootAudit: () => request<TroubleshootReport>("/api/troubleshoot/audit"),
+    applyTroubleshoot: (action, confirm) =>
+      request<TroubleshootApplyResult>("/api/troubleshoot/apply", {
+        method: "POST",
+        body: JSON.stringify({ action, confirm }),
       }),
     importRentry: (link) =>
       request<RentryImportResult>("/api/rentry/import", {

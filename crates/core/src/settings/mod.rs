@@ -385,6 +385,22 @@ impl SettingsStore {
         }
     }
 
+    /// 只读加载设置：缺失时返回默认值，不写 `settings.json`，不创建备份，也不迁移落盘。
+    ///
+    /// 供只读审计类端点使用（如问题排查 `GET /api/troubleshoot/audit`），确保只读语义。
+    pub fn load_read_only(&self) -> SettingsResult<Settings> {
+        let path = self.paths.settings_file();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => self
+                .parse_document(&path, &text)
+                .map(|parsed| parsed.settings),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Ok(Settings::defaults_for(self.paths.root()))
+            }
+            Err(err) => Err(SettingsError::Core(crate::error::CoreError::io(path, err))),
+        }
+    }
+
     /// 显式保存。只做原子替换，不额外备份——调用方负责在合并/导入前自行备份。
     pub fn save(&self, settings: &Settings) -> SettingsResult<()> {
         self.write(settings)
