@@ -27,7 +27,7 @@ export const en: Record<string, string> = {
   "mods.unsaved": "Unsaved",
   "mods.unsaved_hint": "You have unsaved changes; save to write ModsConfig.xml",
   "mods.meta": "{active} active · {inactive} inactive · {warnings} warnings · {errors} errors",
-  "mods.tools.action": "More tools",
+  "mods.tools.action": "More",
   "mods.tools.menu_aria": "More tools",
   "mods.tools.section.list": "Lists",
   "mods.tools.section.tools": "Mod tools",
@@ -389,7 +389,7 @@ export const en: Record<string, string> = {
   "confirm.clear.body_dlc_move": "All mods including DLC will be disabled; only the base game stays active. Nothing is written to ModsConfig.xml until you press Save.",
   "confirm.clear.confirm": "Clear active list",
 
-  "mods.delete.action": "Delete mods",
+  "mods.delete.action": "Delete",
   "mods.delete.menu_aria": "Delete mod options",
   "mods.delete.no_selection": "Select mods to delete first",
   "mods.delete.readonly": "Mods cannot be deleted in read-only mode",

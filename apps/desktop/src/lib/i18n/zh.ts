@@ -27,7 +27,7 @@ export const zh: Record<string, string> = {
   "mods.unsaved": "未保存",
   "mods.unsaved_hint": "有未保存的更改，保存后写入 ModsConfig.xml",
   "mods.meta": "活动 {active} · 未活动 {inactive} · 警告 {warnings} · 错误 {errors}",
-  "mods.tools.action": "更多工具",
+  "mods.tools.action": "更多",
   "mods.tools.menu_aria": "更多工具",
   "mods.tools.section.list": "列表",
   "mods.tools.section.tools": "模组工具",
@@ -389,7 +389,7 @@ export const zh: Record<string, string> = {
   "confirm.clear.body_dlc_move": "将停用所有模组（包括 DLC），仅保留本体；在你点保存之前，不会写入 ModsConfig.xml。",
   "confirm.clear.confirm": "清空活动列表",
 
-  "mods.delete.action": "删除模组",
+  "mods.delete.action": "删除",
   "mods.delete.menu_aria": "删除模组选项",
   "mods.delete.no_selection": "请先选择要删除的模组",
   "mods.delete.readonly": "只读模式下不可删除模组",
