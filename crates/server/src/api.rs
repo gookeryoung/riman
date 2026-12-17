@@ -24,8 +24,8 @@ use crate::error::ApiError;
 use crate::event::ServerEvent;
 use crate::instance_paths::{DetectedSuggestions, InstancePaths, InstancePathsPatch};
 use crate::mods_view::{
-    self, KindFilter, ListQuery, ModDetail, ModListResponse, SearchField, SortKey, TagMatchMode,
-    ToddsFilter,
+    self, GroupFilter, KindFilter, ListQuery, ModDetail, ModListResponse, SearchField, SortKey,
+    TagMatchMode, ToddsFilter,
 };
 use crate::settings::{SettingsPatch, SettingsSummary};
 use crate::sort_detail::SortWarningsDetail;
@@ -381,6 +381,8 @@ pub struct ModListQuery {
     pub include_no_tags: Option<bool>,
     /// `all` / `converted` / `unconverted`（ADR 0025 P1）。
     pub todds: Option<String>,
+    /// `ungrouped` 或正整数分组 id；缺省 / 空 = 不过滤（ADR 0031 D6）。
+    pub group: Option<String>,
     pub sort: Option<String>,
     pub desc: Option<bool>,
     pub limit: Option<usize>,
@@ -438,6 +440,10 @@ pub async fn list_mods(
         Some(value) => ToddsFilter::parse(value)?,
         None => ToddsFilter::All,
     };
+    let group = match query.group.as_deref() {
+        Some(value) => GroupFilter::parse(value)?,
+        None => GroupFilter::All,
+    };
     let sort = match query.sort.as_deref() {
         Some(value) => Some(SortKey::parse(value)?),
         None => None,
@@ -465,6 +471,7 @@ pub async fn list_mods(
         include_no_tags: query.include_no_tags.unwrap_or(false),
         todds,
         include_notes_in_name,
+        group,
         sort: if active_only { None } else { sort },
         desc: !active_only && query.desc.unwrap_or(false),
     };

@@ -16,6 +16,7 @@ use rimsort_core::{
 use serde::Serialize;
 
 use crate::error::ApiError;
+use crate::mods_groups::AuxMembership;
 
 /// 前端 `ModSummary`。
 #[derive(Debug, Clone, Serialize)]
@@ -45,6 +46,10 @@ pub struct ModSummary {
     pub todds_converted_source: Option<&'static str>,
     /// 当前界面语言缺少本模组 `Languages/` 翻译目录（只读判断，ADR 0030 D6）。
     pub translation_missing: bool,
+    /// 所属分组 id（`aux.db` 的 `mod_group_members`，ADR 0031 D6）；未分组为 null。
+    pub group_id: Option<i64>,
+    /// 所属联动集 id（`aux.db` 的 `mod_links`，ADR 0031 D6）；未联动为 null。
+    pub link_id: Option<i64>,
 }
 
 /// 依赖 / 被依赖条目。
@@ -308,6 +313,7 @@ pub enum SortKey {
     Tags,
     Updated,
     ToddsConverted,
+    Group,
 }
 
 impl SortKey {
@@ -323,9 +329,45 @@ impl SortKey {
             "tags" => Ok(Self::Tags),
             "updated" => Ok(Self::Updated),
             "todds_converted" => Ok(Self::ToddsConverted),
+            "group" => Ok(Self::Group),
             other => Err(ApiError::invalid_request(format!(
-                "sort 只接受 name / author / modified_time / folder_size / version / package_id / color / tags / updated / todds_converted，收到 {other}"
+                "sort 只接受 name / author / modified_time / folder_size / version / package_id / color / tags / updated / todds_converted / group，收到 {other}"
             ))),
+        }
+    }
+}
+
+/// `query.group` 过滤（ADR 0031 D6）：不传 = 不过滤，`ungrouped` = 未分组，正整数 = 分组 id。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GroupFilter {
+    #[default]
+    All,
+    Ungrouped,
+    Id(i64),
+}
+
+impl GroupFilter {
+    pub fn parse(raw: &str) -> Result<Self, ApiError> {
+        let value = raw.trim();
+        if value.is_empty() {
+            return Ok(Self::All);
+        }
+        if value == "ungrouped" {
+            return Ok(Self::Ungrouped);
+        }
+        match value.parse::<i64>() {
+            Ok(id) if id > 0 => Ok(Self::Id(id)),
+            _ => Err(ApiError::invalid_request(format!(
+                "group 只接受 ungrouped 或正整数，收到 {value}"
+            ))),
+        }
+    }
+
+    fn matches(self, group_id: Option<i64>) -> bool {
+        match self {
+            Self::All => true,
+            Self::Ungrouped => group_id.is_none(),
+            Self::Id(id) => group_id == Some(id),
         }
     }
 }
@@ -344,6 +386,8 @@ pub struct ListQuery {
     pub todds: ToddsFilter,
     /// 按名称搜索时是否同时匹配用户备注（settings.include_mod_notes_in_mod_name_filter）。
     pub include_notes_in_name: bool,
+    /// 按分组过滤（ADR 0031 D6）；默认不过滤。
+    pub group: GroupFilter,
     /// `None` = 保持传入顺序（active 列表即加载顺序）。
     pub sort: Option<SortKey>,
     pub desc: bool,
@@ -361,6 +405,7 @@ impl Default for ListQuery {
             include_no_tags: false,
             todds: ToddsFilter::All,
             include_notes_in_name: false,
+            group: GroupFilter::All,
             sort: None,
             desc: false,
         }
@@ -488,8 +533,10 @@ fn summarize(
     hints: &HintView,
     todds: Option<&ToddsConvertedEntry>,
     translation_locale: &str,
+    membership: &AuxMembership,
 ) -> ModSummary {
     let about = item.about.as_ref();
+    let path_key = item.path.to_string_lossy();
     ModSummary {
         id: item.path_hash.clone(),
         name: item.name().to_string(),
@@ -518,6 +565,8 @@ fn summarize(
         todds_converted_at: todds.map(|entry| entry.converted_at),
         todds_converted_source: todds.and_then(|entry| entry.source.map(|source| source.as_str())),
         translation_missing: translation_missing(item, translation_locale),
+        group_id: membership.group_by_path.get(path_key.as_ref()).copied(),
+        link_id: membership.link_by_path.get(path_key.as_ref()).copied(),
     }
 }
 
@@ -543,6 +592,10 @@ pub fn list(
     let todds_converted = context.todds_converted;
     let translation_locale = context.translation_locale;
     let aux = AuxView::open(dbs_dir);
+    let membership = aux
+        .as_ref()
+        .map(|view| AuxMembership::from_store(&view.store))
+        .unwrap_or_default();
     let hints = HintView::load(dbs_dir, hint_options);
     let needle = query.needle.as_deref().map(str::to_lowercase);
     let aux_of = |item: &ListedMod| -> AuxFacts {
@@ -585,7 +638,11 @@ pub fn list(
             &hints,
             converted,
             translation_locale,
+            &membership,
         );
+        if !query.group.matches(summary.group_id) {
+            continue;
+        }
         if let Some(needle) = &needle
             && !matches_needle(
                 item,
@@ -637,6 +694,13 @@ pub fn list(
                 } else {
                     0
                 }),
+                // 按分组 sort_order 升序；未分组（或已删除的组）排最后（ADR 0031 D6）。
+                SortKey::Group => SortValue::Number(
+                    summary
+                        .group_id
+                        .and_then(|id| membership.group_order.get(&id).copied())
+                        .unwrap_or(i64::MAX),
+                ),
             }
         };
         if query.desc {
@@ -769,6 +833,10 @@ pub fn detail(
     translation_locale: &str,
 ) -> ModDetail {
     let aux = AuxView::open(dbs_dir);
+    let membership = aux
+        .as_ref()
+        .map(|view| AuxMembership::from_store(&view.store))
+        .unwrap_or_default();
     let hints = HintView::load(dbs_dir, hint_options);
     let facts = aux
         .as_ref()
@@ -782,6 +850,7 @@ pub fn detail(
         &hints,
         todds_converted.as_ref(),
         translation_locale,
+        &membership,
     );
     let replacement = if summary
         .warnings

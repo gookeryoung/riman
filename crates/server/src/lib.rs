@@ -24,6 +24,7 @@ mod log_tools;
 mod mods_compare;
 mod mods_delete;
 mod mods_dividers;
+mod mods_groups;
 mod mods_io;
 mod mods_view;
 mod mods_zip;
@@ -117,6 +118,27 @@ pub fn router(state: AppState) -> Router {
             delete(instance_lifecycle::delete_instance),
         )
         .route("/api/mods", get(api::list_mods))
+        .route(
+            "/api/groups",
+            get(mods_groups::list_groups).post(mods_groups::create_group),
+        )
+        .route(
+            "/api/groups/order",
+            axum::routing::put(mods_groups::reorder_groups),
+        )
+        .route(
+            "/api/groups/{id}",
+            patch(mods_groups::update_group).delete(mods_groups::delete_group),
+        )
+        .route("/api/mods/group", post(mods_groups::set_mod_group))
+        .route(
+            "/api/mod-links",
+            get(mods_groups::list_mod_links).post(mods_groups::link_mods),
+        )
+        .route("/api/mod-links/unlink", post(mods_groups::unlink_mods))
+        .route("/api/tags", get(mods_groups::list_tags))
+        .route("/api/tags/rename", post(mods_groups::rename_tag))
+        .route("/api/tags/delete", post(mods_groups::delete_tag))
         .route(
             "/api/mods/dividers",
             get(mods_dividers::get).put(mods_dividers::put),
