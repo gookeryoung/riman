@@ -299,6 +299,12 @@ describe("外部集成端点", () => {
     await api.getGithubStatus();
     await api.checkGithubUpdate();
     await api.downloadGithubUpdate();
+    await api.listGithubMods();
+    await api.checkGithubMods();
+    await api.checkGithubMods(["id-1"]);
+    await api.setGithubModAutoUpdate("id-1", true);
+    await api.installGithubMod({ url: "https://github.com/o/r" });
+    await api.switchGithubMod("id-1", { version: "HEAD" });
     await api.createGithubPullRequest(pull);
     await api.installGit({ url: "https://github.com/o/r", branch: "main" });
     await api.checkGitMods();
@@ -346,6 +352,12 @@ describe("外部集成端点", () => {
       ["/api/github/status", "GET", null],
       ["/api/github/update/check", "POST", {}],
       ["/api/github/update/download", "POST", {}],
+      ["/api/github/mods", "GET", null],
+      ["/api/github/mods/check", "POST", {}],
+      ["/api/github/mods/check", "POST", { ids: ["id-1"] }],
+      ["/api/github/mods/id-1", "PATCH", { auto_update: true }],
+      ["/api/github/mods/install", "POST", { url: "https://github.com/o/r" }],
+      ["/api/github/mods/id-1/switch", "POST", { version: "HEAD" }],
       ["/api/github/pull-request", "POST", pull],
       ["/api/git/install", "POST", { url: "https://github.com/o/r", branch: "main" }],
       ["/api/git/check", "POST", {}],

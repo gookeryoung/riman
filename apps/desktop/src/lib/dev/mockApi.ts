@@ -18,6 +18,7 @@ import type {
   FileSearchHit,
   FileSearchReport,
   FileSearchRequest,
+  GitHubModItem,
   InstancePaths,
   MigrationMode,
   MigrationReport,
@@ -152,6 +153,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
   let toddsManaged = false;
   let toddsInstalledVersion: string | null = null;
   const toddsLatestVersion = "0.4.1";
+  let githubModItems: GitHubModItem[] = [];
   const tasks: Task[] = [];
   const dbs = fixture.dbs.map((db) => ({ ...db }));
   const rules: Record<RulesSource, RulesDocument> = createRulesDocuments(mods);
@@ -1505,6 +1507,131 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
           installer: "appimage",
           sha256: "00",
         },
+      });
+    },
+
+    async listGithubMods() {
+      await wait(DELAY_MS / 3);
+      return { items: githubModItems.map((item) => ({ ...item, releases: [...item.releases] })) };
+    },
+
+    async checkGithubMods(ids = []) {
+      await wait(DELAY_MS);
+      const selected = new Set(ids);
+      const items = githubModItems
+        .filter((item) => selected.size === 0 || selected.has(item.id))
+        .map((item) => {
+          const latest = item.releases[0]?.tag ?? item.latest_version;
+          return {
+            ...item,
+            latest_version: latest ?? null,
+            has_update: latest ? latest !== item.installed_version : false,
+            releases: [...item.releases],
+          };
+        });
+      if (items.length > 0) {
+        const byId = new Map(items.map((item) => [item.id, item]));
+        githubModItems = githubModItems.map((item) => byId.get(item.id) ?? item);
+      }
+      return { items: githubModItems.map((item) => ({ ...item, releases: [...item.releases] })) };
+    },
+
+    async setGithubModAutoUpdate(id, autoUpdate) {
+      await wait(DELAY_MS / 3);
+      const index = githubModItems.findIndex((item) => item.id === id);
+      const current = githubModItems[index];
+      if (!current) {
+        throw new ApiError("not_found", "未找到该 GitHub 模组跟踪记录", 404);
+      }
+      const updated: GitHubModItem = { ...current, auto_update: autoUpdate };
+      githubModItems = githubModItems.map((item, i) => (i === index ? updated : item));
+      return { item: { ...updated, releases: [...updated.releases] } };
+    },
+
+    async installGithubMod(request) {
+      await wait(DELAY_MS);
+      const raw = request.url.trim().replace(/^https?:\/\/(www\.)?github\.com\//i, "");
+      const parts = raw.replace(/\.git$/i, "").split("/").filter(Boolean);
+      if (!/^https?:\/\/(www\.)?github\.com\//i.test(request.url.trim()) || parts.length < 2) {
+        throw new ApiError("invalid_request", "无效的 GitHub 仓库地址：仅支持 github.com 的 owner/repo", 400);
+      }
+      const owner = parts[0] ?? "";
+      const repo = parts[1] ?? "";
+      const ownerRepo = `${owner}/${repo}`;
+      const version = request.version?.trim() || "v1.0.0";
+      const existing = githubModItems.find((item) => item.owner_repo === ownerRepo);
+      if (existing && !request.overwrite) {
+        throw new ApiError("conflict", "目标模组目录已存在或非空；如需替换请传 overwrite=true", 409);
+      }
+      const assetName = version === "HEAD" ? null : (request.asset?.trim() || `${repo}-${version}.zip`);
+      const id = existing?.id ?? `demo-github-mod-${githubModItems.length + 1}`;
+      const releases = existing?.releases.length
+        ? existing.releases
+        : [
+            {
+              tag: "v2.0.0",
+              name: `${repo} v2.0.0`,
+              published_at: "2026-02-01T00:00:00Z",
+              prerelease: false,
+              notes: "Demo release",
+              assets: [{ name: `${repo}-2.0.0.zip`, size: 1024 }],
+            },
+            {
+              tag: "v1.0.0",
+              name: `${repo} v1.0.0`,
+              published_at: "2026-01-01T00:00:00Z",
+              prerelease: false,
+              notes: "Demo release",
+              assets: [{ name: `${repo}-1.0.0.zip`, size: 1024 }],
+            },
+          ];
+      const item: GitHubModItem = {
+        id,
+        name: repo,
+        owner_repo: ownerRepo,
+        installed_version: version,
+        installed_asset_name: assetName,
+        installed_commit_sha: version === "HEAD" ? "demo1234" : null,
+        auto_update: existing?.auto_update ?? false,
+        installed: true,
+        latest_version: existing?.latest_version ?? version,
+        has_update: false,
+        release_notes: existing?.release_notes ?? "Demo release",
+        releases,
+      };
+      githubModItems = existing
+        ? githubModItems.map((value) => (value.id === id ? item : value))
+        : [...githubModItems, item];
+      return demoTask("github-mod", `已安装模组 ${repo}（${version}）`, {
+        detail: { id, owner_repo: ownerRepo, version, asset_name: assetName },
+      });
+    },
+
+    async switchGithubMod(id, request) {
+      await wait(DELAY_MS);
+      const item = githubModItems.find((value) => value.id === id);
+      if (!item) {
+        throw new ApiError("not_found", "未找到该 GitHub 模组跟踪记录", 404);
+      }
+      const version = request.version.trim();
+      if (version !== "HEAD" && !item.releases.some((release) => release.tag === version)) {
+        return demoTask("github-mod", "未找到指定的版本，请检查版本号", {
+          status: "failed",
+          detail: { code: "github_mod.release_not_found" },
+        });
+      }
+      const repo = item.owner_repo.split("/").pop() ?? item.owner_repo;
+      const assetName = version === "HEAD" ? null : (request.asset?.trim() || `${repo}-${version}.zip`);
+      const updated: GitHubModItem = {
+        ...item,
+        installed_version: version,
+        installed_asset_name: assetName,
+        installed_commit_sha: version === "HEAD" ? "demo1234" : null,
+        has_update: item.latest_version ? item.latest_version !== version : false,
+      };
+      githubModItems = githubModItems.map((value) => (value.id === id ? updated : value));
+      return demoTask("github-mod", `已切换模组 ${repo} 到 ${version}`, {
+        detail: { id, owner_repo: item.owner_repo, version, asset_name: assetName },
       });
     },
 

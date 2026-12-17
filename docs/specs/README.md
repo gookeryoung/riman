@@ -48,6 +48,7 @@
 | [S0011](0011-steamcmd-tools-status.md) | SteamCMD 外部集成与工具状态 | SteamCMD 安装 / 托管目录、`steamcmd_path` 设置、`GET /api/tools/status`、Steamworks 自动探测与订阅门控、状态栏与集成面板（ADR 0024） | `crates/integrations/src/steam/install.rs`、`crates/server/src/steamcmd.rs`、`crates/server/src/tools.rs`、`apps/desktop/src/components/StatusBar.svelte` |
 | [S0012](0012-settings-availability.md) | 设置页路径与数据库来源可用性 | `availability.json` 快照、`GET/POST /api/settings/availability[/check]`、状态与原因码、探测限速、设置页标签与下拉框内边距（ADR 0026） | `crates/core/src/availability.rs`、`crates/integrations/src/availability.rs`、`crates/server/src/settings_availability.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte` |
 | [S0013](0013-app-update.md) | 应用更新下载与安装交接 | `POST /api/github/update/download`、`app-update` 任务、`cache/updates/`、desktop 壳 `install_app_update`、集成面板下载安装流程（ADR 0027） | `crates/integrations/src/update.rs`、`crates/server/src/app_update.rs`、`apps/desktop/src-tauri/src/app_update.rs`、`apps/desktop/src/components/IntegrationsPanel.svelte` |
+| [S0014](0014-github-release-mods.md) | GitHub Release 模组生命周期 | `aux.db` `github_mods` 表、仓库 / Release / 资产解析、5 个 `/api/github/mods*` 端点、`github-mod` 任务、删除联动、`GitHubModsDialog`（ADR 0028） | `crates/core/src/aux_db/mod.rs`、`crates/integrations/src/github/mods.rs`、`crates/server/src/github_mods.rs`、`apps/desktop/src/components/tools/GitHubModsDialog.svelte` |
 
 ## 什么时候写规格书
 

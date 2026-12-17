@@ -13837,3 +13837,614 @@ async fn settings_availability_probes_configured_url_over_loopback() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+// ---- GitHub Release 模组生命周期（ADR 0028）----
+
+#[derive(Clone)]
+struct GitHubModsStubState {
+    repos: Arc<std::collections::HashMap<String, (StatusCode, Value)>>,
+    files: Arc<std::collections::HashMap<String, Vec<u8>>>,
+    delay: Duration,
+}
+
+fn github_mod_release(
+    base: &str,
+    tag: &str,
+    published_at: &str,
+    zip_name: &str,
+    zip_size: usize,
+) -> Value {
+    serde_json::json!({
+        "tag_name": tag,
+        "name": format!("Repo {tag}"),
+        "body": format!("notes {tag}"),
+        "prerelease": false,
+        "draft": false,
+        "published_at": published_at,
+        "assets": [
+            {
+                "name": "Source code (zip)",
+                "browser_download_url": format!("{base}/download/source-{tag}.zip"),
+                "size": 12
+            },
+            {
+                "name": zip_name,
+                "browser_download_url": format!("{base}/download/{zip_name}"),
+                "size": zip_size
+            }
+        ]
+    })
+}
+
+fn patch_path_json_with_token(path: &str, body: &str) -> Request<Body> {
+    Request::builder()
+        .method("PATCH")
+        .uri(path)
+        .header("x-rimsort-token", TOKEN)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .expect("构造 PATCH 请求")
+}
+
+#[tokio::test]
+async fn github_mods_install_check_switch_patch_and_delete() {
+    let root = unique_root("github-mods-flow");
+    let local = root.join("game").join("Mods");
+    std::fs::create_dir_all(&local).expect("建本地模组目录");
+    write_github_settings(&root, None, true, Some(&local));
+
+    let zip_v1 = repo_zip(
+        "Repo-1.0.0",
+        &[
+            (
+                "About/About.xml",
+                b"<ModMetaData><packageId>Test.GitHubMod</packageId><name>GitHub Mod</name></ModMetaData>",
+            ),
+            ("README.md", b"v1"),
+        ],
+    );
+    let zip_v2 = repo_zip(
+        "Repo-2.0.0",
+        &[
+            (
+                "About/About.xml",
+                b"<ModMetaData><packageId>Test.GitHubMod</packageId><name>GitHub Mod</name></ModMetaData>",
+            ),
+            ("README.md", b"v2"),
+            ("v2-only.txt", b"only v2"),
+        ],
+    );
+    let mut files = std::collections::HashMap::new();
+    files.insert("Repo-1.0.0.zip".to_string(), zip_v1.clone());
+    files.insert("Repo-2.0.0.zip".to_string(), zip_v2.clone());
+    let zip_sizes = (zip_v1.len(), zip_v2.len());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定 stub");
+    let addr = listener.local_addr().expect("stub 地址");
+    let base = format!("http://{addr}");
+    let releases = serde_json::json!([
+        github_mod_release(
+            &base,
+            "v2.0.0",
+            "2026-02-01T00:00:00Z",
+            "Repo-2.0.0.zip",
+            zip_sizes.1
+        ),
+        github_mod_release(
+            &base,
+            "v1.0.0",
+            "2026-01-01T00:00:00Z",
+            "Repo-1.0.0.zip",
+            zip_sizes.0
+        ),
+    ]);
+    let mut repos = std::collections::HashMap::new();
+    repos.insert("Owner/Repo".to_string(), (StatusCode::OK, releases));
+    let stub_state = GitHubModsStubState {
+        repos: Arc::new(repos),
+        files: Arc::new(files),
+        delay: Duration::ZERO,
+    };
+    {
+        use axum::extract::{Path as StubPath, State as StubState};
+        use axum::response::IntoResponse;
+        use axum::routing::get;
+        async fn releases_handler(
+            StubState(stub): StubState<GitHubModsStubState>,
+            StubPath((owner, repo)): StubPath<(String, String)>,
+        ) -> axum::response::Response {
+            let key = format!("{owner}/{repo}");
+            match stub.repos.get(&key) {
+                Some((status, body)) => (*status, axum::Json(body.clone())).into_response(),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(serde_json::json!({"message": "Not Found"})),
+                )
+                    .into_response(),
+            }
+        }
+        async fn download_handler(
+            StubState(stub): StubState<GitHubModsStubState>,
+            StubPath(name): StubPath<String>,
+        ) -> axum::response::Response {
+            match stub.files.get(&name) {
+                Some(bytes) => (StatusCode::OK, bytes.clone()).into_response(),
+                None => (StatusCode::NOT_FOUND, "missing").into_response(),
+            }
+        }
+        let app = Router::new()
+            .route("/repos/{owner}/{repo}/releases", get(releases_handler))
+            .route("/download/{name}", get(download_handler))
+            .with_state(stub_state);
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("stub 服务");
+        });
+    }
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    state.set_github_base(base.clone());
+    let app = router(state.clone());
+
+    // 安装最新稳定版 Release ZIP。
+    let install_body = serde_json::json!({"url": "https://github.com/Owner/Repo"}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/github/mods/install", &install_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["kind"], "github-mod", "实际：{task}");
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["progress"], 100, "实际：{task}");
+    assert_eq!(task["detail"]["version"], "v2.0.0", "实际：{task}");
+    assert_eq!(
+        task["detail"]["asset_name"], "Repo-2.0.0.zip",
+        "实际：{task}"
+    );
+    assert_eq!(task["detail"]["owner_repo"], "Owner/Repo", "实际：{task}");
+    assert!(
+        !task.to_string().contains(&local.display().to_string()),
+        "任务响应不能包含本机路径：{task}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(local.join("Repo").join("README.md")).expect("README"),
+        "v2"
+    );
+    assert!(local.join("Repo").join("v2-only.txt").is_file());
+    assert!(!local.join("Repo.rimsort_backup").exists());
+
+    let (status, mods) = call(app.clone(), get_with_token("/api/mods")).await;
+    assert_eq!(status, StatusCode::OK, "{mods}");
+    let mod_id = mods["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["package_id"] == "Test.GitHubMod")
+        .and_then(|item| item["id"].as_str())
+        .expect("安装的 GitHub 模组应在列表")
+        .to_string();
+    assert_eq!(task["detail"]["id"], mod_id);
+
+    let (status, list) = call(app.clone(), get_with_token("/api/github/mods")).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["items"][0]["id"], mod_id);
+    assert_eq!(list["items"][0]["owner_repo"], "Owner/Repo");
+    assert_eq!(list["items"][0]["installed_version"], "v2.0.0");
+    assert_eq!(list["items"][0]["latest_version"], "v2.0.0");
+    assert_eq!(list["items"][0]["has_update"], false);
+    assert_eq!(list["items"][0]["installed"], true);
+    assert_eq!(list["items"][0]["auto_update"], false);
+    assert_eq!(
+        list["items"][0]["releases"]
+            .as_array()
+            .expect("releases")
+            .len(),
+        2
+    );
+    assert!(list["items"][0].get("mod_path").is_none());
+    assert!(!list.to_string().contains(&local.display().to_string()));
+
+    // 重复安装：无 overwrite 冲突；显式 overwrite 替换并保持跟踪行唯一。
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/github/mods/install", &install_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{response}");
+    let overwrite_body =
+        serde_json::json!({"url": "https://github.com/Owner/Repo", "overwrite": true}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/github/mods/install", &overwrite_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    let (_, list) = call(app.clone(), get_with_token("/api/github/mods")).await;
+    assert_eq!(list["items"].as_array().expect("items").len(), 1);
+
+    // 自动更新开关持久化。
+    let id = mod_id.clone();
+    let (status, patched) = call(
+        app.clone(),
+        patch_path_json_with_token(&format!("/api/github/mods/{id}"), r#"{"auto_update":true}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{patched}");
+    assert_eq!(patched["item"]["auto_update"], true);
+    assert_eq!(patched["item"]["id"], id);
+
+    // 版本切换：切到 v1 后应移除 v2 独有文件，保留 auto_update。
+    let switch_body = serde_json::json!({"version": "v1.0.0"}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token(&format!("/api/github/mods/{id}/switch"), &switch_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["version"], "v1.0.0");
+    assert_eq!(task["detail"]["asset_name"], "Repo-1.0.0.zip");
+    assert_eq!(
+        std::fs::read_to_string(local.join("Repo").join("README.md")).expect("README"),
+        "v1"
+    );
+    assert!(!local.join("Repo").join("v2-only.txt").exists());
+    assert!(!local.join("Repo.rimsort_backup").exists());
+    let (_, list) = call(app.clone(), get_with_token("/api/github/mods")).await;
+    assert_eq!(list["items"][0]["installed_version"], "v1.0.0");
+    assert_eq!(list["items"][0]["auto_update"], true);
+    assert_eq!(list["items"][0]["has_update"], true);
+    assert_eq!(list["items"][0]["latest_version"], "v2.0.0");
+
+    // 标签不存在：任务失败且原目录保持不变。
+    let missing_body = serde_json::json!({"version": "v9.9.9"}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token(&format!("/api/github/mods/{id}/switch"), &missing_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "实际：{task}");
+    assert_eq!(task["detail"]["code"], "github_mod.release_not_found");
+    assert_eq!(
+        std::fs::read_to_string(local.join("Repo").join("README.md")).expect("README"),
+        "v1"
+    );
+
+    // 检查更新：v1 已装，检测到 v2；未知 id 拒绝。
+    let (status, checked) = call(
+        app.clone(),
+        post_json_with_token("/api/github/mods/check", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{checked}");
+    assert_eq!(checked["items"][0]["has_update"], true);
+    assert_eq!(checked["items"][0]["latest_version"], "v2.0.0");
+    assert!(checked["items"][0].get("check_error").is_none());
+    let (status, bad) = call(
+        app.clone(),
+        post_json_with_token("/api/github/mods/check", r#"{"ids":["missing"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{bad}");
+
+    // 删除模组（aux_db_time_limit = 0）联动清理跟踪行。
+    let mut settings: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("settings.json")).expect("读设置"))
+            .expect("解析设置");
+    settings["aux_db_time_limit"] = serde_json::json!(0);
+    std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
+    let delete_body = serde_json::json!({"action": "delete", "ids": [id]}).to_string();
+    let (status, deleted) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/delete", &delete_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{deleted}");
+    let (_, list) = call(app.clone(), get_with_token("/api/github/mods")).await;
+    assert!(list["items"].as_array().expect("items").is_empty());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn github_mods_error_cases_degrade_check_and_task_mutex() {
+    let root = unique_root("github-mods-errors");
+    let local = root.join("game").join("Mods");
+    std::fs::create_dir_all(&local).expect("建本地模组目录");
+    write_github_settings(&root, None, true, Some(&local));
+
+    let zip_a = repo_zip(
+        "Multi-A",
+        &[(
+            "About/About.xml",
+            b"<ModMetaData><packageId>Test.MultiA</packageId><name>Multi A</name></ModMetaData>",
+        )],
+    );
+    let zip_b = repo_zip(
+        "Multi-B",
+        &[(
+            "About/About.xml",
+            b"<ModMetaData><packageId>Test.MultiB</packageId><name>Multi B</name></ModMetaData>",
+        )],
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定 stub");
+    let addr = listener.local_addr().expect("stub 地址");
+    let base = format!("http://{addr}");
+    let mut files = std::collections::HashMap::new();
+    files.insert("Multi-A.zip".to_string(), zip_a.clone());
+    files.insert("Multi-B.zip".to_string(), zip_b.clone());
+    let mut repos = std::collections::HashMap::new();
+    repos.insert(
+        "Owner/NoAsset".to_string(),
+        (
+            StatusCode::OK,
+            serde_json::json!([{
+                "tag_name": "v1.0.0",
+                "name": "No asset",
+                "body": "no custom zip",
+                "prerelease": false,
+                "draft": false,
+                "published_at": "2026-01-01T00:00:00Z",
+                "assets": [{
+                    "name": "Source code (zip)",
+                    "browser_download_url": format!("{base}/download/source.zip"),
+                    "size": 10
+                }]
+            }]),
+        ),
+    );
+    repos.insert(
+        "Owner/Multi".to_string(),
+        (
+            StatusCode::OK,
+            serde_json::json!([{
+                "tag_name": "v1.0.0",
+                "name": "Multi",
+                "body": "two zips",
+                "prerelease": false,
+                "draft": false,
+                "published_at": "2026-01-01T00:00:00Z",
+                "assets": [
+                    {
+                        "name": "Multi-A.zip",
+                        "browser_download_url": format!("{base}/download/Multi-A.zip"),
+                        "size": zip_a.len()
+                    },
+                    {
+                        "name": "Multi-B.zip",
+                        "browser_download_url": format!("{base}/download/Multi-B.zip"),
+                        "size": zip_b.len()
+                    }
+                ]
+            }]),
+        ),
+    );
+    repos.insert(
+        "Owner/Broken".to_string(),
+        (
+            StatusCode::NOT_FOUND,
+            serde_json::json!({"message": "Not Found"}),
+        ),
+    );
+    let stub_state = GitHubModsStubState {
+        repos: Arc::new(repos),
+        files: Arc::new(files),
+        delay: Duration::ZERO,
+    };
+    {
+        use axum::extract::{Path as StubPath, State as StubState};
+        use axum::response::IntoResponse;
+        use axum::routing::get;
+        async fn releases_handler(
+            StubState(stub): StubState<GitHubModsStubState>,
+            StubPath((owner, repo)): StubPath<(String, String)>,
+        ) -> axum::response::Response {
+            let key = format!("{owner}/{repo}");
+            match stub.repos.get(&key) {
+                Some((status, body)) => (*status, axum::Json(body.clone())).into_response(),
+                None => (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(serde_json::json!({"message": "Not Found"})),
+                )
+                    .into_response(),
+            }
+        }
+        async fn download_handler(
+            StubState(stub): StubState<GitHubModsStubState>,
+            StubPath(name): StubPath<String>,
+        ) -> axum::response::Response {
+            match stub.files.get(&name) {
+                Some(bytes) => (StatusCode::OK, bytes.clone()).into_response(),
+                None => (StatusCode::NOT_FOUND, "missing").into_response(),
+            }
+        }
+        let app = Router::new()
+            .route("/repos/{owner}/{repo}/releases", get(releases_handler))
+            .route("/download/{name}", get(download_handler))
+            .with_state(stub_state);
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("stub 服务");
+        });
+    }
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    state.set_github_base(base.clone());
+    let app = router(state.clone());
+
+    // 没有自定义 ZIP 资产：任务失败且不留目录。
+    let body = serde_json::json!({"url": "https://github.com/Owner/NoAsset"}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/github/mods/install", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "实际：{task}");
+    assert_eq!(task["detail"]["code"], "github_mod.no_asset");
+    assert!(!local.join("NoAsset").exists());
+
+    // 多 ZIP 未指定资产：失败；指定资产后可安装。
+    let multi_body = serde_json::json!({"url": "https://github.com/Owner/Multi"}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/github/mods/install", &multi_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "failed", "实际：{task}");
+    assert_eq!(task["detail"]["code"], "github_mod.ambiguous_asset");
+    let chosen_body =
+        serde_json::json!({"url": "https://github.com/Owner/Multi", "asset": "Multi-B.zip"})
+            .to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/github/mods/install", &chosen_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert!(
+        local
+            .join("Multi")
+            .join("About")
+            .join("About.xml")
+            .is_file()
+    );
+
+    // 另一个仓库返回 404：检查时单项降级为 check_error，不影响 Multi。
+    let store = rimsort_core::AuxStore::open(root.join("dbs").join("aux.db")).expect("aux db");
+    store
+        .upsert_github_mod(
+            "Owner/Broken",
+            &local.join("Broken").to_string_lossy(),
+            "v1.0.0",
+            Some("Broken.zip"),
+            None,
+        )
+        .expect("种子跟踪行");
+    let (status, checked) = call(
+        app.clone(),
+        post_json_with_token("/api/github/mods/check", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{checked}");
+    let items = checked["items"].as_array().expect("items");
+    let broken = items
+        .iter()
+        .find(|item| item["owner_repo"] == "Owner/Broken")
+        .expect("Broken 项");
+    assert_eq!(broken["check_error"], "github.not_found", "实际：{broken}");
+    let multi = items
+        .iter()
+        .find(|item| item["owner_repo"] == "Owner/Multi")
+        .expect("Multi 项");
+    assert!(multi.get("check_error").is_none(), "实际：{multi}");
+    assert_eq!(multi["latest_version"], "v1.0.0");
+    assert!(!checked.to_string().contains(&local.display().to_string()));
+
+    // 并发安装被任务互斥拒绝（慢下载期间第二个请求 409）。
+    let slow_root = unique_root("github-mods-slow");
+    let slow_local = slow_root.join("game").join("Mods");
+    std::fs::create_dir_all(&slow_local).expect("建本地模组目录");
+    write_github_settings(&slow_root, None, true, Some(&slow_local));
+    let slow_zip = repo_zip(
+        "Slow-1.0.0",
+        &[(
+            "About/About.xml",
+            b"<ModMetaData><packageId>Test.Slow</packageId><name>Slow</name></ModMetaData>",
+        )],
+    );
+    let slow_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定慢 stub");
+    let slow_addr = slow_listener.local_addr().expect("慢 stub 地址");
+    let slow_base = format!("http://{slow_addr}");
+    let mut slow_files = std::collections::HashMap::new();
+    slow_files.insert("Slow-1.0.0.zip".to_string(), slow_zip.clone());
+    let mut slow_repos = std::collections::HashMap::new();
+    slow_repos.insert(
+        "Owner/Slow".to_string(),
+        (
+            StatusCode::OK,
+            serde_json::json!([github_mod_release(
+                &slow_base,
+                "v1.0.0",
+                "2026-01-01T00:00:00Z",
+                "Slow-1.0.0.zip",
+                slow_zip.len()
+            )]),
+        ),
+    );
+    let slow_state = GitHubModsStubState {
+        repos: Arc::new(slow_repos),
+        files: Arc::new(slow_files),
+        delay: Duration::from_millis(350),
+    };
+    {
+        use axum::extract::{Path as StubPath, State as StubState};
+        use axum::response::IntoResponse;
+        use axum::routing::get;
+        async fn releases_handler(
+            StubState(stub): StubState<GitHubModsStubState>,
+            StubPath((_owner, _repo)): StubPath<(String, String)>,
+        ) -> axum::response::Response {
+            let body = stub.repos.values().next().expect("releases").1.clone();
+            (StatusCode::OK, axum::Json(body)).into_response()
+        }
+        async fn download_handler(
+            StubState(stub): StubState<GitHubModsStubState>,
+            StubPath(_name): StubPath<String>,
+        ) -> axum::response::Response {
+            tokio::time::sleep(stub.delay).await;
+            let bytes = stub.files.values().next().expect("file").clone();
+            (StatusCode::OK, bytes).into_response()
+        }
+        let app = Router::new()
+            .route("/repos/{owner}/{repo}/releases", get(releases_handler))
+            .route("/download/{name}", get(download_handler))
+            .with_state(slow_state);
+        tokio::spawn(async move {
+            axum::serve(slow_listener, app).await.expect("慢 stub 服务");
+        });
+    }
+    let slow_worker = AppState::with_token(Paths::from_root(slow_root.clone()), Token::new(TOKEN));
+    slow_worker.set_github_env_token(None);
+    slow_worker.set_github_base(slow_base);
+    let slow_app = router(slow_worker);
+    let slow_body = serde_json::json!({"url": "https://github.com/Owner/Slow"}).to_string();
+    let (status, first) = call(
+        slow_app.clone(),
+        post_json_with_token("/api/github/mods/install", &slow_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{first}");
+    let (status, second) = call(
+        slow_app.clone(),
+        post_json_with_token("/api/github/mods/install", &slow_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{second}");
+    let task = wait_for_task(
+        slow_app.clone(),
+        first["task_id"].as_str().expect("task_id"),
+    )
+    .await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&slow_root).ok();
+}

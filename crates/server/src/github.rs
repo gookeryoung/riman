@@ -435,6 +435,7 @@ fn api_error_from_github(error: GitHubError) -> ApiError {
         | GitHubError::Network { .. }
         | GitHubError::Decode { .. }
         | GitHubError::Io { .. }
+        | GitHubError::TooLarge { .. }
         | GitHubError::Unexpected { .. } => ApiError::upstream(error.to_string()),
     }
 }

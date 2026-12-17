@@ -12,6 +12,10 @@ import type {
   DetectedPaths,
   FileSearchReport,
   FileSearchRequest,
+  GitHubModInstallRequest,
+  GitHubModsView,
+  GitHubModSwitchRequest,
+  GitHubModView,
   GitHubPullRequestRequest,
   GitHubPullRequestResult,
   GitHubStatus,
@@ -246,6 +250,16 @@ export interface ApiClient {
   checkGithubUpdate(): Promise<UpdateCheckResult>;
   /** 下载并校验 RimSort 最新稳定版安装包（返回 202 + task_id，kind = app-update）。 */
   downloadGithubUpdate(): Promise<TaskRef>;
+  /** 列出已跟踪的 GitHub Release 模组（ADR 0028）。 */
+  listGithubMods(): Promise<GitHubModsView>;
+  /** 检查 GitHub Release 模组更新（缺省 / 空数组 = 全部）。 */
+  checkGithubMods(ids?: string[]): Promise<GitHubModsView>;
+  /** 只更新 GitHub Release 模组的 auto_update 开关。 */
+  setGithubModAutoUpdate(id: string, autoUpdate: boolean): Promise<GitHubModView>;
+  /** 提交 GitHub Release 模组安装任务（202 + task_id，kind = github-mod）。 */
+  installGithubMod(request: GitHubModInstallRequest): Promise<TaskRef>;
+  /** 切换已跟踪 GitHub 模组的版本 / HEAD（202 + task_id，kind = github-mod）。 */
+  switchGithubMod(id: string, request: GitHubModSwitchRequest): Promise<TaskRef>;
   /** 建分支、写文本文件并创建 PR。 */
   createGithubPullRequest(request: GitHubPullRequestRequest): Promise<GitHubPullRequestResult>;
   /** 提交 Git 模组安装任务（返回 202 + task_id）。 */
@@ -492,6 +506,27 @@ export function createApi(options: ApiOptions): ApiClient {
       request<TaskRef>("/api/github/update/download", {
         method: "POST",
         body: "{}",
+      }),
+    listGithubMods: () => request<GitHubModsView>("/api/github/mods"),
+    checkGithubMods: (ids) =>
+      request<GitHubModsView>("/api/github/mods/check", {
+        method: "POST",
+        body: JSON.stringify(ids && ids.length > 0 ? { ids } : {}),
+      }),
+    setGithubModAutoUpdate: (id, autoUpdate) =>
+      request<GitHubModView>(`/api/github/mods/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ auto_update: autoUpdate }),
+      }),
+    installGithubMod: (requestBody) =>
+      request<TaskRef>("/api/github/mods/install", {
+        method: "POST",
+        body: JSON.stringify(requestBody),
+      }),
+    switchGithubMod: (id, requestBody) =>
+      request<TaskRef>(`/api/github/mods/${encodeURIComponent(id)}/switch`, {
+        method: "POST",
+        body: JSON.stringify(requestBody),
       }),
     createGithubPullRequest: (pull) =>
       request<GitHubPullRequestResult>("/api/github/pull-request", {

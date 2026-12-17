@@ -295,6 +295,7 @@ impl UpdateFailure {
                 "GitHub 返回的更新信息无效"
             }
             GitHubError::Io { .. } => "写入安装包缓存失败",
+            GitHubError::TooLarge { .. } => "更新包超过大小上限",
             GitHubError::Cancelled => "已取消",
         };
         Self { code, message }

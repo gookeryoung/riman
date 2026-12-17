@@ -92,7 +92,34 @@ CREATE TABLE IF NOT EXISTS tags_table (
     FOREIGN KEY(left_id) REFERENCES auxiliary_metadata (path),
     FOREIGN KEY(right_id) REFERENCES mod_tags (id)
 );
+CREATE TABLE IF NOT EXISTS github_mods (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    owner_repo VARCHAR NOT NULL,
+    mod_path VARCHAR NOT NULL,
+    installed_version VARCHAR NOT NULL,
+    installed_asset_name VARCHAR,
+    installed_commit_sha VARCHAR,
+    auto_update BOOLEAN NOT NULL DEFAULT 0,
+    created_at DATETIME,
+    updated_at DATETIME,
+    UNIQUE (owner_repo, mod_path),
+    FOREIGN KEY(mod_path) REFERENCES auxiliary_metadata (path)
+);
 "#;
+
+/// `github_mods` 一行（ADR 0028）：按 GitHub Release 跟踪的模组。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubModEntry {
+    pub id: i64,
+    pub owner_repo: String,
+    pub mod_path: String,
+    pub installed_version: String,
+    pub installed_asset_name: Option<String>,
+    pub installed_commit_sha: Option<String>,
+    pub auto_update: bool,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+}
 
 /// 一行辅助数据。字段与列一一对应；`db_time_touched` 保留原始文本（可能是 SQLAlchemy 的时间格式）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -249,6 +276,12 @@ impl AuxStore {
             params![mod_path],
         )
         .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        // 先删依赖 auxiliary_metadata 的 GitHub 跟踪行，避免外键约束阻断主行删除（ADR 0028）。
+        conn.execute(
+            "DELETE FROM github_mods WHERE mod_path = ?1",
+            params![mod_path],
+        )
+        .map_err(|err| DbError::sqlite(&self.path, &err))?;
         let removed = conn
             .execute(
                 "DELETE FROM auxiliary_metadata WHERE path = ?1",
@@ -261,6 +294,111 @@ impl AuxStore {
         )
         .map_err(|err| DbError::sqlite(&self.path, &err))?;
         Ok(removed > 0)
+    }
+
+    // ---- GitHub Release 模组跟踪（ADR 0028）----
+
+    /// 列出全部 GitHub Release 跟踪行，按仓库与 id 排序。
+    pub fn github_mods(&self) -> DbResult<Vec<GitHubModEntry>> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, owner_repo, mod_path, installed_version, installed_asset_name,
+                        installed_commit_sha, auto_update, created_at, updated_at
+                 FROM github_mods ORDER BY owner_repo, id",
+            )
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let mut rows = stmt
+            .query([])
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let mut out = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?
+        {
+            out.push(read_github_mod(row).map_err(|err| DbError::sqlite(&self.path, &err))?);
+        }
+        Ok(out)
+    }
+
+    /// 按模组路径查跟踪行；一个模组只应有一条。
+    pub fn github_mod_by_path(&self, mod_path: &str) -> DbResult<Option<GitHubModEntry>> {
+        let conn = self.conn()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, owner_repo, mod_path, installed_version, installed_asset_name,
+                        installed_commit_sha, auto_update, created_at, updated_at
+                 FROM github_mods WHERE mod_path = ?1 ORDER BY id LIMIT 1",
+            )
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        let mut rows = stmt
+            .query(params![mod_path])
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        match rows
+            .next()
+            .map_err(|err| DbError::sqlite(&self.path, &err))?
+        {
+            Some(row) => Ok(Some(
+                read_github_mod(row).map_err(|err| DbError::sqlite(&self.path, &err))?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    /// 写入或更新一条跟踪记录；先确保 `auxiliary_metadata` 行存在（外键兼容旧库）。
+    pub fn upsert_github_mod(
+        &self,
+        owner_repo: &str,
+        mod_path: &str,
+        installed_version: &str,
+        installed_asset_name: Option<&str>,
+        installed_commit_sha: Option<&str>,
+    ) -> DbResult<()> {
+        self.ensure_row(mod_path)?;
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO github_mods (
+                owner_repo, mod_path, installed_version, installed_asset_name,
+                installed_commit_sha, auto_update, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, 0, datetime('now'), datetime('now'))
+             ON CONFLICT(owner_repo, mod_path) DO UPDATE SET
+                installed_version = excluded.installed_version,
+                installed_asset_name = excluded.installed_asset_name,
+                installed_commit_sha = excluded.installed_commit_sha,
+                updated_at = datetime('now')",
+            params![
+                owner_repo,
+                mod_path,
+                installed_version,
+                installed_asset_name,
+                installed_commit_sha
+            ],
+        )
+        .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        Ok(())
+    }
+
+    /// 更新 `auto_update` 开关；没有该跟踪行时返回 `false`。
+    pub fn set_github_mod_auto_update(&self, mod_path: &str, auto_update: bool) -> DbResult<bool> {
+        let conn = self.conn()?;
+        let changed = conn
+            .execute(
+                "UPDATE github_mods SET auto_update = ?2, updated_at = datetime('now')
+                 WHERE mod_path = ?1",
+                params![mod_path, i64::from(auto_update)],
+            )
+            .map_err(|err| DbError::sqlite(&self.path, &err))?;
+        Ok(changed > 0)
+    }
+
+    /// 删除某模组的跟踪行；返回删除行数。
+    pub fn delete_github_mod_by_path(&self, mod_path: &str) -> DbResult<usize> {
+        let conn = self.conn()?;
+        conn.execute(
+            "DELETE FROM github_mods WHERE mod_path = ?1",
+            params![mod_path],
+        )
+        .map_err(|err| DbError::sqlite(&self.path, &err))
     }
 
     pub fn upsert(&self, entry: &AuxEntry) -> DbResult<()> {
@@ -538,6 +676,20 @@ fn read_entry(row: &Row<'_>) -> rusqlite::Result<AuxEntry> {
     })
 }
 
+fn read_github_mod(row: &Row<'_>) -> rusqlite::Result<GitHubModEntry> {
+    Ok(GitHubModEntry {
+        id: row.get(0)?,
+        owner_repo: read_string(row, 1)?.unwrap_or_default(),
+        mod_path: read_string(row, 2)?.unwrap_or_default(),
+        installed_version: read_string(row, 3)?.unwrap_or_default(),
+        installed_asset_name: read_string(row, 4)?,
+        installed_commit_sha: read_string(row, 5)?,
+        auto_update: read_bool(row, 6)?,
+        created_at: read_string(row, 7)?,
+        updated_at: read_string(row, 8)?,
+    })
+}
+
 fn read_string(row: &Row<'_>, index: usize) -> rusqlite::Result<Option<String>> {
     Ok(match row.get_ref(index)? {
         ValueRef::Null => None,
@@ -801,6 +953,63 @@ mod tests {
                 .as_deref(),
             Some("#00ff00")
         );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn github_mods_roundtrip_and_delete() {
+        let dir = temp_dir("github-mods");
+        let store = AuxStore::open(dir.join("aux.db")).expect("打开");
+
+        assert!(store.github_mods().expect("列表").is_empty());
+        store
+            .upsert_github_mod(
+                "Owner/Repo",
+                "/mods/Repo",
+                "v1.0.0",
+                Some("Repo-1.0.0.zip"),
+                None,
+            )
+            .expect("插入");
+        store
+            .upsert_github_mod("Owner/Repo", "/mods/Repo", "v1.1.0", None, Some("abc123"))
+            .expect("更新");
+        let rows = store.github_mods().expect("列表");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].installed_version, "v1.1.0");
+        assert_eq!(rows[0].installed_asset_name, None);
+        assert_eq!(rows[0].installed_commit_sha.as_deref(), Some("abc123"));
+        assert!(!rows[0].auto_update);
+        assert!(rows[0].created_at.is_some());
+        assert!(rows[0].updated_at.is_some());
+        assert!(
+            store.get("/mods/Repo").expect("读 aux").is_some(),
+            "写入跟踪行时应建立 auxiliary_metadata 行"
+        );
+
+        assert!(
+            store
+                .set_github_mod_auto_update("/mods/Repo", true)
+                .expect("改")
+        );
+        assert!(
+            store
+                .github_mod_by_path("/mods/Repo")
+                .expect("读")
+                .expect("应有")
+                .auto_update
+        );
+        assert!(
+            !store
+                .set_github_mod_auto_update("/mods/missing", true)
+                .expect("改")
+        );
+
+        assert_eq!(
+            store.delete_github_mod_by_path("/mods/Repo").expect("删"),
+            1
+        );
+        assert!(store.github_mods().expect("列表").is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 

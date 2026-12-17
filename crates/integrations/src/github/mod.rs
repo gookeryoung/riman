@@ -9,6 +9,7 @@
 //! - 日志与错误里不出现 token，错误体只保留截断后的响应文本。
 
 pub mod auth;
+pub mod mods;
 
 pub use auth::{
     ResolvedToken, TokenSource, credentials_allowed, env_token, mask_token, resolve_token,
@@ -65,6 +66,8 @@ pub enum GitHubError {
     Validation { message: String },
     #[error("文件写入失败：{message}")]
     Io { message: String },
+    #[error("下载内容超过大小上限（{limit} 字节）")]
+    TooLarge { limit: u64 },
     #[error("请求已取消")]
     Cancelled,
     #[error("HTTP {status}：{message}")]
@@ -83,6 +86,7 @@ impl GitHubError {
             Self::Decode { .. } => "github.decode",
             Self::Validation { .. } => "github.validation",
             Self::Io { .. } => "github.io",
+            Self::TooLarge { .. } => "github.too_large",
             Self::Cancelled => "github.cancelled",
             Self::Unexpected { .. } => "github.unexpected",
         }
@@ -441,12 +445,24 @@ impl GitHubClient {
         .await
     }
 
-    /// 下载任意 URL（release 资产）。返回写入字节数。
+    /// 下载任意 URL（release 资产）。返回写入字节数；不设大小上限。
     pub async fn download(
         &self,
         url: &Url,
         destination: &Path,
         cancel: Option<&CancelToken>,
+    ) -> Result<u64, GitHubError> {
+        self.download_limited(url, destination, cancel, u64::MAX)
+            .await
+    }
+
+    /// 下载 release 资产并在流式写入时限制最大字节数（超过时返回 [`GitHubError::TooLarge`]）。
+    pub async fn download_limited(
+        &self,
+        url: &Url,
+        destination: &Path,
+        cancel: Option<&CancelToken>,
+        max_bytes: u64,
     ) -> Result<u64, GitHubError> {
         let mut response = self
             .send(
@@ -481,13 +497,17 @@ impl GitHubClient {
             else {
                 break;
             };
+            let next_total = total.saturating_add(chunk.len() as u64);
+            if next_total > max_bytes {
+                return Err(GitHubError::TooLarge { limit: max_bytes });
+            }
             use tokio::io::AsyncWriteExt as _;
             file.write_all(&chunk)
                 .await
                 .map_err(|err| GitHubError::Io {
                     message: err.to_string(),
                 })?;
-            total += chunk.len() as u64;
+            total = next_total;
         }
 
         use tokio::io::AsyncWriteExt as _;

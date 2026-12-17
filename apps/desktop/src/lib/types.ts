@@ -372,7 +372,9 @@ export type TaskDetail =
   | ZipInstallDetail
   | ZipConflictDetail
   | TextureConvertDetail
-  | AppUpdateDetail;
+  | AppUpdateDetail
+  | GitHubModTaskDetail
+  | GitHubModTaskErrorDetail;
 
 export function isSortWarningsDetail(
   detail: TaskDetail | null | undefined,
@@ -1015,6 +1017,79 @@ export type AppUpdateDetail = AppUpdateSuccessDetail | AppUpdateFailureDetail;
 
 /** 桌面壳 `install_app_update` 原生命令的成功返回值。 */
 export type AppUpdateInstallOutcome = "installer_started" | "appimage_replaced";
+
+/** GitHub Release 模组的自定义 ZIP 资产（ADR 0028）。 */
+export interface GitHubReleaseAsset {
+  name: string;
+  size: number | null;
+}
+
+/** GitHub Release 选项（仅含已缓存的版本列表，不含下载 URL）。 */
+export interface GitHubReleaseOption {
+  tag: string;
+  name: string;
+  published_at: string | null;
+  prerelease: boolean;
+  notes: string;
+  assets: GitHubReleaseAsset[];
+}
+
+/** `GET /api/github/mods`、`POST /api/github/mods/check` 的跟踪项（不含本机路径）。 */
+export interface GitHubModItem {
+  id: string;
+  name: string;
+  owner_repo: string;
+  installed_version: string;
+  installed_asset_name: string | null;
+  installed_commit_sha: string | null;
+  auto_update: boolean;
+  installed: boolean;
+  latest_version: string | null;
+  has_update: boolean;
+  release_notes: string | null;
+  releases: GitHubReleaseOption[];
+  /** 单个仓库检查失败时的稳定错误码（如 `github.not_found`）。 */
+  check_error?: string;
+}
+
+export interface GitHubModsView {
+  items: GitHubModItem[];
+}
+
+export interface GitHubModView {
+  item: GitHubModItem;
+}
+
+/** `POST /api/github/mods/install` 请求体（202 返回 `{ task_id }`，kind = `github-mod`）。 */
+export interface GitHubModInstallRequest {
+  /** 仅支持 `github.com` 的 `owner/repo` 地址。 */
+  url: string;
+  /** 省略 = 最新稳定版（无 Release 回退 HEAD）；`HEAD` = 浅克隆默认分支；其它按 tag 精确匹配。 */
+  version?: string;
+  /** 多个自定义 ZIP 资产时必须指定。 */
+  asset?: string;
+  /** 目标目录已存在时是否替换。 */
+  overwrite?: boolean;
+}
+
+/** `POST /api/github/mods/{id}/switch` 请求体（202 返回 `{ task_id }`，kind = `github-mod`）。 */
+export interface GitHubModSwitchRequest {
+  version: string;
+  asset?: string;
+}
+
+/** `github-mod` 成功终态 `detail`（不含本机路径）。 */
+export interface GitHubModTaskDetail {
+  id: string;
+  owner_repo: string;
+  version: string;
+  asset_name: string | null;
+}
+
+/** `github-mod` 失败终态 `detail` 的固定错误码。 */
+export interface GitHubModTaskErrorDetail {
+  code: string;
+}
 
 /** `POST /api/git/install` 请求体（202 返回 `{ task_id }`，kind = `git-install`）。 */
 export interface GitInstallRequest {

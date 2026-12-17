@@ -28,7 +28,7 @@ pub mod sort;
 pub mod textures;
 pub mod xml;
 
-pub use aux_db::{AuxEntry, AuxStore};
+pub use aux_db::{AuxEntry, AuxStore, GitHubModEntry};
 pub use availability::{
     AVAILABILITY_SCHEMA_VERSION, AvailabilityRecord, AvailabilitySnapshot, AvailabilityStatus,
     instance_paths_fingerprint, load_availability_file, save_availability_file, source_fingerprint,

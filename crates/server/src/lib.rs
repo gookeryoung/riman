@@ -15,6 +15,7 @@ mod error;
 mod event;
 mod git;
 mod github;
+mod github_mods;
 pub mod instance;
 mod instance_paths;
 mod launch;
@@ -155,6 +156,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/github/status", get(github::status))
         .route("/api/github/update/check", post(github::check_update))
         .route("/api/github/update/download", post(app_update::download))
+        .route("/api/github/mods", get(github_mods::list))
+        .route("/api/github/mods/check", post(github_mods::check))
+        .route("/api/github/mods/install", post(github_mods::install))
+        .route("/api/github/mods/{id}", patch(github_mods::patch))
+        .route("/api/github/mods/{id}/switch", post(github_mods::switch))
         .route(
             "/api/github/pull-request",
             post(github::create_pull_request),

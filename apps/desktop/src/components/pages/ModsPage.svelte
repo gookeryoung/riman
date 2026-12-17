@@ -7,6 +7,7 @@
   import FilterCard from "../FilterCard.svelte";
   import ModListIoDialog from "../ModListIoDialog.svelte";
   import RentryDialog from "../RentryDialog.svelte";
+  import GitHubModsDialog from "../tools/GitHubModsDialog.svelte";
   import GitUpdateDialog from "../tools/GitUpdateDialog.svelte";
   import SteamBrowserDialog from "../tools/SteamBrowserDialog.svelte";
   import TextureConvertDialog from "../tools/TextureConvertDialog.svelte";
@@ -57,6 +58,7 @@
   let steamBrowserOpen = $state(false);
   let textureConvertIds = $state<string[] | null>(null);
   let gitUpdateOpen = $state(false);
+  let githubModsOpen = $state(false);
   let zipInstallOpen = $state(false);
   let ioMode = $state<"import" | "export" | null>(null);
   let checkOpen = $state(false);
@@ -214,6 +216,7 @@
     else if (steamBrowserOpen) steamBrowserOpen = false;
     else if (textureConvertIds) textureConvertIds = null;
     else if (gitUpdateOpen) gitUpdateOpen = false;
+    else if (githubModsOpen) githubModsOpen = false;
     else if (zipInstallOpen) zipInstallOpen = false;
     else if (checkOpen) checkOpen = false;
     else if (detailOpen) closeDetail();
@@ -368,6 +371,14 @@
             <button
               class="action-menu-item"
               role="menuitem"
+              onclick={() => runToolAction(() => (githubModsOpen = true))}
+            >
+              <Icon name="download" size={14} />
+              <span>{t("mods.github_mods.action")}</span>
+            </button>
+            <button
+              class="action-menu-item"
+              role="menuitem"
               onclick={() => runToolAction(() => (workshopUpdatesOpen = true))}
             >
               <Icon name="refresh" size={14} />
@@ -514,6 +525,10 @@
 
 {#if gitUpdateOpen}
   <GitUpdateDialog onclose={() => (gitUpdateOpen = false)} />
+{/if}
+
+{#if githubModsOpen}
+  <GitHubModsDialog onclose={() => (githubModsOpen = false)} />
 {/if}
 
 {#if zipInstallOpen}

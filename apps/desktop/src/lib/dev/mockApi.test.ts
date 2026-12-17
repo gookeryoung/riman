@@ -411,6 +411,77 @@ describe("mockApi ADR 0016", () => {
     });
   });
 
+  it("GitHub 模组演示 API 覆盖安装、检查、开关、切换与冲突", async () => {
+    const api = createMockApi();
+    expect((await api.listGithubMods()).items).toEqual([]);
+    await expect(api.installGithubMod({ url: "https://example.com/o/r" })).rejects.toMatchObject({
+      status: 400,
+    });
+    const ref = await api.installGithubMod({ url: "https://github.com/o/r" });
+    const task = (await api.listTasks()).items.find((item) => item.id === ref.task_id);
+    expect(task).toMatchObject({
+      kind: "github-mod",
+      status: "succeeded",
+      detail: { owner_repo: "o/r", version: "v1.0.0" },
+    });
+    const detail = task?.detail as { id: string } | null | undefined;
+    const id = detail?.id ?? "";
+    expect(id).not.toBe("");
+    expect((await api.listGithubMods()).items).toHaveLength(1);
+    await expect(api.installGithubMod({ url: "https://github.com/o/r" })).rejects.toMatchObject({
+      status: 409,
+    });
+
+    const checked = await api.checkGithubMods([id]);
+    expect(checked.items[0]).toMatchObject({ latest_version: "v2.0.0", has_update: true });
+    expect((await api.setGithubModAutoUpdate(id, true)).item.auto_update).toBe(true);
+    await expect(api.setGithubModAutoUpdate("missing", true)).rejects.toMatchObject({
+      status: 404,
+    });
+
+    const switchRef = await api.switchGithubMod(id, { version: "v2.0.0" });
+    const switched = (await api.listTasks()).items.find((item) => item.id === switchRef.task_id);
+    expect(switched).toMatchObject({
+      kind: "github-mod",
+      status: "succeeded",
+      detail: { id, version: "v2.0.0", asset_name: "r-v2.0.0.zip" },
+    });
+    const afterSwitch = (await api.listGithubMods()).items[0];
+    expect(afterSwitch).toMatchObject({
+      installed_version: "v2.0.0",
+      auto_update: true,
+      has_update: false,
+    });
+
+    const badRef = await api.switchGithubMod(id, { version: "v9.9.9" });
+    const failed = (await api.listTasks()).items.find((item) => item.id === badRef.task_id);
+    expect(failed).toMatchObject({
+      status: "failed",
+      detail: { code: "github_mod.release_not_found" },
+    });
+
+    const overwriteRef = await api.installGithubMod({
+      url: "https://github.com/o/r",
+      version: "HEAD",
+      overwrite: true,
+    });
+    const overwritten = (await api.listTasks()).items.find(
+      (item) => item.id === overwriteRef.task_id,
+    );
+    expect(overwritten).toMatchObject({
+      kind: "github-mod",
+      status: "succeeded",
+      detail: { id, version: "HEAD", asset_name: null },
+    });
+    const afterOverwrite = await api.listGithubMods();
+    expect(afterOverwrite.items).toHaveLength(1);
+    expect(afterOverwrite.items[0]).toMatchObject({
+      installed_version: "HEAD",
+      installed_asset_name: null,
+    });
+    expect(afterOverwrite.items[0]?.installed_commit_sha).toBeTruthy();
+  });
+
   it("排序任务 detail 按顺序是否变化标记 order_changed", async () => {
     const api = createMockApi();
     const { defaultQuery } = await import("../stores/mods.svelte");

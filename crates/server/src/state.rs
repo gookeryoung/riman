@@ -21,6 +21,7 @@ use rimsort_core::{
 use rimsort_integrations::autodetect::{self, DetectedPaths};
 use rimsort_integrations::cancel::CancelToken;
 use rimsort_integrations::github::DEFAULT_BASE_URL as GITHUB_BASE_URL;
+use rimsort_integrations::github::Release as GitHubRelease;
 use rimsort_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
 use rimsort_integrations::steam::availability;
 use rimsort_integrations::steam::webapi::DEFAULT_BASE_URL;
@@ -409,6 +410,8 @@ struct Inner {
     github_env_token: RwLock<Option<String>>,
     /// 已下载并校验的应用更新安装包（ADR 0027）；仅内存态，桌面壳取走后清空。
     prepared_update: RwLock<Option<PreparedUpdate>>,
+    /// GitHub Release 列表内存缓存（ADR 0028）：按 `owner/repo` 键；进程重启即失效。
+    github_releases: RwLock<BTreeMap<String, Vec<GitHubRelease>>>,
     tasks: RwLock<BTreeMap<String, Task>>,
     next_task: AtomicU64,
     events: broadcast::Sender<ServerEvent>,
@@ -491,6 +494,7 @@ impl AppState {
                 rentry_base: RwLock::new(RENTRY_BASE_URL.to_string()),
                 github_env_token: RwLock::new(rimsort_integrations::github::env_token()),
                 prepared_update: RwLock::new(None),
+                github_releases: RwLock::new(BTreeMap::new()),
                 tasks: RwLock::new(BTreeMap::new()),
                 next_task: AtomicU64::new(0),
                 events,
@@ -1275,6 +1279,18 @@ impl AppState {
     /// 桌面壳消费 prepared 后清空；没有时返回 `None`。
     pub fn take_prepared_update(&self) -> Option<PreparedUpdate> {
         write_lock(&self.inner.prepared_update).take()
+    }
+
+    // ---- GitHub Release 缓存（ADR 0028）----
+
+    pub fn cached_github_releases(&self, owner_repo: &str) -> Option<Vec<GitHubRelease>> {
+        read_lock(&self.inner.github_releases)
+            .get(owner_repo)
+            .cloned()
+    }
+
+    pub fn set_github_releases(&self, owner_repo: impl Into<String>, releases: Vec<GitHubRelease>) {
+        write_lock(&self.inner.github_releases).insert(owner_repo.into(), releases);
     }
 
     // ---- 任务 ----
