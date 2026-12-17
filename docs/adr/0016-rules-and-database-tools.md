@@ -126,8 +126,8 @@ ADR 0012 D2 要求 P2 动工前另开子 ADR 锁定新增的 HTTP 端点、配�
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted，P0 / P1 已落地；S0002 / S0004 / S0006 / S0007、本 ADR 与 ADR 0012 已同轮回填。
+- 当前阶段：Implemented，P0 / P1 已落地；S0002 / S0004 / S0006 / S0007、本 ADR 与 ADR 0012 已同轮回填。
 - 已完成：`ExternalRule.incompatibleWith` 与 comment round-trip；规则编辑器补齐 `incompatibleWith` / 目标与标志 comment；三辅助库 verify / CLI / 列表与详情提示；`/api/dbs/build|compare|merge`、`backups`、Build 取消 watcher；设置 20 字段摘要 / PATCH 校验 / `Configured Path` 归一 / `ModsChanged`；数据库页 DB Builder 与设置页来源分组。
 - 未决：组件级 DOM 测试因仓库无 Svelte 测试依赖且新增依赖需评审未落地，由 `rules.test.ts` / `api.test.ts` / `mockApi.test.ts` 与 `svelte-check` / `make ui` 覆盖。
-- 下一步：P3 按 ADR 0012 D2 另立子 ADR；代码随 `3df0a9b` 提交。
+- 下一步：无后续期；ADR 0012 P3 已由 ADR 0019 落地；代码随 `3df0a9b` 提交。
 - 已知坑：`load_sort_rules` 只映射排序四字段，`incompatibleWith` 不得并入 `SortExternalRule`；comment 清空删键保留未知字段；辅助库损坏静默降级为空提示；Build 失败 / 取消不动旧库；Compare `total_a/b` 含全部条目，仅差异跳过 unpublished；设置仓库字段 steam / community_rules 用 `_metadata_repo`，三辅助库用 `_repo_path`。
