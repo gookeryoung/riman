@@ -5684,6 +5684,30 @@ async fn texture_convert_validates_requests_and_gates() {
     assert_eq!(status, StatusCode::NOT_FOUND, "实际：{response}");
     assert_eq!(response["code"], "not_found");
 
+    let arbitrary_png = root
+        .join("mods")
+        .join("Existing")
+        .join("Textures")
+        .join("a.png");
+    let arbitrary_body = serde_json::json!({"ids": [arbitrary_png.to_string_lossy()]}).to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &arbitrary_body),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "任意路径应被拒绝：{response}"
+    );
+    assert_eq!(response["code"], "not_found");
+    let message = response["message"].as_str().unwrap_or_default();
+    assert!(!message.contains("a.png"), "不应回显任意路径：{message}");
+    assert!(
+        !message.contains(&root.display().to_string()),
+        "不应回显根目录：{message}"
+    );
+
     let no_textures = root.join("mods").join("NoTextures");
     std::fs::create_dir_all(no_textures.join("About")).expect("建目录");
     let no_tex = listed_at(&no_textures, "Test.NoTextures");

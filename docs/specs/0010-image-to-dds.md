@@ -6,11 +6,11 @@
 相关 ADR：ADR 0001、ADR 0023
 相关约束：H2、H4、H5、H11、H12、H19
 
-`POST /api/textures/convert` 用于把选中已扫描模组 `Textures/` 目录下的 PNG 批量转换为同目录同名 DDS。端点沿用 S0006 约定：要求 `X-RimSort-Token`，成功返回 `202 + { task_id }`，错误体为 `{ code, message, details }`。
+`POST /api/textures/convert` 用于把选中已扫描模组 `Textures/` 目录下的 PNG 批量转换为同目录同名 DDS。只处理已扫描模组，不提供任意本地图片 / 单张转换 / 上传入口。端点沿用 S0006 约定：要求 `X-RimSort-Token`，成功返回 `202 + { task_id }`，错误体为 `{ code, message, details }`。
 
 ## 请求与响应
 
-- body 严格 `{ ids: string[], options?: { format?, mipmaps?, fix_size?, overwrite? } }`；`ids` 为已扫描模组 `path_hash` 列表（字符串、非空、去重保序），未知字段或类型不符 `400 invalid_request`。
+- body 严格 `{ ids: string[], options?: { format?, mipmaps?, fix_size?, overwrite? } }`；`ids` 为已扫描模组 `path_hash` 列表（字符串、非空、去重保序），未知字段或类型不符 `400 invalid_request`。传入本地文件 / 目录路径、文件名或不存在的 id 一律按未知 id `404 not_found` 处理，不读取该路径；请求体不接受文件内容或上传字段。
 - `options` 缺省 `{ format: "auto", mipmaps: true, fix_size: true, overwrite: "skip" }`。
 - `format` 只接受 `auto` / `bc1` / `bc7`（TODDS 不支持 BC3）；`overwrite` 只接受 `skip` / `overwrite` / `rename`；`mipmaps` / `fix_size` 必须为布尔值。
 - 校验顺序（所有拒绝都不创建任务、不创建暂存目录、不写目标）：字段 / 选项 `400 invalid_request` → 设置只读 `409 conflict` → TODDS 不可用 `400` → 任一 id 不存在 `404 not_found` → 任一为官方内容（`ModType::Ludeon` 或 `ludeon.rimworld*` 包）`400` → 没有可转换 PNG 或全部候选被跳过 `400` → 已有未终态 `todds` / `texture_convert` 任务 `409 conflict`。
@@ -33,7 +33,7 @@
 
 ## 前端契约
 
-- `ModsPage.svelte` 顶部操作栏在「删除模组」左侧新增「图片转 DDS」按钮：选中 ≥ 1 个模组、非只读、无运行中任务时可用（否则置灰并给出 `no_selection` / `readonly` 提示）。
+- `ModsPage.svelte` 顶部操作栏在「删除模组」左侧新增「图片转 DDS」按钮：选中 ≥ 1 个模组、非只读、无运行中任务时可用（否则置灰并给出 `no_selection` / `readonly` 提示）。入口只存在于模组页，不提供任意图片操作入口；弹窗无文件选择器、拖拽或上传，仅处理请求传入的已扫描模组。
 - `TextureConvertDialog.svelte`：打开时调用 `GET /api/todds/status`，加载中显示提示，`available = false` 时禁用提交并提示用 `--todds` / `RIMSORT_TODDS` 配置；表单含格式（`auto` / `bc1` / `bc7`）、目标 DDS 存在时（`skip` / `overwrite` / `rename`）、生成 mipmap、尺寸补齐到 4 的倍数（`-fs`）四个选项；提交调用 `runTextureConvert`（`POST /api/textures/convert`），成功 toast「已提交图片转 DDS 任务」并关闭，失败在对话框内展示服务端错误。
 - 类型（`types.ts`）：`TextureConvertFormat`、`TextureOverwritePolicy`、`TextureConvertOptions`、`TextureConvertRequest`、`TextureConvertEntry`、`TextureConvertDetail`（并入 `TaskDetail`）；任务 `kind = "texture_convert"` 的显示名为「图片转 DDS」。`api.ts` 新增 `runTextureConvert`，`mockApi.ts` 提供同形校验与任务模拟。
 - 中文 / 英文 i18n 文案位于 `apps/desktop/src/lib/i18n/{zh,en}.ts` 的 `mods.texture_convert.*` 与 `task.kind.texture_convert`。
