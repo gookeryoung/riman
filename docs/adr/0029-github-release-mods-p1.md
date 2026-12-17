@@ -1,6 +1,6 @@
 # ADR 0029: GitHub Release 模组 P1 增强（自动更新、转换 Git、缓存持久化）
 
-Status: Accepted
+Status: Implemented（2026-12-17，P0 已落地，提交 f489103）
 Date: 2026-12-17
 Related: ADR 0028（GitHub Release 模组生命周期 P1）、ADR 0012（对齐路线 P4）、ADR 0022（Git 更新与 ZIP 安装）；S0014、S0002
 相关约束：H4、H5、H6、H12、H14、H18、H19
@@ -91,13 +91,13 @@ ADR 0028 的 P0 已落地安装 / 跟踪 / 检查 / 版本切换闭环，但 P1 
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `crates/core/src/paths.rs`、`crates/integrations/src/github/mod.rs`、`crates/server/src/state.rs`、`crates/server/src/github_mods.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/GitHubModsDialog.svelte`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `crates/server/src/github_mods.rs`（`head_install_clones_local_repo_and_tracks_head` 含转换重克隆）、`crates/server/tests/api_e2e.rs`（`github_mods_install_check_switch_patch_and_delete` 缓存重启、`github_mods_convert_to_git_removes_tracking_row_without_reclone_for_head`）、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | — |
+| P0 | 已落地 | `crates/core/src/paths.rs`、`crates/integrations/src/github/mod.rs`、`crates/server/src/state.rs`、`crates/server/src/github_mods.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/GitHubModsDialog.svelte`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `crates/server/src/github_mods.rs`（`head_install_clones_local_repo_and_tracks_head` 含转换重克隆）、`crates/server/tests/api_e2e.rs`（`github_mods_install_check_switch_patch_and_delete` 缓存重启、`github_mods_convert_to_git_removes_tracking_row_without_reclone_for_head`）、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`；`make check`、`make ui`、`npm test -- --run` 全绿 | f489103 |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 实现中。
-- 已完成：缓存、转换与自动更新代码及测试已实现，待门禁与提交。
-- 下一步：跑全量门禁并回填落地状态。
+- 当前阶段：Implemented，P0 已落地并提交 `f489103`；真实 GitHub 在线冒烟仍按 ADR 0028 P1 待有网络 / 凭据环境完成。
+- 已完成：Release 缓存持久化、`convert-to-git` 端点与任务、前端自动更新与转换按钮、mock / i18n / 测试与 S0014 契约；`make check`、`make ui`、`npm test -- --run` 与文档门禁全绿。
+- 下一步：在具备直连 GitHub 资产下载与 token 的环境完成发布前真实在线冒烟，之后同步 ADR 0028 P1 与 ADR 0012 P4 为「已落地」。
 - 已知坑：`POST /api/github/mods/check` 保持只读，自动更新在前端检查后串行调用 `switch`；`ConvertToGit` 对发布版走 `HEAD` 克隆（E2E 用已 HEAD 跟踪行验证不重克隆，单测用本地 `file://` 仓库验证重克隆）。
