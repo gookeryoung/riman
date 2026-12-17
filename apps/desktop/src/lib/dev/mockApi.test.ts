@@ -480,6 +480,18 @@ describe("mockApi ADR 0016", () => {
       installed_asset_name: null,
     });
     expect(afterOverwrite.items[0]?.installed_commit_sha).toBeTruthy();
+
+    const convertRef = await api.convertGithubMod(id);
+    const converted = (await api.listTasks()).items.find(
+      (item) => item.id === convertRef.task_id,
+    );
+    expect(converted).toMatchObject({
+      kind: "github-mod",
+      status: "succeeded",
+      detail: { id, owner_repo: "o/r", version: "HEAD", asset_name: null },
+    });
+    expect((await api.listGithubMods()).items).toEqual([]);
+    await expect(api.convertGithubMod("missing")).rejects.toMatchObject({ status: 404 });
   });
 
   it("排序任务 detail 按顺序是否变化标记 order_changed", async () => {

@@ -31,6 +31,7 @@
   let checking = $state(false);
   let installing = $state(false);
   let switchingId = $state<string | null>(null);
+  let convertingId = $state<string | null>(null);
   let patchingId = $state<string | null>(null);
   let error = $state<string | null>(null);
   let installError = $state<string | null>(null);
@@ -40,9 +41,13 @@
   let overwrite = $state(false);
 
   const readonly = $derived(settings.readOnly);
-  const busy = $derived(installing || switchingId !== null || checking);
+  const busy = $derived(
+    installing || switchingId !== null || convertingId !== null || checking,
+  );
   const checkDisabled = $derived(busy || readonly || loading || items.length === 0);
-  const installDisabled = $derived(installing || switchingId !== null || readonly);
+  const installDisabled = $derived(
+    installing || switchingId !== null || convertingId !== null || readonly,
+  );
 
   function delay(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -172,12 +177,54 @@
       const view = await getApi().checkGithubMods();
       if (!alive) return;
       items = view.items;
+      const pending = view.items.filter(
+        (item) =>
+          item.auto_update && item.installed && item.has_update && Boolean(item.latest_version),
+      );
+      if (pending.length === 0) return;
+      let updated = 0;
+      let failed = 0;
+      for (const item of pending) {
+        if (!alive) return;
+        const tag = item.latest_version ?? "";
+        if (!tag) continue;
+        const release = item.releases.find((value) => value.tag === tag);
+        const asset = release?.assets[0]?.name;
+        switchingId = item.id;
+        try {
+          const ref = await getApi().switchGithubMod(item.id, {
+            version: tag,
+            ...(asset ? { asset } : {}),
+          });
+          const task = await waitForTask(ref.task_id);
+          if (!alive) return;
+          if (task?.status === "succeeded") updated += 1;
+          else failed += 1;
+        } catch {
+          failed += 1;
+        }
+        switchingId = null;
+      }
+      if (!alive) return;
+      if (failed > 0) {
+        toasts.push(
+          t("github.mods.auto.partial", { updated, failed }),
+          updated > 0 ? "info" : "error",
+        );
+      } else {
+        toasts.push(t("github.mods.auto.done", { count: updated }), "success");
+      }
+      await Promise.all([mods.refreshAll(), app.refreshBootstrap()]);
+      await load(false);
     } catch (cause) {
       if (!alive) return;
       error = errorMessage(cause);
       toasts.push(`${t("github.mods.check.failed")}: ${error}`, "error");
     } finally {
-      if (alive) checking = false;
+      if (alive) {
+        switchingId = null;
+        checking = false;
+      }
     }
   }
 
@@ -193,6 +240,40 @@
       toasts.push(`${t("github.mods.patch_failed")}: ${errorMessage(cause)}`, "error");
     } finally {
       if (alive) patchingId = null;
+    }
+  }
+
+  async function convertToGit(item: GitHubModItem): Promise<void> {
+    if (busy || readonly || patchingId !== null) return;
+    if (!window.confirm(t("github.mods.convert.confirm", { name: item.owner_repo }))) return;
+    convertingId = item.id;
+    error = null;
+    try {
+      const ref = await getApi().convertGithubMod(item.id);
+      const task = await waitForTask(ref.task_id);
+      if (!alive) return;
+      if (!task) {
+        error = t("github.mods.task_missing");
+        return;
+      }
+      if (task.status === "cancelled") {
+        toasts.push(task.message || t("github.mods.convert.failed"), "info");
+        return;
+      }
+      if (task.status === "failed") {
+        error = task.message || t("github.mods.convert.failed");
+        toasts.push(error, "error");
+        return;
+      }
+      toasts.push(t("github.mods.convert.done", { name: item.owner_repo }), "success");
+      await Promise.all([mods.refreshAll(), app.refreshBootstrap()]);
+      await load(false);
+    } catch (cause) {
+      if (!alive) return;
+      error = errorMessage(cause);
+      toasts.push(`${t("github.mods.convert.failed")}: ${error}`, "error");
+    } finally {
+      if (alive) convertingId = null;
     }
   }
 
@@ -248,7 +329,9 @@
   <button
     class="btn ghost"
     type="button"
-    disabled={installing || switchingId !== null}
+    disabled={
+      installing || switchingId !== null || convertingId !== null || checking
+    }
     onclick={() => load(false)}
   >
     {t("github.mods.reload")}
@@ -435,9 +518,10 @@
                 class="btn"
                 type="button"
                 disabled={busy || readonly || patchingId !== null}
-                onclick={() => switchVersion(item)}
+                title={t("github.mods.convert.confirm", { name: item.owner_repo })}
+                onclick={() => convertToGit(item)}
               >
-                {switchingId === item.id ? t("github.mods.switching") : t("github.mods.switch")}
+                {convertingId === item.id ? t("github.mods.converting") : t("github.mods.convert")}
               </button>
             </div>
           </div>

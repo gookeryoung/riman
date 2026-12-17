@@ -8,7 +8,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
-use rimsort_core::{AboutXml, ListedMod, ModType, PackageId, Paths, Rules};
+use rimsort_core::{AboutXml, AuxStore, ListedMod, ModType, PackageId, Paths, Rules};
 use rimsort_server::{
     AppState, InstanceRuntime, LaunchHandler, LaunchRequest, ProbeOutcome, ProbeTarget,
     ServerEvent, TaskStatus, Token, router,
@@ -14135,6 +14135,36 @@ async fn github_mods_install_check_switch_patch_and_delete() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{bad}");
 
+    // Release 列表持久化缓存：新 AppState（模拟进程重启）不发起请求即可读取缓存。
+    let cache_path = root.join("cache").join("github-releases.json");
+    let cache_text = std::fs::read_to_string(&cache_path).expect("应写入 Release 缓存");
+    assert!(
+        cache_text.contains("Owner/Repo"),
+        "缓存应包含仓库：{cache_text}"
+    );
+    assert!(
+        !cache_text.contains(&local.display().to_string()),
+        "缓存不应包含本机模组路径"
+    );
+    let reloaded = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    reloaded.set_github_env_token(None);
+    reloaded.set_github_base(base.clone());
+    let reloaded_app = router(reloaded);
+    let (status, cached_list) = call(reloaded_app, get_with_token("/api/github/mods")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{cached_list}");
+    assert_eq!(cached_list["items"][0]["latest_version"], "v2.0.0");
+    assert_eq!(
+        cached_list["items"][0]["releases"]
+            .as_array()
+            .expect("releases")
+            .len(),
+        2
+    );
+    assert_eq!(
+        cached_list["items"][0]["has_update"], true,
+        "重启后仍按缓存判断当前 v1 有更新：{cached_list}"
+    );
+
     // 删除模组（aux_db_time_limit = 0）联动清理跟踪行。
     let mut settings: Value =
         serde_json::from_str(&std::fs::read_to_string(root.join("settings.json")).expect("读设置"))
@@ -14150,6 +14180,68 @@ async fn github_mods_install_check_switch_patch_and_delete() {
     assert_eq!(status, StatusCode::OK, "实际：{deleted}");
     let (_, list) = call(app.clone(), get_with_token("/api/github/mods")).await;
     assert!(list["items"].as_array().expect("items").is_empty());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn github_mods_convert_to_git_removes_tracking_row_without_reclone_for_head() {
+    let root = unique_root("github-mods-convert");
+    let local = root.join("game").join("Mods");
+    std::fs::create_dir_all(&local).expect("建本地模组目录");
+    write_github_settings(&root, None, true, Some(&local));
+
+    let target = local.join("Repo");
+    std::fs::create_dir_all(&target).expect("建模组目录");
+    std::fs::write(target.join("README.md"), b"keep").expect("写 README");
+    let store = AuxStore::open(root.join("dbs").join("aux.db")).expect("aux");
+    store
+        .upsert_github_mod(
+            "Owner/Repo",
+            &target.to_string_lossy(),
+            "HEAD",
+            None,
+            Some("deadbeef"),
+        )
+        .expect("预置 HEAD 跟踪行");
+    drop(store);
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_github_env_token(None);
+    let app = router(state.clone());
+    let (status, list) = call(app.clone(), get_with_token("/api/github/mods")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{list}");
+    let id = list["items"][0]["id"].as_str().expect("id").to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token(&format!("/api/github/mods/{id}/convert-to-git"), "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["kind"], "github-mod");
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["id"], id);
+    assert_eq!(task["detail"]["owner_repo"], "Owner/Repo");
+    assert_eq!(task["detail"]["version"], "HEAD");
+    assert_eq!(task["detail"]["asset_name"], Value::Null);
+    assert!(
+        !task.to_string().contains(&local.display().to_string()),
+        "任务响应不能包含本机路径：{task}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(target.join("README.md")).expect("README"),
+        "keep"
+    );
+    let (_, after) = call(app.clone(), get_with_token("/api/github/mods")).await;
+    assert!(after["items"].as_array().expect("items").is_empty());
+
+    let (status, missing) = call(
+        app.clone(),
+        post_json_with_token("/api/github/mods/missing/convert-to-git", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "实际：{missing}");
 
     std::fs::remove_dir_all(&root).ok();
 }

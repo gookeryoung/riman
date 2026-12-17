@@ -260,6 +260,8 @@ export interface ApiClient {
   installGithubMod(request: GitHubModInstallRequest): Promise<TaskRef>;
   /** 切换已跟踪 GitHub 模组的版本 / HEAD（202 + task_id，kind = github-mod）。 */
   switchGithubMod(id: string, request: GitHubModSwitchRequest): Promise<TaskRef>;
+  /** 移除 Release 跟踪并转换为普通 Git 模组（202 + task_id，kind = github-mod）。 */
+  convertGithubMod(id: string): Promise<TaskRef>;
   /** 建分支、写文本文件并创建 PR。 */
   createGithubPullRequest(request: GitHubPullRequestRequest): Promise<GitHubPullRequestResult>;
   /** 提交 Git 模组安装任务（返回 202 + task_id）。 */
@@ -527,6 +529,10 @@ export function createApi(options: ApiOptions): ApiClient {
       request<TaskRef>(`/api/github/mods/${encodeURIComponent(id)}/switch`, {
         method: "POST",
         body: JSON.stringify(requestBody),
+      }),
+    convertGithubMod: (id) =>
+      request<TaskRef>(`/api/github/mods/${encodeURIComponent(id)}/convert-to-git`, {
+        method: "POST",
       }),
     createGithubPullRequest: (pull) =>
       request<GitHubPullRequestResult>("/api/github/pull-request", {

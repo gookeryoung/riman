@@ -27,7 +27,7 @@ use rimsort_integrations::steam::availability;
 use rimsort_integrations::steam::webapi::DEFAULT_BASE_URL;
 use rimsort_integrations::steam::worker;
 use rimsort_integrations::update::PreparedUpdate;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 
 use crate::event::ServerEvent;
@@ -37,6 +37,59 @@ use crate::token::Token;
 
 /// 事件缓冲：UI 断线重连期间允许落后 64 条，再多就丢。
 const EVENT_BUFFER: usize = 64;
+/// GitHub Release 持久化缓存 schema 版本（ADR 0028 P1）。
+const GITHUB_RELEASES_CACHE_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize)]
+struct GitHubReleaseCacheFile {
+    schema_version: u32,
+    entries: BTreeMap<String, Vec<GitHubRelease>>,
+}
+
+fn load_github_releases_cache(path: &Path) -> BTreeMap<String, Vec<GitHubRelease>> {
+    match std::fs::read(path) {
+        Ok(bytes) => match serde_json::from_slice::<GitHubReleaseCacheFile>(&bytes) {
+            Ok(file) if file.schema_version == GITHUB_RELEASES_CACHE_SCHEMA_VERSION => file.entries,
+            Ok(file) => {
+                tracing::warn!(
+                    schema_version = file.schema_version,
+                    "GitHub Release 缓存版本不匹配，已忽略"
+                );
+                BTreeMap::new()
+            }
+            Err(_) => {
+                tracing::warn!("GitHub Release 缓存无法解析，已忽略");
+                BTreeMap::new()
+            }
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(_) => {
+            tracing::warn!("GitHub Release 缓存无法读取，已忽略");
+            BTreeMap::new()
+        }
+    }
+}
+
+fn save_github_releases_cache(
+    path: &Path,
+    entries: &BTreeMap<String, Vec<GitHubRelease>>,
+) -> std::io::Result<()> {
+    let payload = serde_json::to_vec_pretty(&GitHubReleaseCacheFile {
+        schema_version: GITHUB_RELEASES_CACHE_SCHEMA_VERSION,
+        entries: entries.clone(),
+    })
+    .map_err(std::io::Error::other)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, payload)?;
+    if let Err(error) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error);
+    }
+    Ok(())
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -410,8 +463,10 @@ struct Inner {
     github_env_token: RwLock<Option<String>>,
     /// 已下载并校验的应用更新安装包（ADR 0027）；仅内存态，桌面壳取走后清空。
     prepared_update: RwLock<Option<PreparedUpdate>>,
-    /// GitHub Release 列表内存缓存（ADR 0028）：按 `owner/repo` 键；进程重启即失效。
+    /// GitHub Release 列表缓存（ADR 0028）：按 `owner/repo` 键，内存 + `cache/github-releases.json` 持久化。
     github_releases: RwLock<BTreeMap<String, Vec<GitHubRelease>>>,
+    /// 串行化 Release 缓存的读-改-写与落盘（ADR 0028 P1）。
+    github_releases_persist_lock: tokio::sync::Mutex<()>,
     tasks: RwLock<BTreeMap<String, Task>>,
     next_task: AtomicU64,
     events: broadcast::Sender<ServerEvent>,
@@ -442,6 +497,8 @@ impl AppState {
                     ToddsConvertedState::new()
                 }
             };
+        let cached_github_releases =
+            load_github_releases_cache(&paths.github_releases_cache_file());
         let (events, _receiver) = broadcast::channel(EVENT_BUFFER);
         let (shutting_down, _shutdown_receiver) = watch::channel(false);
         let availability_probe = default_availability_probe();
@@ -494,7 +551,8 @@ impl AppState {
                 rentry_base: RwLock::new(RENTRY_BASE_URL.to_string()),
                 github_env_token: RwLock::new(rimsort_integrations::github::env_token()),
                 prepared_update: RwLock::new(None),
-                github_releases: RwLock::new(BTreeMap::new()),
+                github_releases: RwLock::new(cached_github_releases),
+                github_releases_persist_lock: tokio::sync::Mutex::new(()),
                 tasks: RwLock::new(BTreeMap::new()),
                 next_task: AtomicU64::new(0),
                 events,
@@ -1289,8 +1347,23 @@ impl AppState {
             .cloned()
     }
 
-    pub fn set_github_releases(&self, owner_repo: impl Into<String>, releases: Vec<GitHubRelease>) {
-        write_lock(&self.inner.github_releases).insert(owner_repo.into(), releases);
+    pub async fn set_github_releases(
+        &self,
+        owner_repo: impl Into<String>,
+        releases: Vec<GitHubRelease>,
+    ) {
+        let _guard = self.inner.github_releases_persist_lock.lock().await;
+        let snapshot = {
+            let mut cache = write_lock(&self.inner.github_releases);
+            cache.insert(owner_repo.into(), releases);
+            cache.clone()
+        };
+        let path = self.inner.paths.github_releases_cache_file();
+        let written =
+            tokio::task::spawn_blocking(move || save_github_releases_cache(&path, &snapshot)).await;
+        if !matches!(written, Ok(Ok(()))) {
+            tracing::warn!("写入 GitHub Release 缓存失败");
+        }
     }
 
     // ---- 任务 ----

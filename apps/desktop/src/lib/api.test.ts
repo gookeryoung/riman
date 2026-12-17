@@ -305,6 +305,7 @@ describe("外部集成端点", () => {
     await api.setGithubModAutoUpdate("id-1", true);
     await api.installGithubMod({ url: "https://github.com/o/r" });
     await api.switchGithubMod("id-1", { version: "HEAD" });
+    await api.convertGithubMod("id-1");
     await api.createGithubPullRequest(pull);
     await api.installGit({ url: "https://github.com/o/r", branch: "main" });
     await api.checkGitMods();
@@ -358,6 +359,7 @@ describe("外部集成端点", () => {
       ["/api/github/mods/id-1", "PATCH", { auto_update: true }],
       ["/api/github/mods/install", "POST", { url: "https://github.com/o/r" }],
       ["/api/github/mods/id-1/switch", "POST", { version: "HEAD" }],
+      ["/api/github/mods/id-1/convert-to-git", "POST", null],
       ["/api/github/pull-request", "POST", pull],
       ["/api/git/install", "POST", { url: "https://github.com/o/r", branch: "main" }],
       ["/api/git/check", "POST", {}],

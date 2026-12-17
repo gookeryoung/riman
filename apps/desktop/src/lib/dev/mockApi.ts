@@ -1635,6 +1635,20 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       });
     },
 
+    async convertGithubMod(id) {
+      await wait(DELAY_MS);
+      const item = githubModItems.find((value) => value.id === id);
+      if (!item) {
+        throw new ApiError("not_found", "未找到该 GitHub 模组跟踪记录", 404);
+      }
+      githubModItems = githubModItems.filter((value) => value.id !== id);
+      const repo = item.owner_repo.split("/").pop() ?? item.owner_repo;
+      const version = item.installed_asset_name ? "HEAD" : item.installed_version;
+      return demoTask("github-mod", `已将 ${repo} 转换为 Git 跟踪`, {
+        detail: { id, owner_repo: item.owner_repo, version, asset_name: null },
+      });
+    },
+
     async createGithubPullRequest(pull) {
       await wait(DELAY_MS);
       if (

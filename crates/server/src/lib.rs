@@ -162,6 +162,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/github/mods/{id}", patch(github_mods::patch))
         .route("/api/github/mods/{id}/switch", post(github_mods::switch))
         .route(
+            "/api/github/mods/{id}/convert-to-git",
+            post(github_mods::convert_to_git),
+        )
+        .route(
             "/api/github/pull-request",
             post(github::create_pull_request),
         )

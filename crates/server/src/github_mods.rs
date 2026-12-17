@@ -397,7 +397,7 @@ pub async fn check(
             continue;
         };
         match client.releases(&repo.owner, &repo.repo, 30).await {
-            Ok(releases) => state.set_github_releases(owner_repo, releases),
+            Ok(releases) => state.set_github_releases(owner_repo, releases).await,
             Err(error) => {
                 errors.insert(owner_repo, error.code().to_string());
             }
@@ -485,6 +485,7 @@ pub struct GitHubModSwitchBody {
 enum ModTaskAction {
     Install,
     Switch,
+    ConvertToGit { reclone: bool },
 }
 
 struct ModTaskRequest {
@@ -597,6 +598,65 @@ pub async fn switch(
         asset_name: asset,
         allow_replace: true,
         action: ModTaskAction::Switch,
+        settings,
+        resolved,
+        base_url: state.github_base(),
+    };
+    tokio::spawn(async move {
+        run_mod_task(worker, request).await;
+    });
+    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id })))
+}
+
+/// `POST /api/github/mods/{id}/convert-to-git`：移除 Release 跟踪并转换为普通 Git 模组。
+pub async fn convert_to_git(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    ensure_writable(&state)?;
+    let paths = state.paths().clone();
+    let env_token = state.github_env_token();
+    let (entry, settings, resolved) = tokio::task::spawn_blocking(move || {
+        let entries = load_entries(&paths)?;
+        let Some(entry) = entries.into_iter().find(|entry| entry_id(entry) == id) else {
+            return Err(ApiError::not_found("未找到该 GitHub 模组跟踪记录"));
+        };
+        let settings = load_mod_settings(&paths).map_err(ApiError::invalid_request)?;
+        let target = PathBuf::from(&entry.mod_path);
+        if target.parent() != Some(settings.local_folder.as_path()) || target.file_name().is_none()
+        {
+            return Err(ApiError::conflict(
+                "该 GitHub 模组不在当前实例的本地模组目录中，无法转换为 Git 跟踪",
+            ));
+        }
+        let resolved = resolve_github_token(&settings.auth.settings(), env_token.as_deref());
+        Ok::<_, ApiError>((entry, settings, resolved))
+    })
+    .await
+    .map_err(|_| ApiError::internal("读取 GitHub 模组跟踪信息失败"))??;
+
+    let repo = parse_github_repo(&format!("https://github.com/{}", entry.owner_repo))
+        .ok_or_else(|| ApiError::internal("跟踪记录中的仓库地址无效"))?;
+    let target = PathBuf::from(&entry.mod_path);
+    let reclone = entry.installed_asset_name.is_some();
+    let requested_version = if reclone {
+        "HEAD".to_string()
+    } else {
+        entry.installed_version.clone()
+    };
+    let task = state
+        .try_create_exclusive_task(GITHUB_MOD_KIND, GITHUB_MOD_TASK_KINDS)
+        .ok_or_else(|| ApiError::conflict("已有模组安装或更新任务进行中"))?;
+    let task_id = task.id.clone();
+    let worker = state.clone();
+    let request = ModTaskRequest {
+        task_id: task_id.clone(),
+        repo,
+        target,
+        requested_version: Some(requested_version),
+        asset_name: None,
+        allow_replace: true,
+        action: ModTaskAction::ConvertToGit { reclone },
         settings,
         resolved,
         base_url: state.github_base(),
@@ -782,7 +842,9 @@ async fn resolve_source(
         .releases(&repo.owner, &repo.repo, 30)
         .await
         .map_err(ModError::GitHub)?;
-    state.set_github_releases(repo.owner_repo.clone(), releases.clone());
+    state
+        .set_github_releases(repo.owner_repo.clone(), releases.clone())
+        .await;
     let release = match requested {
         Some(tag) => find_release(&releases, tag).ok_or(ModError::ReleaseNotFound)?,
         None => match latest_stable_release(&releases) {
@@ -811,10 +873,56 @@ async fn resolve_source(
 
 async fn run_mod_task(state: AppState, request: ModTaskRequest) {
     let task_id = request.task_id.clone();
+    let start_message = match request.action {
+        ModTaskAction::ConvertToGit { reclone: false } => "正在移除跟踪记录",
+        _ => "正在查询版本信息",
+    };
     if state
-        .update_task(&task_id, TaskStatus::Running, Some(10), "正在查询版本信息")
+        .update_task(&task_id, TaskStatus::Running, Some(10), start_message)
         .is_none()
     {
+        return;
+    }
+
+    // 已是 HEAD 克隆：只需要移出 Release 跟踪表，文件保持不变。
+    if matches!(
+        request.action,
+        ModTaskAction::ConvertToGit { reclone: false }
+    ) {
+        let mod_path = request.target.to_string_lossy().into_owned();
+        let paths = state.paths().clone();
+        let removed = tokio::task::spawn_blocking(move || -> Result<(), ModError> {
+            let store = AuxStore::open(paths.dbs_dir().join("aux.db")).map_err(|_| ModError::Io)?;
+            store
+                .delete_github_mod_by_path(&mod_path)
+                .map_err(|_| ModError::Io)?;
+            Ok(())
+        })
+        .await;
+        match removed {
+            Ok(Ok(())) => {
+                let id = path_hash(&request.target);
+                let version = request
+                    .requested_version
+                    .clone()
+                    .unwrap_or_else(|| "HEAD".to_string());
+                let message = format!("已将 {} 转换为 Git 跟踪", request.repo.repo_name);
+                state.update_task_with_detail(
+                    &task_id,
+                    TaskStatus::Succeeded,
+                    Some(100),
+                    message,
+                    Some(json!({
+                        "id": id,
+                        "owner_repo": request.repo.owner_repo,
+                        "version": version,
+                        "asset_name": null,
+                    })),
+                );
+            }
+            Ok(Err(error)) => fail_task(&state, &task_id, &error),
+            Err(_) => fail_task(&state, &task_id, &ModError::TaskJoin),
+        }
         return;
     }
 
@@ -1020,8 +1128,15 @@ async fn run_mod_task(state: AppState, request: ModTaskRequest) {
     let version_for_db = version.clone();
     let asset_for_db = asset_name.clone();
     let paths = state.paths().clone();
+    let convert_to_git = matches!(request.action, ModTaskAction::ConvertToGit { .. });
     let write_result = tokio::task::spawn_blocking(move || -> Result<(), ModError> {
         let store = AuxStore::open(paths.dbs_dir().join("aux.db")).map_err(|_| ModError::Io)?;
+        if convert_to_git {
+            store
+                .delete_github_mod_by_path(&mod_path)
+                .map_err(|_| ModError::Io)?;
+            return Ok(());
+        }
         store
             .upsert_github_mod(
                 &owner_repo,
@@ -1073,6 +1188,7 @@ async fn run_mod_task(state: AppState, request: ModTaskRequest) {
     let message = match request.action {
         ModTaskAction::Install => format!("已安装模组 {repo_name}（{version_label}）"),
         ModTaskAction::Switch => format!("已切换模组 {repo_name} 到 {version_label}"),
+        ModTaskAction::ConvertToGit { .. } => format!("已将 {repo_name} 转换为 Git 跟踪"),
     };
     let message = if refresh_failed {
         format!("{message}（刷新模组列表失败）")
@@ -1232,6 +1348,65 @@ mod tests {
         assert!(
             !joined.contains(&local.display().to_string()),
             "任务响应不能包含本机路径：{joined}"
+        );
+
+        // 发布版跟踪行转换为 Git：重克隆 HEAD，移除跟踪行并保留 Git 目录。
+        let target = local.join("Repo");
+        let target_str = target.to_string_lossy().into_owned();
+        store
+            .upsert_github_mod(
+                "Owner/Repo",
+                &target_str,
+                "v1.0.0",
+                Some("Repo-1.0.0.zip"),
+                None,
+            )
+            .expect("改回 Release 跟踪行");
+        drop(store);
+        let convert_task = state
+            .try_create_exclusive_task(GITHUB_MOD_KIND, GITHUB_MOD_TASK_KINDS)
+            .expect("创建转换任务");
+        let convert_request = ModTaskRequest {
+            task_id: convert_task.id.clone(),
+            repo: GitHubRepoRef {
+                owner: "Owner".to_string(),
+                repo: "Repo".to_string(),
+                owner_repo: "Owner/Repo".to_string(),
+                clone_url: file_url(&source),
+                repo_name: "Repo".to_string(),
+            },
+            target: target.clone(),
+            requested_version: Some("HEAD".to_string()),
+            asset_name: None,
+            allow_replace: true,
+            action: ModTaskAction::ConvertToGit { reclone: true },
+            settings: GitHubModSettings {
+                local_folder: local.clone(),
+                auth: GitHubAuth {
+                    username: String::new(),
+                    token: String::new(),
+                },
+            },
+            resolved: ResolvedToken::none(),
+            base_url: "http://127.0.0.1:1".to_string(),
+        };
+        run_mod_task(state.clone(), convert_request).await;
+        let converted = state.task(&convert_task.id).expect("转换任务应存在");
+        assert_eq!(converted.status, TaskStatus::Succeeded, "{converted:?}");
+        assert!(converted.message.contains("转换"), "{}", converted.message);
+        assert_eq!(
+            converted.detail.as_ref().expect("detail")["version"],
+            "HEAD"
+        );
+        assert_eq!(
+            converted.detail.as_ref().expect("detail")["asset_name"],
+            serde_json::Value::Null
+        );
+        let store = AuxStore::open(root.join("dbs").join("aux.db")).expect("aux");
+        assert!(store.github_mods().expect("跟踪行").is_empty());
+        assert_eq!(
+            fs::read_to_string(target.join("README.md")).expect("README"),
+            "head"
         );
 
         fs::remove_dir_all(&root).ok();

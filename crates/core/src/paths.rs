@@ -150,6 +150,11 @@ impl Paths {
         self.cache_dir().join("updates")
     }
 
+    /// GitHub Release 列表持久化缓存（ADR 0028 P1）：位于 `cache/` 下，full 迁移不复制。
+    pub fn github_releases_cache_file(&self) -> PathBuf {
+        self.cache_dir().join("github-releases.json")
+    }
+
     /// 托管 SteamCMD 安装目录（ADR 0024：外部集成面板安装 / 重装的落盘位置）。
     pub fn steamcmd_dir(&self) -> PathBuf {
         self.root.join("steamcmd")
