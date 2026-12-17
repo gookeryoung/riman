@@ -80,14 +80,14 @@ ADR 0012 P4 把「Git / GitHub 生命周期、zip 安装」列为剩余范围，
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/integrations/src/git/sync.rs`、`crates/server/src/git.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/GitUpdateDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/gitUpdate.ts` | `crates/server/tests/api_e2e.rs`、`crates/integrations/tests/git_sync.rs`、`apps/desktop/src/lib/gitUpdate.test.ts` | — |
+| P0 | 已落地 | `crates/integrations/src/git/sync.rs`、`crates/server/src/git.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/GitUpdateDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/gitUpdate.ts` | `crates/server/tests/api_e2e.rs`、`crates/integrations/tests/git_sync.rs`、`apps/desktop/src/lib/gitUpdate.test.ts` | `1ec63f4` |
 | P1 | 未开始 | `crates/integrations/src/git/install.rs`、`crates/server/src/mods_zip.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/ZipInstallDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/zipInstall.ts` | `crates/server/tests/api_e2e.rs`、`crates/integrations/tests/git_local.rs`、`apps/desktop/src/lib/zipInstall.test.ts` | — |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted，P0 / P1 未开始。
-- 已完成：现状核对与契约草案（Git 检查 / 更新端点、ZIP URL / 上传与冲突策略、前端入口、测试与分期）。
-- 下一步：按 P0（Git 检查 / 更新）→ P1（ZIP 安装）逐期实现、验证并回填；GitHub Release 模组生命周期另起草后续子 ADR，TODDS 首选项与应用更新再另开子 ADR。
+- 当前阶段：Accepted，P0 已落地，P1 未开始。
+- 已完成：现状核对与契约草案；P0（`check_repository`、`POST /api/git/check`、`POST /api/git/update`、任务 detail / 互斥 / 重扫、前端 Git 更新弹窗与入口、类型 / mock / i18n、规格书）。
+- 下一步：按 P1（ZIP 安装）实现、验证并回填；GitHub Release 模组生命周期另起草后续子 ADR，TODDS 首选项与应用更新再另开子 ADR。
 - 已知坑：Git 模组靠 `.git` 目录识别；`sync_repository` 对脏工作区 / 分叉拒绝发生在写工作区前；ZIP lenient 解压会静默跳过越界条目；上传端点使用原始字节而非 multipart；任务 detail 不得含真实路径。
