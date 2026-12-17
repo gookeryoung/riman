@@ -38,6 +38,7 @@ impl Metric {
 }
 
 /// 跑 `runs` 次采样；第一次不计入（预热，避免首轮缺页把中位数抬高）。
+#[allow(dead_code)] // 各 bench 只调用 measure / measure_batched 之一
 pub fn measure(
     name: impl Into<String>,
     budget_ms: Option<f64>,
@@ -50,6 +51,35 @@ pub fn measure(
         let start = Instant::now();
         body();
         samples_ms.push(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    Metric {
+        name: name.into(),
+        budget_ms,
+        samples_ms,
+    }
+}
+
+/// 亚毫秒级路径的采样：每次采样重复 `repeats` 次，输出仍折算为单次操作毫秒数。
+///
+/// 单次不到 1 ms 的调用会被时钟粒度与调度噪声淹没；批量平均后同一口径下
+/// 的 20% 退化门禁才不会被噪声误触发。
+#[allow(dead_code)] // 各 bench 只调用 measure / measure_batched 之一
+pub fn measure_batched(
+    name: impl Into<String>,
+    budget_ms: Option<f64>,
+    runs: usize,
+    repeats: usize,
+    mut body: impl FnMut(),
+) -> Metric {
+    let repeats = repeats.max(1);
+    body();
+    let mut samples_ms = Vec::with_capacity(runs);
+    for _ in 0..runs.max(1) {
+        let start = Instant::now();
+        for _ in 0..repeats {
+            body();
+        }
+        samples_ms.push(start.elapsed().as_secs_f64() * 1000.0 / repeats as f64);
     }
     Metric {
         name: name.into(),

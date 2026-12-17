@@ -8,6 +8,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub mod state;
+
+use crate::mods::{ListedMod, ModType};
+
 /// 输出 DDS 格式。TODDS 只支持 BC1 / BC7（没有 BC3），`Auto` 对应现有
 /// `optimized` 预设的「主体 BC1、带 alpha 用 BC7」。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,6 +187,24 @@ pub fn plan_mod_textures(
 enum TargetOutcome {
     Use(PathBuf),
     Skip(&'static str),
+}
+
+/// 官方内容：`ModType::Ludeon` 或 `packageId` 以 `ludeon.rimworld` 开头（ADR 0025 D3）。
+pub fn is_official_mod(item: &ListedMod) -> bool {
+    item.mod_type == ModType::Ludeon
+        || item
+            .package_id()
+            .is_some_and(|id| id.key().starts_with("ludeon.rimworld"))
+}
+
+/// 模组 `Textures/`（大小写不敏感）内是否至少有一个真实 PNG 文件（不跟随符号链接）。
+pub fn mod_has_png_textures(mod_root: &Path) -> bool {
+    let Some(textures_dir) = find_textures_dir(mod_root) else {
+        return false;
+    };
+    let mut pngs = Vec::new();
+    collect_pngs(&textures_dir, &mut pngs);
+    !pngs.is_empty()
 }
 
 fn resolve_target(base: &Path, policy: OverwritePolicy) -> TargetOutcome {

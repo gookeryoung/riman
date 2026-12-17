@@ -25,6 +25,16 @@ pub fn path_hash(path: &Path) -> String {
     format!("{hash:016x}")
 }
 
+/// 对一段输入做 FNV-1a 64 位稳定哈希（16 位小写十六进制）。
+pub fn stable_hash(input: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in input.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

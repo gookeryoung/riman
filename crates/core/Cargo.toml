@@ -32,3 +32,27 @@ harness = false
 [[bench]]
 name = "scan"
 harness = false
+
+[[bench]]
+name = "save"
+harness = false
+
+[[bench]]
+name = "import"
+harness = false
+
+[[bench]]
+name = "check"
+harness = false
+
+[[bench]]
+name = "mods_config"
+harness = false
+
+[[bench]]
+name = "db"
+harness = false
+
+[[bench]]
+name = "logs"
+harness = false

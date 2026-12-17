@@ -169,7 +169,7 @@ fn attach(node: XmlNode, stack: &mut [XmlNode], root: &mut Option<XmlNode>) {
     }
 }
 
-fn unescape_str(raw: &str) -> String {
+pub(crate) fn unescape_str(raw: &str) -> String {
     quick_xml::escape::unescape(raw)
         .map(|value| value.into_owned())
         .unwrap_or_else(|_| raw.to_string())
@@ -178,7 +178,7 @@ fn unescape_str(raw: &str) -> String {
 /// 解析 `&lt;` / `&#10;` 这类引用。
 ///
 /// 五个内置实体按 XML 规范展开；未知实体原样保留，避免把作者写的 `&foo;` 静默吞掉。
-fn resolve_reference(reference: &quick_xml::events::BytesRef<'_>) -> String {
+pub(crate) fn resolve_reference(reference: &quick_xml::events::BytesRef<'_>) -> String {
     if let Ok(Some(ch)) = reference.resolve_char_ref() {
         return ch.to_string();
     }
@@ -193,7 +193,7 @@ fn resolve_reference(reference: &quick_xml::events::BytesRef<'_>) -> String {
 }
 
 /// 按 BOM 判定编码；没有 BOM 时按 UTF-8 宽松解码。
-fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     let text = if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         String::from_utf8_lossy(rest).into_owned()
     } else if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
@@ -225,7 +225,7 @@ fn strip_invalid_chars(text: &str) -> String {
         .collect()
 }
 
-fn line_of(text: &str, offset: u64) -> u64 {
+pub(crate) fn line_of(text: &str, offset: u64) -> u64 {
     let end = usize::try_from(offset)
         .unwrap_or(usize::MAX)
         .min(text.len());

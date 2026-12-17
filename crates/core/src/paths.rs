@@ -145,6 +145,26 @@ impl Paths {
         self.root.join("cache")
     }
 
+    /// 托管 SteamCMD 安装目录（ADR 0024：外部集成面板安装 / 重装的落盘位置）。
+    pub fn steamcmd_dir(&self) -> PathBuf {
+        self.root.join("steamcmd")
+    }
+
+    /// 托管 TODDS 安装目录（ADR 0024：外部集成面板安装 / 更新 / 打开文件夹的位置）。
+    pub fn todds_dir(&self) -> PathBuf {
+        self.root.join("todds")
+    }
+
+    /// TODDS 已转换模组的持久化状态（ADR 0025：随根目录复制，不随配置导出迁移）。
+    pub fn todds_converted_file(&self) -> PathBuf {
+        self.root.join("todds-converted.json")
+    }
+
+    /// 设置页路径 / 数据库来源可用性快照（ADR 0026：只存指纹与状态码，随根目录复制）。
+    pub fn availability_file(&self) -> PathBuf {
+        self.root.join("availability.json")
+    }
+
     /// 运行日志目录（ADR 0014 D2：所有用户数据都收在根目录下）。
     pub fn logs_dir(&self) -> PathBuf {
         self.root.join("logs")

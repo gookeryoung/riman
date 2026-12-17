@@ -184,6 +184,10 @@ define_settings! {
     database_expiry: i64 = 0;
     steamcmd_validate_downloads: bool = true;
     steamcmd_delete_before_update: bool = false;
+    /// SteamCMD 可执行文件或安装目录；空串时回退托管目录 `<root>/steamcmd/`（ADR 0024）。
+    steamcmd_path: String = String::new();
+    /// TODDS 可执行文件或安装目录；空串时自动探测（实例 / 数据根 / 随包 / PATH，ADR 0024）。
+    todds_path: String = String::new();
     todds_preset: String = String::from("optimized");
     todds_custom_command: String = String::new();
     todds_active_mods_target: bool = true;

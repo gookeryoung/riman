@@ -37,3 +37,44 @@ fn rejects_non_save_or_missing_meta() {
     let malformed = b"<savegame><meta>";
     assert!(parse_save_mod_ids(malformed, Path::new("bad.rws")).is_err());
 }
+
+#[test]
+fn skips_large_game_payload_and_nested_mod_ids() {
+    let mut save = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?><savegame><game>");
+    for index in 0..20_000 {
+        save.push_str("<pawn><id>");
+        save.push_str(&index.to_string());
+        save.push_str("</id><modIds><li>fake.mod</li></modIds><label>text</label></pawn>");
+    }
+    save.push_str(
+        "</game><meta><gameVersion>1.5</gameVersion><other><li>ignored.mod</li></other>\
+         <modIds><li>ludeon.rimworld</li><li>a&amp;b</li><li>  </li></modIds>\
+         <modSteamIds><li>1</li></modSteamIds></meta></savegame>",
+    );
+    let ids = parse_save_mod_ids(save.as_bytes(), Path::new("large.rws")).expect("应能解析");
+    assert_eq!(ids, vec!["ludeon.rimworld".to_string(), "a&b".to_string()]);
+}
+
+#[test]
+fn supports_direct_text_and_utf16_save() {
+    let direct = b"<savegame><meta><modIds>only.mod</modIds></meta></savegame>";
+    assert_eq!(
+        parse_save_mod_ids(direct, Path::new("direct.rws")).expect("直接文本也应能解析"),
+        vec!["only.mod".to_string()]
+    );
+
+    let xml = "<savegame><meta><modIds><li>first.mod</li><li>second&amp;mod</li></modIds></meta></savegame>";
+    let mut bytes = vec![0xFF, 0xFE];
+    for unit in xml.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    let ids = parse_save_mod_ids(&bytes, Path::new("utf16.rws")).expect("UTF-16 应能解析");
+    assert_eq!(ids, vec!["first.mod".to_string(), "second&mod".to_string()]);
+}
+
+#[test]
+fn tolerates_invalid_control_chars_via_decode_fallback() {
+    let bytes = b"<savegame><meta><modIds><li>a\x01.mod</li></modIds></meta></savegame>";
+    let ids = parse_save_mod_ids(bytes, Path::new("ctrl.rws")).expect("应容忍控制字符");
+    assert_eq!(ids, vec!["a.mod".to_string()]);
+}

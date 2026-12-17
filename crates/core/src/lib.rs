@@ -10,6 +10,7 @@
 //! 排序落在 ADR 0003：规则编译、tier 0–3 划分、两种算法与环检测（S0003）。
 
 pub mod aux_db;
+pub mod availability;
 pub mod backups;
 pub mod check;
 pub mod db;
@@ -28,6 +29,10 @@ pub mod textures;
 pub mod xml;
 
 pub use aux_db::{AuxEntry, AuxStore};
+pub use availability::{
+    AVAILABILITY_SCHEMA_VERSION, AvailabilityRecord, AvailabilitySnapshot, AvailabilityStatus,
+    instance_paths_fingerprint, load_availability_file, save_availability_file, source_fingerprint,
+};
 pub use db::{DbError, DbResult};
 pub use error::{CoreError, CoreResult};
 pub use instances::{Instance, has_rimworld_executable, rimworld_executable};
@@ -41,7 +46,11 @@ pub use mods::{
 };
 pub use paths::{InstanceLock, Paths, RootSource};
 pub use settings::{LoadStatus, LoadedSettings, Settings, SettingsStore};
+pub use textures::state::{
+    TODDS_CONVERTED_SCHEMA_VERSION, ToddsConvertedEntry, ToddsConvertedState,
+    load_todds_converted_file, mod_fingerprint, save_todds_converted_file,
+};
 pub use textures::{
     DdsFormat, ModTexturePlan, OverwritePolicy, TextureConvertOptions, TextureJob, TextureSkip,
-    plan_mod_textures,
+    is_official_mod, mod_has_png_textures, plan_mod_textures,
 };

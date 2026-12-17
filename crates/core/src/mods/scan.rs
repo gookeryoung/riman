@@ -257,7 +257,7 @@ pub fn find_preview(dir: &Path, case_insensitive: bool) -> Option<PathBuf> {
 /// 找 `<mod>/About/About.xml`。
 ///
 /// 以 `About/About.xml` 为准（ADR 0002 边界）：同目录另有 `About.xml` 时不采用。
-fn find_about(dir: &Path, case_insensitive: bool) -> Option<PathBuf> {
+pub(crate) fn find_about(dir: &Path, case_insensitive: bool) -> Option<PathBuf> {
     let exact = dir.join("About").join("About.xml");
     if exact.is_file() {
         return Some(exact);

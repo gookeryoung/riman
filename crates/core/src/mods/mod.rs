@@ -22,6 +22,7 @@ pub use model::{AboutXml, InvalidReason, ListedMod, ModDependency, ModSummary, M
 pub use mods_config::{ModEntry, ModsConfig};
 pub use package_id::{MISSING_PACKAGE_ID, PackageId};
 pub use save_list::parse_save_mod_ids;
+pub(crate) use scan::find_about;
 pub use scan::{ModScanner, ScanOptions, detect_mod_type, find_preview, scan_mod_dir, scan_root};
 pub use updates::{
     WorkshopUpdate, WorkshopUpdateInput, WorkshopUpdateState, classify_workshop_updates,
