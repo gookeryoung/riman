@@ -243,6 +243,10 @@ export interface SettingsSummary {
   steam_mods_update_check: boolean;
   /** ADR 0024：SteamCMD 外部集成（全局设置）。 */
   steamcmd_path: string;
+  /** ADR 0024 P1：显式下载代理（`http://` / `https://`）；空串跟随系统 / 环境变量。 */
+  download_proxy: string;
+  /** ADR 0024 P1：SteamCMD 压缩包镜像地址；空串使用平台官方地址。 */
+  steamcmd_download_url: string;
   steamcmd_validate_downloads: boolean;
   steamcmd_delete_before_update: boolean;
   /** ADR 0024：TODDS 外部集成（全局设置）。 */

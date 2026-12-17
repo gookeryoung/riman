@@ -4198,6 +4198,100 @@ async fn steamcmd_install_downloads_extracts_and_reports_managed() {
 }
 
 #[tokio::test]
+async fn steamcmd_install_runs_self_update_and_ignores_its_failure() {
+    let root = unique_root("steamcmd-self-update");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_probe(|| false);
+    let stub = spawn_steamcmd_stub(steamcmd_test_zip()).await;
+    let invoked = Arc::new(Mutex::new(Vec::<PathBuf>::new()));
+    let calls = invoked.clone();
+    state.set_steamcmd_self_update(move |executable: PathBuf, _cancel| {
+        calls.lock().expect("记自更新调用").push(executable);
+        Box::pin(async { Err("模拟自更新失败".to_string()) })
+    });
+    let app = router(state);
+
+    // 镜像地址来自设置（不走测试覆盖），顺带验证设置优先级与持久化。
+    let (status, body) = call(
+        app.clone(),
+        patch_json_with_token(&serde_json::json!({ "steamcmd_download_url": stub }).to_string()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["steamcmd_download_url"], stub, "{body}");
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steamcmd/install", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task = wait_for_task(app, body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "{task}");
+    assert_eq!(task["message"], "SteamCMD 安装完成", "{task}");
+    assert_eq!(task["progress"], 100, "{task}");
+    let executable_name = if cfg!(windows) {
+        "steamcmd.exe"
+    } else {
+        "steamcmd.sh"
+    };
+    assert_eq!(
+        *invoked.lock().expect("读自更新调用"),
+        vec![root.join("steamcmd").join(executable_name)]
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn steamcmd_install_cancelled_during_self_update_marks_task_cancelled() {
+    let root = unique_root("steamcmd-self-update-cancel");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_steam_probe(|| false);
+    state.set_steamcmd_download_url(spawn_steamcmd_stub(steamcmd_test_zip()).await);
+    state.set_steamcmd_self_update(|_executable: PathBuf, cancel| {
+        Box::pin(async move {
+            cancel.cancelled().await;
+            Err("已取消".to_string())
+        })
+    });
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/steamcmd/install", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let task_id = body["task_id"].as_str().expect("task_id").to_string();
+    let mut initialized = false;
+    for _ in 0..100 {
+        let (_, body) = call(app.clone(), get_with_token("/api/tasks")).await;
+        let message = body["items"]
+            .as_array()
+            .and_then(|items| items.iter().find(|item| item["id"] == task_id.as_str()))
+            .map(|task| task["message"].clone())
+            .unwrap_or(Value::Null);
+        if message == "正在初始化 SteamCMD" {
+            initialized = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(initialized, "任务应进入自更新前的初始化阶段");
+
+    let (status, _) = call(
+        app.clone(),
+        post_with_token(&format!("/api/tasks/{task_id}/cancel")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let task = wait_for_task(app, &task_id).await;
+    assert_eq!(task["status"], "cancelled", "{task}");
+    assert_eq!(task["message"], "已取消", "{task}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
 async fn steamcmd_install_failure_marks_task_failed_and_keeps_old_install() {
     let root = unique_root("steamcmd-install-fail");
     let managed_dir = root.join("steamcmd");

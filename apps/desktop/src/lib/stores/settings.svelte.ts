@@ -51,6 +51,8 @@ const DEFAULTS: SettingsSummary = {
   steam_client_integration: false,
   steam_mods_update_check: false,
   steamcmd_path: "",
+  download_proxy: "",
+  steamcmd_download_url: "",
   steamcmd_validate_downloads: true,
   steamcmd_delete_before_update: false,
   todds_path: "",

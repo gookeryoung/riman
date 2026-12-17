@@ -27,6 +27,8 @@ pub struct HttpClientConfig {
     pub request_timeout: Duration,
     /// 单次任务的总时限（ADR 0005：10 分钟）。
     pub task_deadline: Duration,
+    /// 显式下载代理（`http://` / `https://`）；空或 `None` 时跟随系统 / 环境变量。
+    pub proxy: Option<String>,
 }
 
 impl Default for HttpClientConfig {
@@ -36,6 +38,7 @@ impl Default for HttpClientConfig {
             retry: RetryPolicy::default(),
             request_timeout: Duration::from_secs(60),
             task_deadline: Duration::from_secs(600),
+            proxy: None,
         }
     }
 }
@@ -93,13 +96,23 @@ impl HttpClient {
         cancel: CancelToken,
         secret: Option<String>,
     ) -> Result<Self> {
-        let client = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .user_agent(super::user_agent())
-            .timeout(config.request_timeout)
-            .build()
-            .map_err(|error| Error::Network {
-                message: format!("初始化 HTTP 客户端失败：{}", error.without_url()),
+            .timeout(config.request_timeout);
+        if let Some(proxy) = config
+            .proxy
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            let proxy = reqwest::Proxy::all(proxy).map_err(|_| Error::Network {
+                message: "下载代理地址无效".to_string(),
             })?;
+            builder = builder.proxy(proxy);
+        }
+        let client = builder.build().map_err(|error| Error::Network {
+            message: format!("初始化 HTTP 客户端失败：{}", error.without_url()),
+        })?;
 
         Ok(Self {
             client,
@@ -233,6 +246,23 @@ impl HttpClient {
         max_bytes: u64,
         destination: &Path,
     ) -> Result<DownloadOutcome> {
+        self.download_to_file_with_progress(url, conditional, max_bytes, destination, |_, _| {})
+            .await
+    }
+
+    /// 同 [`Self::download_to_file`]，每次收到响应体分片时回调 `(已下载字节, 总字节)`；
+    /// 总字节取自 `Content-Length`（缺失时为 `None`），重试会从 0 重新上报。
+    pub async fn download_to_file_with_progress<F>(
+        &self,
+        url: &str,
+        conditional: &ConditionalHeaders,
+        max_bytes: u64,
+        destination: &Path,
+        mut on_progress: F,
+    ) -> Result<DownloadOutcome>
+    where
+        F: FnMut(u64, Option<u64>) + Send,
+    {
         let started = Instant::now();
         let mut last_error: Option<Error> = None;
 
@@ -269,7 +299,10 @@ impl HttpClient {
                             etag: header_value(response.headers(), ETAG),
                             last_modified: header_value(response.headers(), LAST_MODIFIED),
                         };
-                        match self.write_body(response, max_bytes, destination).await {
+                        match self
+                            .write_body(response, max_bytes, destination, &mut on_progress)
+                            .await
+                        {
                             Ok(()) => return Ok(DownloadOutcome::Downloaded(validators)),
                             Err(error) => {
                                 let _ = tokio::fs::remove_file(destination).await;
@@ -331,13 +364,18 @@ impl HttpClient {
         Err(last_error.unwrap_or(Error::Unavailable("请求没有执行")))
     }
 
-    async fn write_body(
+    async fn write_body<F>(
         &self,
         mut response: reqwest::Response,
         max_bytes: u64,
         destination: &Path,
-    ) -> Result<()> {
-        if let Some(length) = response.content_length()
+        on_progress: &mut F,
+    ) -> Result<()>
+    where
+        F: FnMut(u64, Option<u64>) + Send,
+    {
+        let total_len = response.content_length();
+        if let Some(length) = total_len
             && length > max_bytes
         {
             return Err(Error::DownloadTooLarge { limit: max_bytes });
@@ -345,6 +383,7 @@ impl HttpClient {
         let mut file = tokio::fs::File::create(destination)
             .await
             .map_err(|error| Error::io(destination, error))?;
+        on_progress(0, total_len);
         let mut total: u64 = 0;
         loop {
             let next = tokio::select! {
@@ -360,6 +399,7 @@ impl HttpClient {
                     file.write_all(&chunk)
                         .await
                         .map_err(|error| Error::io(destination, error))?;
+                    on_progress(total, total_len);
                 }
                 Ok(None) => break,
                 Err(error) => {
@@ -528,6 +568,46 @@ mod tests {
                 .get("if-modified-since")
                 .and_then(|v| v.to_str().ok()),
             Some("Wed, 21 Oct 2015 07:28:00 GMT")
+        );
+    }
+
+    #[tokio::test]
+    async fn download_reports_progress_bytes_and_total() {
+        let server = MockServer::start().await;
+        let body = vec![b'x'; 4096];
+        Mock::given(method("GET"))
+            .and(path("/archive.zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body.clone()))
+            .mount(&server)
+            .await;
+
+        let dir = temp_dir("progress");
+        let destination = dir.path().join("db.zip");
+        let http = client(CancelToken::new(), 1);
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = events.clone();
+        let outcome = http
+            .download_to_file_with_progress(
+                &format!("{}/archive.zip", server.uri()),
+                &ConditionalHeaders::default(),
+                1024 * 1024,
+                &destination,
+                move |downloaded, total| {
+                    sink.lock().expect("锁事件").push((downloaded, total));
+                },
+            )
+            .await
+            .expect("下载成功");
+        assert!(matches!(outcome, DownloadOutcome::Downloaded(_)));
+        let events = events.lock().expect("读事件").clone();
+        assert_eq!(events.first().copied(), Some((0, Some(body.len() as u64))));
+        assert_eq!(
+            events.last().copied(),
+            Some((body.len() as u64, Some(body.len() as u64)))
+        );
+        assert!(
+            events.windows(2).all(|pair| pair[0].0 <= pair[1].0),
+            "已下载字节应单调递增：{events:?}"
         );
     }
 

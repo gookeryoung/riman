@@ -20,7 +20,7 @@
 //! | 20 个 `external_*` 字段 | `settings.json` 同名键 | P2（ADR 0016 D7）：五个库的来源 / 路径 / URL / 仓库 |
 //! | `steamcmd_auto_clear_depot_cache` / `steam_client_integration` | 当前实例的同名字段 | P4（ADR 0018 D2 / D4）：删 SteamCMD 模组时清残留、启动就绪 |
 //! | `steam_mods_update_check` | `settings.json` 同名键 | P4（ADR 0018 D7）：刷新列表后自动检查 Workshop 更新 |
-//! | `steamcmd_path` / `steamcmd_validate_downloads` / `steamcmd_delete_before_update` | `settings.json` 同名键 | ADR 0024：SteamCMD 外部集成（路径 / 下载参数） |
+//! | `steamcmd_path` / `download_proxy` / `steamcmd_download_url` / `steamcmd_validate_downloads` / `steamcmd_delete_before_update` | `settings.json` 同名键 | ADR 0024：SteamCMD 外部集成（路径 / 代理与镜像 / 下载参数） |
 //! | `todds_path` / `todds_preset` / `todds_custom_command` / `todds_active_mods_target` / `todds_dry_run` / `todds_overwrite` / `auto_delete_orphaned_dds` | `settings.json` 同名键 | ADR 0024：TODDS 外部集成（路径 / 预设与参数） |
 //! | （只写）`steam_apikey` | `settings.json` 同名键 | ADR 0024：Steam WebAPI key；PATCH 接收，摘要与响应不回显（H12） |
 
@@ -85,6 +85,10 @@ pub struct SettingsSummary {
     pub steam_mods_update_check: bool,
     /// 以下 3 个字段为 ADR 0024：SteamCMD 外部集成（全局设置）。
     pub steamcmd_path: String,
+    /// 显式下载代理（`http://` / `https://`）；空串跟随系统 / 环境变量（ADR 0024 P1）。
+    pub download_proxy: String,
+    /// SteamCMD 压缩包镜像地址；空串使用平台官方地址（ADR 0024 P1）。
+    pub steamcmd_download_url: String,
     pub steamcmd_validate_downloads: bool,
     pub steamcmd_delete_before_update: bool,
     /// 以下 7 个字段为 ADR 0024：TODDS 外部集成（全局设置）。
@@ -237,6 +241,8 @@ impl SettingsSummary {
                 .unwrap_or(false),
             steam_mods_update_check: settings.steam_mods_update_check,
             steamcmd_path: settings.steamcmd_path.clone(),
+            download_proxy: settings.download_proxy.clone(),
+            steamcmd_download_url: settings.steamcmd_download_url.clone(),
             steamcmd_validate_downloads: settings.steamcmd_validate_downloads,
             steamcmd_delete_before_update: settings.steamcmd_delete_before_update,
             todds_path: settings.todds_path.clone(),
@@ -552,6 +558,8 @@ pub struct SettingsPatch {
     pub steam_mods_update_check: Option<bool>,
     /// ADR 0024：SteamCMD 外部集成字段。
     pub steamcmd_path: Option<String>,
+    pub download_proxy: Option<String>,
+    pub steamcmd_download_url: Option<String>,
     pub steamcmd_validate_downloads: Option<bool>,
     pub steamcmd_delete_before_update: Option<bool>,
     /// ADR 0024：Steam WebAPI key（只写，响应与摘要不回显，H12）。
@@ -672,6 +680,13 @@ impl SettingsPatch {
                     }
                     patch.steamcmd_path = Some(raw.trim().to_string());
                 }
+                "download_proxy" => {
+                    patch.download_proxy = Some(validate_endpoint_field("download_proxy", value)?);
+                }
+                "steamcmd_download_url" => {
+                    patch.steamcmd_download_url =
+                        Some(validate_endpoint_field("steamcmd_download_url", value)?);
+                }
                 "steamcmd_validate_downloads" => {
                     patch.steamcmd_validate_downloads = Some(expect_bool(key, value)?);
                 }
@@ -789,6 +804,8 @@ impl SettingsPatch {
             || self.steam_client_integration.is_some()
             || self.steam_mods_update_check.is_some()
             || self.steamcmd_path.is_some()
+            || self.download_proxy.is_some()
+            || self.steamcmd_download_url.is_some()
             || self.steamcmd_validate_downloads.is_some()
             || self.steamcmd_delete_before_update.is_some()
             || self.steam_apikey.is_some()
@@ -902,6 +919,14 @@ impl SettingsPatch {
                 .steamcmd_path
                 .clone()
                 .unwrap_or_else(|| current.steamcmd_path.clone()),
+            download_proxy: self
+                .download_proxy
+                .clone()
+                .unwrap_or_else(|| current.download_proxy.clone()),
+            steamcmd_download_url: self
+                .steamcmd_download_url
+                .clone()
+                .unwrap_or_else(|| current.steamcmd_download_url.clone()),
             steamcmd_validate_downloads: self
                 .steamcmd_validate_downloads
                 .unwrap_or(current.steamcmd_validate_downloads),
@@ -934,6 +959,39 @@ impl SettingsPatch {
         }
         next
     }
+}
+
+/// 校验可选的下载端点字段（代理 / SteamCMD 镜像）：空串允许；非空必须以 http(s)
+/// 开头、不含空白 / 控制字符、不携带用户凭据（ADR 0024 P1）。
+fn validate_endpoint_field(key: &str, value: &Value) -> Result<String, String> {
+    let raw = expect_str(key, value)?;
+    if raw.chars().any(|ch| ch.is_control() || ch == '\\') {
+        return Err(format!("{key} 不能包含反斜杠或控制字符"));
+    }
+    let trimmed = raw.trim();
+    if trimmed.chars().count() > 2048 {
+        return Err(format!("{key} 过长（最多 2048 个字符）"));
+    }
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.chars().any(char::is_whitespace) {
+        return Err(format!("{key} 不能包含空白字符"));
+    }
+    let Some(rest) = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"))
+    else {
+        return Err(format!("{key} 必须以 http:// 或 https:// 开头"));
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.is_empty() || authority.starts_with(':') {
+        return Err(format!("{key} 缺少主机名"));
+    }
+    if authority.contains('@') {
+        return Err(format!("{key} 不能携带用户名或密码"));
+    }
+    Ok(trimmed.to_string())
 }
 
 fn expect_str<'a>(key: &str, value: &'a Value) -> Result<&'a str, String> {
@@ -1028,6 +1086,12 @@ pub fn persist(
         }
         if let Some(value) = &patch.steamcmd_path {
             settings.steamcmd_path = value.clone();
+        }
+        if let Some(value) = &patch.download_proxy {
+            settings.download_proxy = value.clone();
+        }
+        if let Some(value) = &patch.steamcmd_download_url {
+            settings.steamcmd_download_url = value.clone();
         }
         if let Some(value) = patch.steamcmd_validate_downloads {
             settings.steamcmd_validate_downloads = value;
@@ -1243,6 +1307,21 @@ mod tests {
             ("steamcmd_path", json!("x".repeat(2049))),
             ("steamcmd_validate_downloads", json!("yes")),
             ("steamcmd_delete_before_update", json!(1)),
+            ("download_proxy", json!(8080)),
+            ("download_proxy", json!("socks5://127.0.0.1:1080")),
+            ("download_proxy", json!("http://user:pass@127.0.0.1:8080")),
+            ("download_proxy", json!("http://127.0.0.1:8080/a b")),
+            ("download_proxy", json!("http://")),
+            ("download_proxy", json!("x".repeat(2049))),
+            ("steamcmd_download_url", json!("ftp://mirror/steamcmd.zip")),
+            (
+                "steamcmd_download_url",
+                json!("https://mirror/steamcmd.zip?token=abc\n"),
+            ),
+            (
+                "steamcmd_download_url",
+                json!("https://user@mirror/steamcmd.zip"),
+            ),
         ] {
             let mut object = serde_json::Map::new();
             object.insert(key.to_string(), value.clone());
@@ -1253,6 +1332,8 @@ mod tests {
         }
         let patch = SettingsPatch::parse(&json!({
             "steamcmd_path": "  C:/steamcmd  ",
+            "download_proxy": "  http://127.0.0.1:7890  ",
+            "steamcmd_download_url": "https://mirror.example/steamcmd.zip",
             "steamcmd_validate_downloads": false,
             "steamcmd_delete_before_update": true
         }))
@@ -1260,12 +1341,25 @@ mod tests {
         assert!(patch.touches_settings());
         let current = SettingsSummary::defaults(&UiPrefs::default());
         assert_eq!(current.steamcmd_path, "");
+        assert_eq!(current.download_proxy, "");
+        assert_eq!(current.steamcmd_download_url, "");
         assert!(current.steamcmd_validate_downloads);
         assert!(!current.steamcmd_delete_before_update);
         let next = patch.apply_to(&current);
         assert_eq!(next.steamcmd_path, "C:/steamcmd");
+        assert_eq!(next.download_proxy, "http://127.0.0.1:7890");
+        assert_eq!(
+            next.steamcmd_download_url,
+            "https://mirror.example/steamcmd.zip"
+        );
         assert!(!next.steamcmd_validate_downloads);
         assert!(next.steamcmd_delete_before_update);
+        let cleared =
+            SettingsPatch::parse(&json!({ "download_proxy": "", "steamcmd_download_url": "  " }))
+                .expect("空串可清除");
+        let cleared = cleared.apply_to(&next);
+        assert_eq!(cleared.download_proxy, "");
+        assert_eq!(cleared.steamcmd_download_url, "");
     }
 
     #[test]

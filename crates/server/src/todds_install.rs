@@ -131,7 +131,8 @@ pub async fn check_update(
     State(state): State<AppState>,
 ) -> Result<Json<ToddsUpdateCheck>, ApiError> {
     let base = state.github_base();
-    let release = todds_install::latest_release(&base)
+    let proxy = state.download_proxy();
+    let release = todds_install::latest_release(&base, proxy.as_deref())
         .await
         .map_err(|message| ApiError::upstream(format!("TODDS 更新检查失败：{message}")))?;
     let managed = managed_installed(&state);
@@ -203,44 +204,75 @@ async fn run_install(state: AppState, task_id: String, reinstall: bool) {
     };
 
     let base = state.github_base();
-    let result: Result<(), String> = match todds_install::latest_release(&base).await {
-        Ok(release) => {
-            let version = release.version.clone();
-            if cancel.is_cancelled() || !state.task_is_active(&task_id) {
-                Ok(())
-            } else {
-                state.update_task(
-                    &task_id,
-                    TaskStatus::Running,
-                    Some(25),
-                    format!("正在下载 TODDS {version}"),
-                );
-                let options = ToddsInstallOptions {
-                    release,
-                    destination: state.paths().todds_dir(),
-                    reinstall,
-                    cancel: cancel.clone(),
-                };
-                match todds_install::install_todds(options).await {
-                    Ok(_) => {
-                        state.update_task(
-                            &task_id,
-                            TaskStatus::Succeeded,
-                            Some(100),
-                            format!("TODDS 安装完成（{version}）"),
-                        );
-                        Ok(())
+    let proxy = state.download_proxy();
+    let result: Result<(), String> =
+        match todds_install::latest_release(&base, proxy.as_deref()).await {
+            Ok(release) => {
+                let version = release.version.clone();
+                if cancel.is_cancelled() || !state.task_is_active(&task_id) {
+                    Ok(())
+                } else {
+                    state.update_task(
+                        &task_id,
+                        TaskStatus::Running,
+                        Some(25),
+                        format!("正在下载 TODDS {version}"),
+                    );
+                    let options = ToddsInstallOptions {
+                        release,
+                        destination: state.paths().todds_dir(),
+                        reinstall,
+                        proxy: proxy.clone(),
+                        cancel: cancel.clone(),
+                    };
+                    let download_label = format!("正在下载 TODDS {version}");
+                    let mut last_percent = 25u8;
+                    let mut last_bytes = 0u64;
+                    let mut on_progress = |downloaded: u64, total: Option<u64>| match total {
+                        Some(total) if total > 0 => {
+                            let ratio = downloaded.min(total) as f64 / total as f64;
+                            let percent = 25 + (ratio * 55.0).round() as u8;
+                            if percent > last_percent {
+                                last_percent = percent;
+                                state.update_task(
+                                    &task_id,
+                                    TaskStatus::Running,
+                                    Some(percent),
+                                    format!("{download_label}（{percent}%）"),
+                                );
+                            }
+                        }
+                        _ if downloaded >= last_bytes + 512 * 1024 => {
+                            last_bytes = downloaded;
+                            state.update_task(
+                                &task_id,
+                                TaskStatus::Running,
+                                Some(last_percent),
+                                format!("{download_label}（已下载 {} KiB）", downloaded / 1024),
+                            );
+                        }
+                        _ => {}
+                    };
+                    match todds_install::install_todds(options, Some(&mut on_progress)).await {
+                        Ok(_) => {
+                            state.update_task(
+                                &task_id,
+                                TaskStatus::Succeeded,
+                                Some(100),
+                                format!("TODDS 安装完成（{version}）"),
+                            );
+                            Ok(())
+                        }
+                        Err(IntegrationError::Cancelled) => {
+                            state.update_task(&task_id, TaskStatus::Cancelled, None, "已取消");
+                            Ok(())
+                        }
+                        Err(error) => Err(install_error_message(&error)),
                     }
-                    Err(IntegrationError::Cancelled) => {
-                        state.update_task(&task_id, TaskStatus::Cancelled, None, "已取消");
-                        Ok(())
-                    }
-                    Err(error) => Err(install_error_message(&error)),
                 }
             }
-        }
-        Err(message) => Err(format!("TODDS 安装失败：{message}")),
-    };
+            Err(message) => Err(format!("TODDS 安装失败：{message}")),
+        };
     watcher.abort();
 
     if let Err(message) = result {

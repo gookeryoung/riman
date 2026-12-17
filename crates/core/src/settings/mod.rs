@@ -186,6 +186,10 @@ define_settings! {
     steamcmd_delete_before_update: bool = false;
     /// SteamCMD 可执行文件或安装目录；空串时回退托管目录 `<root>/steamcmd/`（ADR 0024）。
     steamcmd_path: String = String::new();
+    /// 显式下载代理（`http://` / `https://`）；空串跟随系统 / 环境变量（ADR 0024 P1）。
+    download_proxy: String = String::new();
+    /// SteamCMD 压缩包镜像地址；空串使用平台官方地址（ADR 0024 P1）。
+    steamcmd_download_url: String = String::new();
     /// TODDS 可执行文件或安装目录；空串时自动探测（实例 / 数据根 / 随包 / PATH，ADR 0024）。
     todds_path: String = String::new();
     todds_preset: String = String::from("optimized");

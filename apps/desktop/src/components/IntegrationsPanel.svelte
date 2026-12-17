@@ -33,6 +33,8 @@
   let toddsError = $state<string | null>(null);
   let busy = $state<string | null>(null);
   let steamcmdPath = $state("");
+  let downloadProxy = $state("");
+  let steamcmdDownloadUrl = $state("");
   let steamApiKey = $state("");
   let toddsPath = $state("");
   let toddsCustomCommand = $state("");
@@ -75,6 +77,8 @@
 
   onMount(() => {
     steamcmdPath = settings.data.steamcmd_path;
+    downloadProxy = settings.data.download_proxy;
+    steamcmdDownloadUrl = settings.data.steamcmd_download_url;
     toddsPath = settings.data.todds_path;
     toddsCustomCommand = settings.data.todds_custom_command;
     void loadStatuses();
@@ -170,6 +174,44 @@
       steamcmdPath = trimmed;
       status.set(t("integrations.steamcmd.path.saved"), "success", 3000);
       await Promise.allSettled([steamStatus.load(), toolsStatus.load()]);
+    } catch (error) {
+      steamcmdError = errorMessage(error);
+      status.set(t("status.failed", { message: steamcmdError }), "error");
+    } finally {
+      busy = null;
+    }
+  }
+
+  function validEndpointField(value: string): boolean {
+    if (value.length > 2048) return false;
+    if (value === "") return true;
+    if (/[\s\u0000-\u001f\u007f\\]/.test(value)) return false;
+    const match = /^https?:\/\/([^/?#]+)/.exec(value);
+    if (!match) return false;
+    const authority = match[1] ?? "";
+    return authority.length > 0 && !authority.startsWith(":") && !authority.includes("@");
+  }
+
+  async function saveSteamcmdNetwork(): Promise<void> {
+    steamcmdError = null;
+    const proxy = downloadProxy.trim();
+    const mirror = steamcmdDownloadUrl.trim();
+    if (
+      /[\u0000-\u001f\u007f\\]/.test(downloadProxy) ||
+      /[\u0000-\u001f\u007f\\]/.test(steamcmdDownloadUrl) ||
+      !validEndpointField(proxy) ||
+      !validEndpointField(mirror)
+    ) {
+      steamcmdError = t("integrations.steamcmd.network.invalid");
+      status.set(t("status.failed", { message: steamcmdError }), "error");
+      return;
+    }
+    busy = "steamcmd-network";
+    try {
+      await settings.save({ download_proxy: proxy, steamcmd_download_url: mirror });
+      downloadProxy = proxy;
+      steamcmdDownloadUrl = mirror;
+      status.set(t("integrations.steamcmd.network.saved"), "success", 3000);
     } catch (error) {
       steamcmdError = errorMessage(error);
       status.set(t("status.failed", { message: steamcmdError }), "error");
@@ -762,6 +804,38 @@
           disabled={busy !== null || settings.readOnly}
         >
           {t("integrations.steamcmd.path.save")}
+        </button>
+      </div>
+      <p class="field-hint">{t("integrations.steamcmd.network.hint")}</p>
+      <div class="row">
+        <input
+          class="text-input grow"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label={t("integrations.steamcmd.network.proxy.label")}
+          placeholder={t("integrations.steamcmd.network.proxy.placeholder")}
+          bind:value={downloadProxy}
+          disabled={busy !== null || settings.readOnly}
+        />
+      </div>
+      <div class="row">
+        <input
+          class="text-input grow"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label={t("integrations.steamcmd.network.mirror.label")}
+          placeholder={t("integrations.steamcmd.network.mirror.placeholder")}
+          bind:value={steamcmdDownloadUrl}
+          disabled={busy !== null || settings.readOnly}
+        />
+        <button
+          class="btn"
+          onclick={() => void saveSteamcmdNetwork()}
+          disabled={busy !== null || settings.readOnly}
+        >
+          {t("integrations.steamcmd.network.save")}
         </button>
       </div>
       <label class="toggle-row">

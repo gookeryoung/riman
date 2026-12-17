@@ -30,6 +30,7 @@ fn http_config(timeout: Duration) -> HttpClientConfig {
         },
         request_timeout: timeout,
         task_deadline: Duration::from_secs(10),
+        proxy: None,
     }
 }
 

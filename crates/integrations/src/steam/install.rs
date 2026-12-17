@@ -9,12 +9,20 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use crate::archive::{self, ExtractLimits};
 use crate::cancel::CancelToken;
 use crate::http::{ConditionalHeaders, DownloadOutcome, HttpClient, HttpClientConfig};
 use crate::{Error, Result};
+
+/// 下载进度回调：已接收字节（每次尝试从 0 重新计数）与 `Content-Length`（缺失时 `None`）。
+pub type DownloadProgress<'a> = dyn FnMut(u64, Option<u64>) + Send + 'a;
+
+/// 安装完成后的首次 `steamcmd +quit` 自更新超时（ADR 0024 P1）。
+pub const SELF_UPDATE_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// 官方 Windows 压缩包地址（与 Python 版 setup_steamcmd 一致）。
 pub const WINDOWS_URL: &str = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip";
@@ -55,12 +63,14 @@ pub fn executable_name() -> &'static str {
 /// 安装参数。
 #[derive(Debug, Clone)]
 pub struct SteamCmdInstallOptions {
-    /// 压缩包地址（生产用官方地址，测试指向本地回环 stub）。
+    /// 压缩包地址（生产用官方地址或镜像，测试指向本地回环 stub）。
     pub url: String,
     /// 托管安装目录（`<数据根>/steamcmd`）。
     pub destination: PathBuf,
     /// 已存在安装时是否允许整目录替换。
     pub reinstall: bool,
+    /// 显式下载代理（`http://` / `https://`）；`None` 跟随系统 / 环境变量。
+    pub proxy: Option<String>,
     /// 取消令牌（由任务取消 watcher 触发）。
     pub cancel: CancelToken,
 }
@@ -80,7 +90,10 @@ fn unique_suffix() -> String {
 ///
 /// 已有安装且 `reinstall = false` 时直接报错（`SteamCmdInstall`）；替换只发生在
 /// 新文件完整解压并校验通过之后，失败时旧安装保持原样。
-pub async fn install_steamcmd(options: SteamCmdInstallOptions) -> Result<PathBuf> {
+pub async fn install_steamcmd(
+    options: SteamCmdInstallOptions,
+    on_progress: Option<&mut DownloadProgress<'_>>,
+) -> Result<PathBuf> {
     if !(options.url.starts_with("https://") || options.url.starts_with("http://")) {
         return Err(Error::SteamCmdInstall {
             message: "下载地址必须以 http:// 或 https:// 开头".to_string(),
@@ -107,17 +120,33 @@ pub async fn install_steamcmd(options: SteamCmdInstallOptions) -> Result<PathBuf
     let config = HttpClientConfig {
         request_timeout: std::time::Duration::from_secs(120),
         task_deadline: std::time::Duration::from_secs(300),
+        proxy: options.proxy.clone(),
         ..HttpClientConfig::default()
     };
     let client = HttpClient::new(config, options.cancel.clone(), None)?;
-    let outcome = client
-        .download_to_file(
-            &options.url,
-            &ConditionalHeaders::default(),
-            MAX_ARCHIVE_BYTES,
-            &archive_path,
-        )
-        .await;
+    let outcome = match on_progress {
+        Some(progress) => {
+            client
+                .download_to_file_with_progress(
+                    &options.url,
+                    &ConditionalHeaders::default(),
+                    MAX_ARCHIVE_BYTES,
+                    &archive_path,
+                    progress,
+                )
+                .await
+        }
+        None => {
+            client
+                .download_to_file(
+                    &options.url,
+                    &ConditionalHeaders::default(),
+                    MAX_ARCHIVE_BYTES,
+                    &archive_path,
+                )
+                .await
+        }
+    };
     match outcome {
         Ok(DownloadOutcome::Downloaded(_)) => {}
         Ok(DownloadOutcome::NotModified) => {
@@ -294,6 +323,65 @@ pub fn install_error_message(error: &Error) -> String {
     }
 }
 
+/// 安装后首次自更新使用的参数（ADR 0024 P1）：让 SteamCMD 自检并拉取最新组件后退出。
+pub fn self_update_args() -> &'static [&'static str] {
+    &["+quit"]
+}
+
+/// 在托管安装目录执行一次 `steamcmd +quit`（ADR 0024 P1）。
+pub async fn run_self_update(executable: &Path, cancel: &CancelToken) -> Result<()> {
+    run_process(executable, self_update_args(), cancel, SELF_UPDATE_TIMEOUT).await
+}
+
+/// 启动子进程并等待退出；取消时终止子进程，超时返回失败。错误文案不含可执行文件路径（H12）。
+async fn run_process(
+    program: &Path,
+    args: &[&str],
+    cancel: &CancelToken,
+    timeout: Duration,
+) -> Result<()> {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    if let Some(dir) = program.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        command.current_dir(dir);
+    }
+    let mut child = command.spawn().map_err(|error| Error::SteamCmdInstall {
+        message: format!("无法启动 SteamCMD 自更新进程（{}）", error.kind()),
+    })?;
+    let waited = tokio::select! {
+        () = cancel.cancelled() => {
+            let _ = child.kill().await;
+            return Err(Error::Cancelled);
+        }
+        result = tokio::time::timeout(timeout, child.wait()) => result,
+    };
+    match waited {
+        Err(_) => {
+            let _ = child.kill().await;
+            Err(Error::SteamCmdInstall {
+                message: "SteamCMD 自更新超时".to_string(),
+            })
+        }
+        Ok(Err(error)) => Err(Error::SteamCmdInstall {
+            message: format!("等待 SteamCMD 自更新进程失败（{}）", error.kind()),
+        }),
+        Ok(Ok(status)) if status.success() => Ok(()),
+        Ok(Ok(status)) => Err(Error::SteamCmdInstall {
+            message: format!(
+                "SteamCMD 自更新返回非零退出码（{}）",
+                status
+                    .code()
+                    .map_or_else(|| "信号终止".to_string(), |code| code.to_string())
+            ),
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,27 +495,111 @@ mod tests {
     async fn install_refuses_non_http_url_and_existing_install_without_reinstall() {
         let root = temp_root("guard");
         let destination = root.join("steamcmd");
-        let error = install_steamcmd(SteamCmdInstallOptions {
-            url: "file:///tmp/steamcmd.zip".to_string(),
-            destination: destination.clone(),
-            reinstall: false,
-            cancel: CancelToken::new(),
-        })
+        let error = install_steamcmd(
+            SteamCmdInstallOptions {
+                url: "file:///tmp/steamcmd.zip".to_string(),
+                destination: destination.clone(),
+                reinstall: false,
+                proxy: None,
+                cancel: CancelToken::new(),
+            },
+            None,
+        )
         .await
         .expect_err("非 http(s) 地址应拒绝");
         assert!(error.to_string().contains("http"), "{error}");
 
         fs::create_dir_all(&destination).expect("建托管目录");
         fs::write(destination.join(executable_name()), b"existing").expect("写可执行文件");
-        let error = install_steamcmd(SteamCmdInstallOptions {
-            url: "http://127.0.0.1:1/steamcmd.zip".to_string(),
-            destination: destination.clone(),
-            reinstall: false,
-            cancel: CancelToken::new(),
-        })
+        let error = install_steamcmd(
+            SteamCmdInstallOptions {
+                url: "http://127.0.0.1:1/steamcmd.zip".to_string(),
+                destination: destination.clone(),
+                reinstall: false,
+                proxy: None,
+                cancel: CancelToken::new(),
+            },
+            None,
+        )
         .await
         .expect_err("已安装且未要求重装应拒绝");
         assert!(error.to_string().contains("已安装"), "{error}");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn self_update_runs_quit_once() {
+        assert_eq!(self_update_args(), ["+quit"]);
+    }
+
+    #[tokio::test]
+    async fn run_process_reports_exit_code_and_cancel_without_path() {
+        let root = temp_root("process");
+        let script = root.join("fake-steamcmd");
+        fs::write(&script, b"").expect("写占位文件");
+
+        if cfg!(windows) {
+            let error = run_process(
+                Path::new("cmd"),
+                &["/C", "exit 7"],
+                &CancelToken::new(),
+                Duration::from_secs(10),
+            )
+            .await
+            .expect_err("非零退出码应失败");
+            assert!(error.to_string().contains('7'), "{error}");
+            assert!(!error.to_string().contains("cmd"), "{error}");
+            run_process(
+                Path::new("cmd"),
+                &["/C", "exit 0"],
+                &CancelToken::new(),
+                Duration::from_secs(10),
+            )
+            .await
+            .expect("成功退出码");
+            let missing = root.join("missing-steamcmd");
+            let error = run_process(
+                &missing,
+                &["+quit"],
+                &CancelToken::new(),
+                Duration::from_secs(10),
+            )
+            .await
+            .expect_err("缺失可执行文件应失败");
+            assert!(
+                !error.to_string().contains(&root.display().to_string()),
+                "错误文案不应泄露路径：{error}"
+            );
+        } else {
+            run_process(
+                Path::new("/bin/sh"),
+                &["-c", "exit 0"],
+                &CancelToken::new(),
+                Duration::from_secs(10),
+            )
+            .await
+            .expect("成功退出码");
+            let error = run_process(
+                Path::new("/bin/sh"),
+                &["-c", "exit 7"],
+                &CancelToken::new(),
+                Duration::from_secs(10),
+            )
+            .await
+            .expect_err("非零退出码应失败");
+            assert!(error.to_string().contains('7'), "{error}");
+            let cancel = CancelToken::new();
+            cancel.cancel();
+            let error = run_process(
+                Path::new("/bin/sh"),
+                &["-c", "sleep 5"],
+                &cancel,
+                Duration::from_secs(10),
+            )
+            .await
+            .expect_err("已取消应立即失败");
+            assert!(matches!(error, Error::Cancelled), "{error}");
+        }
         fs::remove_dir_all(&root).ok();
     }
 }

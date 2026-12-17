@@ -19,6 +19,7 @@ use rimsort_core::{
     ToddsConvertedSource, ToddsConvertedState,
 };
 use rimsort_integrations::autodetect::{self, DetectedPaths};
+use rimsort_integrations::cancel::CancelToken;
 use rimsort_integrations::github::DEFAULT_BASE_URL as GITHUB_BASE_URL;
 use rimsort_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
 use rimsort_integrations::steam::availability;
@@ -160,6 +161,11 @@ pub type SteamProbe = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// 拉起 Steam 客户端（默认按平台拉起；测试注入，H14）。
 pub type SteamLauncher = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+/// 安装后执行一次 `steamcmd +quit` 自更新（默认走 integrations；测试注入，H14）。
+pub type SteamCmdSelfUpdateFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+pub type SteamCmdSelfUpdate =
+    Arc<dyn Fn(PathBuf, CancelToken) -> SteamCmdSelfUpdateFuture + Send + Sync>;
 
 /// Steamworks 一次性探测（默认走 `steamworks-worker probe`；测试注入，H14）。
 pub type SteamworksProbe = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
@@ -354,8 +360,10 @@ struct Inner {
     steam_base: RwLock<String>,
     /// SteamCMD 可执行文件覆盖值（CLI / 环境变量 / 测试注入）；`None` 时回退设置与托管目录。
     steamcmd: RwLock<Option<PathBuf>>,
-    /// SteamCMD 托管安装的压缩包地址（测试指向本地 stub；生产按平台取官方地址）。
-    steamcmd_download_url: RwLock<String>,
+    /// SteamCMD 托管安装的压缩包地址覆盖（测试指向本地 stub）；`None` 时按设置、再按平台官方地址。
+    steamcmd_download_url: RwLock<Option<String>>,
+    /// 安装后自更新实现；默认跑 `steamcmd +quit`，测试注入（H14）。
+    steamcmd_self_update: RwLock<SteamCmdSelfUpdate>,
     /// Steam 进程探测；默认读真实进程，测试注入固定值（H14）。
     steam_probe: RwLock<SteamProbe>,
     /// 拉起 Steam 客户端；默认按平台拉起，测试注入（H14）。
@@ -445,9 +453,14 @@ impl AppState {
                 player_log: RwLock::new(None),
                 steam_base: RwLock::new(DEFAULT_BASE_URL.to_string()),
                 steamcmd: RwLock::new(None),
-                steamcmd_download_url: RwLock::new(
-                    rimsort_integrations::steam::install::default_download_url().to_string(),
-                ),
+                steamcmd_download_url: RwLock::new(None),
+                steamcmd_self_update: RwLock::new(Arc::new(|executable, cancel| {
+                    Box::pin(async move {
+                        rimsort_integrations::steam::install::run_self_update(&executable, &cancel)
+                            .await
+                            .map_err(|error| error.to_string())
+                    })
+                })),
                 steam_probe: RwLock::new(Arc::new(availability::is_steam_running)),
                 steam_launcher: RwLock::new(Arc::new(|| {
                     availability::launch_steam().map_err(|error| error.to_string())
@@ -545,11 +558,51 @@ impl AppState {
 
     /// 覆盖 SteamCMD 托管安装使用的压缩包地址（测试指向回环 stub）。
     pub fn set_steamcmd_download_url(&self, url: impl Into<String>) {
-        *write_lock(&self.inner.steamcmd_download_url) = url.into();
+        *write_lock(&self.inner.steamcmd_download_url) = Some(url.into());
     }
 
+    /// 清掉测试覆盖值，回到设置 / 平台默认地址。
+    pub fn clear_steamcmd_download_url(&self) {
+        *write_lock(&self.inner.steamcmd_download_url) = None;
+    }
+
+    /// 解析 SteamCMD 压缩包地址（ADR 0024 P1）：测试覆盖 > 设置 `steamcmd_download_url`
+    /// > 平台官方地址。
     pub fn steamcmd_download_url(&self) -> String {
-        read_lock(&self.inner.steamcmd_download_url).clone()
+        if let Some(url) = read_lock(&self.inner.steamcmd_download_url).clone() {
+            return url;
+        }
+        let settings = self.load_tool_settings();
+        let configured = settings.steamcmd_download_url.trim();
+        if !configured.is_empty() {
+            return configured.to_string();
+        }
+        rimsort_integrations::steam::install::default_download_url().to_string()
+    }
+
+    /// 显式下载代理（设置 `download_proxy`）；空串返回 `None`（跟随系统 / 环境变量）。
+    pub fn download_proxy(&self) -> Option<String> {
+        let settings = self.load_tool_settings();
+        let proxy = settings.download_proxy.trim();
+        (!proxy.is_empty()).then(|| proxy.to_string())
+    }
+
+    /// 注入安装后自更新实现（测试用，H14）。
+    pub fn set_steamcmd_self_update<F>(&self, handler: F)
+    where
+        F: Fn(PathBuf, CancelToken) -> SteamCmdSelfUpdateFuture + Send + Sync + 'static,
+    {
+        *write_lock(&self.inner.steamcmd_self_update) = Arc::new(handler);
+    }
+
+    /// 安装后执行一次 `steamcmd +quit` 自更新。
+    pub async fn run_steamcmd_self_update(
+        &self,
+        executable: PathBuf,
+        cancel: CancelToken,
+    ) -> Result<(), String> {
+        let handler = read_lock(&self.inner.steamcmd_self_update).clone();
+        handler(executable, cancel).await
     }
 
     /// 注入 Steam 进程探测（测试用，H14）。

@@ -68,11 +68,18 @@ pub fn select_asset_name(tag: &str, os: &str, arch: &str) -> Option<String> {
 /// 查询 GitHub 最新 TODDS release 并挑出当前平台资产。
 ///
 /// 失败返回面向用户的简短原因（不含 token / 本机路径）。
-pub async fn latest_release(github_base: &str) -> std::result::Result<ToddsRelease, String> {
+pub async fn latest_release(
+    github_base: &str,
+    proxy: Option<&str>,
+) -> std::result::Result<ToddsRelease, String> {
     let mut config = GitHubConfig::new()
         .with_base_url_str(github_base)
         .map_err(|error| format!("GitHub API 地址无效：{error}"))?;
     config.request_timeout = Duration::from_secs(15);
+    config.proxy = proxy
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
     let client = GitHubClient::new(config).map_err(|error| error.to_string())?;
     let release = client
         .latest_release(RELEASE_OWNER, RELEASE_REPO)
@@ -114,6 +121,8 @@ pub struct ToddsInstallOptions {
     pub destination: PathBuf,
     /// 已存在安装时是否允许整目录替换（更新 / 重装）。
     pub reinstall: bool,
+    /// 显式下载代理（`http://` / `https://`）；`None` 跟随系统 / 环境变量。
+    pub proxy: Option<String>,
     /// 取消令牌（由任务取消 watcher 触发）。
     pub cancel: CancelToken,
 }
@@ -139,7 +148,10 @@ fn install_error(message: impl Into<String>) -> Error {
 ///
 /// 已有安装且 `reinstall = false` 时报错；新包解压、校验并写入版本标记后才替换，
 /// 失败时旧安装保持原样。
-pub async fn install_todds(options: ToddsInstallOptions) -> Result<PathBuf> {
+pub async fn install_todds(
+    options: ToddsInstallOptions,
+    on_progress: Option<&mut crate::steam::install::DownloadProgress<'_>>,
+) -> Result<PathBuf> {
     if !(options.release.download_url.starts_with("https://")
         || options.release.download_url.starts_with("http://"))
     {
@@ -164,17 +176,33 @@ pub async fn install_todds(options: ToddsInstallOptions) -> Result<PathBuf> {
     let config = HttpClientConfig {
         request_timeout: Duration::from_secs(120),
         task_deadline: Duration::from_secs(300),
+        proxy: options.proxy.clone(),
         ..HttpClientConfig::default()
     };
     let client = HttpClient::new(config, options.cancel.clone(), None)?;
-    let outcome = client
-        .download_to_file(
-            &options.release.download_url,
-            &ConditionalHeaders::default(),
-            MAX_ARCHIVE_BYTES,
-            &archive_path,
-        )
-        .await;
+    let outcome = match on_progress {
+        Some(progress) => {
+            client
+                .download_to_file_with_progress(
+                    &options.release.download_url,
+                    &ConditionalHeaders::default(),
+                    MAX_ARCHIVE_BYTES,
+                    &archive_path,
+                    progress,
+                )
+                .await
+        }
+        None => {
+            client
+                .download_to_file(
+                    &options.release.download_url,
+                    &ConditionalHeaders::default(),
+                    MAX_ARCHIVE_BYTES,
+                    &archive_path,
+                )
+                .await
+        }
+    };
     match outcome {
         Ok(DownloadOutcome::Downloaded(_)) => {}
         Ok(DownloadOutcome::NotModified) => {
@@ -418,9 +446,12 @@ mod tests {
             release: release_for("0.4.1"),
             destination: destination.clone(),
             reinstall: false,
+            proxy: None,
             cancel: CancelToken::new(),
         };
-        let error = install_todds(options).await.expect_err("已安装应拒绝");
+        let error = install_todds(options, None)
+            .await
+            .expect_err("已安装应拒绝");
         assert!(error.to_string().contains("已安装"), "{error}");
 
         let options = ToddsInstallOptions {
@@ -431,9 +462,10 @@ mod tests {
             },
             destination,
             reinstall: true,
+            proxy: None,
             cancel: CancelToken::new(),
         };
-        let error = install_todds(options)
+        let error = install_todds(options, None)
             .await
             .expect_err("非 http 地址应拒绝");
         assert!(error.to_string().contains("http"), "{error}");

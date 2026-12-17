@@ -53,10 +53,11 @@ pub async fn install(
         .try_create_exclusive_task("steamcmd_install", &["steamcmd_install"])
         .ok_or_else(|| ApiError::conflict("已有 SteamCMD 安装任务进行中"))?;
     let url = state.steamcmd_download_url();
+    let proxy = state.download_proxy();
     let worker = state.clone();
     let task_id = task.id.clone();
     tokio::spawn(async move {
-        run_install(worker, task_id, url, destination, reinstall).await;
+        run_install(worker, task_id, url, proxy, destination, reinstall).await;
     });
     Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
 }
@@ -65,6 +66,7 @@ async fn run_install(
     state: AppState,
     task_id: String,
     url: String,
+    proxy: Option<String>,
     destination: PathBuf,
     reinstall: bool,
 ) {
@@ -100,19 +102,79 @@ async fn run_install(
         url,
         destination,
         reinstall,
-        cancel,
+        proxy,
+        cancel: cancel.clone(),
     };
-    let result = install::install_steamcmd(options).await;
+    let download_label = start_message;
+    let mut last_percent = 10u8;
+    let mut last_bytes = 0u64;
+    let mut on_progress = |downloaded: u64, total: Option<u64>| match total {
+        Some(total) if total > 0 => {
+            let ratio = downloaded.min(total) as f64 / total as f64;
+            let percent = 10 + (ratio * 70.0).round() as u8;
+            if percent > last_percent {
+                last_percent = percent;
+                state.update_task(
+                    &task_id,
+                    TaskStatus::Running,
+                    Some(percent),
+                    format!("{download_label}（{percent}%）"),
+                );
+            }
+        }
+        _ if downloaded >= last_bytes + 512 * 1024 => {
+            last_bytes = downloaded;
+            state.update_task(
+                &task_id,
+                TaskStatus::Running,
+                Some(last_percent),
+                format!("{download_label}（已下载 {} KiB）", downloaded / 1024),
+            );
+        }
+        _ => {}
+    };
+    let result = install::install_steamcmd(options, Some(&mut on_progress)).await;
     watcher.abort();
 
     match result {
-        Ok(_) => {
-            state.update_task(
-                &task_id,
-                TaskStatus::Succeeded,
-                Some(100),
-                "SteamCMD 安装完成",
-            );
+        Ok(executable) => {
+            if state
+                .update_task(
+                    &task_id,
+                    TaskStatus::Running,
+                    Some(90),
+                    "正在初始化 SteamCMD",
+                )
+                .is_none()
+            {
+                return;
+            }
+            // ADR 0024 P1：安装后执行一次 `steamcmd +quit` 自更新；失败不反向否定安装结果。
+            match state
+                .run_steamcmd_self_update(executable, cancel.clone())
+                .await
+            {
+                Ok(()) => {
+                    state.update_task(
+                        &task_id,
+                        TaskStatus::Succeeded,
+                        Some(100),
+                        "SteamCMD 安装完成",
+                    );
+                }
+                Err(_) if cancel.is_cancelled() => {
+                    state.update_task(&task_id, TaskStatus::Cancelled, None, "已取消");
+                }
+                Err(reason) => {
+                    tracing::warn!(%reason, "SteamCMD 自更新失败，保留已安装版本");
+                    state.update_task(
+                        &task_id,
+                        TaskStatus::Succeeded,
+                        Some(100),
+                        "SteamCMD 安装完成",
+                    );
+                }
+            }
         }
         Err(IntegrationError::Cancelled) => {
             state.update_task(&task_id, TaskStatus::Cancelled, None, "已取消");

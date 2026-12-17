@@ -110,6 +110,8 @@ pub struct GitHubConfig {
     pub retry_base_delay: Duration,
     /// 只给本地 mock 用：允许把 token 发往回环地址。
     pub allow_loopback_credentials: bool,
+    /// 显式下载代理（`http://` / `https://`）；`None` 跟随系统 / 环境变量。
+    pub proxy: Option<String>,
 }
 
 impl Default for GitHubConfig {
@@ -124,6 +126,7 @@ impl Default for GitHubConfig {
             max_retries: 3,
             retry_base_delay: Duration::from_secs(1),
             allow_loopback_credentials: false,
+            proxy: None,
         }
     }
 }
@@ -182,15 +185,25 @@ impl GitHubClient {
                 message: "base_url 必须是 http(s)".to_string(),
             });
         }
-        let http = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder()
             .user_agent(&config.user_agent)
             .timeout(config.request_timeout)
-            .redirect(reqwest::redirect::Policy::limited(10))
-            .build()
-            .map_err(|err| GitHubError::Network {
-                kind: network_kind(&err),
-                message: error_chain(&err),
+            .redirect(reqwest::redirect::Policy::limited(10));
+        if let Some(proxy) = config
+            .proxy
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
+            let proxy = reqwest::Proxy::all(proxy).map_err(|_| GitHubError::Validation {
+                message: "下载代理地址无效".to_string(),
             })?;
+            builder = builder.proxy(proxy);
+        }
+        let http = builder.build().map_err(|err| GitHubError::Network {
+            kind: network_kind(&err),
+            message: error_chain(&err),
+        })?;
         Ok(Self {
             http,
             config,
