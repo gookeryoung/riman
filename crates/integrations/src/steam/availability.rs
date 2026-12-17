@@ -144,7 +144,7 @@ fn launch_steam_windows() -> Result<()> {
 }
 
 /// 常见 Steam 安装位置（HKCU 注册表读取不做，避免额外依赖与命令解析）。
-#[cfg(any(windows, test))]
+#[cfg(windows)]
 fn steam_executable_candidates() -> Vec<std::path::PathBuf> {
     let mut candidates = Vec::new();
     if let Ok(program_files) = std::env::var("ProgramFiles(x86)") {
