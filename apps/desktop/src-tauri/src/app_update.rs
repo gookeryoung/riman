@@ -3,7 +3,9 @@
 //! 只消费 server 已下载并校验的安装包：Windows 启动交互式安装程序，
 //! Linux 把当前 AppImage 原子替换为新包。错误文案固定，不携带本机路径（H12）。
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(any(unix, test))]
+use std::path::PathBuf;
 use std::process::Command;
 
 /// `install_app_update` 成功时的返回值（S0013）。
@@ -84,6 +86,7 @@ fn install_appimage(_prepared: &Path, _appimage: Option<&Path>) -> Result<Instal
 }
 
 /// 在文件路径末尾追加后缀（保留原扩展名，如 `a.AppImage` → `a.AppImage.new`）。
+#[cfg(any(unix, test))]
 pub fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
     name.push(suffix);
