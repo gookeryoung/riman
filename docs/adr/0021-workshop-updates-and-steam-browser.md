@@ -1,6 +1,6 @@
 # ADR 0021：Workshop 更新面板与 Steam 最小浏览器（ADR 0012 P4 子 ADR 之一）
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-17
 Related: ADR 0012（D2 / P4）、ADR 0018（Steam 收尾）、ADR 0019（D5 / D7）、ADR 0020（模组删除）；S0006、S0007
 
@@ -87,7 +87,7 @@ ADR 0012 P4 把「Workshop 更新检查与更新面板、Steam 其余（浏览�
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Proposed，等待人工评审；P0、P1 未开始。
+- 当前阶段：Accepted，等待按 P0 → P1 实施；P0、P1 未开始。
 - 已完成：范围拆分与契约草案（P4 子 ADR 之一）。
-- 下一步：评审通过后按 P0 → P1 实现；P4 其余项另起草子 ADR（Git / GitHub 生命周期与 zip 安装、TODDS 首选项与应用更新）。
+- 下一步：按 P0 → P1 逐步实现并逐项提交；P4 其余项另起草子 ADR（Git / GitHub 生命周期与 zip 安装、TODDS 首选项与应用更新）。
 - 已知坑：内部时间需取目录 mtime 与 ACF `acf_time_updated` 较大值，外部时间优先 aux `external_time_updated` 再回退 ACF；`ModSummary.updated_at` 只是 aux 字段，不能单独用于判定；只读端点读设置须用 `SettingsStore::load_read_only()`；既有下载 / 重新订阅任务运行中会返回 409，面板需提示并允许重试；最小浏览器不要新增加载 Steam 网页的后端请求。
