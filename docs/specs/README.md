@@ -45,6 +45,8 @@
 | [S0008](0008-builtin-dlc.md) | 内置 DLC 与依赖判定 | `Data` 目录扫描、活动列表映射与显示、DLC 依赖判定 | `crates/server/src/instance.rs`、`crates/core/src/mods/about.rs`、`crates/core/src/db/builder.rs` |
 | [S0009](0009-mod-delete.md) | 模组删除契约 | `POST /api/mods/delete` 五个动作、路径白名单、aux / Steam 联动、前端下拉与订阅入口收口 | `crates/core/src/mods/delete.rs`、`crates/server/src/mods_delete.rs`、`apps/desktop/src/lib/modDelete.ts` |
 | [S0010](0010-image-to-dds.md) | 图片转 DDS 契约 | 选中模组 `Textures/` PNG 批量转 DDS、选项与覆盖策略、任务明细、前端入口与弹窗（ADR 0023） | `crates/core/src/textures/mod.rs`、`crates/server/src/textures.rs`、`apps/desktop/src/components/tools/TextureConvertDialog.svelte` |
+| [S0011](0011-steamcmd-tools-status.md) | SteamCMD 外部集成与工具状态 | SteamCMD 安装 / 托管目录、`steamcmd_path` 设置、`GET /api/tools/status`、Steamworks 自动探测与订阅门控、状态栏与集成面板（ADR 0024） | `crates/integrations/src/steam/install.rs`、`crates/server/src/steamcmd.rs`、`crates/server/src/tools.rs`、`apps/desktop/src/components/StatusBar.svelte` |
+| [S0012](0012-settings-availability.md) | 设置页路径与数据库来源可用性 | `availability.json` 快照、`GET/POST /api/settings/availability[/check]`、状态与原因码、探测限速、设置页标签与下拉框内边距（ADR 0026） | `crates/core/src/availability.rs`、`crates/integrations/src/availability.rs`、`crates/server/src/settings_availability.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte` |
 
 ## 什么时候写规格书
 

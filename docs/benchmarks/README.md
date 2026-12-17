@@ -3,35 +3,81 @@
 H3 的三条预算里，扫描与排序由这里的自动化基准守，冷启动到首屏 ≤ 1.2 s 属 GUI 行为，靠
 [发布前冒烟清单](../releases/smoke-checklist.md) 第 1 项手工计时（`docs/releases/`）。
 
+除 H3 外，这里也覆盖领域层典型性能敏感路径：存档解析、外部列表导入匹配、健康检查、
+ModsConfig 解析与渲染、steamDB 读取、Player.log 分析。所有指标都有可执行基准与基线，
+先记录当前值，再按同一口径守回归。
+
 ## 1. 口径
 
 - **三次取中位数**：每个指标跑 `--runs` 次（默认 3），先跑一次预热不计入，避免首轮缺页把中位数抬高；
-- **同机比较**：绝对值只在同一台机器上可比，跨机器的差异用平台判定跳过（见 §5）；
-- **只测领域层**：基准只跑 `crates/core`，不碰 UI 与网络，测量结果不受 Tauri / 前端波动影响。
+- **亚毫秒批量采样**：单次不到 1 ms 的路径（ModsConfig 解析 / 渲染）每次采样重复 50 次，
+  结果折算回单次操作毫秒数，避免时钟粒度与调度噪声误触发 20% 门禁；
+- **同机比较**：绝对值只在同一台机器上可比，跨机器的差异用平台判定跳过（见 §6）；
+- **只测领域层**：基准只跑 `crates/core`，不碰 UI 与网络，测量结果不受 Tauri / 前端波动影响；
+- **合成语料**：不依赖 Steam、真实游戏目录或用户存档；需要落盘的语料（扫描、steamDB、日志）
+  写到系统临时目录并在结束时删除（H14）。
 
 ## 2. 指标
 
-| 指标 | 场景 | 预算（H3） | 当前基线（Windows x64 开发机） |
-|---|---|---|---|
-| `sort.topological.2000` | 2000 个合成模组，链式 `load_after` + 跨段依赖边，拓扑排序 | 300 ms | 28.78 ms |
-| `sort.alphabetical.2000` | 同数据量，纯字母序排序 | 300 ms | 34.43 ms |
-| `scan.cold.2000` | 临时目录里 2000 个模组（每 3 个带 `PublishedFileId.txt`），冷扫描 | 2000 ms | 143.49 ms |
+当前基线见 [`baseline.json`](baseline.json)：2026-12-17 在 Windows x64 参考机
+（Intel Core Ultra 9 285K，Windows 11 10.0.26300）上 `make bench` 实测，release bench profile，
+三次取中位数。
 
-合成数据是刻意的：不依赖 Steam、不依赖真实游戏目录、不联网（H14），因此在 CI 与本地都能跑。
-Linux（WSL Ubuntu / ext4）实测值见 `docs/specs/0005-migration-roadmap.md` §8：扫描 6.9 ms、排序 14.9 / 23.3 ms——
-比 Windows 快一个量级，差异来自文件系统，不是算法。
+| 指标 | 对应环节 | 合成语料 / 测法 | 预算（类型） | 当前基线 |
+|---|---|---|---|---|
+| `sort.topological.2000` | 拓扑排序 | 2000 个合成模组，链式 `loadAfter` + 跨 10 格依赖边 | 300 ms（H3） | 26.16 ms |
+| `sort.alphabetical.2000` | 字母排序 | 同数据量，纯字母序排序 | 300 ms（H3） | 32.77 ms |
+| `scan.cold.2000` | 冷扫描 | 临时目录 2000 个模组，每 3 个带 `PublishedFileId.txt` | 2000 ms（H3） | 85.21 ms |
+| `save.parse.64mib` | `.rws` 存档模组列表解析 | 约 64 MiB 合成存档：`<game>` 里塞满带假 `<modIds>` 的 `<pawn>` 噪声，800 个模组在末尾 `meta`；只计解析，不含读盘 | 200 ms（工程，2.2×基线） | 90.20 ms |
+| `import.resolve.2000` | ModsConfig / 存档导入匹配 | 2000 个已扫模组 × 2000 个 packageId：倒序、混大小写、`_steam` 后缀、重复项与 1 个未安装项 | 30 ms（工程，2.6×基线） | 11.60 ms |
+| `check.report.2000` | 模组健康检查 | 2000 个活动模组：链式 + 跨段 `loadAfter`、`modDependencies`、少量 `incompatibleWith` | 100 ms（工程，2.6×基线） | 38.02 ms |
+| `modsconfig.parse.2000` | 读取激活列表 | 2000 个 `<li>` `activeMods` + `knownExpansions`；批量 50 次折算单次 | 5 ms（工程，6.6×基线） | 0.762 ms |
+| `modsconfig.render.2000` | 写回激活列表 | 同配置渲染完整 XML；批量 50 次折算单次 | 2 ms（工程，8.9×基线） | 0.225 ms |
+| `db.load.steam.10000` | 启动 / 刷新数据库 | 10000 条合成 steamDB，4 空格缩进 JSON 落临时文件后 `load_steam_db` | 50 ms（工程，3.3×基线） | 15.08 ms |
+| `logs.analyze.8mib` | Player.log 分析 | 约 8 MiB / 60000 行，含 Windows、Unix 路径、错误与异常栈；整文件脱敏并分类 | 60 ms（工程，2.5×基线） | 23.59 ms |
 
-## 3. 怎么跑
+**预算类型**：H3 是 [`docs/CONSTRAINTS.md`](../CONSTRAINTS.md) 的硬约束（绝对值，任何平台都判）；
+「工程」是给新增性能敏感环节设的项目护栏，用来尽早拦住数量级退化，不是新的 H 约束。
+工程护栏按参考机基线约 2–3.5 倍取整；亚毫秒路径另留最小绝对余量（5 ms / 2 ms）以容忍跨机噪声。
+调整工程护栏或基线必须按 §6 写清原因，并同步 bench 常量、`baseline.json` 与本表。
+
+## 3. 覆盖说明
+
+选这些环节是因为它们要么有硬预算，要么在真实使用里随数据量线性放大、且出过卡顿：
+
+- **扫描 / 排序**：H3 硬预算，打开模组页与每次排序必走；
+- **存档解析**：`.rws` 主体几十到数百 MB，曾因整份 XML DOM 解析卡死；现走 quick-xml 事件流，
+  只读 `savegame/meta/modIds` 并在读完即返回。基准只测纯解析 CPU，故意在 `<game>` 放同名
+  `<modIds>` 噪声验证不会误收；
+- **导入匹配**：`resolve_import` 把外部 packageId 列表匹配到已扫模组；当前实现按
+  「id × 模组」遍历，2000 × 2000 是列表较大时的主要 CPU 路径；
+- **健康检查**：`check` 汇总依赖、冲突、加载顺序与环，规则合并与排序之外会再跑一遍；
+- **ModsConfig 解析 / 渲染**：启动读取与每次写回排序结果都会走；单次亚毫秒，用批量采样稳定计时；
+- **steamDB 加载**：启动 / 刷新社区库时的主要 CPU 是 JSON 解析，测最常见的 4 空格明文读盘路径；
+- **Player.log 分析**：大日志整文件读入、逐行路径脱敏与分类，耗时随日志行数线性上升。
+
+**不在自动化范围**：首屏、滚动、拖拽（GUI 行为，靠冒烟清单第 1 项或前端性能采样）；Steam / TODDS
+子进程与网络（外部环境波动，属于集成层冒烟）；真实用户存档 / 数据库（H14 不依赖真实数据）。
+
+合成数据是刻意的：因此在 CI 与本地都能跑。Linux（WSL Ubuntu / ext4）历史实测值见
+`docs/specs/0005-migration-roadmap.md` §8：文件系统相关项（扫描）比 Windows 快一个量级，
+差异来自文件系统，不是算法。
+
+## 4. 怎么跑
 
 ```bash
 make bench          # 跑全部基准，结果写到 target/bench/*.json
 make bench-check    # 跑基准 + 和基线比（CI 与发版前用这个）
 ```
 
+当前 `make bench` 依次运行 `sort`、`scan`、`save`、`import`、`check`、`mods_config`、`db`、`logs`
+共 8 个 bench 目标（对应同名的 `target/bench/<kind>.json`）。新增 bench 时要同步
+`crates/core/Cargo.toml` 的 `[[bench]]` 和 `scripts/make.sh` 的 `for bench in ...` 列表。
+
 要单跑某一个，直接调 cargo，但 `--out` 必须给绝对路径：
 
 ```bash
-cargo bench -p rimsort-core --bench sort -- --out "$PWD/target/bench/sort.json" --runs 5
+cargo bench -p rimsort-core --bench save -- --out "$PWD/target/bench/save.json" --runs 5
 ```
 
 cargo 跑 bench 时的工作目录是 **crate 目录**（`crates/core`），相对路径会落到
@@ -39,39 +85,41 @@ cargo 跑 bench 时的工作目录是 **crate 目录**（`crates/core`），相�
 
 `--enforce-budget` 让超预算的基准直接以非零码退出——`make bench-check` 会带上它。
 
-## 4. 结果格式
+## 5. 结果格式
 
-每个 kind 一个文件（`sort.json` / `scan.json`）：
+每个 kind 一个文件（`sort.json` / `scan.json` / `save.json` / ...）：
 
 ```json
 {
   "schema": 1,
-  "kind": "sort",
+  "kind": "save",
   "version": "0.1.0",
   "platform": "windows-x86_64",
   "metrics": [
-    { "name": "sort.topological.2000", "median_ms": 28.776, "budget_ms": 300.0, "samples_ms": [28.674, 29.633, 28.776] }
+    { "name": "save.parse.64mib", "median_ms": 90.200, "budget_ms": 1000.0, "samples_ms": [89.864, 90.200, 90.333] }
   ]
 }
 ```
 
 - `schema` 变化要同时改 `scripts/check-bench.mjs`；
 - `platform` 是 `std::env::consts` 拼出来的 `os-arch`，用于判断能不能比基线；
-- `samples_ms` 保留原始样本，便于复核中位数而不是只信一个数。
+- `samples_ms` 保留原始样本，便于复核中位数而不是只信一个数；批量采样指标记录的是折算后的单次操作毫秒数；
+- `budget_ms` 为 `null` 表示仅记录、不做预算判定。
 
-## 5. 基线与回归门禁
+## 6. 基线与回归门禁
 
 基线在 [`baseline.json`](baseline.json)，由 `node scripts/check-bench.mjs` 使用，判定两件事：
 
-1. **超 H3 预算**：任何平台都判（预算是绝对值）；
+1. **超绝对预算**：任何平台都判（H3 与工程护栏都是绝对值）；
 2. **相对基线退化 > 20%**：只在同平台时判。不同 CPU / CI 机型之间比绝对值会稳定误报，
    误报一次之后所有人都会绕过这道门禁——宁可跨平台只守预算。
 
-`--force` 可以强制跨平台比较，`--tolerance` 调容差，只用于排查，不要写进流水线。
+结果里出现基线没有的新指标也算失败：新增指标要同步更新基线。`--force` 可以强制跨平台比较，
+`--tolerance` 调容差，只用于排查，不要写进流水线。
 
 更新基线的条件（三者之一，并在提交信息里写原因）：
 
-- 有意改变排序 / 扫描算法，且新数值仍满足 H3；
+- 有意改变算法或数据结构，且新数值仍满足对应预算；
 - 换参考机（换机器必须重录，否则之后全是假退化）；
 - 基线本身录错了（例如录基线时机器在跑别的重负载）。
 
@@ -84,8 +132,9 @@ D7 的原话是「相对上一 tag 退化 > 20%」。仓库里只有一个基线
 当前基线录在 Windows x64 开发机上，所以 CI（ubuntu-latest）只守预算；等 Linux CI 上录一份
 稳定基线后，再把该平台的相对退化判定打开。
 
-## 6. 与 ADR 的关系
+## 7. 与 ADR 的关系
 
 - 交付形态与验收口径：[ADR 0009](../adr/0009-delivery-and-acceptance.md)（D7 = 基准固化 + 20% 退化门禁）；
 - 预算数值的硬约束口径：[`docs/CONSTRAINTS.md`](../CONSTRAINTS.md) 的 H3；
+- 存档解析与导入路径：[ADR 0012](../adr/0012-rimsort-parity-roadmap.md)（P1 导入导出）；
 - 手工计时与游戏内验证：[发布前冒烟清单](../releases/smoke-checklist.md)。

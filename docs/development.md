@@ -40,7 +40,7 @@ make preflight          # 环境 + 脏工作区 + 快速门禁
 | `make version` | 打印版本并校验各落点一致 | 发版前 |
 | `make bump` | 升版并同步落点：`make bump V=X.Y.Z` | 发版 |
 | `make scripts-test` | 治理脚本单测 | 改 `scripts/` |
-| `make bench` | 跑性能基准，结果写 `target/bench/*.json` | 改排序 / 扫描 |
+| `make bench` | 跑性能基准，结果写 `target/bench/*.json` | 改 `crates/core` 性能敏感路径（见 [基准口径](benchmarks/README.md)） |
 | `make bench-check` | 基准 + 与 `docs/benchmarks/baseline.json` 比（退化 > 20% 失败） | 发版前 |
 | `make adr` | 只读查看 ADR 阶段 | 找决策 |
 | `make doc-lint` | 文档门禁 | 改文档 |
@@ -82,8 +82,8 @@ rimsort-rs/
 | `RIMSORT_HOME` | 数据根目录（显式根，不做旧根探测与迁移） | 默认根 `~/.rimsort-rs`（见 S0002、ADR 0014） |
 | `RIMSORT_DEV` | `1` 时数据根为 `./data`（不做旧根探测与迁移） | 空 |
 | `RIMSORT_PORT` | `rimsort serve` 端口 | `0`（系统分配） |
-| `RIMSORT_STEAMCMD` | SteamCMD 可执行文件或安装目录（`rimsort serve` / 桌面壳；`--steamcmd` 优先） | 空（下载入口关闭） |
-| `RIMSORT_TODDS` | TODDS 可执行文件或安装目录（`rimsort serve` / 桌面壳；`--todds` 优先） | 空（纹理优化入口关闭） |
+| `RIMSORT_STEAMCMD` | SteamCMD 可执行文件或安装目录（`rimsort serve` / 桌面壳；`--steamcmd` 优先） | 空（走自动识别 / 托管目录 / `settings.json` 的 `steamcmd_path`） |
+| `RIMSORT_TODDS` | TODDS 可执行文件或安装目录（`rimsort serve` / 桌面壳；`--todds` 优先） | 空（走自动识别 / `settings.json` 的 `todds_path`） |
 | `RIMSORT_GITHUB_TOKEN` | GitHub token | 空 |
 | `RUST_LOG` | 日志过滤 | `info` |
 
@@ -117,6 +117,16 @@ cargo run -p rimsort-cli -- serve --instance Default --open
 
 约定：不引入组件库（H2）；新增端点先加 `src/lib/types.ts`；所有请求走 `src/lib/api.ts`。
 
+Steamworks（ADR 0024）：Windows 桌面壳在 `apps/desktop/src-tauri/Cargo.toml` 用
+`cfg(target_os = "windows")` 目标依赖默认启用 `rimsort-server/steamworks`，Linux / macOS 桌面不启用；
+`main.rs` 在启动 Tauri 前分流隐藏子命令 `steamworks-worker <action> [pfid...]`，所以订阅等一次性子进程
+用当前 exe 即可。`packaging/windows/steam_api64.dll`（来自 `steamworks-sys 0.13.0`）由
+`src-tauri/build.rs` 复制到 Cargo profile 目录、由 `tauri.windows.conf.json` 随安装包安装到 exe 旁。
+单独构建 CLI 验证时用 `cargo build -p rimsort-cli --features steamworks`（`crates/cli/build.rs` 在 Windows
+启用 feature 时同样复制 DLL），然后 `rimsort.exe steamworks-worker probe` 应输出
+`RIMSORT_STEAMWORKS_RESULT {"ok":true,...}`；`tauri dev` 运行中会锁住 `target/debug` 的 DLL，验证桌面壳
+改动可用 `cargo check --release --manifest-path apps/desktop/src-tauri/Cargo.toml` 避免文件占用。
+
 ## 8. 打包与版本
 
 版本号只有一处真源：仓库根目录的 `VERSION`。
@@ -137,7 +147,7 @@ cargo run -p rimsort-cli -- serve --instance Default --open
 - 体积按 H1 判定：Windows 安装包 > 25 MB 或 AppImage > 35 MB，脚本直接失败，不发版。
 - 实测体积记录到 `docs/specs/0005-migration-roadmap.md` §8。
 - 便携包不是裸 zip：脚本先拼 staging 目录（exe + `resources/` + `packaging/windows/portable/README.txt`
-  + 根 `LICENSE.md` 拷成的 `LICENSE.txt`）再压缩；随包文件的边界见 `packaging/README.md`。
+  + `steam_api64.dll`（Windows 桌面默认编译 Steamworks 的运行库，ADR 0024）+ 根 `LICENSE.md` 拷成的 `LICENSE.txt`）再压缩；随包文件的边界见 `packaging/README.md`。
 - Windows 安装包（NSIS）的 `bundle.windows.nsis.installMode` 固定为 `perMachine`：装到
   `%ProgramFiles%\RimSort`，需要管理员权限。不能改回 Tauri 默认的 `currentUser`——它装进
   `$LOCALAPPDATA\RimSort`，那里仍是 Python 版 / 旧版的数据目录（默认数据根已改为

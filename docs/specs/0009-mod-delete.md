@@ -35,6 +35,7 @@
 
 ## 3. 删除后联动
 
+- **TODDS 已转换状态**：存在成功删除（`deleted` 非空）时按 `path_hash` 清除 `<root>/todds-converted.json` 记录（含 `delete_dds_only` / `delete_keep_dds`；写失败只记告警，ADR 0025）。
 - **aux 库**：除 `delete_dds_only` 外，删除成功的条目按设置 `aux_db_time_limit` 更新 `dbs/aux.db`：`< 0` 保留、`0` 删除 aux 行及标签关联并清理孤立标签、`> 0` 仅对已有 aux 行标记 `outdated`；写失败只记日志告警，不回滚已删除文件、不影响响应。
 - **SteamCMD 清理**：`mod_type = SteamCmd`、整目录删除且有合法 pfid 的条目，在 `steamcmd_auto_clear_depot_cache = true` 时调用 `acf_ops::purge_mods` 清理 ACF 与 depotcache；ACF 缺失 / 不可解析 / 清理失败写入 `warning`，不回滚删除。
 - **订阅任务**：`delete_unsubscribe` / `delete_resubscribe` 仅对整目录删除成功（`delete` 类语义）且有合法 pfid 的模组收集 pfid（去重保序），在删除与重扫完成后复调 `/api/steam/unsubscribe` 或 `/api/steam/resubscribe` handler 提交任务；成功返回 `subscription_task_id`，提交失败把原因追加进 `warning`，删除结果仍保留。
@@ -66,6 +67,7 @@
 - 类型见 `apps/desktop/src/lib/types.ts`：`ModDeleteAction`、`ModDeleteRequest`、`ModDeleteFailure`、`ModDeleteResult`；`api.ts` 提供 `deleteMods`，`mockApi.ts` 提供同形模拟，`lib/stores/mods.svelte.ts` 暴露 `deleteMods` 动作。
 - 动作元数据与结果文案集中在 `apps/desktop/src/lib/modDelete.ts`（标签 / 说明 / 确认文案 / 结果 toast）；`ModsPage.svelte` 顶部操作栏在「清空」左侧新增「删除模组」下拉菜单，列出五个选项（`delete_unsubscribe` 前有分隔线），选中 ≥ 1 个模组且非只读 / 非阻塞时可用；选择动作后先二次确认，确认后调 `POST /api/mods/delete`，按结果刷新列表与计数、清理详情缓存并弹出结果 toast（含跳过官方内容、失败原因、订阅任务已提交、告警）。
 - 模组列表只呈现已订阅 / 已安装模组，因此右键菜单（`ModList.svelte`）与详情抽屉（`DetailDrawer.svelte`）移除「订阅」入口，只保留「取消订阅 / 重新订阅」；「订阅」仅在合集导入结果等未安装条目列表（`ModListIoDialog.svelte`）保留。
+- 检查结果弹窗（`CheckDialog.svelte`）的「模组完整性」分类支持勾选 `invalid_mods` 条目后清理（全选 / 取消全选、二次确认、只读禁用）：调用 `POST /api/mods/delete` 的 `delete` 动作直接删除所选模组目录，不要求有效 `published_file_id`，也不联动 Steam 取消订阅，避开 `delete_unsubscribe` 的 Workshop 编号门控；清理成功后自动重新请求 `GET /api/check` 并保留仍有效的勾选。
 
 ## 7. 测试
 

@@ -52,6 +52,9 @@ Windows 安装包（NSIS）仍用 `perMachine` 装到 `%ProgramFiles%\RimSort`�
 | `instances.lock` | 单实例锁（操作系统文件锁，不是「文件存在即锁定」） | 启动时 |
 | `cache/steam/` | WebAPI 缓存 | 集成层 |
 | `cache/todds.txt` | TODDS 每次运行前重写的路径列表（每行一个目录，最后作为位置参数传给 todds） | server |
+| `todds/` | 托管 TODDS 安装目录（`POST /api/todds/install` 写入 `todds(.exe)` 与 `.rimsort-version` 版本标记；ADR 0024） | 外部集成 |
+| `todds-converted.json` | TODDS 已转换模组状态（`schema_version`、`mods` 按 `path_hash` 记录 `package_id` / `published_file_id` / 指纹 / 时间；full 迁移随根复制，config 不复制；ADR 0025） | 转换 / clean / 删除 / 更新 / 安装 / Steam 入口 |
+| `availability.json` | 设置页路径与数据库来源可用性快照（`schema_version`、`paths` / `sources` 各条目只存配置指纹、状态码、原因码、`checked_at`；full 迁移随根复制，config 不复制；ADR 0026 / S0012） | `POST /api/settings/availability/check` |
 | `logs/` | 运行日志，按天滚动；不迁移、不备份（ADR 0014） | 运行时 |
 
 ## 2. 环境变量
@@ -135,6 +138,8 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 `Disabled` 不校验其它字段（保留原值）。校验只做形状检查，不联网、不检查文件存在；只读设置返回 `409`，失败消息带字段名且不回显 URL 凭据。
 任意外部字段变化落盘后触发 `mods_changed`（`active` / `inactive`），刷新列表提示。
 
+**可用性快照**（ADR 0026 / S0012）：`<root>/availability.json` 保存最近一次路径与来源检测结果（`schema_version: 1`，`paths` / `sources` 条目仅含配置指纹、`state`、`reason?`、`checked_at` Unix 秒，不存路径 / URL / 仓库地址）；`state` 取 `available` / `unavailable` / `disabled` / `unset` / `unknown`（`unknown` 不落盘），超过 60 秒 TTL 标 `stale`，指纹失配或坏文件降级为 `unknown`；`GET /api/settings/availability` 只读不联网，`POST /api/settings/availability/check` 重检并原子写回。
+
 ### 3.3 排序与规则
 
 | 字段 | 类型 | 默认 | 说明 |
@@ -163,9 +168,10 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 
 | 字段 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `steam_apikey` | string | `""` | 32 位十六进制；UI 掩码 |
-| `steamcmd_validate_downloads` | bool | true | 下载后校验 |
-| `steamcmd_delete_before_update` | bool | false | 更新前删除旧内容 |
+| `steam_apikey` | string | `""` | 32 位十六进制；**只写**：`PATCH /api/settings` 可传、`SettingsSummary` / 响应不回显（H12）；trim、≤ 256 字符、禁控制字符、非空恰好 32 字符、空串清除，错误不回显值（ADR 0024） |
+| `steamcmd_validate_downloads` | bool | true | 下载后校验（经 `GET / PATCH /api/settings` 读写） |
+| `steamcmd_delete_before_update` | bool | false | 更新前删除旧内容（经 `GET / PATCH /api/settings` 读写） |
+| `steamcmd_path` | string | `""` | SteamCMD 可执行文件或安装目录（ADR 0024）；trim 后非空优先于自动识别且不静默回退；`PATCH` 校验 ≤ 2048 字符且禁 `\0\r\n`；空值走自动识别（实例目录 → 托管目录 `<数据根>/steamcmd/` → 其他实例 → 旧数据根 → PATH → Windows 常见目录） |
 | `github_username` | string | `""` | PR 用 |
 | `github_token` | string | `""` | 迁移期兼容；成功写入 keyring 后由设置模块置空。迁移时间字段 `token_migrated_at` 随设置模块接线（ADR 0006 D3） |
 | `github_update_check_enabled` | bool | true | 应用更新检查 |
@@ -173,8 +179,9 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 | `text_editor_location` | string | `""` | 外部编辑器 |
 | `text_editor_folder_arg` | string | `""` | 编辑器目录参数 |
 | `text_editor_file_arg` | string | `""` | 编辑器文件参数 |
-| `todds_preset` | string | `"optimized"` | TODDS 预设：`optimized` / `clean` / `custom`（其他值按 optimized） |
-| `todds_custom_command` | string | `""` | 自定义命令（shell 风格分词） |
+| `todds_path` | string | `""` | TODDS 可执行文件或安装目录（ADR 0024）；trim 后非空优先于自动识别且不静默回退；`PATCH` 校验 ≤ 2048 字符且禁 `\0\r\n`；空值走自动识别（随包目录 → 实例 `todds/` → `<数据根>/todds/` → 旧数据根 → Windows 常见安装目录 → PATH） |
+| `todds_preset` | string | `"optimized"` | TODDS 预设：`optimized` / `custom`（`PATCH` 只接受这两个值；`clean` 由 `POST /api/todds/run { action: "clean" }` 强制使用） |
+| `todds_custom_command` | string | `""` | 自定义命令（shell 风格分词）；`PATCH` trim、≤ 2048 字符、禁 `\0\r\n` |
 | `todds_active_mods_target` | bool | true | `true` 只处理激活模组目录；`false` 处理当前实例的 `local_folder` 与 `workshop_folder` |
 | `todds_dry_run` | bool | false | 传 `-v -dr` 试运行，不实际写盘 |
 | `todds_overwrite` | bool | false | optimized 预设用 `-o` 覆盖已有 DDS，否则 `-on` |
@@ -241,11 +248,17 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 | `instance_folder_override` | string | `""` | 实例目录覆盖 |
 | `initial_setup` | bool | true | 首次设置标记 |
 
-**SteamCMD 可执行文件**不进 `settings.json`：由 `rimsort serve --steamcmd <路径>` 或环境变量
-`RIMSORT_STEAMCMD`（桌面壳读同一变量）注入 `AppState`；路径可以是可执行文件，也可以是含
-`steamcmd.exe` / `steamcmd.sh` 的安装目录。未配置或文件不存在时 `GET /api/steam/status` 的
-`download = false`，下载入口隐藏（ADR 0005 I1 / H19）；下载参数只用
-`steamcmd_validate_downloads` / `steamcmd_delete_before_update`。
+**SteamCMD / TODDS 可执行文件**解析优先级（ADR 0024，见 S0011）：`rimsort serve --steamcmd <路径>` / `--todds <路径>`
+或环境变量 `RIMSORT_STEAMCMD` / `RIMSORT_TODDS`（桌面壳读同一变量）注入 `AppState` > `settings.json` 的
+`steamcmd_path` / `todds_path`（可执行文件或安装目录；非空即用，文件不存在也不回退自动识别）> 自动识别。
+SteamCMD 自动识别顺序：当前实例 `<实例目录>/steamcmd/` 与 `steamcmd_install_path[/steamcmd]` → 托管目录
+`<数据根>/steamcmd/`（`Paths::steamcmd_dir()`）→ `<数据根>/instances/*/steamcmd/` → 旧版数据根实例 / 根 →
+PATH → Windows 常见 Steam / SteamCMD 目录。TODDS 自动识别顺序：随包 `todds/` / `resources/todds/` → 当前实例
+`todds/` 与 `steamcmd_install_path/todds/` → `<数据根>/todds/` → 旧版数据根实例 / 根 → Windows 常见 RimSort
+安装目录 → PATH。每次解析现读当前 `settings.json`（读取失败退回默认设置继续探测；H12：状态端点不回显路径）。
+托管安装走 `POST /api/steamcmd/install`，只写托管目录；未检测到 SteamCMD 时
+`GET /api/steam/status` 的 `download = false`，下载入口禁用（ADR 0005 I1 / H19）；下载参数只用
+`steamcmd_validate_downloads` / `steamcmd_delete_before_update`。TODDS 托管安装 / 更新走 `POST /api/todds/install`，只写 `<数据根>/todds/`（见 S0011），不修改 `todds_path`。
 
 **启动自动填充**（`crates/server/src/instance.rs::bootstrap`，探测实现在 `crates/integrations/src/autodetect.rs`）：
 当前实例的 4 个路径字段有空值且设置不是只读模式时，按平台探测 RimWorld 路径并写回 `settings.json`
@@ -277,8 +290,8 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMSORT_GITHUB_TOKEN`**，避免环
 `PATCH /api/settings` 的 P0 / P1 白名单字段
 （排序 / 扫描 5 开关、`run_args`、`launch_via_steam_protocol`、`auto_run_todds_before_launch`、
 `backup_saves_on_launch`、`auto_backup_retention_count`、`max_backups`、`clear_moves_dlc`、
-`steamcmd_auto_clear_depot_cache`、`steam_client_integration`、`steam_mods_update_check`，以及 20 个 `external_*` 字段）的落盘位置与校验
-见 S0006；`run_args` / `launch_via_steam_protocol` / `steam_client_integration` / `steamcmd_auto_clear_depot_cache` 写当前活动实例（无当前实例且值非默认时 `409`），`steam_mods_update_check` 写顶层全局设置。设置页「数据库来源」分组用五张卡编辑 20 个外部字段（来源下拉四选一，按来源显示 URL / Git 仓库 / 本地文件路径输入；`Disabled` 只显示说明），保存走同一 `PATCH /api/settings`。
+`steamcmd_auto_clear_depot_cache`、`steam_client_integration`、`steam_mods_update_check`、`steamcmd_path` / `steamcmd_validate_downloads` / `steamcmd_delete_before_update`、`todds_path` / `todds_preset` / `todds_custom_command` / `todds_active_mods_target` / `todds_dry_run` / `todds_overwrite` / `auto_delete_orphaned_dds`、只写 `steam_apikey`，以及 20 个 `external_*` 字段）的落盘位置与校验
+见 S0006；`steamcmd_path` 等 3 个 SteamCMD 字段、7 个 TODDS 字段与 `steam_apikey` 写顶层全局设置（`SettingsSummary` / `PATCH` 同名字段，校验见 S0011；`steam_apikey` 只写不回显），`run_args` / `launch_via_steam_protocol` / `steam_client_integration` / `steamcmd_auto_clear_depot_cache` 写当前活动实例（无当前实例且值非默认时 `409`），`steam_mods_update_check` 写顶层全局设置。设置页「数据库来源」分组用五张卡编辑 20 个外部字段（来源下拉四选一，按来源显示 URL / Git 仓库 / 本地文件路径输入；`Disabled` 只显示说明），保存走同一 `PATCH /api/settings`。
 
 运行时切换当前实例走 `GET /api/instances` 与 `POST /api/instances/switch`（ADR 0011）：切换只改
 `current_instance` / `current_instance_path`（走 `SettingsStore::save_with_backup`，备份落 `backups/settings/`）

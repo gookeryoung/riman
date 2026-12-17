@@ -169,6 +169,14 @@
 > Cargo 项目加 `[profile.release] strip = "symbols"`（去掉约 8 MB 符号表）；同步修复 Linux 专属
 > `availability.rs::run_status` 的按值 / `&mut` 编译错误。实测 Tauri 默认 AppImage 87.98 MiB →
 > **36,325,880 B（34.6 MiB，≤ 35 MB）**，deb **8,574,516 B（8.18 MiB）**；AppImage 在 Xvfb 下扫描 2000 模组存活。
+>
+> 2026-12-17 扩展性能基准（Windows x64，Intel Core Ultra 9 285K，Windows 11 10.0.26300；`make bench`
+> 三次中位数，口径与设计见 `docs/benchmarks/README.md`）：H3 三项为冷扫描 85.21 ms、拓扑排序 26.16 ms、
+> 字母排序 32.77 ms；新增领域层敏感路径基线为存档解析（64 MiB 合成 `.rws`）90.20 ms、导入匹配
+> （2000×2000）11.60 ms、健康检查（2000 活动模组）38.02 ms、ModsConfig 解析 / 渲染 0.762 / 0.225 ms、
+> steamDB 读取（10000 条）15.08 ms、Player.log 分析（约 8 MiB）23.59 ms。基线同步写入
+> `docs/benchmarks/baseline.json`（`recorded_at` 2026-12-17），8 个 bench 目标由 `make bench` 统一执行。
+
 ## 9. 交付物清单
 
 | 交付物 | 位置 | 状态 |

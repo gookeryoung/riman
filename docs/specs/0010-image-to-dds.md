@@ -13,16 +13,18 @@
 - body 严格 `{ ids: string[], options?: { format?, mipmaps?, fix_size?, overwrite? } }`；`ids` 为已扫描模组 `path_hash` 列表（字符串、非空、去重保序），未知字段或类型不符 `400 invalid_request`。传入本地文件 / 目录路径、文件名或不存在的 id 一律按未知 id `404 not_found` 处理，不读取该路径；请求体不接受文件内容或上传字段。
 - `options` 缺省 `{ format: "auto", mipmaps: true, fix_size: true, overwrite: "skip" }`。
 - `format` 只接受 `auto` / `bc1` / `bc7`（TODDS 不支持 BC3）；`overwrite` 只接受 `skip` / `overwrite` / `rename`；`mipmaps` / `fix_size` 必须为布尔值。
-- 校验顺序（所有拒绝都不创建任务、不创建暂存目录、不写目标）：字段 / 选项 `400 invalid_request` → 设置只读 `409 conflict` → TODDS 不可用 `400` → 任一 id 不存在 `404 not_found` → 任一为官方内容（`ModType::Ludeon` 或 `ludeon.rimworld*` 包）`400` → 没有可转换 PNG 或全部候选被跳过 `400` → 已有未终态 `todds` / `texture_convert` 任务 `409 conflict`。
+- 校验顺序（所有拒绝都不创建任务、不创建暂存目录、不写目标）：字段 / 选项 `400 invalid_request` → 设置只读 `409 conflict` → TODDS 不可用 `400 invalid_request` → 任一 id 不存在 `404 not_found` → 已有未终态 `todds` / `texture_convert` 任务 `409 conflict`。
+- 官方内容（`ModType::Ludeon` 或 `ludeon.rimworld*` 包）跳过并记入 `skipped`（`{ id, file: "", reason: "official_expansion" }`）；没有可转换 PNG、全部候选被跳过（如目标 DDS 已存在且 `overwrite = skip`）或所选全部为官方内容都不算错误：仍创建任务并立即以 `succeeded` 结束（`converted = 0`，保留 `skipped` 明细，`failed = []`）。
 - 成功返回 `202 { task_id }`，任务 `kind = "texture_convert"`，与 `kind = "todds"` 互斥，可经 `POST /api/tasks/{id}/cancel` 取消。
 
 ## 转换规则
 
 - 只读取 `<模组>/Textures/`（目录名大小写不敏感）内的 PNG；`About/Preview.png`、模组根目录其他 PNG 与非 PNG 文件不参与；不跟随符号链接（目录 / 文件都忽略）。
 - 目标为源 PNG 同目录同名 `.dds`。`overwrite = skip` 遇已存在目标记 `skipped[].reason = "exists"`；`overwrite` 覆盖；`rename` 依次尝试 `stem_1.dds`、`stem_2.dds`…（最多 1000 个，兜底 `stem_new.dds`）。目标是符号链接或目录时记 `skipped[].reason = "not_allowed"`。
+- 已转换标记（ADR 0025）：本次该模组成功写回 `converted >= 1` 且无 `failed` 条目时写入 `<root>/todds-converted.json`（任务因其他模组失败仍标记成功模组）；仅 skipped / `converted = 0` / 有 failed 不改已有记录；官方内容永不标记；标记写回先于任务终态更新。
 - 任务开始后在 `<root>/cache/texture-convert/<task_id>/` 建立隔离暂存目录：每个待转换 PNG 复制为 `jobs/<index>/texture.png`，TXT 路径列表写暂存目录后交给 TODDS（`-f BC1 -af BC7` / `BC1+BC1` / `BC7+BC7`、`-o -vf`、可选 `-fs`、关闭 mipmap 时 `-nm`、`-p -t <list>`）。成功后检查 `jobs/<index>/texture.dds`，通过同目录临时文件 + rename 原子替换到目标；源 PNG 永不修改。成功 / 失败 / 取消都清理暂存目录；取消由每 150ms 轮询 `task_is_active` 触发并杀掉 TODDS 子进程。
-- 终态 `detail = { converted, skipped: [{ id, file, reason }], failed: [{ id, file, reason }] }`：`id` 为模组 `path_hash`，`file` 为模组内相对路径（`/` 分隔），原因码仅 `exists` / `not_allowed` / `encode_failed` / `io_error`。`converted` 为成功写回文件数；有 `failed` 时任务状态为 `failed`，其余成功文件保留并计入 `converted`；全部成功时状态 `succeeded / progress = 100`。
-- 成功消息：无跳过时为 `图片转 DDS 完成：N 个文件`，有跳过时为 `图片转 DDS 完成：N 个文件（跳过 M 个）`；失败消息不含 TODDS 原始输出尾部，只保留固定原因或退出码。`message` 与 `detail` 不含真实绝对路径（H12）。
+- 终态 `detail = { converted, skipped: [{ id, file, reason }], failed: [{ id, file, reason }] }`：`id` 为模组 `path_hash`，`file` 为模组内相对路径（`/` 分隔；模组级跳过条目 `file = ""`），`skipped[].reason` 取 `exists` / `not_allowed` / `official_expansion`，`failed[].reason` 取 `encode_failed` / `io_error`。官方内容（`ModType::Ludeon` 或 `ludeon.rimworld*` 包）默认跳过，不扫描、不写盘，每个官方模组记一条 `skipped`（`reason = "official_expansion"`）。`converted` 为成功写回文件数；有 `failed` 时任务状态为 `failed`，其余成功文件保留并计入 `converted`；全部成功时状态 `succeeded / progress = 100`。无待转换文件（`jobs` 为空）时任务直接 `succeeded / progress = 100`，`converted = 0`、`failed = []`，不创建暂存目录、不调用 TODDS。
+- 成功消息：无跳过时为 `图片转 DDS 完成：N 个文件`，有跳过时为 `图片转 DDS 完成：N 个文件（跳过 M 个）`（`M` 为 `skipped` 条目数，含官方内容模组级条目）；无待转换文件且 `skipped` 为空时消息为 `所选模组没有可转换的 PNG 纹理（仅处理 Textures/ 目录下的 PNG）`，无待转换文件且 `skipped` 非空时为 `图片转 DDS 完成：0 个文件（跳过 M 个）`（存在 `exists` / `not_allowed` 跳过时追加 `，目标 DDS 已存在或不可覆盖，可调整覆盖策略`）。失败消息不含 TODDS 原始输出尾部，只保留固定原因或退出码。`message` 与 `detail` 不含真实绝对路径（H12）。
 
 ## 错误与门控
 
@@ -34,6 +36,6 @@
 ## 前端契约
 
 - `ModsPage.svelte` 顶部操作栏的「更多」菜单提供「图片转 DDS」入口：选中 ≥ 1 个模组、非只读、无运行中任务时可用（否则置灰并给出 `no_selection` / `readonly` 提示）。入口只存在于模组页，不提供任意图片操作入口；弹窗无文件选择器、拖拽或上传，仅处理请求传入的已扫描模组。
-- `TextureConvertDialog.svelte`：打开时调用 `GET /api/todds/status`，加载中显示提示，`available = false` 时禁用提交并提示用 `--todds` / `RIMSORT_TODDS` 配置；表单含格式（`auto` / `bc1` / `bc7`）、目标 DDS 存在时（`skip` / `overwrite` / `rename`）、生成 mipmap、尺寸补齐到 4 的倍数（`-fs`）四个选项；提交调用 `runTextureConvert`（`POST /api/textures/convert`），成功 toast「已提交图片转 DDS 任务」并关闭，失败在对话框内展示服务端错误。
+- `TextureConvertDialog.svelte`：打开时调用 `GET /api/todds/status`，加载中显示提示，`available = false` 时禁用提交并提示用 `--todds` / `RIMSORT_TODDS` 配置；说明文案注明官方内容（本体 / DLC）默认跳过；表单含格式（`auto` / `bc1` / `bc7`）、目标 DDS 存在时（`skip` / `overwrite` / `rename`）、生成 mipmap、尺寸补齐到 4 的倍数（`-fs`）四个选项；提交调用 `runTextureConvert`（`POST /api/textures/convert`），成功 toast「已提交图片转 DDS 任务」并关闭，失败在对话框内展示服务端错误。
 - 类型（`types.ts`）：`TextureConvertFormat`、`TextureOverwritePolicy`、`TextureConvertOptions`、`TextureConvertRequest`、`TextureConvertEntry`、`TextureConvertDetail`（并入 `TaskDetail`）；任务 `kind = "texture_convert"` 的显示名为「图片转 DDS」。`api.ts` 新增 `runTextureConvert`，`mockApi.ts` 提供同形校验与任务模拟。
 - 中文 / 英文 i18n 文案位于 `apps/desktop/src/lib/i18n/{zh,en}.ts` 的 `mods.texture_convert.*` 与 `task.kind.texture_convert`。
