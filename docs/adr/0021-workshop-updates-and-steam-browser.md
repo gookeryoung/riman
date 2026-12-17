@@ -1,6 +1,6 @@
 # ADR 0021：Workshop 更新面板与 Steam 最小浏览器（ADR 0012 P4 子 ADR 之一）
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-17
 Related: ADR 0012（D2 / P4）、ADR 0018（Steam 收尾）、ADR 0019（D5 / D7）、ADR 0020（模组删除）；S0006、S0007
 
@@ -81,13 +81,13 @@ ADR 0012 P4 把「Workshop 更新检查与更新面板、Steam 其余（浏览�
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `crates/core/src/mods/updates.rs`、`crates/server/src/steam.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/WorkshopUpdatesDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/workshopUpdates.ts` | `crates/core/src/mods/updates.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/workshopUpdates.test.ts` | `f582ca8` |
-| P1 | 未开始 | `apps/desktop/src/lib/steamUrl.ts`、`apps/desktop/src/components/tools/SteamBrowserDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte` | `apps/desktop/src/lib/steamUrl.test.ts` | — |
+| P1 | 已落地 | `apps/desktop/src/lib/steamUrl.ts`、`apps/desktop/src/components/tools/SteamBrowserDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `apps/desktop/src/lib/steamUrl.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | `13d5084` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 已落地（`f582ca8`）；P1 未开始。
-- 已完成：范围拆分与契约草案；P0 可更新判定纯函数、`GET /api/steam/workshop/updates`、更新面板与既有下载 / 重新订阅 / 删除接线、类型 / mock / i18n 与规格书。
-- 下一步：实施 P1（`steamUrl` 解析、Steam 最小浏览器弹窗与 ModsPage 入口），完成后回填本 ADR 为 Implemented；P4 其余项另起草子 ADR（Git / GitHub 生命周期与 zip 安装、TODDS 首选项与应用更新）。
-- 已知坑：内部时间需取目录 mtime 与 ACF `acf_time_updated` 较大值，外部时间优先 aux `external_time_updated` 再回退 ACF；`ModSummary.updated_at` 只是 aux 字段，不能单独用于判定；只读端点读设置须用 `SettingsStore::load_read_only()`；既有下载 / 重新订阅任务运行中会返回 409，面板需提示并允许重试；最小浏览器不要新增加载 Steam 网页的后端请求。
+- 当前阶段：Implemented，P0（`f582ca8`）与 P1（`13d5084`）均已落地。
+- 已完成：范围拆分与契约草案；P0 可更新判定纯函数、`GET /api/steam/workshop/updates`、更新面板与既有下载 / 重新订阅 / 删除接线、类型 / mock / i18n 与规格书；P1 `steamUrl` 本地解析（裸 ID / `sharedfiles` / `workshop`，去重保序、非法拒绝、其他社区链接仅外链打开）、`SteamBrowserDialog`（打开外链、累积下载列表、合集导入、重新订阅，写动作二次确认，能力不足 / 只读禁用并解释原因）、ModsPage 入口与中英文案、S0007 更新。
+- 下一步：为 P4 其余项另起草子 ADR（Git / GitHub 生命周期与 zip 安装、TODDS 首选项、应用更新下载替换），并推进 ADR 0012 P5。
+- 已知坑：内部时间需取目录 mtime 与 ACF `acf_time_updated` 较大值，外部时间优先 aux `external_time_updated` 再回退 ACF；`ModSummary.updated_at` 只是 aux 字段，不能单独用于判定；只读端点读设置须用 `SettingsStore::load_read_only()`；既有下载 / 重新订阅任务运行中会返回 409，面板需提示并允许重试；最小浏览器不要新增加载 Steam 网页的后端请求；合集导入依赖当前输入恰好解析出一个无拒绝 / 无外链的 pfid；前端暂无组件测试框架，交互门控由纯函数单测与 api / mock 测试覆盖。
