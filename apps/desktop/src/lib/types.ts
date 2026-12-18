@@ -841,6 +841,29 @@ export interface ConfigBackupList {
   items: ConfigBackup[];
 }
 
+/** 备份 `activeMods` 与当前激活列表的单条差异（ADR 0036 P1）。 */
+export interface ConfigBackupDiffItem {
+  /** 当前已安装模组的 path_hash；未安装时为 null。 */
+  id: string | null;
+  package_id: string;
+  name: string;
+  installed: boolean;
+}
+
+/** `GET /api/mods/config-backup-diff` 响应：恢复前差异预览（只读）。 */
+export interface ConfigBackupDiff {
+  id: string;
+  added_count: number;
+  removed_count: number;
+  moved_count: number;
+  /** 备份有而当前未激活（恢复后将启用），最多 50 条。 */
+  added: ConfigBackupDiffItem[];
+  /** 当前激活而备份没有（恢复后将停用），最多 50 条。 */
+  removed: ConfigBackupDiffItem[];
+  /** 两边都有但位置变化，最多 50 条。 */
+  moved: ConfigBackupDiffItem[];
+}
+
 /** 数据根来源（ADR 0014）。 */
 export type RootSource = "env" | "dev" | "default" | "fallback";
 

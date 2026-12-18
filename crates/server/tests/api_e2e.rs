@@ -2334,6 +2334,146 @@ async fn config_restore_rejects_bad_requests() {
 }
 
 #[tokio::test]
+async fn config_backup_diff_previews_restore_changes() {
+    let (root, fixture) = restore_fixture("config-backup-diff");
+    std::fs::write(
+        &fixture.mods_config,
+        "<ModsConfigData><version>1.5</version><activeMods><li>a</li></activeMods><knownExpansions /></ModsConfigData>",
+    )
+    .expect("写当前配置");
+    std::fs::write(
+        fixture.backup_dir.join("ModsConfig-1700000000.xml"),
+        r#"<ModsConfigData>
+  <version>1.4.0000</version>
+  <activeMods>
+    <li>Ludeon.RimWorld</li>
+    <li>Beta.Two</li>
+    <li>Gamma.Three</li>
+    <li>Alpha.One</li>
+    <li>ghost.mod</li>
+  </activeMods>
+  <knownExpansions />
+</ModsConfigData>
+"#,
+    )
+    .expect("写备份");
+    std::fs::write(fixture.backup_dir.join("broken.xml"), "<broken").expect("写坏备份");
+    std::fs::write(
+        fixture.backup_dir.join("empty.xml"),
+        "<ModsConfigData><version>1.5</version><activeMods /><knownExpansions /></ModsConfigData>",
+    )
+    .expect("写空备份");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed("C:/mods/Core", "Ludeon.RimWorld", "Core", true),
+        listed("C:/mods/Alpha", "Alpha.One", "Alpha", true),
+        listed("C:/mods/Beta", "Beta.Two", "Beta", true),
+        listed("C:/mods/Gamma", "Gamma.Three", "Gamma", true),
+        listed("C:/mods/Delta", "Delta.Four", "Delta", true),
+    ]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/mods/Core"),
+        PathBuf::from("C:/mods/Gamma"),
+        PathBuf::from("C:/mods/Beta"),
+        PathBuf::from("C:/mods/Delta"),
+    ]);
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: fixture.config_dir.clone(),
+        mods_config: fixture.mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        get_with_token("/api/mods/config-backup-diff?id=ModsConfig-1700000000.xml"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "响应：{body}");
+    assert_eq!(body["id"], "ModsConfig-1700000000.xml");
+    // 备份有、当前未激活：已安装的 Alpha 与未安装的 ghost。
+    assert_eq!(body["added_count"], 2, "{body}");
+    let added = body["added"].as_array().expect("added");
+    assert_eq!(added[0]["package_id"], "Alpha.One");
+    assert_eq!(added[0]["name"], "Alpha");
+    assert_eq!(added[0]["installed"], true);
+    assert!(added[0]["id"].is_string(), "已安装模组应带 id：{body}");
+    assert_eq!(added[1]["package_id"], "ghost.mod");
+    assert_eq!(added[1]["installed"], false);
+    assert!(added[1]["id"].is_null(), "未安装模组不应带 id：{body}");
+    // 当前激活、备份没有：Delta。
+    assert_eq!(body["removed_count"], 1, "{body}");
+    assert_eq!(body["removed"][0]["package_id"], "Delta.Four");
+    assert_eq!(body["removed"][0]["name"], "Delta");
+    assert_eq!(body["removed"][0]["installed"], true);
+    // 共有的 Core/Beta/Gamma 中 Beta 与 Gamma 位置互换。
+    assert_eq!(body["moved_count"], 2, "{body}");
+    let moved: Vec<&str> = body["moved"]
+        .as_array()
+        .expect("moved")
+        .iter()
+        .filter_map(|item| item["package_id"].as_str())
+        .collect();
+    assert_eq!(moved, ["Beta.Two", "Gamma.Three"]);
+
+    let text = body.to_string();
+    assert!(
+        !text.contains(&root.display().to_string()) && !text.contains("mods_config"),
+        "差异预览不得包含绝对路径或目录：{text}"
+    );
+
+    let (status, reply) = call(app.clone(), get_with_token("/api/mods/config-backup-diff")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "缺 id 响应：{reply}");
+    assert_eq!(reply["code"], "invalid_request");
+    let (status, reply) = call(
+        app.clone(),
+        get_with_token("/api/mods/config-backup-diff?id=..%2FModsConfig-1.xml"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "非法 id 响应：{reply}");
+    assert_eq!(reply["code"], "invalid_request");
+    let (status, reply) = call(
+        app.clone(),
+        get_with_token("/api/mods/config-backup-diff?id=ModsConfig-999.xml"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "响应：{reply}");
+    assert_eq!(reply["code"], "not_found");
+    for id in ["broken.xml", "empty.xml"] {
+        let (status, reply) = call(
+            app.clone(),
+            get_with_token(&format!("/api/mods/config-backup-diff?id={id}")),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "id={id} 响应：{reply}"
+        );
+        assert_eq!(reply["code"], "parse_error", "id={id}");
+    }
+
+    // 无活动实例：400。
+    let no_instance = AppState::with_token(
+        Paths::from_root(unique_root("config-diff-no-inst")),
+        Token::new(TOKEN),
+    );
+    let (status, reply) = call(
+        router(no_instance),
+        get_with_token("/api/mods/config-backup-diff?id=ModsConfig-1700000000.xml"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "响应：{reply}");
+    assert_eq!(reply["code"], "invalid_request");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
 async fn apply_and_restore_are_mutually_exclusive() {
     let (root, fixture) = restore_fixture("config-restore-conflict");
     let valid = "<ModsConfigData><version>1.5</version><activeMods><li>a</li></activeMods><knownExpansions /></ModsConfigData>";

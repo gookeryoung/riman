@@ -1223,6 +1223,29 @@ describe("config backups API (ADR 0036)", () => {
     expect(calls[1]?.[1].method).toBe("POST");
     expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({ id: "ModsConfig-1.xml" });
   });
+
+  it("getConfigBackupDiff 用 GET 并对 id 做 URL 编码（ADR 0036 P1）", async () => {
+    const diff = {
+      id: "ModsConfig 1+2.xml",
+      added_count: 1,
+      removed_count: 0,
+      moved_count: 0,
+      added: [{ id: "mod-1", package_id: "a.b", name: "B", installed: true }],
+      removed: [],
+      moved: [],
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse(diff)) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await expect(api.getConfigBackupDiff("ModsConfig 1+2.xml")).resolves.toEqual(diff);
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("http://x/api/mods/config-backup-diff?id=ModsConfig%201%2B2.xml");
+    expect(init.method).toBeUndefined();
+    expect(new Headers(init.headers).get(TOKEN_HEADER)).toBe("t");
+  });
 });
 
 describe("saves API (ADR 0039 P1)", () => {

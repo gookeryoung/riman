@@ -12,7 +12,7 @@
   import { status } from "$lib/stores/status.svelte";
   import { tasks } from "$lib/stores/tasks.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
-  import type { ConfigBackup, Task } from "$lib/types";
+  import type { ConfigBackup, ConfigBackupDiff, Task } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
   import Modal from "$lib/ui/Modal.svelte";
 
@@ -28,6 +28,10 @@
   let restoringId = $state<string | null>(null);
   let restoreError = $state<string | null>(null);
   let confirming = $state<ConfigBackup | null>(null);
+  let expandedId = $state<string | null>(null);
+  let diffs = $state<Record<string, ConfigBackupDiff>>({});
+  let diffErrors = $state<Record<string, string>>({});
+  let diffLoadingId = $state<string | null>(null);
   let alive = true;
   onDestroy(() => {
     alive = false;
@@ -40,6 +44,9 @@
   async function load(): Promise<void> {
     loading = true;
     loadError = null;
+    expandedId = null;
+    diffs = {};
+    diffErrors = {};
     try {
       const result = await getApi().listConfigBackups();
       if (!alive) return;
@@ -49,6 +56,29 @@
       loadError = errorMessage(error);
     } finally {
       if (alive) loading = false;
+    }
+  }
+
+  async function toggleDiff(item: ConfigBackup): Promise<void> {
+    if (expandedId === item.id) {
+      expandedId = null;
+      return;
+    }
+    expandedId = item.id;
+    if (diffs[item.id] || diffLoadingId === item.id) return;
+    const nextErrors = { ...diffErrors };
+    delete nextErrors[item.id];
+    diffErrors = nextErrors;
+    diffLoadingId = item.id;
+    try {
+      const diff = await getApi().getConfigBackupDiff(item.id);
+      if (!alive) return;
+      diffs = { ...diffs, [item.id]: diff };
+    } catch (error) {
+      if (!alive) return;
+      diffErrors = { ...diffErrors, [item.id]: errorMessage(error) };
+    } finally {
+      if (alive && diffLoadingId === item.id) diffLoadingId = null;
     }
   }
 
@@ -152,19 +182,116 @@
     <ul class="history-list">
       {#each items as item (item.id)}
         <li class="history-row">
-          <div class="history-meta">
-            <span class="history-time">{formatUnix(item.created_at)}</span>
-            <span class="history-count">{t("history.mod_count", { count: item.mod_count })}</span>
+          <div class="history-row-main">
+            <div class="history-meta">
+              <span class="history-time">{formatUnix(item.created_at)}</span>
+              <span class="history-count">{t("history.mod_count", { count: item.mod_count })}</span>
+            </div>
+            <div class="history-actions">
+              <button
+                class="btn sm ghost"
+                type="button"
+                aria-expanded={expandedId === item.id}
+                onclick={() => void toggleDiff(item)}
+              >
+                <Icon name={expandedId === item.id ? "chevron-up" : "chevron-down"} size={13} />
+                {expandedId === item.id ? t("history.diff_hide") : t("history.diff")}
+              </button>
+              <button
+                class="btn sm"
+                type="button"
+                disabled={restoringId !== null || settings.readOnly}
+                onclick={() => (confirming = item)}
+              >
+                <Icon name="undo" size={13} />
+                {restoringId === item.id ? t("history.restoring") : t("history.restore")}
+              </button>
+            </div>
           </div>
-          <button
-            class="btn sm"
-            type="button"
-            disabled={restoringId !== null || settings.readOnly}
-            onclick={() => (confirming = item)}
-          >
-            <Icon name="undo" size={13} />
-            {restoringId === item.id ? t("history.restoring") : t("history.restore")}
-          </button>
+          {#if expandedId === item.id}
+            <div class="history-diff">
+              {#if diffLoadingId === item.id && !diffs[item.id]}
+                <p class="dlg-hint">{t("history.diff_loading")}</p>
+              {:else if diffErrors[item.id]}
+                <p class="dlg-error" role="alert">
+                  <Icon name="error" size={14} />
+                  <span>{t("history.diff_error", { message: diffErrors[item.id] ?? "" })}</span>
+                </p>
+              {:else if diffs[item.id]}
+                {@const diff = diffs[item.id]!}
+                {#if diff.added_count === 0 && diff.removed_count === 0 && diff.moved_count === 0}
+                  <p class="dlg-hint history-diff-same">{t("history.diff_same")}</p>
+                {:else}
+                  <p class="history-diff-summary">
+                    {t("history.diff_summary", {
+                      added: diff.added_count,
+                      removed: diff.removed_count,
+                      moved: diff.moved_count,
+                    })}
+                  </p>
+                  {#if diff.added.length > 0}
+                    <div class="history-diff-group">
+                      <span class="history-diff-label">{t("history.diff_added")}</span>
+                      <ul class="history-diff-names">
+                        {#each diff.added as entry (`added-${entry.package_id}`)}
+                          <li title={entry.package_id}>
+                            {entry.name}
+                            {#if !entry.installed}
+                              <span class="history-diff-tag">{t("history.diff_not_installed")}</span>
+                            {/if}
+                          </li>
+                        {/each}
+                      </ul>
+                      {#if diff.added_count > diff.added.length}
+                        <p class="dlg-hint">
+                          {t("history.diff_more", {
+                            count: diff.added_count,
+                            shown: diff.added.length,
+                          })}
+                        </p>
+                      {/if}
+                    </div>
+                  {/if}
+                  {#if diff.removed.length > 0}
+                    <div class="history-diff-group">
+                      <span class="history-diff-label">{t("history.diff_removed")}</span>
+                      <ul class="history-diff-names">
+                        {#each diff.removed as entry (`removed-${entry.package_id}`)}
+                          <li title={entry.package_id}>{entry.name}</li>
+                        {/each}
+                      </ul>
+                      {#if diff.removed_count > diff.removed.length}
+                        <p class="dlg-hint">
+                          {t("history.diff_more", {
+                            count: diff.removed_count,
+                            shown: diff.removed.length,
+                          })}
+                        </p>
+                      {/if}
+                    </div>
+                  {/if}
+                  {#if diff.moved.length > 0}
+                    <div class="history-diff-group">
+                      <span class="history-diff-label">{t("history.diff_moved")}</span>
+                      <ul class="history-diff-names">
+                        {#each diff.moved as entry (`moved-${entry.package_id}`)}
+                          <li title={entry.package_id}>{entry.name}</li>
+                        {/each}
+                      </ul>
+                      {#if diff.moved_count > diff.moved.length}
+                        <p class="dlg-hint">
+                          {t("history.diff_more", {
+                            count: diff.moved_count,
+                            shown: diff.moved.length,
+                          })}
+                        </p>
+                      {/if}
+                    </div>
+                  {/if}
+                {/if}
+              {/if}
+            </div>
+          {/if}
         </li>
       {/each}
     </ul>
@@ -201,13 +328,84 @@
 
   .history-row {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
+    flex-direction: column;
+    gap: 10px;
     padding: 10px 12px;
     border: 1px solid var(--border);
     border-radius: 9px;
     background: var(--panel);
+  }
+
+  .history-row-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .history-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .history-diff {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 9px;
+    border-top: 1px dashed var(--border);
+  }
+
+  .history-diff-summary {
+    margin: 0;
+    color: var(--text);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .history-diff-same {
+    margin: 0;
+  }
+
+  .history-diff-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .history-diff-label {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .history-diff-names {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .history-diff-names li {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 2px 7px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 11.5px;
+    overflow-wrap: anywhere;
+  }
+
+  .history-diff-tag {
+    color: var(--warning);
+    font-size: 10.5px;
   }
 
   .history-meta {

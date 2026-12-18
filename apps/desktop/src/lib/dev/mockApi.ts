@@ -9,6 +9,7 @@ import type {
   CheckDuplicatePackageIssue,
   CheckReport,
   ConfigBackup,
+  ConfigBackupDiff,
   CrashReport,
   DbBuildRequest,
   DbCompareDiscrepancy,
@@ -1500,6 +1501,83 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         `已恢复 ${restored.length} 个 activeMods 条目（其中 ${unmatched} 个未匹配本实例已安装模组）`,
       );
       return task;
+    },
+
+    async getConfigBackupDiff(id) {
+      await wait(DELAY_MS / 3);
+      const backup = configBackups.find((item) => item.id === id);
+      if (!backup) {
+        throw new ApiError("not_found", `备份不存在：${id}`, 404);
+      }
+      const backupOrder = configBackupOrders.get(id) ?? [];
+      const installedByPackage = new Map<string, ModSummary>();
+      for (const mod of mods) {
+        if (!mod.valid) continue;
+        const key = mod.package_id.trim().toLowerCase();
+        if (key && !installedByPackage.has(key)) installedByPackage.set(key, mod);
+      }
+      for (const mod of mods) {
+        const key = mod.package_id.trim().toLowerCase();
+        if (key && !installedByPackage.has(key)) installedByPackage.set(key, mod);
+      }
+      const backupEntries: Array<{ key: string; display: string }> = [];
+      const backupKeys = new Set<string>();
+      for (const modId of backupOrder) {
+        const mod = byId.get(modId);
+        const display = (mod?.package_id ?? modId).trim();
+        const key = display.toLowerCase();
+        if (!key || backupKeys.has(key)) continue;
+        backupKeys.add(key);
+        backupEntries.push({ key, display });
+      }
+      const currentEntries: Array<{ key: string; mod: ModSummary }> = [];
+      const currentKeys = new Set<string>();
+      for (const modId of activeOrder) {
+        const mod = byId.get(modId);
+        if (!mod) continue;
+        const key = mod.package_id.trim().toLowerCase();
+        if (!key || currentKeys.has(key)) continue;
+        currentKeys.add(key);
+        currentEntries.push({ key, mod });
+      }
+      const itemForBackup = (entry: { key: string; display: string }) => {
+        const installed = installedByPackage.get(entry.key);
+        if (installed) {
+          return {
+            id: installed.id,
+            package_id: installed.package_id,
+            name: installed.name,
+            installed: true,
+          };
+        }
+        return { id: null, package_id: entry.display, name: entry.display, installed: false };
+      };
+      const addedAll = backupEntries
+        .filter((entry) => !currentKeys.has(entry.key))
+        .map(itemForBackup);
+      const removedAll = currentEntries
+        .filter((entry) => !backupKeys.has(entry.key))
+        .map(({ mod }) => ({
+          id: mod.id,
+          package_id: mod.package_id,
+          name: mod.name,
+          installed: true,
+        }));
+      const commonBackup = backupEntries.filter((entry) => currentKeys.has(entry.key));
+      const currentCommon = currentEntries.filter((entry) => backupKeys.has(entry.key));
+      const currentPos = new Map(currentCommon.map((entry, index) => [entry.key, index]));
+      const movedAll = commonBackup
+        .filter((entry, index) => currentPos.get(entry.key) !== index)
+        .map(itemForBackup);
+      return {
+        id,
+        added_count: addedAll.length,
+        removed_count: removedAll.length,
+        moved_count: movedAll.length,
+        added: addedAll.slice(0, 50),
+        removed: removedAll.slice(0, 50),
+        moved: movedAll.slice(0, 50),
+      } satisfies ConfigBackupDiff;
     },
 
     async checkMods() {

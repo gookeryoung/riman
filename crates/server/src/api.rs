@@ -1224,6 +1224,70 @@ pub struct ConfigBackupList {
     pub items: Vec<riman_core::backups::ModsConfigBackupInfo>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ConfigBackupDiffQuery {
+    pub id: Option<String>,
+}
+
+/// `GET /api/mods/config-backup-diff?id=<文件名>`：恢复前差异预览（只读、ADR 0036 P1）。
+///
+/// 比较备份的 `activeMods` 与当前激活列表：`added` 恢复后将启用、`removed` 恢复后将停用、
+/// `moved` 为共有模组中位置变化者。校验口径与恢复一致：非法 id 400、备份不存在 404、
+/// 解析失败或 `activeMods` 为空 422、无活动实例 400；响应不含绝对路径（H12）。
+pub async fn config_backup_diff(
+    State(state): State<AppState>,
+    Query(query): Query<ConfigBackupDiffQuery>,
+) -> Result<Json<riman_core::backups::ModsConfigBackupDiff>, ApiError> {
+    let id = query
+        .id
+        .ok_or_else(|| ApiError::invalid_request("缺少备份 id"))?;
+    if !riman_core::backups::is_valid_mods_config_backup_id(&id) {
+        return Err(ApiError::invalid_request("备份 id 不合法"));
+    }
+    if state.instance().is_none() {
+        return Err(ApiError::invalid_request(
+            "没有激活实例：无法对比当前激活列表",
+        ));
+    }
+    let backup_dir = state.paths().backups_dir().join("mods_config");
+    let mods = state.mods();
+    let active_order = state.active_order();
+    let diff = tokio::task::spawn_blocking(move || {
+        let backup_path = backup_dir.join(&id);
+        if !backup_path.is_file() {
+            return Err(ApiError::not_found("备份文件不存在"));
+        }
+        let backup = ModsConfig::from_file(&backup_path).map_err(|_| {
+            ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "parse_error",
+                "备份不是有效的 ModsConfig.xml",
+            )
+        })?;
+        let mod_count = backup
+            .active_mods()
+            .iter()
+            .filter(|entry| !entry.as_str().trim().is_empty())
+            .count();
+        if mod_count == 0 {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "parse_error",
+                "备份的 activeMods 为空，无法恢复",
+            ));
+        }
+        Ok::<_, ApiError>(riman_core::backups::diff_mods_config_backup(
+            &id,
+            backup.active_mods(),
+            &mods,
+            &active_order,
+        ))
+    })
+    .await
+    .map_err(|_| ApiError::internal("对比加载顺序备份失败"))??;
+    Ok(Json(diff))
+}
+
 /// `/api/mods/config-restore`：用一条历史备份的 `activeMods` 恢复当前 `ModsConfig.xml`。
 ///
 /// 前置校验失败直接返回 4xx；通过后创建互斥的 `restore` 任务，先备份当前文件再原子写回。

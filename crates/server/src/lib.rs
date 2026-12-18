@@ -150,6 +150,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/mods/active", post(api::set_active_mods))
         .route("/api/mods/config-backups", get(api::list_config_backups))
+        .route("/api/mods/config-backup-diff", get(api::config_backup_diff))
         .route("/api/mods/config-restore", post(api::restore_config_backup))
         .route("/api/mods/delete", post(mods_delete::delete_mods))
         .route("/api/mods/install-zip", post(mods_zip::install_from_url))

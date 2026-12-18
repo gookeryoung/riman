@@ -2,6 +2,7 @@
 //!
 //! 只做领域层文件操作：目录命名、复制与按份数保留；不读取设置、不拼用户文案。
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -9,8 +10,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 
 use crate::error::{CoreError, CoreResult};
+use crate::mods::{ListedMod, ModEntry};
 
 const MODS_CONFIG_BACKUP_PREFIX: &str = "ModsConfig-";
+const MAX_DIFF_ITEMS: usize = 50;
 
 /// `ModsConfig.xml` 改前备份的列表项（ADR 0036）。`id` 是纯文件名，不含目录与绝对路径。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -95,6 +98,174 @@ fn backup_timestamp(id: &str) -> Option<i64> {
         return None;
     }
     stamp.parse::<i64>().ok()
+}
+
+/// 恢复前差异预览的单条差异（ADR 0036 P1）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModsConfigBackupDiffItem {
+    /// 当前已安装模组的 `path_hash`；未安装时为 `None`。
+    pub id: Option<String>,
+    pub package_id: String,
+    pub name: String,
+    pub installed: bool,
+}
+
+/// 备份 `activeMods` 与当前激活列表的差异预览（只读、不含绝对路径）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModsConfigBackupDiff {
+    pub id: String,
+    pub added_count: usize,
+    pub removed_count: usize,
+    pub moved_count: usize,
+    /// 备份有而当前未激活（恢复后将启用），最多 50 条。
+    pub added: Vec<ModsConfigBackupDiffItem>,
+    /// 当前激活而备份没有（恢复后将停用），最多 50 条。
+    pub removed: Vec<ModsConfigBackupDiffItem>,
+    /// 两边都有但共有序列位置变化，最多 50 条。
+    pub moved: Vec<ModsConfigBackupDiffItem>,
+}
+
+/// 比较一份备份的 `activeMods` 与当前激活列表（ADR 0036 P1）。
+///
+/// 按规范化 packageId（小写）比较并去重保序：`added` 取备份顺序，`removed` 取当前激活顺序，
+/// `moved` 取备份顺序中共有模组里位置发生变化者。每类列表最多 50 条，计数为总数。
+pub fn diff_mods_config_backup(
+    id: &str,
+    backup_entries: &[ModEntry],
+    mods: &[ListedMod],
+    active_order: &[PathBuf],
+) -> ModsConfigBackupDiff {
+    let mut by_path: BTreeMap<&Path, &ListedMod> = BTreeMap::new();
+    for listed in mods {
+        by_path.entry(listed.path.as_path()).or_insert(listed);
+    }
+    // 名称与 path_hash 优先取有效模组，其次无效但带 About 的模组。
+    let mut installed_by_package: BTreeMap<String, &ListedMod> = BTreeMap::new();
+    for listed in mods.iter().filter(|listed| listed.valid) {
+        if let Some(about) = listed.about.as_ref() {
+            installed_by_package
+                .entry(about.package_id.key().to_string())
+                .or_insert(listed);
+        }
+    }
+    for listed in mods {
+        if let Some(about) = listed.about.as_ref() {
+            installed_by_package
+                .entry(about.package_id.key().to_string())
+                .or_insert(listed);
+        }
+    }
+
+    let mut backup_seq: Vec<(String, String)> = Vec::new();
+    let mut backup_keys: BTreeSet<String> = BTreeSet::new();
+    for entry in backup_entries {
+        let raw = entry.as_str().trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let key = entry.package_id().key().to_string();
+        if key.is_empty() || !backup_keys.insert(key.clone()) {
+            continue;
+        }
+        let display = installed_by_package
+            .get(&key)
+            .and_then(|listed| listed.about.as_ref())
+            .map(|about| about.package_id.as_str().to_string())
+            .unwrap_or_else(|| raw.to_string());
+        backup_seq.push((key, display));
+    }
+
+    let mut current_seq: Vec<(String, &ListedMod)> = Vec::new();
+    let mut current_keys: BTreeSet<String> = BTreeSet::new();
+    for path in active_order {
+        let Some(listed) = by_path.get(path.as_path()) else {
+            continue;
+        };
+        let Some(about) = listed.about.as_ref() else {
+            continue;
+        };
+        let key = about.package_id.key().to_string();
+        if key.is_empty() || !current_keys.insert(key.clone()) {
+            continue;
+        }
+        current_seq.push((key, *listed));
+    }
+
+    let by_backup_key = |key: &str, display: &str| -> ModsConfigBackupDiffItem {
+        match installed_by_package.get(key) {
+            Some(listed) => ModsConfigBackupDiffItem {
+                id: Some(listed.path_hash.clone()),
+                package_id: listed
+                    .about
+                    .as_ref()
+                    .map(|about| about.package_id.as_str().to_string())
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| display.to_string()),
+                name: listed.name().to_string(),
+                installed: true,
+            },
+            None => ModsConfigBackupDiffItem {
+                id: None,
+                package_id: display.to_string(),
+                name: display.to_string(),
+                installed: false,
+            },
+        }
+    };
+
+    let added_all: Vec<ModsConfigBackupDiffItem> = backup_seq
+        .iter()
+        .filter(|(key, _)| !current_keys.contains(key))
+        .map(|(key, display)| by_backup_key(key, display))
+        .collect();
+    let removed_all: Vec<ModsConfigBackupDiffItem> = current_seq
+        .iter()
+        .filter(|(key, _)| !backup_keys.contains(key))
+        .map(|(_, listed)| ModsConfigBackupDiffItem {
+            id: Some(listed.path_hash.clone()),
+            package_id: listed
+                .about
+                .as_ref()
+                .map(|about| about.package_id.as_str().to_string())
+                .unwrap_or_default(),
+            name: listed.name().to_string(),
+            installed: true,
+        })
+        .collect();
+
+    let common_backup: Vec<&(String, String)> = backup_seq
+        .iter()
+        .filter(|(key, _)| current_keys.contains(key))
+        .collect();
+    let backup_pos: BTreeMap<&str, usize> = common_backup
+        .iter()
+        .enumerate()
+        .map(|(index, (key, _))| (key.as_str(), index))
+        .collect();
+    let current_pos: BTreeMap<&str, usize> = current_seq
+        .iter()
+        .filter(|(key, _)| backup_keys.contains(key))
+        .enumerate()
+        .map(|(index, (key, _))| (key.as_str(), index))
+        .collect();
+    let moved_all: Vec<ModsConfigBackupDiffItem> = common_backup
+        .iter()
+        .filter(|(key, _)| backup_pos.get(key.as_str()) != current_pos.get(key.as_str()))
+        .map(|(key, display)| by_backup_key(key, display))
+        .collect();
+
+    let added_count = added_all.len();
+    let removed_count = removed_all.len();
+    let moved_count = moved_all.len();
+    ModsConfigBackupDiff {
+        id: id.to_string(),
+        added_count,
+        removed_count,
+        moved_count,
+        added: added_all.into_iter().take(MAX_DIFF_ITEMS).collect(),
+        removed: removed_all.into_iter().take(MAX_DIFF_ITEMS).collect(),
+        moved: moved_all.into_iter().take(MAX_DIFF_ITEMS).collect(),
+    }
 }
 
 /// 一次存档备份的结果；`path` 只供调用方内部使用，不应回显到前端（H12）。
@@ -479,5 +650,126 @@ mod tests {
         assert_eq!(names.len(), 2);
         assert!(!names.iter().any(|name| name == "ModsConfig-1.xml"));
         fs::remove_dir_all(&dir).ok();
+    }
+
+    fn listed_mod(path: &str, package_id: &str, name: &str) -> ListedMod {
+        use crate::mods::{AboutXml, ModType, PackageId, Rules};
+
+        ListedMod {
+            path: PathBuf::from(path),
+            path_hash: path.replace(['/', '\\', ':'], "-"),
+            mod_type: ModType::Local,
+            published_file_id: None,
+            about: Some(AboutXml {
+                package_id: PackageId::new(package_id),
+                name: name.to_string(),
+                authors: Vec::new(),
+                mod_version: None,
+                supported_versions: Vec::new(),
+                url: None,
+                description: None,
+                mod_icon_path: None,
+                rules: Rules::default(),
+            }),
+            valid: true,
+            invalid_reason: None,
+        }
+    }
+
+    #[test]
+    fn diff_reports_added_removed_and_moved_items() {
+        let mods = vec![
+            listed_mod("C:/mods/A", "author.a", "A"),
+            listed_mod("C:/mods/B", "author.b", "B"),
+            listed_mod("C:/mods/C", "author.c", "C"),
+            listed_mod("C:/mods/D", "author.d", "D"),
+            listed_mod("C:/mods/E", "author.e", "E"),
+        ];
+        let active_order: Vec<PathBuf> = ["C:/mods/A", "C:/mods/D", "C:/mods/B", "C:/mods/E"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        // 备份：B、A、C（大小写与重复、空条目都应按规范化 packageId 处理）+ 未安装的 ghost。
+        let backup = [
+            ModEntry::new(" Author.B "),
+            ModEntry::new("author.a"),
+            ModEntry::new("author.a"),
+            ModEntry::new(""),
+            ModEntry::new("author.c"),
+            ModEntry::new("author.ghost"),
+        ];
+
+        let diff = diff_mods_config_backup("ModsConfig-100.xml", &backup, &mods, &active_order);
+        assert_eq!(diff.id, "ModsConfig-100.xml");
+        // added：C 已安装，GHOST 未安装。
+        assert_eq!(diff.added_count, 2);
+        assert_eq!(
+            diff.added
+                .iter()
+                .map(|item| (item.package_id.as_str(), item.installed, item.id.is_some()))
+                .collect::<Vec<_>>(),
+            [("author.c", true, true), ("author.ghost", false, false)]
+        );
+        assert_eq!(diff.added[0].name, "C");
+        assert_eq!(diff.added[1].name, "author.ghost");
+        // removed：D、E 按当前激活顺序。
+        assert_eq!(diff.removed_count, 2);
+        assert_eq!(
+            diff.removed
+                .iter()
+                .map(|item| item.package_id.as_str())
+                .collect::<Vec<_>>(),
+            ["author.d", "author.e"]
+        );
+        assert!(diff.removed.iter().all(|item| item.installed));
+        // moved：共有的 A、B 在备份中为 B→A，当前为 A→B，两者位置都变化。
+        assert_eq!(diff.moved_count, 2);
+        assert_eq!(
+            diff.moved
+                .iter()
+                .map(|item| item.package_id.as_str())
+                .collect::<Vec<_>>(),
+            ["author.b", "author.a"]
+        );
+
+        // 顺序一致时没有差异。
+        let same_order: Vec<PathBuf> = ["C:/mods/A", "C:/mods/B", "C:/mods/C", "C:/mods/D"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let same_backup = [
+            ModEntry::new("author.a"),
+            ModEntry::new("author.b"),
+            ModEntry::new("author.c"),
+            ModEntry::new("author.d"),
+        ];
+        let same = diff_mods_config_backup("ModsConfig-200.xml", &same_backup, &mods, &same_order);
+        assert_eq!(
+            (same.added_count, same.removed_count, same.moved_count),
+            (0, 0, 0)
+        );
+    }
+
+    #[test]
+    fn diff_caps_lists_and_keeps_counts() {
+        let mods: Vec<ListedMod> = (0..60)
+            .map(|index| {
+                listed_mod(
+                    &format!("C:/mods/Old{index:02}"),
+                    &format!("author.old{index:02}"),
+                    &format!("Old {index:02}"),
+                )
+            })
+            .collect();
+        let active_order: Vec<PathBuf> = (0..60)
+            .map(|index| PathBuf::from(format!("C:/mods/Old{index:02}")))
+            .collect();
+        let backup = [ModEntry::new("author.kept")];
+        let diff = diff_mods_config_backup("ModsConfig-300.xml", &backup, &mods, &active_order);
+        assert_eq!(diff.removed_count, 60);
+        assert_eq!(diff.removed.len(), MAX_DIFF_ITEMS);
+        assert_eq!(diff.added_count, 1);
+        assert_eq!(diff.added[0].package_id, "author.kept");
+        assert!(!diff.added[0].installed);
     }
 }

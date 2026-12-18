@@ -4,6 +4,7 @@ import type {
   ApiErrorCode,
   Bootstrap,
   CheckReport,
+  ConfigBackupDiff,
   ConfigBackupList,
   CrashReport,
   DbBuildRequest,
@@ -216,6 +217,8 @@ export interface ApiClient {
   applySort(): Promise<TaskRef>;
   /** 列出可恢复的 ModsConfig.xml 历史备份（只读，不含路径）。 */
   listConfigBackups(): Promise<ConfigBackupList>;
+  /** 对比指定备份与当前激活列表，返回恢复前差异预览（只读，ADR 0036 P1）。 */
+  getConfigBackupDiff(id: string): Promise<ConfigBackupDiff>;
   /** 用指定备份恢复当前 ModsConfig.xml（202 + task_id，kind = restore）。 */
   restoreConfigBackup(id: string): Promise<TaskRef>;
   /** 检查活动 + 未活动模组的依赖、冲突、加载顺序与无效条目（只读）。 */
@@ -500,6 +503,10 @@ export function createApi(options: ApiOptions): ApiClient {
     startSort: () => request<TaskRef>("/api/sort", { method: "POST", body: "{}" }),
     applySort: () => request<TaskRef>("/api/sort/apply", { method: "POST", body: "{}" }),
     listConfigBackups: () => request<ConfigBackupList>("/api/mods/config-backups"),
+    getConfigBackupDiff: (id) =>
+      request<ConfigBackupDiff>(
+        `/api/mods/config-backup-diff?id=${encodeURIComponent(id)}`,
+      ),
     restoreConfigBackup: (id) =>
       request<TaskRef>("/api/mods/config-restore", {
         method: "POST",

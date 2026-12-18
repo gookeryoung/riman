@@ -822,6 +822,54 @@ describe("mockApi 加载顺序历史 (ADR 0036)", () => {
       status: 404,
     });
   });
+
+  it("差异预览对比备份与当前激活列表（ADR 0036 P1）", async () => {
+    const api = createMockApi();
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const initial = (await api.listMods(defaultQuery("active"))).items.map((item) => item.id);
+    expect(initial.length).toBeGreaterThan(3);
+    await api.applySort();
+    const backupId = (await api.listConfigBackups()).items[0]!.id;
+
+    const same = await api.getConfigBackupDiff(backupId);
+    expect(same).toMatchObject({
+      id: backupId,
+      added_count: 0,
+      removed_count: 0,
+      moved_count: 0,
+      added: [],
+      removed: [],
+      moved: [],
+    });
+
+    const inactive = (await api.listMods(defaultQuery("inactive"))).items.find(
+      (item) => item.valid,
+    )!;
+    const [first, second] = initial;
+    const next = [second!, first!, ...initial.slice(2, -1), inactive.id];
+    await api.setActive(next);
+    const diff = await api.getConfigBackupDiff(backupId);
+    // 备份有而当前未激活：刚被移出的 last（恢复后会重新启用）。
+    expect(diff.added_count).toBe(1);
+    expect(diff.added[0]).toMatchObject({
+      id: initial[initial.length - 1],
+      installed: true,
+    });
+    // 当前激活而备份没有：新加入的 inactive（恢复后会被停用）。
+    expect(diff.removed_count).toBe(1);
+    expect(diff.removed[0]).toMatchObject({
+      id: inactive.id,
+      package_id: inactive.package_id,
+      name: inactive.name,
+      installed: true,
+    });
+    expect(diff.moved_count).toBe(2);
+    expect(diff.moved.map((item) => item.id)).toEqual([first, second]);
+
+    await expect(api.getConfigBackupDiff("ModsConfig-missing.xml")).rejects.toMatchObject({
+      status: 404,
+    });
+  });
 });
 
 describe("mockApi 列表追加与分享 (ADR 0039 P0)", () => {
