@@ -692,6 +692,41 @@ export interface CheckCycleNode {
   id: string | null;
 }
 
+/** 修复动作类型（ADR 0037）。 */
+export type FixPlanAction =
+  | {
+      kind: "enable";
+      id: string;
+      package_id: string;
+      name: string;
+      reason: "missing_dependency";
+      owner_id: string;
+      owner_package_id: string;
+    }
+  | {
+      kind: "disable";
+      id: string;
+      package_id: string;
+      name: string;
+      reason: "duplicate";
+    }
+  | {
+      kind: "replace";
+      from_id: string;
+      to_id: string;
+      package_id: string;
+      name: string;
+      reason: "duplicate_canonical";
+    }
+  | { kind: "reorder"; moved: number; reason: "load_order" };
+
+/** `POST /api/check/fix-plan` 响应：动作列表、结果顺序与复查结果（ADR 0037）。 */
+export interface FixPlan {
+  active: string[];
+  actions: FixPlanAction[];
+  after: CheckReport;
+}
+
 /** `PATCH /api/mods/{id}/aux` 请求体（字段均可选）。 */
 export interface ModAuxPatch {
   /** `#rrggbb`；传 null 清除颜色。 */

@@ -53,6 +53,7 @@
 | [S0016](0016-mod-groups-and-links.md) | 模组分组与联动 | `aux.db` 三张新表、9 个分组 / 联动 / 标签端点、`ModSummary.group_id/link_id`、`ModQuery.group` 与 `sort=group`、前端分组 / 联动 / 折叠 / 撤销重做入口（ADR 0031 / ADR 0032） | `crates/core/src/aux_db/mod.rs`、`crates/server/src/mods_groups.rs`、`apps/desktop/src/lib/stores/groups.svelte.ts` |
 | [S0017](0017-p5-settings-dividers-insights.md) | P5 设置扩面、分隔线与只读体验提示 | 4 个摘要字段与九组设置页、`GET/PUT /api/mods/dividers` 与活动列表交互、翻译缺失徽标、最新存档对比（ADR 0030 P1） | `crates/server/src/mods_dividers.rs`、`crates/server/src/mods_compare.rs`、`crates/server/src/mods_view.rs`、`apps/desktop/src/lib/list/ModList.svelte` |
 | [S0018](0018-load-order-history.md) | 加载顺序历史与一键回滚 | `backups/mods_config/` 备份命名与保留、`max_backups` 1..=100 默认 30、`GET /api/mods/config-backups` 与 `POST /api/mods/config-restore`、`LoadOrderHistoryDialog`（ADR 0036） | `crates/core/src/backups.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/LoadOrderHistoryDialog.svelte` |
+| [S0019](0019-check-fix-plan.md) | 检查结果一键修复计划 | `POST /api/check/fix-plan`、四类修复动作（`enable` / `disable` / `replace` / `reorder`）、依赖闭包与官方内容保护、`CheckDialog` 预览 / 应用 / 复查（ADR 0037） | `crates/core/src/fix_plan.rs`、`crates/server/src/api.rs`、`crates/server/src/check_view.rs`、`apps/desktop/src/components/CheckDialog.svelte` |
 
 ## 什么时候写规格书
 

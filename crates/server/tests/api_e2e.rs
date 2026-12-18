@@ -10479,6 +10479,191 @@ async fn check_reports_version_and_config_issues_classified_without_paths() {
 }
 
 #[tokio::test]
+async fn check_fix_plan_is_readonly_applies_and_hides_paths() {
+    let root = unique_root("check-fix-plan");
+    let config_dir = root.join("config");
+    let local_dir = root.join("local");
+    let workshop_dir = root.join("workshop");
+    let game_dir = root.join("game");
+    for dir in [&config_dir, &local_dir, &workshop_dir, &game_dir] {
+        std::fs::create_dir_all(dir).expect("建实例目录");
+    }
+    std::fs::write(game_dir.join("Version.txt"), "1.5.4104 rev435").expect("写 Version.txt");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    let config_before = "<?xml version=\"1.0\" encoding=\"utf-8\"?><ModsConfigData><version>1.5.4104</version><activeMods><li>author.a</li></activeMods><knownExpansions /></ModsConfigData>";
+    std::fs::write(&mods_config, config_before).expect("写 ModsConfig.xml");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config: mods_config.clone(),
+        local_folder: Some(local_dir),
+        workshop_folder: Some(workshop_dir),
+        game_folder: Some(game_dir),
+    });
+
+    let mut a = listed("C:/secret/A", "author.a", "A", true);
+    {
+        let about = a.about.as_mut().expect("构造的模组带 About");
+        about.rules.dependencies.push(riman_core::ModDependency {
+            package_id: PackageId::new("author.b"),
+            display_name: Some("B".to_string()),
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+        about.rules.load_after.push(PackageId::new("author.b"));
+        about.rules.dependencies.push(riman_core::ModDependency {
+            package_id: PackageId::new("author.absent"),
+            display_name: None,
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+    }
+    let mut b = listed("C:/secret/B", "author.b", "B", true);
+    b.about
+        .as_mut()
+        .expect("构造的模组带 About")
+        .rules
+        .dependencies
+        .push(riman_core::ModDependency {
+            package_id: PackageId::new("author.c"),
+            display_name: None,
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+    let c = listed("C:/secret/C", "author.c", "C", true);
+    state.set_mods(vec![a, b, c]);
+    state.set_active_order(vec![PathBuf::from("C:/secret/A")]);
+    let active_before = state.active_order();
+
+    let app = router(state.clone());
+    let (status, original) = call(app.clone(), get_with_token("/api/check")).await;
+    assert_eq!(status, StatusCode::OK, "{original}");
+    let original_total = original["total_issues"].as_u64().expect("total_issues");
+
+    let (status, plan) = call(app.clone(), post_with_token("/api/check/fix-plan")).await;
+    assert_eq!(status, StatusCode::OK, "{plan}");
+    assert_eq!(
+        state.active_order(),
+        active_before,
+        "fix-plan 不得改内存激活顺序"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&mods_config).expect("读 ModsConfig.xml"),
+        config_before,
+        "fix-plan 不得写盘"
+    );
+
+    let actions = plan["actions"].as_array().expect("actions 是数组");
+    assert_eq!(actions.len(), 3, "{plan}");
+    assert_eq!(actions[0]["kind"], "enable");
+    assert_eq!(actions[0]["package_id"], "author.b");
+    assert_eq!(actions[0]["reason"], "missing_dependency");
+    assert_eq!(actions[0]["owner_id"], "C:-secret-A");
+    assert_eq!(actions[0]["owner_package_id"], "author.a");
+    assert_eq!(actions[1]["kind"], "enable");
+    assert_eq!(actions[1]["package_id"], "author.c");
+    assert_eq!(actions[1]["owner_id"], "C:-secret-B");
+    assert_eq!(actions[2]["kind"], "reorder");
+    assert_eq!(actions[2]["reason"], "load_order");
+
+    let active = plan["active"]
+        .as_array()
+        .expect("active 是数组")
+        .iter()
+        .map(|value| value.as_str().expect("path_hash").to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(active.len(), 3);
+    assert!(active.contains(&"C:-secret-A".to_string()));
+    assert!(active.contains(&"C:-secret-B".to_string()));
+    assert!(active.contains(&"C:-secret-C".to_string()));
+
+    let after = &plan["after"];
+    assert_eq!(after["active_mods"], 3);
+    assert_eq!(
+        after["total_issues"].as_u64().unwrap_or(u64::MAX),
+        original_total - 1
+    );
+    assert!(
+        after["missing_dependencies"]
+            .as_array()
+            .expect("missing_dependencies 是数组")
+            .iter()
+            .all(|item| item["kind"] == "not_installed"),
+        "启用依赖后不应再有 not_active：{after}"
+    );
+
+    let serialized = plan.to_string();
+    assert!(
+        !serialized.contains("C:/secret") && !serialized.contains("ModsConfig.xml"),
+        "修复方案不得泄露真实路径：{serialized}"
+    );
+
+    // 应用：沿用现有 POST /api/mods/active，内存顺序变化且可复查。
+    let apply_body = serde_json::json!({ "active": active }).to_string();
+    let (status, applied) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/active", &apply_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{applied}");
+    assert_eq!(applied["active"], serde_json::json!(active));
+    let (status, checked) = call(app, get_with_token("/api/check")).await;
+    assert_eq!(status, StatusCode::OK, "{checked}");
+    assert!(
+        checked["total_issues"].as_u64().unwrap_or(u64::MAX) <= original_total,
+        "应用后问题数不应增加：{checked}"
+    );
+    assert!(
+        checked["missing_dependencies"]
+            .as_array()
+            .expect("missing_dependencies 是数组")
+            .iter()
+            .all(|item| item["kind"] == "not_installed"),
+        "应用后目标问题应消失：{checked}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&mods_config).expect("读 ModsConfig.xml"),
+        config_before,
+        "应用计划只改内存，不自动写盘"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn check_fix_plan_returns_empty_actions_for_clean_or_empty_state() {
+    let root = unique_root("check-fix-plan-empty");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let app = router(state);
+
+    let (status, empty_plan) = call(app.clone(), post_with_token("/api/check/fix-plan")).await;
+    assert_eq!(status, StatusCode::OK, "{empty_plan}");
+    assert_eq!(empty_plan["active"], serde_json::json!([]));
+    assert_eq!(empty_plan["actions"], serde_json::json!([]));
+    assert_eq!(empty_plan["after"]["active_mods"], 0);
+
+    let state2 = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state2.set_mods(vec![listed("C:/mods/Clean", "author.clean", "Clean", true)]);
+    state2.set_active_order(vec![PathBuf::from("C:/mods/Clean")]);
+    let app2 = router(state2);
+    let (status, clean_plan) = call(
+        app2.clone(),
+        post_json_with_token("/api/check/fix-plan", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{clean_plan}");
+    assert_eq!(clean_plan["active"], serde_json::json!(["C:-mods-Clean"]));
+    assert_eq!(clean_plan["actions"], serde_json::json!([]));
+    let (_, report) = call(app2, get_with_token("/api/check")).await;
+    assert_eq!(
+        clean_plan["after"], report,
+        "无动作时 after 等于当前检查结果"
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
 async fn sort_task_warnings_only_cover_active_mods() {
     let root = unique_root("sort-active-only");
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));

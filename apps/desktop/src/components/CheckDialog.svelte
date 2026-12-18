@@ -8,7 +8,7 @@
   import { runModDelete } from "$lib/modDelete";
   import { mods } from "$lib/stores/mods.svelte";
   import { settings } from "$lib/stores/settings.svelte";
-  import type { CheckReport, CheckSeverity } from "$lib/types";
+  import type { CheckReport, CheckSeverity, FixPlan, FixPlanAction } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
   import Modal from "$lib/ui/Modal.svelte";
 
@@ -24,9 +24,17 @@
   let selectedInvalid = $state<string[]>([]);
   let pendingCleanup = $state(false);
   let cleaning = $state(false);
+  let plan = $state<FixPlan | null>(null);
+  let planError = $state<string | null>(null);
+  let planNotice = $state<string | null>(null);
+  let generating = $state(false);
+  let applying = $state(false);
 
   async function run(showLoading = true): Promise<void> {
     if (showLoading) loading = true;
+    plan = null;
+    planError = null;
+    planNotice = null;
     error = null;
     try {
       const next = await getApi().checkMods();
@@ -37,6 +45,61 @@
       error = errorMessage(caught);
     } finally {
       if (showLoading) loading = false;
+    }
+  }
+
+  async function generatePlan(): Promise<void> {
+    if (generating || applying) return;
+    generating = true;
+    planError = null;
+    planNotice = null;
+    try {
+      plan = await getApi().checkFixPlan();
+    } catch (caught) {
+      planError = errorMessage(caught);
+    } finally {
+      generating = false;
+    }
+  }
+
+  async function applyPlan(): Promise<void> {
+    if (!plan || applying || plan.actions.length === 0) return;
+    const next = plan;
+    applying = true;
+    planError = null;
+    planNotice = null;
+    try {
+      const result = await mods.applyFixPlan(next.active);
+      if (!result.ok) return;
+      if (result.stale) {
+        plan = null;
+        await run(false);
+        planNotice = t("check.fix.stale");
+        return;
+      }
+      plan = null;
+      report = next.after;
+      const remaining = new Set(next.after.invalid_mods.map((item) => item.id));
+      selectedInvalid = selectedInvalid.filter((id) => remaining.has(id));
+    } finally {
+      applying = false;
+    }
+  }
+
+  function actionText(action: FixPlanAction): string {
+    switch (action.kind) {
+      case "enable":
+        return t("check.fix.action.enable", {
+          name: action.name,
+          package: action.package_id,
+          owner: action.owner_package_id,
+        });
+      case "disable":
+        return t("check.fix.action.disable", { name: action.name, package: action.package_id });
+      case "replace":
+        return t("check.fix.action.replace", { name: action.name, package: action.package_id });
+      case "reorder":
+        return t("check.fix.action.reorder", { moved: action.moved });
     }
   }
 
@@ -81,7 +144,7 @@
   }
 
   function closeDialog(): void {
-    if (pendingCleanup) return;
+    if (pendingCleanup || applying) return;
     onclose();
   }
 
@@ -160,14 +223,35 @@
         ? t("check.integrity.no_selection")
         : t("check.integrity.cleanup", { count: selectedInvalidIds.length }),
   );
+  const fixAvailable = $derived(
+    Boolean(
+      report &&
+        (report.missing_dependencies.some(
+          (item) => item.kind === "not_active" && item.owner_active,
+        ) ||
+          report.duplicate_packages.some((item) => item.duplicate_active) ||
+          report.load_order_violations.length > 0),
+    ),
+  );
 </script>
 
 {#snippet footer()}
-  <button class="btn ghost" onclick={() => void run()} disabled={loading}>
+  {#if report && fixAvailable}
+    <button
+      class="btn"
+      type="button"
+      onclick={() => void generatePlan()}
+      disabled={loading || generating || applying}
+    >
+      <Icon name="wrench" size={14} class={generating ? "spin" : ""} />
+      {generating ? t("check.fix.generating") : t("check.fix.generate")}
+    </button>
+  {/if}
+  <button class="btn ghost" onclick={() => void run()} disabled={loading || applying}>
     <Icon name="refresh" size={14} class={loading ? "spin" : ""} />
     {t("check.refresh")}
   </button>
-  <button class="btn primary" onclick={onclose}>{t("action.close")}</button>
+  <button class="btn primary" onclick={onclose} disabled={applying}>{t("action.close")}</button>
 {/snippet}
 
 <Modal
@@ -217,6 +301,51 @@
         {t("check.stats.infos")}
       </span>
     </div>
+
+    {#if planError}
+      <p class="field-hint check-fix-note danger" role="alert">
+        {t("check.fix.error", { message: planError })}
+      </p>
+    {/if}
+    {#if planNotice}
+      <p class="field-hint check-fix-note">{planNotice}</p>
+    {/if}
+    {#if plan}
+      <div class="detail-section check-section check-fix-plan">
+        <div class="check-section-head">
+          <span class="check-section-icon warning"><Icon name="wrench" size={14} /></span>
+          <span class="sort-warning-section-title">{t("check.fix.plan_title")}</span>
+          <span class="check-section-count">{plan.actions.length}</span>
+        </div>
+        {#if plan.actions.length === 0}
+          <p class="field-hint">{t("check.fix.none")}</p>
+        {:else}
+          <ul class="check-list">
+            {#each plan.actions as action, index (`fix-${index}`)}
+              <li class="check-item">
+                <div class="check-row-main">
+                  <span class="tag-chip soft">{t(`check.fix.kind.${action.kind}`)}</span>
+                  <span>{actionText(action)}</span>
+                </div>
+              </li>
+            {/each}
+          </ul>
+          <div class="check-fix-summary">
+            <span class="field-hint">
+              {t("check.fix.remaining", { count: plan.after.total_issues })}
+            </span>
+            <button
+              class="btn primary"
+              type="button"
+              disabled={applying}
+              onclick={() => void applyPlan()}
+            >
+              {applying ? t("check.fix.applying") : t("check.fix.apply")}
+            </button>
+          </div>
+        {/if}
+      </div>
+    {/if}
 
     {#if report.total_issues === 0}
       <div class="check-clean">

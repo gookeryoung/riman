@@ -227,6 +227,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/sort", post(api::start_sort))
         .route("/api/sort/apply", post(api::apply_sort))
         .route("/api/check", get(api::check_mods))
+        .route("/api/check/fix-plan", post(api::check_fix_plan))
         .route("/api/tasks", get(api::list_tasks))
         .route("/api/tasks/{id}/cancel", post(api::cancel_task))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_ready));

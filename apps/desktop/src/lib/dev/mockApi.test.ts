@@ -160,6 +160,20 @@ describe("mockApi ADR 0016", () => {
     ).toBe(true);
   });
 
+  it("修复计划返回动作、结果顺序与复查结果，且可按结果顺序应用", async () => {
+    const api = createMockApi();
+    const plan = await api.checkFixPlan();
+    expect(Array.isArray(plan.active)).toBe(true);
+    expect(plan.after.active_mods).toBe(plan.active.length);
+    expect(plan.actions.every((action) => action.reason.length > 0)).toBe(true);
+    expect(
+      plan.actions.some((action) => action.kind === "enable" || action.kind === "disable"),
+    ).toBe(true);
+    await api.setActive(plan.active);
+    const report = await api.checkMods();
+    expect(report.active_mods).toBe(plan.active.length);
+  });
+
   it("DB Builder 的 Build / Compare / Merge 在 mock 上可用", async () => {
     const api = createMockApi();
     const ref = await api.buildDb({ include_dlc_deps: false, update_existing: false });

@@ -4151,6 +4151,23 @@ select.settings-input {
   margin-bottom: 10px;
 }
 
+.check-fix-note {
+  margin-bottom: 10px;
+}
+
+.check-fix-note.danger {
+  color: var(--danger);
+}
+
+.check-fix-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+
 .check-severity-stats {
   display: flex;
   flex-wrap: wrap;

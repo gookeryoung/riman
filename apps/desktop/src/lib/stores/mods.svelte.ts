@@ -855,6 +855,29 @@ export class ModsStore {
     };
   }
 
+  /** 应用一份检查修复计划（ADR 0037 D6）：过滤未知 id、单步撤销、置 dirty、不自动写盘。 */
+  async applyFixPlan(next: readonly string[]): Promise<{ ok: boolean; stale: boolean }> {
+    try {
+      const current = await this.fetchSnapshot();
+      const filtered = next.filter((id) => current.known.has(id));
+      const stale = filtered.length !== next.length;
+      if (sameOrder(current.active, filtered)) return { ok: true, stale };
+      this.pushUndo(current.active);
+      await getApi().setActive(filtered);
+      this.dirty = true;
+      this.details = {};
+      await this.refreshAll();
+      this.onChanged?.();
+      return { ok: true, stale };
+    } catch (error) {
+      const message = errorMessage(error);
+      status.set(t("status.failed", { message }), "error");
+      toasts.push(message, "error");
+      await this.refreshAll();
+      return { ok: false, stale: false };
+    }
+  }
+
   async undo(): Promise<void> {
     await this.replayHistory(true);
   }

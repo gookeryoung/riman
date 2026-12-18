@@ -179,6 +179,85 @@ describe("mods.dirty 只在活动列表实际变化时置位", () => {
   });
 });
 
+describe("mods.applyFixPlan（ADR 0037）", () => {
+  beforeEach(() => {
+    mods.active.items = [];
+    mods.inactive.items = [];
+    mods.details = {};
+    mods.active.query = defaultQuery("active");
+    mods.inactive.query = defaultQuery("inactive");
+    mods.dirty = false;
+    mods.undoStack = [];
+    mods.redoStack = [];
+    groups.items = [];
+    groups.links = [];
+  });
+
+  afterEach(() => {
+    mods.dirty = false;
+  });
+
+  function installStub(activeItems: ModSummary[], inactiveItems: ModSummary[] = []) {
+    const setCalls: string[][] = [];
+    const applySort = vi.fn(async () => ({ task_id: "apply" }));
+    let active = [...activeItems];
+    let inactive = [...inactiveItems];
+    setApiClient({
+      listMods: async (query: { list?: string }) => {
+        const items = query.list === "active" ? active : inactive;
+        return { total: items.length, offset: 0, limit: 10_000, items };
+      },
+      setActive: async (ids: string[]) => {
+        setCalls.push([...ids]);
+        inactive = [...inactive, ...active].filter((item) => !ids.includes(item.id));
+        active = ids.map((id) => active.find((item) => item.id === id) ?? summary(id));
+      },
+      listGroups: async () => ({ items: [] }),
+      getModLinks: async () => ({ items: [] }),
+      getModDividers: async () => ({ items: [] }),
+      applySort,
+    } as unknown as ApiClient);
+    return { setCalls, applySort };
+  }
+
+  it("只提交一次 setActive、压入一步撤销、置 dirty 且不自动写盘", async () => {
+    const a = summary("a");
+    const b = summary("b");
+    const stub = installStub([a], [b]);
+    mods.active.items = [a];
+    mods.inactive.items = [b];
+
+    const result = await mods.applyFixPlan(["b", "a"]);
+
+    expect(result).toEqual({ ok: true, stale: false });
+    expect(stub.setCalls).toEqual([["b", "a"]]);
+    expect(stub.applySort).not.toHaveBeenCalled();
+    expect(mods.dirty).toBe(true);
+    expect(mods.undoStack).toEqual([["a"]]);
+    expect(mods.canUndo).toBe(true);
+
+    await mods.undo();
+    expect(stub.setCalls).toEqual([
+      ["b", "a"],
+      ["a"],
+    ]);
+  });
+
+  it("按最新列表过滤未知 id 并报告 stale", async () => {
+    const a = summary("a");
+    const b = summary("b");
+    const stub = installStub([a], [b]);
+    mods.active.items = [a];
+    mods.inactive.items = [b];
+
+    const result = await mods.applyFixPlan(["a", "b", "ghost"]);
+
+    expect(result).toEqual({ ok: true, stale: true });
+    expect(stub.setCalls).toEqual([["a", "b"]]);
+    expect(mods.undoStack).toEqual([["a"]]);
+  });
+});
+
 describe("mods.patchAuxMany", () => {
   beforeEach(() => {
     mods.active.items = [];

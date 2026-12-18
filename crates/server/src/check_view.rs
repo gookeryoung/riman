@@ -8,6 +8,7 @@ use std::path::Path;
 
 use riman_core::ListedMod;
 use riman_core::check::{CheckReport, DependencyIssueKind, LoadOrderKind};
+use riman_core::fix_plan::{FixPlan, FixPlanAction};
 use riman_core::hash::path_hash;
 use riman_core::mods::PackageId;
 use serde::Serialize;
@@ -67,6 +68,115 @@ pub struct CheckConfigIssueView {
     pub count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<&'static str>,
+}
+
+/// `POST /api/check/fix-plan` 响应（ADR 0037 D2）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FixPlanView {
+    pub active: Vec<String>,
+    pub actions: Vec<FixPlanActionView>,
+    pub after: CheckReportView,
+}
+
+/// 一条修复动作；`kind` 为 `enable` / `disable` / `replace` / `reorder`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FixPlanActionView {
+    Enable {
+        id: String,
+        package_id: String,
+        name: String,
+        reason: &'static str,
+        owner_id: String,
+        owner_package_id: String,
+    },
+    Disable {
+        id: String,
+        package_id: String,
+        name: String,
+        reason: &'static str,
+    },
+    Replace {
+        from_id: String,
+        to_id: String,
+        package_id: String,
+        name: String,
+        reason: &'static str,
+    },
+    Reorder {
+        moved: usize,
+        reason: &'static str,
+    },
+}
+
+impl FixPlanView {
+    pub fn from_plan(plan: &FixPlan, mods: &[ListedMod]) -> Self {
+        let by_path: HashMap<&Path, &ListedMod> = mods
+            .iter()
+            .map(|item| (item.path.as_path(), item))
+            .collect();
+        let id_of = |path: &Path| -> String {
+            by_path
+                .get(path)
+                .map(|item| item.path_hash.clone())
+                .unwrap_or_else(|| path_hash(path))
+        };
+        let actions = plan
+            .actions
+            .iter()
+            .map(|action| match action {
+                FixPlanAction::Enable {
+                    path,
+                    package_id,
+                    name,
+                    owner_path,
+                    owner_package_id,
+                } => FixPlanActionView::Enable {
+                    id: id_of(path.as_path()),
+                    package_id: package_id.as_str().to_string(),
+                    name: name.clone(),
+                    reason: "missing_dependency",
+                    owner_id: id_of(owner_path.as_path()),
+                    owner_package_id: owner_package_id.as_str().to_string(),
+                },
+                FixPlanAction::Disable {
+                    path,
+                    package_id,
+                    name,
+                } => FixPlanActionView::Disable {
+                    id: id_of(path.as_path()),
+                    package_id: package_id.as_str().to_string(),
+                    name: name.clone(),
+                    reason: "duplicate",
+                },
+                FixPlanAction::Replace {
+                    from_path,
+                    to_path,
+                    package_id,
+                    name,
+                } => FixPlanActionView::Replace {
+                    from_id: id_of(from_path.as_path()),
+                    to_id: id_of(to_path.as_path()),
+                    package_id: package_id.as_str().to_string(),
+                    name: name.clone(),
+                    reason: "duplicate_canonical",
+                },
+                FixPlanAction::Reorder { moved } => FixPlanActionView::Reorder {
+                    moved: *moved,
+                    reason: "load_order",
+                },
+            })
+            .collect();
+        Self {
+            active: plan
+                .active
+                .iter()
+                .map(|path| id_of(path.as_path()))
+                .collect(),
+            actions,
+            after: CheckReportView::from_report(&plan.after, mods, &plan.active),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

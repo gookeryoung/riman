@@ -15,6 +15,7 @@ pub mod backups;
 pub mod check;
 pub mod db;
 pub mod error;
+pub mod fix_plan;
 pub mod fs;
 pub mod hash;
 pub mod instances;

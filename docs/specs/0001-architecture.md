@@ -52,6 +52,7 @@ H4 的可判定口径：`cargo tree -p riman-core` 的输出里不出现上表�
 | `instances` | 实例生命周期（克隆 / 备份 / 恢复） | `Instance` |
 | `paths` | 目录解析、单实例锁 | `Paths` |
 | `fs` | 原子写、临时目录、zip | `atomic_write` |
+| `check` / `fix_plan` | 模组健康检查与一键修复计划 | `CheckReport`、`FixPlan` |
 
 
 ## 4. HTTP 面

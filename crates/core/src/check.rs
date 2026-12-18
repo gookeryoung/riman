@@ -714,7 +714,7 @@ fn display_name(dependency: &ModDependency) -> Option<String> {
         .filter(|name| !name.trim().is_empty())
 }
 
-fn satisfied_in(
+pub(crate) fn satisfied_in(
     ids: &BTreeSet<PackageId>,
     declared: &PackageId,
     alternatives: &[PackageId],
@@ -727,7 +727,7 @@ fn satisfied_in(
                 .any(|alternative| ids.contains(alternative)))
 }
 
-fn installed_match<'a>(
+pub(crate) fn installed_match<'a>(
     canonical: &BTreeMap<PackageId, &'a ListedMod>,
     declared: &PackageId,
     alternatives: &[PackageId],

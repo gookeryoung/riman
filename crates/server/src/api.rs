@@ -693,6 +693,102 @@ pub struct TaskRef {
     pub task_id: String,
 }
 
+/// `GET /api/check` 与 `POST /api/check/fix-plan` 共享的检查输入。
+struct CheckInputs {
+    mods: Vec<ListedMod>,
+    active_order: Vec<std::path::PathBuf>,
+    sort_options: SortOptions,
+    community: SortRuleMap,
+    user: SortRuleMap,
+    context: riman_core::check::CheckContext,
+}
+
+/// 读取排序规则、实例环境与辅助库，组装与 `GET /api/check` 完全一致的检查上下文。
+fn load_check_inputs(
+    mods: Vec<ListedMod>,
+    active_order: Vec<std::path::PathBuf>,
+    sort_options: SortOptions,
+    dbs_dir: &std::path::Path,
+    instance: Option<crate::state::InstanceRuntime>,
+    hint_options: mods_view::HintOptions,
+) -> Result<CheckInputs, ApiError> {
+    let (community, user) = load_sort_rules(dbs_dir).map_err(ApiError::internal)?;
+    let mut context = riman_core::check::CheckContext::default();
+    let mut mods_config: Option<ModsConfig> = None;
+    let mut mods_config_unreadable = false;
+    let mut missing_directories = Vec::new();
+    let mut version_txt: Option<String> = None;
+    if let Some(instance) = instance.as_ref() {
+        match instance.game_folder.as_deref() {
+            Some(game_folder) if game_folder.is_dir() => {
+                version_txt = std::fs::read_to_string(game_folder.join("Version.txt")).ok();
+            }
+            _ => missing_directories.push(riman_core::check::InstanceDirectory::GameFolder),
+        }
+        if instance.config_folder.is_dir() {
+            match ModsConfig::from_file(&instance.mods_config) {
+                Ok(config) => mods_config = Some(config),
+                Err(_) => mods_config_unreadable = true,
+            }
+        } else {
+            missing_directories.push(riman_core::check::InstanceDirectory::ConfigFolder);
+        }
+        if !instance
+            .local_folder
+            .as_deref()
+            .is_some_and(|path| path.is_dir())
+        {
+            missing_directories.push(riman_core::check::InstanceDirectory::LocalFolder);
+        }
+        if !instance
+            .workshop_folder
+            .as_deref()
+            .is_some_and(|path| path.is_dir())
+        {
+            missing_directories.push(riman_core::check::InstanceDirectory::WorkshopFolder);
+        }
+    }
+    context.game_version = riman_core::check::resolve_game_version_major_minor(
+        version_txt.as_deref(),
+        mods_config.as_ref().map(|config| config.version()),
+    );
+    context.mods_config = mods_config;
+    context.mods_config_unreadable = mods_config_unreadable;
+    context.missing_directories = missing_directories;
+    if hint_options.no_version_warning_enabled {
+        context.no_version_warning =
+            riman_core::db::load_mod_ids_to_fix(&riman_core::db::mod_ids_to_fix_path(dbs_dir))
+                .map(|ids| ids.into_iter().collect())
+                .unwrap_or_default();
+    }
+    if hint_options.use_this_instead_enabled {
+        context.replacements =
+            riman_core::db::load_replacements(&riman_core::db::replacements_path(dbs_dir))
+                .unwrap_or_default();
+    }
+    let aux_path = dbs_dir.join("aux.db");
+    if aux_path.is_file()
+        && let Ok(store) = AuxStore::open_read_only(&aux_path)
+    {
+        for listed in &mods {
+            let key = listed.path.to_string_lossy();
+            if let Ok(Some(entry)) = store.get(&key)
+                && entry.ignore_warnings
+            {
+                context.ignored_warning_paths.insert(listed.path.clone());
+            }
+        }
+    }
+    Ok(CheckInputs {
+        mods,
+        active_order,
+        sort_options,
+        community,
+        user,
+        context,
+    })
+}
+
 /// `GET /api/check`：检查活动 + 未活动模组的依赖、不兼容、加载顺序、无效条目与重复 packageId。
 ///
 /// 显式检查动作，不受 `check_dependencies_on_sort` 开关影响；只读、不修改任何状态。
@@ -711,89 +807,74 @@ pub async fn check_mods(
     let instance = state.instance();
     let hint_options = hint_options_for(&state);
     let view = tokio::task::spawn_blocking(move || {
-        let (community, user) = load_sort_rules(&dbs_dir).map_err(ApiError::internal)?;
-        let mut context = riman_core::check::CheckContext::default();
-        let mut mods_config: Option<ModsConfig> = None;
-        let mut mods_config_unreadable = false;
-        let mut missing_directories = Vec::new();
-        let mut version_txt: Option<String> = None;
-        if let Some(instance) = instance.as_ref() {
-            match instance.game_folder.as_deref() {
-                Some(game_folder) if game_folder.is_dir() => {
-                    version_txt = std::fs::read_to_string(game_folder.join("Version.txt")).ok();
-                }
-                _ => missing_directories.push(riman_core::check::InstanceDirectory::GameFolder),
-            }
-            if instance.config_folder.is_dir() {
-                match ModsConfig::from_file(&instance.mods_config) {
-                    Ok(config) => mods_config = Some(config),
-                    Err(_) => mods_config_unreadable = true,
-                }
-            } else {
-                missing_directories.push(riman_core::check::InstanceDirectory::ConfigFolder);
-            }
-            if !instance
-                .local_folder
-                .as_deref()
-                .is_some_and(|path| path.is_dir())
-            {
-                missing_directories.push(riman_core::check::InstanceDirectory::LocalFolder);
-            }
-            if !instance
-                .workshop_folder
-                .as_deref()
-                .is_some_and(|path| path.is_dir())
-            {
-                missing_directories.push(riman_core::check::InstanceDirectory::WorkshopFolder);
-            }
-        }
-        context.game_version = riman_core::check::resolve_game_version_major_minor(
-            version_txt.as_deref(),
-            mods_config.as_ref().map(|config| config.version()),
-        );
-        context.mods_config = mods_config;
-        context.mods_config_unreadable = mods_config_unreadable;
-        context.missing_directories = missing_directories;
-        if hint_options.no_version_warning_enabled {
-            context.no_version_warning =
-                riman_core::db::load_mod_ids_to_fix(&riman_core::db::mod_ids_to_fix_path(&dbs_dir))
-                    .map(|ids| ids.into_iter().collect())
-                    .unwrap_or_default();
-        }
-        if hint_options.use_this_instead_enabled {
-            context.replacements =
-                riman_core::db::load_replacements(&riman_core::db::replacements_path(&dbs_dir))
-                    .unwrap_or_default();
-        }
-        let aux_path = dbs_dir.join("aux.db");
-        if aux_path.is_file()
-            && let Ok(store) = AuxStore::open_read_only(&aux_path)
-        {
-            for listed in &mods {
-                let key = listed.path.to_string_lossy();
-                if let Ok(Some(entry)) = store.get(&key)
-                    && entry.ignore_warnings
-                {
-                    context.ignored_warning_paths.insert(listed.path.clone());
-                }
-            }
-        }
-        let report = riman_core::check::check_with_context(
-            &mods,
-            &active_order,
+        let inputs = load_check_inputs(
+            mods,
+            active_order,
             sort_options,
-            &community,
-            &user,
-            &context,
+            &dbs_dir,
+            instance,
+            hint_options,
+        )?;
+        let report = riman_core::check::check_with_context(
+            &inputs.mods,
+            &inputs.active_order,
+            inputs.sort_options,
+            &inputs.community,
+            &inputs.user,
+            &inputs.context,
         );
         Ok::<_, ApiError>(crate::check_view::CheckReportView::from_report(
             &report,
-            &mods,
-            &active_order,
+            &inputs.mods,
+            &inputs.active_order,
         ))
     })
     .await
     .map_err(|error| ApiError::internal(format!("检查模组失败：{error}")))??;
+    Ok(Json(view))
+}
+
+/// `POST /api/check/fix-plan`：按当前检查上下文计算一键修复计划（ADR 0037）。
+///
+/// 请求体为空或 `{}`；纯只读计算，不修改内存激活列表、不写文件、不改规则库（I1）。
+/// 响应只含 `path_hash`、packageId 与模组名，不含真实路径或描述正文（I5）。
+pub async fn check_fix_plan(
+    State(state): State<AppState>,
+) -> Result<Json<crate::check_view::FixPlanView>, ApiError> {
+    let mods = state.mods();
+    let active_order = state.active_order();
+    let summary = state.settings_summary();
+    let sort_options = SortOptions {
+        use_moddependencies_as_load_these_before: summary.use_moddependencies_as_loadTheseBefore,
+        use_alternative_package_ids: summary.use_alternative_package_ids_as_satisfying_dependencies,
+    };
+    let dbs_dir = state.paths().dbs_dir().to_path_buf();
+    let instance = state.instance();
+    let hint_options = hint_options_for(&state);
+    let view = tokio::task::spawn_blocking(move || {
+        let inputs = load_check_inputs(
+            mods,
+            active_order,
+            sort_options,
+            &dbs_dir,
+            instance,
+            hint_options,
+        )?;
+        let plan = riman_core::fix_plan::compute_fix_plan(
+            &inputs.mods,
+            &inputs.active_order,
+            inputs.sort_options,
+            &inputs.community,
+            &inputs.user,
+            &inputs.context,
+        );
+        Ok::<_, ApiError>(crate::check_view::FixPlanView::from_plan(
+            &plan,
+            &inputs.mods,
+        ))
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("生成修复方案失败：{error}")))??;
     Ok(Json(view))
 }
 

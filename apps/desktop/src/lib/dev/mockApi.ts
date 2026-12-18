@@ -19,6 +19,7 @@ import type {
   FileSearchHit,
   FileSearchReport,
   FileSearchRequest,
+  FixPlanAction,
   GitHubModItem,
   InstancePaths,
   InstanceTaskSuccessDetail,
@@ -625,7 +626,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     };
   }
 
-  return {
+  const api: ApiClient = {
     async health() {
       await wait(DELAY_MS / 3);
       return { status: "ok", version: "0.1.0-demo" };
@@ -1294,6 +1295,139 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         version_issues,
         config_issues,
       } satisfies CheckReport);
+    },
+
+    async checkFixPlan() {
+      await wait(DELAY_MS * 2);
+      const report = await api.checkMods();
+      const activeSet = new Set(activeOrder);
+      const byPackage = new Map<string, ModSummary>();
+      for (const mod of mods) {
+        const key = mod.package_id.toLowerCase();
+        if (key && !byPackage.has(key)) byPackage.set(key, mod);
+      }
+      const resolveDep = (dep: { id?: string | null; package_id: string }): ModSummary | undefined =>
+        dep.id ? byId.get(dep.id) : byPackage.get(dep.package_id.toLowerCase());
+      const enabled = new Map<string, { mod: ModSummary; owner: ModSummary }>();
+      const queue: ModSummary[] = [];
+      for (const issue of report.missing_dependencies) {
+        if (issue.kind !== "not_active" || !issue.owner_active || !issue.resolved_id) continue;
+        const target = byId.get(issue.resolved_id);
+        const owner = byId.get(issue.owner_id);
+        if (!target || !owner || activeSet.has(target.id) || enabled.has(target.id)) continue;
+        enabled.set(target.id, { mod: target, owner });
+        queue.push(target);
+      }
+      while (queue.length > 0) {
+        const current = queue.shift();
+        if (!current) break;
+        const detail = fixture.detail(current.id);
+        if (!detail) continue;
+        for (const dep of detail.dependencies) {
+          const found = resolveDep(dep);
+          if (!found || activeSet.has(found.id) || enabled.has(found.id)) continue;
+          enabled.set(found.id, { mod: found, owner: current });
+          queue.push(found);
+        }
+      }
+
+      const disabled = new Map<string, ModSummary>();
+      const replaced = new Map<string, { from: ModSummary; to: ModSummary }>();
+      const replaceTargets = new Set<string>();
+      for (const issue of report.duplicate_packages) {
+        if (issue.package_id.toLowerCase().startsWith("ludeon.rimworld")) continue;
+        if (!issue.duplicate_active) continue;
+        const duplicate = byId.get(issue.duplicate_id);
+        const kept = byId.get(issue.kept_id);
+        if (!duplicate || !kept) continue;
+        if (issue.kept_active) {
+          disabled.set(duplicate.id, duplicate);
+        } else if (!replaceTargets.has(kept.id)) {
+          replaceTargets.add(kept.id);
+          replaced.set(duplicate.id, { from: duplicate, to: kept });
+        } else {
+          disabled.set(duplicate.id, duplicate);
+        }
+      }
+
+      const result: string[] = [];
+      const seen = new Set<string>();
+      for (const id of activeOrder) {
+        if (disabled.has(id)) continue;
+        const target = replaced.get(id)?.to.id ?? id;
+        if (seen.has(target)) continue;
+        seen.add(target);
+        result.push(target);
+      }
+      const enabledList = [...enabled.values()].sort(
+        (a, b) =>
+          a.mod.package_id.localeCompare(b.mod.package_id) || a.mod.id.localeCompare(b.mod.id),
+      );
+      for (const { mod } of enabledList) {
+        if (seen.has(mod.id)) continue;
+        seen.add(mod.id);
+        result.push(mod.id);
+      }
+
+      const actions: FixPlanAction[] = [];
+      for (const { mod, owner } of enabledList) {
+        actions.push({
+          kind: "enable",
+          id: mod.id,
+          package_id: mod.package_id,
+          name: mod.name,
+          reason: "missing_dependency",
+          owner_id: owner.id,
+          owner_package_id: owner.package_id,
+        });
+      }
+      for (const mod of [...disabled.values()].sort((a, b) =>
+        a.package_id.localeCompare(b.package_id) || a.id.localeCompare(b.id),
+      )) {
+        actions.push({
+          kind: "disable",
+          id: mod.id,
+          package_id: mod.package_id,
+          name: mod.name,
+          reason: "duplicate",
+        });
+      }
+      for (const { from, to } of [...replaced.values()].sort((a, b) =>
+        a.from.package_id.localeCompare(b.from.package_id) ||
+        a.from.id.localeCompare(b.from.id),
+      )) {
+        actions.push({
+          kind: "replace",
+          from_id: from.id,
+          to_id: to.id,
+          package_id: from.package_id,
+          name: from.name,
+          reason: "duplicate_canonical",
+        });
+      }
+
+      const after = clone(report);
+      const resultSet = new Set(result);
+      after.active_mods = result.length;
+      after.inactive_mods = Math.max(0, mods.length - result.length);
+      after.missing_dependencies = report.missing_dependencies.filter(
+        (item) =>
+          !(
+            item.owner_active &&
+            item.kind === "not_active" &&
+            item.resolved_id &&
+            resultSet.has(item.resolved_id)
+          ),
+      );
+      after.duplicate_packages = report.duplicate_packages.map((item) => ({
+        ...item,
+        kept_active: resultSet.has(item.kept_id),
+        duplicate_active: resultSet.has(item.duplicate_id),
+      }));
+      const fixed = enabled.size + disabled.size + replaced.size;
+      after.total_issues = Math.max(0, report.total_issues - fixed);
+      after.error_count = Math.min(report.error_count, after.total_issues);
+      return clone({ active: result, actions, after });
     },
 
     async launchGame() {
@@ -2328,4 +2462,5 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       });
     },
   };
+  return api;
 }

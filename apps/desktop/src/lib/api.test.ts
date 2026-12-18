@@ -782,6 +782,37 @@ describe("模组检查端点", () => {
     expect(init.method).toBeUndefined();
     expect(new Headers(init.headers).get(TOKEN_HEADER)).toBe("t");
   });
+
+  it("checkFixPlan 走只读 POST /api/check/fix-plan 并返回计划预览", async () => {
+    const plan = {
+      active: ["mod-0002", "mod-0001"],
+      actions: [
+        {
+          kind: "enable",
+          id: "mod-0002",
+          package_id: "dep.mod",
+          name: "Dep",
+          reason: "missing_dependency",
+          owner_id: "mod-0001",
+          owner_package_id: "owner.mod",
+        },
+        { kind: "reorder", moved: 2, reason: "load_order" },
+      ],
+      after: { active_mods: 2, inactive_mods: 0, total_issues: 0 },
+    };
+    const fetchImpl = vi.fn(async () => jsonResponse(plan)) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await expect(api.checkFixPlan()).resolves.toEqual(plan);
+    const [url, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(url).toBe("http://x/api/check/fix-plan");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({});
+    expect(new Headers(init.headers).get(TOKEN_HEADER)).toBe("t");
+  });
 });
 
 describe("数据根迁移端点（ADR 0014）", () => {
