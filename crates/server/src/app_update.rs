@@ -1,7 +1,8 @@
-//! 应用更新下载任务（ADR 0027 / S0013）。
+//! 应用更新下载任务（ADR 0027 / ADR 0034 / S0013）。
 //!
 //! 只负责「查最新稳定版 → 选平台安装包 → 下载到 cache/updates → sha256 校验 → 写入 prepared」；
-//! 安装交接由桌面壳 `install_app_update` 完成。任务消息与 detail 不携带本机路径（H12）。
+//! 发布源为 CNB 自有仓库的公开 Release 页（不携带凭据）；安装交接由桌面壳
+//! `install_app_update` 完成。任务消息与 detail 不携带本机路径（H12）。
 
 use std::path::Path;
 use std::sync::Arc;
@@ -11,8 +12,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use riman_integrations::cancel::CancelToken;
-use riman_integrations::github::auth::ResolvedToken;
-use riman_integrations::github::{GitHubClient, GitHubConfig, GitHubError};
+use riman_integrations::cnb::{CnbError, CnbReleaseClient};
 use riman_integrations::update::{
     InstallerKind, MAX_APP_UPDATE_BYTES, Platform, PreparedUpdate, UpdateError,
     check_for_app_update, download_and_prepare, is_install_supported, select_asset,
@@ -21,7 +21,7 @@ use serde::Serialize;
 
 use crate::api::TaskRef;
 use crate::error::ApiError;
-use crate::github::{UPDATE_OWNER, UPDATE_REPO, load_github_settings, resolve_github_token};
+use crate::github::{UPDATE_OWNER, UPDATE_REPO, load_github_settings, update_release_client};
 use crate::state::AppState;
 use crate::task::TaskStatus;
 
@@ -32,24 +32,20 @@ pub async fn download(
     State(state): State<AppState>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     let paths = state.paths().clone();
-    let env_token = state.github_env_token();
-    let base = state.github_base();
-    let (settings, resolved) = tokio::task::spawn_blocking(move || {
-        let settings =
-            load_github_settings(&paths).map_err(|_| ApiError::internal("读取 GitHub 设置失败"))?;
-        let resolved = resolve_github_token(&settings, env_token.as_deref());
-        Ok::<_, ApiError>((settings, resolved))
+    let base = state.cnb_base();
+    let settings = tokio::task::spawn_blocking(move || {
+        load_github_settings(&paths).map_err(|_| ApiError::internal("读取 GitHub 设置失败"))
     })
     .await
     .map_err(|_| ApiError::internal("读取 GitHub 设置失败"))??;
 
     if !settings.update_check_enabled {
         return Err(ApiError::invalid_request(
-            "已关闭 GitHub 更新检查（设置项 github_update_check_enabled）",
+            "已关闭更新检查（设置项 github_update_check_enabled）",
         ));
     }
 
-    let client = build_client(&base, resolved)?;
+    let client = update_release_client(&base)?;
     let task = state
         .try_create_task(APP_UPDATE_TASK_KIND)
         .ok_or_else(|| ApiError::conflict("已有应用更新下载任务进行中"))?;
@@ -64,18 +60,7 @@ pub async fn download(
     Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
 }
 
-fn build_client(base: &str, resolved: ResolvedToken) -> Result<GitHubClient, ApiError> {
-    let mut config = GitHubConfig::new()
-        .with_base_url_str(base)
-        .map_err(|_| ApiError::internal("GitHub 地址配置无效"))?;
-    config.request_timeout = Duration::from_secs(15);
-    if let Some(token) = resolved.token {
-        config = config.with_token(token);
-    }
-    GitHubClient::new(config).map_err(|_| ApiError::internal("初始化 GitHub 客户端失败"))
-}
-
-async fn run_download(state: AppState, task_id: String, client: Arc<GitHubClient>) {
+async fn run_download(state: AppState, task_id: String, client: Arc<CnbReleaseClient>) {
     if state
         .update_task(&task_id, TaskStatus::Running, Some(2), "正在获取最新版本")
         .is_none()
@@ -149,7 +134,7 @@ async fn run_download(state: AppState, task_id: String, client: Arc<GitHubClient
 async fn execute_download(
     state: &AppState,
     task_id: &str,
-    client: &GitHubClient,
+    client: &CnbReleaseClient,
     cache_dir: &Path,
     cancel: &CancelToken,
 ) -> Result<PreparedUpdate, UpdateFailure> {
@@ -297,7 +282,7 @@ impl UpdateFailure {
 
     fn from_update_error(error: UpdateError) -> Self {
         match error {
-            UpdateError::GitHub(error) => Self::from_github_error(&error),
+            UpdateError::Cnb(error) => Self::from_cnb_error(&error),
             UpdateError::MissingDigest => {
                 Self::new("update.missing_digest", "安装包缺少 sha256 摘要，无法校验")
             }
@@ -315,24 +300,21 @@ impl UpdateFailure {
         }
     }
 
-    /// 固定中文文案，绝不透传 GitHub 原始错误文本或本机路径（H12）。
-    fn from_github_error(error: &GitHubError) -> Self {
+    /// 固定中文文案，绝不透传 CNB 原始错误文本或本机路径（H12）。
+    fn from_cnb_error(error: &CnbError) -> Self {
         let code = error.code();
         let message = match error {
-            GitHubError::Unauthorized | GitHubError::Forbidden { .. } => {
-                "GitHub 拒绝访问，请检查 token 权限"
+            CnbError::Unauthorized | CnbError::Forbidden { .. } => {
+                "CNB 拒绝访问，请确认发布仓库可公开访问"
             }
-            GitHubError::RateLimited { .. } => "GitHub 请求触发限流，请稍后重试",
-            GitHubError::NotFound => "未找到可用的版本发布信息",
-            GitHubError::Network { .. }
-            | GitHubError::Server { .. }
-            | GitHubError::Unexpected { .. } => "连接 GitHub 失败，请检查网络后重试",
-            GitHubError::Decode { .. } | GitHubError::Validation { .. } => {
-                "GitHub 返回的更新信息无效"
+            CnbError::RateLimited { .. } => "CNB 请求触发限流，请稍后重试",
+            CnbError::NotFound => "未找到可用的版本发布信息",
+            CnbError::Network { .. } | CnbError::Server { .. } | CnbError::Unexpected { .. } => {
+                "连接 CNB 失败，请检查网络后重试"
             }
-            GitHubError::Io { .. } => "写入安装包缓存失败",
-            GitHubError::TooLarge { .. } => "更新包超过大小上限",
-            GitHubError::Cancelled => "已取消",
+            CnbError::Decode { .. } | CnbError::Validation { .. } => "CNB 返回的更新信息无效",
+            CnbError::Io { .. } => "写入安装包缓存失败",
+            CnbError::Cancelled => "已取消",
         };
         Self { code, message }
     }
@@ -364,13 +346,13 @@ mod tests {
         assert!(!io.message.contains("secret"));
         assert!(!io.message.contains("C:\\"));
 
-        let github = UpdateFailure::from_update_error(UpdateError::GitHub(GitHubError::Network {
+        let cnb = UpdateFailure::from_update_error(UpdateError::Cnb(CnbError::Network {
             kind: riman_integrations::github::NetworkKind::Connect,
             message: "http://127.0.0.1/secret".to_string(),
         }));
-        assert_eq!(github.code, "github.network");
-        assert!(!github.message.contains("secret"));
-        assert!(!github.message.contains("127.0.0.1"));
+        assert_eq!(cnb.code, "cnb.network");
+        assert!(!cnb.message.contains("secret"));
+        assert!(!cnb.message.contains("127.0.0.1"));
     }
 
     #[test]

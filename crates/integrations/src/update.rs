@@ -1,6 +1,7 @@
-//! 应用自身更新（ADR 0006 D7）。
+//! 应用自身更新（ADR 0006 D7 / ADR 0034）。
 //!
 //! 只负责「查最新 release → 选平台资产 → 下载 → 校验 sha256 → 交给平台安装器」的前半段；
+//! 发布源为 CNB 自有仓库的公开 Release 页（`crates/integrations/src/cnb.rs`）。
 //! 真正替换正在运行的程序属于桌面壳（Windows 退出后替换、Linux AppImage 自替换），
 //! 这里返回 `PreparedUpdate`，由壳决定怎么安装。
 
@@ -9,7 +10,8 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::cancel::CancelToken;
-use crate::github::{GitHubClient, GitHubError, Release, ReleaseAsset};
+use crate::cnb::{CnbError, CnbReleaseClient};
+use crate::github::{Release, ReleaseAsset};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
@@ -102,7 +104,7 @@ pub const MAX_APP_UPDATE_BYTES: u64 = 100 * 1024 * 1024;
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
     #[error(transparent)]
-    GitHub(#[from] GitHubError),
+    Cnb(#[from] CnbError),
     #[error("release 资产缺少 sha256 摘要，拒绝下载")]
     MissingDigest,
     #[error("校验失败：期望 {expected}，实际 {actual}")]
@@ -120,7 +122,7 @@ pub enum UpdateError {
 impl UpdateError {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::GitHub(err) => err.code(),
+            Self::Cnb(err) => err.code(),
             Self::MissingDigest => "update.missing_digest",
             Self::ChecksumMismatch { .. } => "update.checksum_mismatch",
             Self::TooLarge { .. } => "update.too_large",
@@ -150,12 +152,12 @@ pub struct PreparedUpdate {
 
 /// 查最新 release；仅当 tag 比 `current` 新时返回。
 pub async fn check_for_app_update(
-    client: &GitHubClient,
-    owner: &str,
+    client: &CnbReleaseClient,
+    org: &str,
     repo: &str,
     current: &str,
 ) -> Result<Option<Release>, UpdateError> {
-    let Some(release) = client.latest_release(owner, repo).await? else {
+    let Some(release) = client.latest_release(org, repo).await? else {
         return Ok(None);
     };
     if !release.is_stable() {
@@ -251,7 +253,7 @@ fn score_asset(asset: &ReleaseAsset, platform: Platform) -> Option<i32> {
 
 /// 下载并校验。`expected_sha256` 优先于 release 自带的 digest（允许调用方钉死版本）。
 pub async fn download_and_prepare(
-    client: &GitHubClient,
+    client: &CnbReleaseClient,
     asset: &ReleaseAsset,
     directory: &Path,
     expected_sha256: Option<&str>,
@@ -283,7 +285,7 @@ pub async fn download_and_prepare(
     let part = part_path(&destination);
 
     let url = url::Url::parse(&asset.browser_download_url).map_err(|err| {
-        UpdateError::GitHub(GitHubError::Validation {
+        UpdateError::Cnb(CnbError::Validation {
             message: format!("资产下载地址无效：{err}"),
         })
     })?;
@@ -424,7 +426,7 @@ fn to_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::github::GitHubConfig;
+    use crate::cnb::CnbConfig;
 
     fn asset(name: &str) -> ReleaseAsset {
         ReleaseAsset {
@@ -517,8 +519,8 @@ mod tests {
         assert_eq!(normalize_digest("abcd"), "abcd");
     }
 
-    fn dummy_client() -> GitHubClient {
-        GitHubClient::new(GitHubConfig::new()).expect("默认配置应可建客户端")
+    fn dummy_client() -> CnbReleaseClient {
+        CnbReleaseClient::new(CnbConfig::new()).expect("默认配置应可建客户端")
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! P1 / P2：GitHub REST、限速退避、凭据边界、PR 流程与更新校验。
+//! P1 / P2：GitHub REST、限速退避、凭据边界与 PR 流程。
 //!
 //! 全部走本地 mock server（H14：测试不联网）。断言里同时检查「返回什么」和
 //! 「请求长什么样」——凭据不泄露、限速生效、PR 负载正确，都只能从请求侧证明。
@@ -13,11 +13,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use riman_integrations::github::{
-    FileChange, GitHubClient, GitHubConfig, GitHubError, PullRequestRequest, ReleaseAsset,
+    FileChange, GitHubClient, GitHubConfig, GitHubError, PullRequestRequest,
 };
 use riman_integrations::secret::SecretToken;
-use riman_integrations::update::{UpdateError, check_for_app_update, download_and_prepare};
-use sha2::{Digest, Sha256};
 use url::Url;
 
 // ---------------------------------------------------------------- mock server
@@ -488,92 +486,4 @@ async fn publish_pull_request_creates_branch_writes_files_and_opens_pr() {
         .find(|request| request.path == "/repos/o/r/branches")
         .expect("应有分支列表请求");
     assert_eq!(branches.query, "per_page=100");
-}
-
-#[tokio::test]
-async fn downloads_and_verifies_sha256() {
-    let payload = b"hello update".to_vec();
-    let digest = sha256_hex(&payload);
-    let server = MockServer::start(vec![route(
-        "GET",
-        "/assets/riman-windows-x64.exe",
-        200,
-        std::str::from_utf8(&payload).expect("utf8"),
-    )]);
-    let client = client(&server, None, false);
-    let directory = tempfile::tempdir().expect("tempdir");
-
-    let asset = ReleaseAsset {
-        name: "riman-windows-x64.exe".to_string(),
-        browser_download_url: server
-            .base
-            .join("assets/riman-windows-x64.exe")
-            .expect("url")
-            .to_string(),
-        size: Some(payload.len() as u64),
-        digest: Some(format!("sha256:{digest}")),
-    };
-
-    let prepared = download_and_prepare(&client, &asset, directory.path(), None, None)
-        .await
-        .expect("下载校验");
-    assert_eq!(prepared.sha256, digest);
-    assert_eq!(
-        std::fs::read(&prepared.path).expect("读文件"),
-        payload,
-        "文件内容应与响应一致"
-    );
-
-    let bad = ReleaseAsset {
-        digest: Some(format!("sha256:{}", "0".repeat(64))),
-        ..asset.clone()
-    };
-    let err = download_and_prepare(&client, &bad, directory.path(), None, None)
-        .await
-        .expect_err("校验应失败");
-    assert!(matches!(err, UpdateError::ChecksumMismatch { .. }));
-    assert!(
-        !directory.path().join(&asset.name).exists(),
-        "校验失败应删掉坏文件"
-    );
-
-    let missing = ReleaseAsset {
-        digest: None,
-        ..asset
-    };
-    let err = download_and_prepare(&client, &missing, directory.path(), None, None)
-        .await
-        .expect_err("缺摘要");
-    assert!(matches!(err, UpdateError::MissingDigest));
-}
-
-#[tokio::test]
-async fn update_check_only_reports_newer_tags() {
-    let server = MockServer::start(vec![route(
-        "GET",
-        "/repos/riman/riman/releases/latest",
-        200,
-        &release_json("v0.2.0"),
-    )]);
-    let client = client(&server, None, false);
-
-    let newer = check_for_app_update(&client, "riman", "riman", "0.1.0")
-        .await
-        .expect("检查");
-    assert!(newer.is_some());
-
-    let none = check_for_app_update(&client, "riman", "riman", "0.3.0")
-        .await
-        .expect("检查");
-    assert!(none.is_none());
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }

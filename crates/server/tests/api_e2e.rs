@@ -5384,22 +5384,56 @@ fn commit_git_repo(dir: &std::path::Path, message: &str) {
     .expect("提交");
 }
 
-async fn github_release_stub(status: u16, body: Value) -> String {
+fn cnb_release_html(tag: &str, release: Value) -> String {
+    let next = serde_json::json!({
+        "props": { "pageProps": {
+            "tagName": tag,
+            "releasesDetailData": { "release": release }
+        }}
+    });
+    format!(
+        "<!DOCTYPE html><html><body><script id=\"__NEXT_DATA__\" type=\"application/json\">{next}</script></body></html>"
+    )
+}
+
+/// 本地 CNB 发布页 stub：`/releases/latest` 307 到详情页，详情页内嵌 `__NEXT_DATA__` JSON。
+async fn cnb_release_stub(tag: &str, release: Value) -> String {
     use axum::extract::State;
+    use axum::response::IntoResponse;
     use axum::routing::get;
 
-    async fn handler(
-        State((status, body)): State<(u16, Value)>,
-    ) -> (StatusCode, axum::Json<Value>) {
+    async fn latest(State((tag, _)): State<(String, Value)>) -> axum::response::Response {
         (
-            StatusCode::from_u16(status).expect("stub 状态码"),
-            axum::Json(body),
+            StatusCode::TEMPORARY_REDIRECT,
+            [(
+                axum::http::header::LOCATION,
+                format!("/gkzhou/riman/-/releases/tag/{tag}"),
+            )],
         )
+            .into_response()
+    }
+
+    async fn page(State((tag, release)): State<(String, Value)>) -> axum::response::Html<String> {
+        axum::response::Html(cnb_release_html(&tag, release))
     }
 
     let app = Router::new()
-        .route("/repos/RimSort/RimSort/releases/latest", get(handler))
-        .with_state((status, body));
+        .route("/gkzhou/riman/-/releases/latest", get(latest))
+        .route("/gkzhou/riman/-/releases/tag/{tag}", get(page))
+        .with_state((tag.to_string(), release));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定 stub 端口");
+    let addr = listener.local_addr().expect("stub 地址");
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.expect("stub 服务");
+    });
+    format!("http://{addr}")
+}
+
+/// 所有路径都 404 的 stub（模拟仓库无发布或不可公开访问）。
+async fn cnb_not_found_stub() -> String {
+    let app = Router::new();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("绑定 stub 端口");
@@ -5424,7 +5458,7 @@ fn app_update_fixture_asset_name() -> &'static str {
 
 #[derive(Clone)]
 struct AppUpdateStubState {
-    release: Value,
+    html: String,
     payload: axum::body::Bytes,
     delay: Duration,
     requests: Arc<std::sync::atomic::AtomicUsize>,
@@ -5435,7 +5469,8 @@ struct AppUpdateStub {
     requests: Arc<std::sync::atomic::AtomicUsize>,
 }
 
-/// 本地 release stub：`/releases/latest` 返回最新稳定版，`/download/<asset>` 返回安装包字节。
+/// 本地 CNB 发布页 stub：`/releases/latest` 307 到详情页，
+/// `/releases/download/v99.0.0/<asset>` 返回安装包字节。
 async fn app_update_stub(
     asset_name: &str,
     digest: Option<&str>,
@@ -5446,8 +5481,19 @@ async fn app_update_stub(
     use axum::response::IntoResponse;
     use axum::routing::get;
 
-    async fn release_handler(State(stub): State<AppUpdateStubState>) -> axum::Json<Value> {
-        axum::Json(stub.release)
+    async fn latest_handler() -> axum::response::Response {
+        (
+            StatusCode::TEMPORARY_REDIRECT,
+            [(
+                axum::http::header::LOCATION,
+                "/gkzhou/riman/-/releases/tag/v99.0.0",
+            )],
+        )
+            .into_response()
+    }
+
+    async fn page_handler(State(stub): State<AppUpdateStubState>) -> axum::response::Html<String> {
+        axum::response::Html(stub.html)
     }
 
     async fn download_handler(State(stub): State<AppUpdateStubState>) -> axum::response::Response {
@@ -5465,33 +5511,41 @@ async fn app_update_stub(
     let addr = listener.local_addr().expect("stub 地址");
     let base = format!("http://{addr}");
     let size = size_override.unwrap_or(APP_UPDATE_FIXTURE_PAYLOAD.len() as u64);
+    let (hash_algo, hash_value) = match digest {
+        Some(digest) => ("sha256", digest.strip_prefix("sha256:").unwrap_or(digest)),
+        None => ("", ""),
+    };
     let release = serde_json::json!({
-        "tag_name": "v99.0.0",
-        "name": "riman v99",
+        "tagRef": "refs/tags/v99.0.0",
+        "title": "riman v99",
         "body": "fixture",
-        "prerelease": false,
-        "draft": false,
-        "published_at": "2026-12-17T00:00:00Z",
+        "publishedAt": "2026-12-17T00:00:00Z",
+        "isPrerelease": false,
+        "isDraft": false,
+        "isLatest": true,
         "assets": [{
             "name": asset_name,
-            "browser_download_url": format!("{base}/download/{asset_name}"),
-            "size": size,
-            "digest": digest,
+            "path": format!("/gkzhou/riman/-/releases/download/v99.0.0/{asset_name}"),
+            "sizeInByte": size,
+            "hashAlgo": hash_algo,
+            "hashValue": hash_value,
         }],
     });
+    let html = cnb_release_html("v99.0.0", release);
     let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let state = AppUpdateStubState {
-        release,
+        html,
         payload: axum::body::Bytes::from_static(APP_UPDATE_FIXTURE_PAYLOAD),
         delay,
         requests: requests.clone(),
     };
     let app = Router::new()
+        .route("/gkzhou/riman/-/releases/latest", get(latest_handler))
+        .route("/gkzhou/riman/-/releases/tag/v99.0.0", get(page_handler))
         .route(
-            "/repos/RimSort/RimSort/releases/latest",
-            get(release_handler),
+            "/gkzhou/riman/-/releases/download/v99.0.0/{name}",
+            get(download_handler),
         )
-        .route("/download/{name}", get(download_handler))
         .with_state(state);
     tokio::spawn(async move {
         axum::serve(listener, app).await.expect("stub 服务");
@@ -5567,16 +5621,17 @@ async fn github_update_check_reports_newer_release_and_respects_toggle() {
     let root = unique_root("github-update");
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
     state.set_github_env_token(None);
-    state.set_github_base(
-        github_release_stub(
-            200,
+    state.set_cnb_base(
+        cnb_release_stub(
+            "v99.0.0",
             serde_json::json!({
-                "tag_name": "v99.0.0",
-                "name": "riman v99",
+                "tagRef": "refs/tags/v99.0.0",
+                "title": "riman v99",
                 "body": "line1\nline2",
-                "prerelease": false,
-                "draft": false,
-                "published_at": "2026-12-16T00:00:00Z",
+                "isPrerelease": false,
+                "isDraft": false,
+                "isLatest": true,
+                "publishedAt": "2026-12-16T00:00:00Z",
                 "assets": []
             }),
         )
@@ -5608,9 +5663,7 @@ async fn github_update_check_reports_newer_release_and_respects_toggle() {
 
     let no_release = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
     no_release.set_github_env_token(None);
-    no_release.set_github_base(
-        github_release_stub(404, serde_json::json!({"message": "Not Found"})).await,
-    );
+    no_release.set_cnb_base(cnb_not_found_stub().await);
     write_github_settings(&root, None, true, None);
     let app = router(no_release);
     let (status, body) = call(app, post_with_token("/api/github/update/check")).await;
@@ -5629,7 +5682,7 @@ async fn github_update_download_prepares_and_verifies_installer() {
     let asset_name = app_update_fixture_asset_name();
     let digest = format!("sha256:{APP_UPDATE_FIXTURE_SHA256}");
     let stub = app_update_stub(asset_name, Some(&digest), None, Duration::ZERO).await;
-    state.set_github_base(stub.base.clone());
+    state.set_cnb_base(stub.base.clone());
     write_github_settings(&root, None, true, None);
     let app = router(state.clone());
 
@@ -5704,7 +5757,7 @@ async fn github_update_download_rejects_bad_assets_without_installing() {
 
     // 缺 digest：任务失败且不请求资产下载。
     let missing = app_update_stub(asset_name, None, None, Duration::ZERO).await;
-    state.set_github_base(missing.base.clone());
+    state.set_cnb_base(missing.base.clone());
     let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     let task = wait_app_update_task(&app, body["task_id"].as_str().expect("task_id")).await;
@@ -5725,7 +5778,7 @@ async fn github_update_download_rejects_bad_assets_without_installing() {
         Duration::ZERO,
     )
     .await;
-    state.set_github_base(mismatch.base.clone());
+    state.set_cnb_base(mismatch.base.clone());
     let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     let task = wait_app_update_task(&app, body["task_id"].as_str().expect("task_id")).await;
@@ -5752,7 +5805,7 @@ async fn github_update_download_rejects_bad_assets_without_installing() {
     };
     let digest = format!("sha256:{APP_UPDATE_FIXTURE_SHA256}");
     let unsupported = app_update_stub(zip_name, Some(&digest), None, Duration::ZERO).await;
-    state.set_github_base(unsupported.base.clone());
+    state.set_cnb_base(unsupported.base.clone());
     let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     let task = wait_app_update_task(&app, body["task_id"].as_str().expect("task_id")).await;
@@ -5774,7 +5827,7 @@ async fn github_update_download_rejects_bad_assets_without_installing() {
         Duration::ZERO,
     )
     .await;
-    state.set_github_base(too_large.base.clone());
+    state.set_cnb_base(too_large.base.clone());
     let (status, body) = call(app.clone(), post_with_token("/api/github/update/download")).await;
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     let task = wait_app_update_task(&app, body["task_id"].as_str().expect("task_id")).await;
@@ -5797,7 +5850,7 @@ async fn github_update_download_respects_toggle_and_single_flight() {
     let asset_name = app_update_fixture_asset_name();
     let digest = format!("sha256:{APP_UPDATE_FIXTURE_SHA256}");
     let stub = app_update_stub(asset_name, Some(&digest), None, Duration::ZERO).await;
-    state.set_github_base(stub.base.clone());
+    state.set_cnb_base(stub.base.clone());
     let app = router(state.clone());
 
     write_github_settings(&root, None, false, None);
@@ -5838,7 +5891,7 @@ async fn github_update_download_cancellation_cleans_cache() {
     let asset_name = app_update_fixture_asset_name();
     let digest = format!("sha256:{APP_UPDATE_FIXTURE_SHA256}");
     let stub = app_update_stub(asset_name, Some(&digest), None, Duration::from_secs(5)).await;
-    state.set_github_base(stub.base.clone());
+    state.set_cnb_base(stub.base.clone());
     write_github_settings(&root, None, true, None);
     let app = router(state.clone());
 

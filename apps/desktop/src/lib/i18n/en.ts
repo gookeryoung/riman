@@ -1025,7 +1025,7 @@ export const en: Record<string, string> = {
   "integrations.github.update.checking": "Checking…",
   "integrations.github.update.up_to_date": "v{version} is up to date",
   "integrations.github.update.available": "New version v{version} available (current v{current})",
-  "integrations.github.update.disabled": "GitHub update check is disabled",
+  "integrations.github.update.disabled": "Update check is disabled",
   "integrations.github.update.install": "Download and install update",
   "integrations.github.update.downloading": "Downloading…",
   "integrations.github.update.installing": "Handing off installer…",

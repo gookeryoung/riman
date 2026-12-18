@@ -962,7 +962,7 @@ fn truncate(text: &str, max_chars: usize) -> String {
     text.chars().take(max_chars).collect::<String>() + "…"
 }
 
-fn network_kind(err: &reqwest::Error) -> NetworkKind {
+pub(crate) fn network_kind(err: &reqwest::Error) -> NetworkKind {
     if err.is_timeout() {
         return NetworkKind::Timeout;
     }
@@ -978,7 +978,7 @@ fn network_kind(err: &reqwest::Error) -> NetworkKind {
     }
 }
 
-fn error_chain(err: &reqwest::Error) -> String {
+pub(crate) fn error_chain(err: &reqwest::Error) -> String {
     let mut text = err.to_string();
     let mut source = std::error::Error::source(err);
     while let Some(cause) = source {

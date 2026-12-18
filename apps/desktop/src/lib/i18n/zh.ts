@@ -1025,7 +1025,7 @@ export const zh: Record<string, string> = {
   "integrations.github.update.checking": "检查中…",
   "integrations.github.update.up_to_date": "当前 v{version} 已是最新版本",
   "integrations.github.update.available": "发现新版本 v{version}（当前 v{current}）",
-  "integrations.github.update.disabled": "已关闭 GitHub 更新检查",
+  "integrations.github.update.disabled": "已关闭更新检查",
   "integrations.github.update.install": "下载并安装更新",
   "integrations.github.update.downloading": "下载中…",
   "integrations.github.update.installing": "正在交接安装包…",

@@ -1,8 +1,8 @@
-//! GitHub 外部集成接线：凭据状态与应用更新检查（ADR 0001 P3 / ADR 0006）。
+//! GitHub 外部集成接线：凭据状态与应用更新检查（ADR 0001 P3 / ADR 0006 / ADR 0034）。
 //!
 //! 凭据解析复用 `riman-integrations` 的 keyring → `settings.json` → 环境变量顺序；
-//! HTTP 面只回布尔值 / 来源 / 掩码，绝不回显 token（H12）。更新检查没有 token 也能用
-//! 公开的 Releases 接口（H19）。
+//! HTTP 面只回布尔值 / 来源 / 掩码，绝不回显 token（H12）。更新检查与下载走 CNB 公开
+//! 发布页，不需要 GitHub token（H19）。
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -10,6 +10,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use riman_core::{Paths, SettingsStore};
+use riman_integrations::cnb::{CnbConfig, CnbError, CnbReleaseClient};
 use riman_integrations::github::auth::{ResolvedToken, resolve_token};
 use riman_integrations::github::{
     FileChange, GitHubClient, GitHubConfig, GitHubError, PullRequestRequest,
@@ -21,10 +22,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::ApiError;
 use crate::state::AppState;
 
-// 应用更新沿用既有 GitHub release 源（外部地址）；riman 自己的 GitHub 发布仓
-// 确定后再单独切换（ADR 0033 边界）。
-pub(crate) const UPDATE_OWNER: &str = "RimSort";
-pub(crate) const UPDATE_REPO: &str = "RimSort";
+// 应用更新源：CNB 自有仓库的公开 Release 页（ADR 0034）。
+pub(crate) const UPDATE_OWNER: &str = "gkzhou";
+pub(crate) const UPDATE_REPO: &str = "riman";
 /// release notes 截断到 200 字符，避免响应体被长 changelog 撑大。
 const RELEASE_NOTES_LIMIT: usize = 200;
 
@@ -118,35 +118,25 @@ pub struct UpdateCheckResult {
 
 /// `POST /api/github/update/check`：查 riman 最新 release，只有比当前版本新才算可用。
 ///
-/// 更新检查被设置关闭 `400`；GitHub 网络 / 限流 / 认证失败 `502 upstream_error`。
+/// 更新检查被设置关闭 `400`；CNB 网络 / 限流 / 响应异常 `502 upstream_error`。
 pub async fn check_update(
     State(state): State<AppState>,
 ) -> Result<Json<UpdateCheckResult>, ApiError> {
     let paths = state.paths().clone();
-    let env_token = state.github_env_token();
-    let base = state.github_base();
-    let (settings, resolved) = tokio::task::spawn_blocking(move || {
-        let settings = load_github_settings(&paths).map_err(ApiError::invalid_request)?;
-        let resolved = resolve_github_token(&settings, env_token.as_deref());
-        Ok::<_, ApiError>((settings, resolved))
+    let base = state.cnb_base();
+    let settings = tokio::task::spawn_blocking(move || {
+        load_github_settings(&paths).map_err(ApiError::invalid_request)
     })
     .await
     .map_err(|error| ApiError::internal(format!("读取 GitHub 设置失败：{error}")))??;
 
     if !settings.update_check_enabled {
         return Err(ApiError::invalid_request(
-            "已关闭 GitHub 更新检查（设置项 github_update_check_enabled）",
+            "已关闭更新检查（设置项 github_update_check_enabled）",
         ));
     }
 
-    let mut config = GitHubConfig::new()
-        .with_base_url_str(&base)
-        .map_err(api_error_from_github)?;
-    config.request_timeout = Duration::from_secs(15);
-    if let Some(token) = resolved.token {
-        config = config.with_token(token);
-    }
-    let client = GitHubClient::new(config).map_err(api_error_from_github)?;
+    let client = update_release_client(&base)?;
     let release = check_for_app_update(
         &client,
         UPDATE_OWNER,
@@ -442,9 +432,34 @@ fn api_error_from_github(error: GitHubError) -> ApiError {
     }
 }
 
+/// 构造应用更新用的 CNB 客户端（不携带任何凭据，ADR 0034）。
+pub(crate) fn update_release_client(base: &str) -> Result<CnbReleaseClient, ApiError> {
+    let mut config = CnbConfig::new()
+        .with_base_url_str(base)
+        .map_err(api_error_from_cnb)?;
+    config.request_timeout = Duration::from_secs(15);
+    CnbReleaseClient::new(config).map_err(api_error_from_cnb)
+}
+
+fn api_error_from_cnb(error: CnbError) -> ApiError {
+    match error {
+        CnbError::Validation { .. } => ApiError::invalid_request(error.to_string()),
+        CnbError::Cancelled => ApiError::conflict(error.to_string()),
+        CnbError::Unauthorized
+        | CnbError::Forbidden { .. }
+        | CnbError::NotFound
+        | CnbError::RateLimited { .. }
+        | CnbError::Server { .. }
+        | CnbError::Network { .. }
+        | CnbError::Decode { .. }
+        | CnbError::Io { .. }
+        | CnbError::Unexpected { .. } => ApiError::upstream(error.to_string()),
+    }
+}
+
 fn api_error_from_update(error: UpdateError) -> ApiError {
     match error {
-        UpdateError::GitHub(error) => api_error_from_github(error),
+        UpdateError::Cnb(error) => api_error_from_cnb(error),
         UpdateError::Cancelled => ApiError::conflict("更新检查已取消"),
         UpdateError::MissingDigest
         | UpdateError::ChecksumMismatch { .. }

@@ -20,6 +20,7 @@ use riman_core::{
 };
 use riman_integrations::autodetect::{self, DetectedPaths};
 use riman_integrations::cancel::CancelToken;
+use riman_integrations::cnb::DEFAULT_BASE_URL as CNB_BASE_URL;
 use riman_integrations::github::DEFAULT_BASE_URL as GITHUB_BASE_URL;
 use riman_integrations::github::Release as GitHubRelease;
 use riman_integrations::rentry::DEFAULT_BASE_URL as RENTRY_BASE_URL;
@@ -456,6 +457,8 @@ struct Inner {
     static_dir: RwLock<Option<PathBuf>>,
     /// GitHub API 根地址；测试指向本地 stub，生产用官方地址。
     github_base: RwLock<String>,
+    /// CNB 发布页根地址（应用更新源，ADR 0034）；测试指向本地 stub，生产用官方地址。
+    cnb_base: RwLock<String>,
     /// Rentry 根地址；测试指向本地 stub，生产用官方地址。
     rentry_base: RwLock<String>,
     /// `RIMAN_GITHUB_TOKEN` 的启动快照；测试可显式覆盖，避免受宿主环境影响（H14）。
@@ -547,6 +550,7 @@ impl AppState {
                 launch_handler: RwLock::new(None),
                 static_dir: RwLock::new(None),
                 github_base: RwLock::new(GITHUB_BASE_URL.to_string()),
+                cnb_base: RwLock::new(CNB_BASE_URL.to_string()),
                 rentry_base: RwLock::new(RENTRY_BASE_URL.to_string()),
                 github_env_token: RwLock::new(riman_integrations::github::env_token()),
                 prepared_update: RwLock::new(None),
@@ -1004,6 +1008,15 @@ impl AppState {
 
     pub fn github_base(&self) -> String {
         read_lock(&self.inner.github_base).clone()
+    }
+
+    /// 覆盖 CNB 发布页根地址（只给测试 / 代理用）。
+    pub fn set_cnb_base(&self, base: impl Into<String>) {
+        *write_lock(&self.inner.cnb_base) = base.into();
+    }
+
+    pub fn cnb_base(&self) -> String {
+        read_lock(&self.inner.cnb_base).clone()
     }
 
     /// 覆盖 Rentry 根地址（只给测试 / 代理用）。

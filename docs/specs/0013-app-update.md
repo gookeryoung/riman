@@ -1,9 +1,9 @@
 # S0013 应用更新下载与安装交接契约
 
 规格编号：S0013
-来源代码：`crates/core/src/paths.rs`、`crates/integrations/src/update.rs`、`crates/server/src/app_update.rs`、`crates/server/src/state.rs`、`crates/server/src/lib.rs`、`apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/src/app_update.rs`、`apps/desktop/src/components/IntegrationsPanel.svelte`、`apps/desktop/src/lib/runtime.ts`、`apps/desktop/src/lib/types.ts`
-最后核对：2026-12-18（更名 riman 后更新源沿用既有外部仓库 `RimSort/RimSort`，见 ADR 0033 边界）
-相关 ADR：ADR 0006、ADR 0012、ADR 0027、ADR 0033
+来源代码：`crates/core/src/paths.rs`、`crates/integrations/src/cnb.rs`、`crates/integrations/src/update.rs`、`crates/server/src/github.rs`、`crates/server/src/app_update.rs`、`crates/server/src/state.rs`、`crates/server/src/lib.rs`、`apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src-tauri/src/app_update.rs`、`apps/desktop/src/components/IntegrationsPanel.svelte`、`apps/desktop/src/lib/runtime.ts`、`apps/desktop/src/lib/types.ts`
+最后核对：2026-12-18（应用更新源切换为 CNB 自有发布页 `cnb.cool/gkzhou/riman`，见 ADR 0034）
+相关 ADR：ADR 0006、ADR 0012、ADR 0027、ADR 0033、ADR 0034
 相关约束：H1、H4、H5、H6、H12、H14、H19
 
 `POST /api/github/update/download` 把 riman 最新稳定版安装包下载到 `<RIMAN_HOME>/cache/updates/` 并做 sha256 校验；桌面壳通过原生命令 `install_app_update` 把已校验安装包交给 Windows 安装器或替换当前 Linux AppImage。端点受 token 保护，位于 `ready_only` 路由，沿用 S0006 的 `{ code, message, details }` 错误体。
@@ -13,18 +13,19 @@
 - 请求：`POST /api/github/update/download`，无 body（传 `{}` 亦可）；不接受版本号、URL、资产名或路径参数。
 - 门控顺序：设置 `github_update_check_enabled = false` → `400 invalid_request`；已有未终态 `app-update` 任务 → `409 conflict`；成功 `202 + { "task_id": "task-000001" }`，任务 `kind = "app-update"`。设置读取失败 `500 internal_error`。
 - 任务开始清空内存 prepared 状态与 `<root>/cache/updates/` 内的旧文件。
-- 下载流程：`GET /repos/RimSort/RimSort/releases/latest` → 仅稳定版（`prerelease=false`、`draft=false`）且 tag 比当前版本新 → `select_asset` 选当前平台资产 → 安装器类型必须是 `windows-exe` / `windows-msi` / `appimage` → 必须有 `sha256:` digest → 大小 ≤ `MAX_APP_UPDATE_BYTES`（104857600）→ 下载到 `<asset_name>.part` → sha256 通过后替换为 `<asset_name>`。
+- 下载流程：`GET {cnb_base}/gkzhou/riman/-/releases/latest` → 307 落到 `/-/releases/tag/{tag}` 详情页 → 解析页面内嵌 `__NEXT_DATA__.props.pageProps.releasesDetailData.release`（tag 取 `tagRef` 的 `refs/tags/` 后缀，回退 `pageProps.tagName` / URL）→ 仅稳定版（`isPrerelease=false`、`isDraft=false`）且 tag 比当前版本新 → `select_asset` 选当前平台资产 → 安装器类型必须是 `windows-exe` / `windows-msi` / `appimage` → 必须有 sha256 摘要（资产 `hashAlgo=sha256` 且 `hashValue` 非空，拼成 `sha256:` digest）→ 大小 ≤ `MAX_APP_UPDATE_BYTES`（104857600）→ 下载到 `<asset_name>.part` → sha256 通过后替换为 `<asset_name>`。资产下载地址取页面资产 `path`（`/-/releases/download/{tag}/{filename}`，匿名 GET 302 到 `asset.cnb.cool` 签名地址，客户端跟随重定向）；请求不携带任何凭据。
+- 发布页降级：`releases/latest` 返回 404、或重定向未落到详情页（例如仓库尚无发布）按无发布处理（`available=false` / `update.no_update`）；详情页结构变化导致解析失败为 `cnb.decode`（`502 upstream_error` / 固定失败文案），不会误报可更新。公开仓库可匿名读取；私有仓库匿名访问得到 404，发布前需将 `gkzhou/riman` 设为公开（ADR 0034 D6）。
 - 阶段进度：`running` 时 `progress = 2`（获取最新版本）/ `20`（下载安装包）/ `80`（校验安装包），终态 `100`；任务 `message` 不出现本机路径。
 - 成功终态 `succeeded`，`detail = { "asset_name": string, "installer": "windows-exe" | "windows-msi" | "appimage", "sha256": "<64 hex>" }`；同时 `AppState.prepared_update` 保存该文件。
 - 失败终态 `failed`，`detail = { "code": string }`，`message` 为固定中文；`code` 取：
   - `update.no_update`：当前已是最新版本；
   - `update.no_asset`：没有匹配当前平台的资产；
   - `update.unsupported_installer`：选中资产不是受支持的安装器；
-  - `update.missing_digest`：release 资产缺 sha256 digest；
+  - `update.missing_digest`：release 资产缺 sha256 摘要（`hashAlgo=sha256` 且 `hashValue` 非空）；
   - `update.too_large`：资产声明或落盘大小超过 100 MiB；
   - `update.checksum_mismatch`：sha256 不匹配；
   - `update.io`：缓存写入 / 清理 / 重命名失败；
-  - `github.*`：查询 release 或下载失败（沿用 `GitHubError::code()`），`message` 为固定中文，不含原始错误文本。
+  - `cnb.*`：查询 CNB 发布页或下载失败（沿用 `CnbError::code()`：`cnb.unauthorized` / `cnb.forbidden` / `cnb.not_found` / `cnb.rate_limited` / `cnb.server` / `cnb.network` / `cnb.decode` / `cnb.validation` / `cnb.io` / `cnb.cancelled` / `cnb.unexpected`），`message` 为固定中文，不含原始错误文本。
 - 取消：`POST /api/tasks/{id}/cancel` 置任务 `cancelled`（消息 `已取消`）；下载客户端分片取消，`.part` 被删除，不设置 prepared。
 - 缓存清理：失败 / 取消后同时删除 `.part` 与同名旧最终文件，不留不可信安装包；成功文件保留至桌面壳消费或下一次下载任务开始。
 
