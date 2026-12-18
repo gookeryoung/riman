@@ -8,6 +8,7 @@ import type {
   CheckDependencyIssue,
   CheckDuplicatePackageIssue,
   CheckReport,
+  ConfigBackup,
   DbBuildRequest,
   DbCompareDiscrepancy,
   DbCompareResponse,
@@ -154,7 +155,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     auto_run_todds_before_launch: false,
     backup_saves_on_launch: false,
     auto_backup_retention_count: 10,
-    max_backups: 3,
+    max_backups: 30,
     clear_moves_dlc: false,
     external_steam_metadata_source: "Configured URL",
     external_steam_metadata_file_path: "",
@@ -203,6 +204,17 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
   const toddsLatestVersion = "0.4.1";
   let githubModItems: GitHubModItem[] = [];
   const tasks: Task[] = [];
+  // 模拟 ModsConfig.xml 历史备份（ADR 0036）：记录 id、时间、模组数与当时的顺序。
+  let configBackups: ConfigBackup[] = [];
+  const configBackupOrders = new Map<string, string[]>();
+  let configBackupSeq = 0;
+  function recordConfigBackup(order: string[]): void {
+    const now = Math.floor(Date.now() / 1000);
+    configBackupSeq += 1;
+    const id = `ModsConfig-${now}${configBackupSeq > 1 ? `-${configBackupSeq}` : ""}.xml`;
+    configBackups.push({ id, created_at: now, mod_count: order.length });
+    configBackupOrders.set(id, [...order]);
+  }
   const dbs = fixture.dbs.map((db) => ({ ...db }));
   const rules: Record<RulesSource, RulesDocument> = createRulesDocuments(mods);
   const playerLog = createPlayerLog();
@@ -1023,6 +1035,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
 
     async applySort() {
       await wait(DELAY_MS * 2);
+      recordConfigBackup(activeOrder);
       const task: Task = {
         id: "demo-save",
         kind: "apply",
@@ -1034,6 +1047,32 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       };
       tasks.unshift(task);
       return { task_id: task.id };
+    },
+
+    async listConfigBackups() {
+      await wait(DELAY_MS / 3);
+      const items = [...configBackups].sort(
+        (left, right) =>
+          right.created_at - left.created_at || right.id.localeCompare(left.id),
+      );
+      return { items };
+    },
+
+    async restoreConfigBackup(id) {
+      await wait(DELAY_MS * 2);
+      const backup = configBackups.find((item) => item.id === id);
+      if (!backup) {
+        throw new ApiError("not_found", `备份不存在：${id}`, 404);
+      }
+      const restored = configBackupOrders.get(id) ?? [];
+      recordConfigBackup(activeOrder);
+      activeOrder = restored.filter((modId) => byId.has(modId));
+      const unmatched = restored.length - activeOrder.length;
+      const task = demoTask(
+        "restore",
+        `已恢复 ${restored.length} 个 activeMods 条目（其中 ${unmatched} 个未匹配本实例已安装模组）`,
+      );
+      return task;
     },
 
     async checkMods() {

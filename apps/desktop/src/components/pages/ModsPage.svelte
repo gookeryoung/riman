@@ -6,6 +6,7 @@
   import DetailDrawer from "../DetailDrawer.svelte";
   import FilterCard from "../FilterCard.svelte";
   import GroupsDialog from "../GroupsDialog.svelte";
+  import LoadOrderHistoryDialog from "../LoadOrderHistoryDialog.svelte";
   import ModListIoDialog from "../ModListIoDialog.svelte";
   import RentryDialog from "../RentryDialog.svelte";
   import TagsDialog from "../TagsDialog.svelte";
@@ -64,6 +65,7 @@
   let zipInstallOpen = $state(false);
   let ioMode = $state<"import" | "export" | null>(null);
   let checkOpen = $state(false);
+  let historyOpen = $state(false);
   let groupsOpen = $state(false);
   let tagsOpen = $state(false);
   let narrowList = $state<ListId>("active");
@@ -269,6 +271,7 @@
     else if (githubModsOpen) githubModsOpen = false;
     else if (zipInstallOpen) zipInstallOpen = false;
     else if (checkOpen) checkOpen = false;
+    else if (historyOpen) historyOpen = false;
     else if (groupsOpen) groupsOpen = false;
     else if (tagsOpen) tagsOpen = false;
     else if (detailOpen) closeDetail();
@@ -337,6 +340,15 @@
       >
         <Icon name="search" size={15} />
         <span class="label">{t("action.check")}</span>
+      </button>
+      <button
+        class="btn ghost"
+        title={t("history.action")}
+        aria-label={t("history.action")}
+        onclick={() => (historyOpen = true)}
+      >
+        <Icon name="history" size={15} />
+        <span class="label">{t("history.action")}</span>
       </button>
       <div class="menu-wrap" bind:this={deleteMenuWrap}>
         <button
@@ -652,6 +664,10 @@
 
 {#if checkOpen}
   <CheckDialog onclose={() => (checkOpen = false)} />
+{/if}
+
+{#if historyOpen}
+  <LoadOrderHistoryDialog onclose={() => (historyOpen = false)} />
 {/if}
 
 {#if workshopUpdatesOpen}

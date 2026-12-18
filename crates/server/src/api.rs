@@ -935,6 +935,11 @@ fn load_sort_rules(dbs_dir: &std::path::Path) -> Result<(SortRuleMap, SortRuleMa
     Ok((community, user))
 }
 
+/// 写回（apply）与恢复（restore）互斥的任务类型（ADR 0036 D5）。
+const CONFIG_WRITE_TASK_KINDS: &[&str] = &["apply", "restore"];
+/// `GET /api/mods/config-backups` 最多返回的条数。
+const CONFIG_BACKUP_LIST_LIMIT: usize = 200;
+
 /// `/api/sort/apply`：把当前激活顺序写回实例的 `ModsConfig.xml`（先备份、再原子写）。
 ///
 /// 没有实例上下文时直接 `400`：写回目标不明，起任务只会让用户在任务列表里看一条失败。
@@ -946,7 +951,9 @@ pub async fn apply_sort(
             "没有激活实例：配置实例后排序结果才能写回 ModsConfig.xml",
         ));
     }
-    let task = state.create_task("apply");
+    let task = state
+        .try_create_exclusive_task("apply", CONFIG_WRITE_TASK_KINDS)
+        .ok_or_else(|| ApiError::conflict("已有写回或恢复任务进行中"))?;
     let worker = state.clone();
     let task_id = task.id.clone();
     tokio::task::spawn_blocking(move || run_apply(worker, task_id));
@@ -1048,6 +1055,202 @@ fn run_apply(state: AppState, task_id: String) {
                 TaskStatus::Failed,
                 None,
                 format!("写回 {} 失败：{error}", instance.mods_config.display()),
+            );
+        }
+    }
+}
+
+fn parse_restore_config_id(body: &serde_json::Value) -> Result<String, ApiError> {
+    let object = body
+        .as_object()
+        .ok_or_else(|| ApiError::invalid_request("请求体必须是 JSON 对象"))?;
+    if object.len() != 1 || !object.contains_key("id") {
+        return Err(ApiError::invalid_request("请求体必须且只能包含 id"));
+    }
+    let id = object
+        .get("id")
+        .and_then(serde_json::Value::as_str)
+        .ok_or_else(|| ApiError::invalid_request("id 必须是字符串"))?;
+    if !riman_core::backups::is_valid_mods_config_backup_id(id) {
+        return Err(ApiError::invalid_request("备份 id 不合法"));
+    }
+    Ok(id.to_string())
+}
+
+fn validate_restore(state: &AppState, id: &str) -> Result<(), ApiError> {
+    let Some(instance) = state.instance() else {
+        return Err(ApiError::invalid_request(
+            "没有激活实例：无法恢复 ModsConfig.xml",
+        ));
+    };
+    let backup_path = state.paths().backups_dir().join("mods_config").join(id);
+    if !backup_path.is_file() {
+        return Err(ApiError::not_found("备份文件不存在"));
+    }
+    let backup = ModsConfig::from_file(&backup_path).map_err(|_| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "parse_error",
+            "备份不是有效的 ModsConfig.xml",
+        )
+    })?;
+    let mod_count = backup
+        .active_mods()
+        .iter()
+        .filter(|entry| !entry.as_str().trim().is_empty())
+        .count();
+    if mod_count == 0 {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "parse_error",
+            "备份的 activeMods 为空，无法恢复",
+        ));
+    }
+    if !instance.mods_config.is_file() {
+        return Err(ApiError::invalid_request(
+            "当前实例缺少 ModsConfig.xml，无法恢复",
+        ));
+    }
+    ModsConfig::from_file(&instance.mods_config)
+        .map_err(|_| ApiError::invalid_request("当前 ModsConfig.xml 无法解析，无法恢复"))?;
+    Ok(())
+}
+
+/// `/api/mods/config-backups`：列出可恢复的 `ModsConfig.xml` 历史备份（只读、不含绝对路径）。
+pub async fn list_config_backups(
+    State(state): State<AppState>,
+) -> Result<Json<ConfigBackupList>, ApiError> {
+    let dir = state.paths().backups_dir().join("mods_config");
+    let items = tokio::task::spawn_blocking(move || {
+        riman_core::backups::list_mods_config_backups(&dir, CONFIG_BACKUP_LIST_LIMIT)
+    })
+    .await
+    .map_err(|_| ApiError::internal("读取加载顺序历史失败"))?
+    .map_err(|_| ApiError::internal("读取加载顺序历史失败"))?;
+    Ok(Json(ConfigBackupList { items }))
+}
+
+/// `/api/mods/config-backups` 的响应体。
+#[derive(Debug, Serialize)]
+pub struct ConfigBackupList {
+    pub items: Vec<riman_core::backups::ModsConfigBackupInfo>,
+}
+
+/// `/api/mods/config-restore`：用一条历史备份的 `activeMods` 恢复当前 `ModsConfig.xml`。
+///
+/// 前置校验失败直接返回 4xx；通过后创建互斥的 `restore` 任务，先备份当前文件再原子写回。
+pub async fn restore_config_backup(
+    State(state): State<AppState>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    let id = parse_restore_config_id(&body)?;
+    let check_state = state.clone();
+    let check_id = id.clone();
+    tokio::task::spawn_blocking(move || validate_restore(&check_state, &check_id))
+        .await
+        .map_err(|_| ApiError::internal("校验备份失败"))??;
+    let task = state
+        .try_create_exclusive_task("restore", CONFIG_WRITE_TASK_KINDS)
+        .ok_or_else(|| ApiError::conflict("已有写回或恢复任务进行中"))?;
+    let task_id = task.id.clone();
+    let worker = state.clone();
+    tokio::task::spawn_blocking(move || run_restore(worker, task_id, id));
+    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
+}
+
+fn run_restore(state: AppState, task_id: String, id: String) {
+    if state
+        .update_task(&task_id, TaskStatus::Running, Some(0), "读取加载顺序备份")
+        .is_none()
+    {
+        return;
+    }
+    let Some(instance) = state.instance() else {
+        state.update_task(&task_id, TaskStatus::Failed, None, "没有激活实例");
+        return;
+    };
+    let backup_dir = state.paths().backups_dir().join("mods_config");
+    let backup = match ModsConfig::from_file(&backup_dir.join(&id)) {
+        Ok(config) => config,
+        Err(_) => {
+            state.update_task(&task_id, TaskStatus::Failed, None, "读取加载顺序备份失败");
+            return;
+        }
+    };
+    let entries: Vec<String> = backup
+        .active_mods()
+        .iter()
+        .map(|entry| entry.as_str().trim().to_string())
+        .filter(|entry| !entry.is_empty())
+        .collect();
+    if entries.is_empty() {
+        state.update_task(
+            &task_id,
+            TaskStatus::Failed,
+            None,
+            "备份的 activeMods 为空，无法恢复",
+        );
+        return;
+    }
+    let mut config = match ModsConfig::from_file(&instance.mods_config) {
+        Ok(config) => config,
+        Err(_) => {
+            state.update_task(
+                &task_id,
+                TaskStatus::Failed,
+                None,
+                "读取当前 ModsConfig.xml 失败",
+            );
+            return;
+        }
+    };
+    config.set_active_mods(&entries);
+
+    if !state.task_is_active(&task_id) {
+        return;
+    }
+    if let Err(error) = std::fs::create_dir_all(&backup_dir) {
+        tracing::warn!(%error, "创建 ModsConfig 备份目录失败");
+        state.update_task(&task_id, TaskStatus::Failed, None, "创建备份目录失败");
+        return;
+    }
+
+    match config.write_to_with_backup(&instance.mods_config, &backup_dir) {
+        Ok(()) => {
+            if !state.task_is_active(&task_id) {
+                return;
+            }
+            let max_backups = state.settings_summary().max_backups;
+            if let Err(error) = riman_core::backups::prune_files(&backup_dir, max_backups) {
+                tracing::warn!(%error, "清理旧 ModsConfig 备份失败");
+            }
+            let mods = state.mods();
+            let order = crate::instance::active_order_from_config(&config, &mods);
+            let restored = config
+                .active_mods()
+                .iter()
+                .filter(|entry| !entry.as_str().trim().is_empty())
+                .count();
+            let matched = order.len();
+            let unmatched = restored.saturating_sub(matched);
+            state.set_active_order(order);
+            state.update_task(
+                &task_id,
+                TaskStatus::Succeeded,
+                Some(100),
+                format!("已恢复 {restored} 个 activeMods 条目（其中 {unmatched} 个未匹配本实例已安装模组）"),
+            );
+            state.emit(ServerEvent::ModsChanged {
+                lists: vec!["active".to_string(), "inactive".to_string()],
+            });
+        }
+        Err(error) => {
+            tracing::warn!(%error, "写回 ModsConfig.xml 失败");
+            state.update_task(
+                &task_id,
+                TaskStatus::Failed,
+                None,
+                "写回 ModsConfig.xml 失败",
             );
         }
     }

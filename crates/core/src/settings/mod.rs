@@ -228,7 +228,7 @@ define_settings! {
     show_save_comparison_indicators: bool = true;
     clear_moves_dlc: bool = false;
     enable_backup_before_update: bool = true;
-    max_backups: i64 = 3;
+    max_backups: i64 = 30;
     rentry_auth_code: String = String::new();
     github_username: String = String::new();
     github_token: String = String::new();

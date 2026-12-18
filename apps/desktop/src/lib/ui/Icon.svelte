@@ -35,7 +35,8 @@
     | "undo"
     | "redo"
     | "bookmark"
-    | "link";
+    | "link"
+    | "history";
 
   interface Props {
     name: IconName;
@@ -166,6 +167,10 @@
   {:else if name === "link"}
     <path d="M10 13.5a4.5 4.5 0 0 0 6.4 0l2-2a4.5 4.5 0 0 0-6.4-6.4l-1 1" />
     <path d="M14 10.5a4.5 4.5 0 0 0-6.4 0l-2 2a4.5 4.5 0 0 0 6.4 6.4l1-1" />
+  {:else if name === "history"}
+    <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+    <path d="M3 4v4h4" />
+    <path d="M12 7v5l3 2" />
   {:else}
     <circle cx="12" cy="12" r="9" />
     <path d="M12 11v5" />

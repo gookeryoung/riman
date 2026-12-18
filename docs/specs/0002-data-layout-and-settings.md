@@ -213,7 +213,7 @@ ADR 0006 D3，**keyring > `settings.json` > `RIMAN_GITHUB_TOKEN`**，避免环�
 | `steam_mods_update_check` | bool | false | 列表刷新后自动检查 Workshop 更新（ADR 0018）：写 `aux.db` 的 `external_time_created` / `external_time_updated`，需要合法 `steam_apikey` |
 | `update_databases_on_startup` | bool | true | 启动时更新库 |
 | `enable_backup_before_update` | bool | true | 更新前备份 |
-| `max_backups` | int | 3 | 写入前备份保留上限（`backups/mods_config/` 按 `max_backups` 轮转，校验范围 1..=10） |
+| `max_backups` | int | 30 | 写入前备份保留上限（`backups/mods_config/` 按此轮转，1..=100；旧值不迁移，见 S0018） |
 
 ### 3.8 其他
 

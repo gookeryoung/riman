@@ -229,7 +229,7 @@ async fn settings_get_returns_frontend_summary() {
     assert_eq!(body["auto_run_todds_before_launch"], false);
     assert_eq!(body["backup_saves_on_launch"], false);
     assert_eq!(body["auto_backup_retention_count"], 10);
-    assert_eq!(body["max_backups"], 3);
+    assert_eq!(body["max_backups"], 30);
     assert_eq!(body["clear_moves_dlc"], false);
     std::fs::remove_dir_all(&root).ok();
 }
@@ -1981,6 +1981,369 @@ async fn apply_writes_active_order_with_backup() {
         .expect("备份目录应存在")
         .count();
     assert!(backups >= 1, "改写前应留下备份");
+}
+
+#[tokio::test]
+async fn config_backups_lists_valid_entries_without_paths() {
+    let root = unique_root("config-backups-list");
+    let dir = root.join("backups").join("mods_config");
+    std::fs::create_dir_all(&dir).expect("建备份目录");
+    std::fs::write(
+        dir.join("ModsConfig-1700000000.xml"),
+        "<ModsConfigData><version>1.5</version><activeMods><li>a</li><li>b</li></activeMods><knownExpansions /></ModsConfigData>",
+    )
+    .expect("写旧备份");
+    std::fs::write(
+        dir.join("ModsConfig-1700000100-1.xml"),
+        "<ModsConfigData><version>1.5</version><activeMods><li>a</li></activeMods><knownExpansions /></ModsConfigData>",
+    )
+    .expect("写新备份");
+    std::fs::write(dir.join("ModsConfig-1700000200.xml"), "<broken").expect("写坏备份");
+    std::fs::write(
+        dir.join("ModsConfig-1700000300.xml"),
+        "<ModsConfigData><version>1.5</version><activeMods /><knownExpansions /></ModsConfigData>",
+    )
+    .expect("写空备份");
+    std::fs::write(dir.join("notes.xml"), "<ModsConfigData />").expect("写无关文件");
+    std::fs::write(dir.join("ModsConfig-1700000400.txt"), "x").expect("写非 xml");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (status, body) = call(router(state), get_with_token("/api/mods/config-backups")).await;
+    assert_eq!(status, StatusCode::OK, "响应：{body}");
+    let items = body["items"].as_array().expect("items 是数组");
+    assert_eq!(items.len(), 2, "{body}");
+    assert_eq!(items[0]["id"], "ModsConfig-1700000100-1.xml");
+    assert_eq!(items[0]["created_at"], 1_700_000_100_i64);
+    assert_eq!(items[0]["mod_count"], 1);
+    assert_eq!(items[1]["id"], "ModsConfig-1700000000.xml");
+    assert_eq!(items[1]["mod_count"], 2);
+    let text = body.to_string();
+    assert!(
+        !text.contains(&root.display().to_string()) && !text.contains("mods_config"),
+        "列表不得包含绝对路径或目录：{text}"
+    );
+
+    // 目录不存在时返回空列表。
+    let empty_root = unique_root("config-backups-empty");
+    let empty_state = AppState::with_token(Paths::from_root(empty_root.clone()), Token::new(TOKEN));
+    let (status, empty) = call(
+        router(empty_state),
+        get_with_token("/api/mods/config-backups"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(empty["items"].as_array().is_some_and(Vec::is_empty));
+
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&empty_root).ok();
+}
+
+#[tokio::test]
+async fn config_restore_restores_active_mods_and_backs_up_current() {
+    let root = unique_root("config-restore");
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    std::fs::write(
+        &mods_config,
+        r#"<ModsConfigData>
+  <version>1.5.4243 rev1261</version>
+  <activeMods>
+    <li>ludeon.rimworld</li>
+    <li>zeta.current</li>
+  </activeMods>
+  <knownExpansions>
+    <li>ludeon.rimworld.royalty</li>
+  </knownExpansions>
+  <futureCustom field="keep">1</futureCustom>
+</ModsConfigData>
+"#,
+    )
+    .expect("写当前 ModsConfig.xml");
+    let backup_dir = root.join("backups").join("mods_config");
+    std::fs::create_dir_all(&backup_dir).expect("建备份目录");
+    std::fs::write(
+        backup_dir.join("ModsConfig-1700000000.xml"),
+        r#"<ModsConfigData>
+  <version>1.4.0000</version>
+  <activeMods>
+    <li>Ludeon.RimWorld</li>
+    <li>Alpha.One</li>
+    <li>Missing.Mod</li>
+  </activeMods>
+  <knownExpansions>
+    <li>ludeon.rimworld.ideology</li>
+  </knownExpansions>
+</ModsConfigData>
+"#,
+    )
+    .expect("写历史备份");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed("C:/mods/Core", "Ludeon.RimWorld", "Core", true),
+        listed("C:/mods/Alpha", "Alpha.One", "Alpha", true),
+    ]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/mods/Core"),
+        PathBuf::from("C:/mods/Alpha"),
+    ]);
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config: mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let app = router(state);
+
+    let (status, reply) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/mods/config-restore",
+            r#"{"id":"ModsConfig-1700000000.xml"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "响应：{reply}");
+    let task_id = reply["task_id"].as_str().expect("task_id").to_string();
+    let task = wait_for_task(app.clone(), &task_id).await;
+    assert_eq!(task["status"], "succeeded", "任务：{task}");
+    assert_eq!(task["kind"], "restore");
+    let message = task["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("3 个 activeMods 条目") && message.contains("其中 1 个未匹配"),
+        "任务消息应报告写回与未匹配数量：{message}"
+    );
+
+    let text = std::fs::read_to_string(&mods_config).expect("读回 ModsConfig.xml");
+    let core = text.find("<li>ludeon.rimworld</li>").expect("恢复 core");
+    let alpha = text.find("<li>alpha.one</li>").expect("恢复 alpha 小写");
+    let missing = text.find("<li>missing.mod</li>").expect("保留未安装条目");
+    assert!(core < alpha && alpha < missing, "按备份顺序恢复：\n{text}");
+    assert!(
+        text.contains("1.5.4243 rev1261"),
+        "保留当前 version：\n{text}"
+    );
+    assert!(
+        text.contains("ludeon.rimworld.royalty") && !text.contains("ideology"),
+        "保留当前 knownExpansions：\n{text}"
+    );
+    assert!(
+        text.contains("<futureCustom field=\"keep\">1</futureCustom>"),
+        "保留当前未知字段：\n{text}"
+    );
+
+    // 恢复前必须先备份当前文件：备份目录里应出现含 zeta.current 的新备份。
+    let backed_up = std::fs::read_dir(&backup_dir)
+        .expect("列备份目录")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name() != "ModsConfig-1700000000.xml")
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .any(|content| content.contains("zeta.current"));
+    assert!(backed_up, "恢复前应备份当前 ModsConfig.xml");
+
+    let (_, active) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    let ids: Vec<&str> = active["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .filter_map(|item| item["package_id"].as_str())
+        .collect();
+    assert_eq!(ids, ["Ludeon.RimWorld", "Alpha.One"], "内存激活顺序应刷新");
+
+    let (_, listed_backup) = call(app, get_with_token("/api/mods/config-backups")).await;
+    let items = listed_backup["items"].as_array().expect("items");
+    assert!(items.len() >= 2, "应列出新备份：{listed_backup}");
+    assert!(
+        items
+            .iter()
+            .any(|item| item["id"] == "ModsConfig-1700000000.xml"),
+        "历史备份仍应保留（默认保留 30 份）"
+    );
+    assert!(
+        items.iter().any(|item| item["mod_count"] == 2
+            && item["created_at"].as_i64().unwrap_or(0) > 1_700_000_000),
+        "新备份应含当前 2 个模组：{listed_backup}"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+fn restore_fixture(tag: &str) -> (PathBuf, ModsConfigFixture) {
+    let root = unique_root(tag);
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    let backup_dir = root.join("backups").join("mods_config");
+    std::fs::create_dir_all(&backup_dir).expect("建备份目录");
+    let fixture = ModsConfigFixture {
+        config_dir,
+        mods_config,
+        backup_dir,
+    };
+    (root, fixture)
+}
+
+struct ModsConfigFixture {
+    config_dir: PathBuf,
+    mods_config: PathBuf,
+    backup_dir: PathBuf,
+}
+
+#[tokio::test]
+async fn config_restore_rejects_bad_requests() {
+    // 无激活实例：400。
+    let root = unique_root("config-restore-no-instance");
+    let backup_dir = root.join("backups").join("mods_config");
+    std::fs::create_dir_all(&backup_dir).expect("建备份目录");
+    std::fs::write(
+        backup_dir.join("ModsConfig-1700000000.xml"),
+        "<ModsConfigData><version>1.5</version><activeMods><li>a</li></activeMods><knownExpansions /></ModsConfigData>",
+    )
+    .expect("写备份");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let (status, body) = call(
+        router(state),
+        post_json_with_token(
+            "/api/mods/config-restore",
+            r#"{"id":"ModsConfig-1700000000.xml"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "响应：{body}");
+    assert_eq!(body["code"], "invalid_request");
+    std::fs::remove_dir_all(&root).ok();
+
+    let (root, fixture) = restore_fixture("config-restore-bad");
+    std::fs::write(&fixture.mods_config, "<ModsConfigData><version>1.5</version><activeMods><li>a</li></activeMods><knownExpansions /></ModsConfigData>").expect("写当前配置");
+    std::fs::write(fixture.backup_dir.join("broken.xml"), "<broken").expect("写坏备份");
+    std::fs::write(
+        fixture.backup_dir.join("empty.xml"),
+        "<ModsConfigData><version>1.5</version><activeMods /><knownExpansions /></ModsConfigData>",
+    )
+    .expect("写空备份");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: fixture.config_dir.clone(),
+        mods_config: fixture.mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let app = router(state);
+
+    for body in [
+        r#"{}"#,
+        r#"[]"#,
+        r#"{"id":42}"#,
+        r#"{"id":"../ModsConfig-1.xml"}"#,
+        r#"{"id":"sub/ModsConfig-1.xml"}"#,
+        r#"{"id":"sub\\ModsConfig-1.xml"}"#,
+        r#"{"id":"ModsConfig-1.txt"}"#,
+        r#"{"id":"ModsConfig-1.xml","extra":true}"#,
+    ] {
+        let (status, reply) = call(
+            app.clone(),
+            post_json_with_token("/api/mods/config-restore", body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "body={body} 响应：{reply}");
+        assert_eq!(reply["code"], "invalid_request", "body={body}");
+    }
+
+    let (status, reply) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/config-restore", r#"{"id":"ModsConfig-999.xml"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "响应：{reply}");
+    assert_eq!(reply["code"], "not_found");
+
+    for id in ["broken.xml", "empty.xml"] {
+        let (status, reply) = call(
+            app.clone(),
+            post_json_with_token("/api/mods/config-restore", &format!(r#"{{"id":"{id}"}}"#)),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "id={id} 响应：{reply}"
+        );
+        assert_eq!(reply["code"], "parse_error", "id={id}");
+    }
+
+    // 有效备份，但当前 ModsConfig.xml 缺失或损坏：400。
+    let valid_backup = "<ModsConfigData><version>1.5</version><activeMods><li>a</li></activeMods><knownExpansions /></ModsConfigData>";
+    std::fs::write(fixture.backup_dir.join("valid.xml"), valid_backup).expect("写有效备份");
+    std::fs::remove_file(&fixture.mods_config).expect("删当前配置");
+    let (status, reply) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/config-restore", r#"{"id":"valid.xml"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "响应：{reply}");
+    assert_eq!(reply["code"], "invalid_request");
+
+    std::fs::write(&fixture.mods_config, "<broken").expect("写坏当前配置");
+    let (status, reply) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/config-restore", r#"{"id":"valid.xml"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "响应：{reply}");
+    assert_eq!(reply["code"], "invalid_request");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn apply_and_restore_are_mutually_exclusive() {
+    let (root, fixture) = restore_fixture("config-restore-conflict");
+    let valid = "<ModsConfigData><version>1.5</version><activeMods><li>a</li></activeMods><knownExpansions /></ModsConfigData>";
+    std::fs::write(&fixture.mods_config, valid).expect("写当前配置");
+    std::fs::write(fixture.backup_dir.join("valid.xml"), valid).expect("写备份");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: fixture.config_dir.clone(),
+        mods_config: fixture.mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let held = state
+        .try_create_exclusive_task("apply", &["apply", "restore"])
+        .expect("创建占位任务");
+    let app = router(state.clone());
+
+    let (status, reply) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/config-restore", r#"{"id":"valid.xml"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "响应：{reply}");
+    assert_eq!(reply["code"], "conflict");
+
+    let (status, reply) = call(app.clone(), post_with_token("/api/sort/apply")).await;
+    assert_eq!(status, StatusCode::CONFLICT, "响应：{reply}");
+    assert_eq!(reply["code"], "conflict");
+
+    // 占位任务进入终态后允许创建恢复任务。
+    state.update_task(&held.id, TaskStatus::Succeeded, Some(100), "占位完成");
+    let (status, reply) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/config-restore", r#"{"id":"valid.xml"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "响应：{reply}");
+    let task = wait_for_task(app, reply["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "任务：{task}");
+
+    std::fs::remove_dir_all(&root).ok();
 }
 
 #[tokio::test]
@@ -9405,7 +9768,7 @@ async fn settings_patch_persists_p1_fields_and_validates_ranges() {
         r#"{"auto_backup_retention_count":-2}"#,
         r#"{"auto_backup_retention_count":1000}"#,
         r#"{"max_backups":0}"#,
-        r#"{"max_backups":11}"#,
+        r#"{"max_backups":101}"#,
         r#"{"backup_saves_on_launch":"yes"}"#,
         r#"{"run_args":123}"#,
     ] {

@@ -705,6 +705,18 @@ export interface TaskRef {
   task_id: string;
 }
 
+/** `GET /api/mods/config-backups` 的列表项（ADR 0036）：`id` 是纯文件名，不含路径。 */
+export interface ConfigBackup {
+  id: string;
+  created_at: number;
+  mod_count: number;
+}
+
+/** `GET /api/mods/config-backups` 响应。 */
+export interface ConfigBackupList {
+  items: ConfigBackup[];
+}
+
 /** 数据根来源（ADR 0014）。 */
 export type RootSource = "env" | "dev" | "default" | "fallback";
 

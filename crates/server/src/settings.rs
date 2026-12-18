@@ -681,8 +681,8 @@ impl SettingsPatch {
                 }
                 "max_backups" => {
                     let count = expect_i64(key, value)?;
-                    if !(1..=10).contains(&count) {
-                        return Err(format!("max_backups 必须在 1 到 10 之间，收到 {count}"));
+                    if !(1..=100).contains(&count) {
+                        return Err(format!("max_backups 必须在 1 到 100 之间，收到 {count}"));
                     }
                     patch.max_backups = Some(count);
                 }
@@ -1274,7 +1274,7 @@ mod tests {
             auto_run_todds_before_launch: false,
             backup_saves_on_launch: false,
             auto_backup_retention_count: 10,
-            max_backups: 3,
+            max_backups: 30,
             clear_moves_dlc: false,
             ..SettingsSummary::defaults(&UiPrefs::default())
         };
@@ -1288,7 +1288,7 @@ mod tests {
         assert_eq!(next.locale, "zh");
         assert_eq!(next.sorting_algorithm, "Alphabetical");
         assert!(!next.show_tags);
-        assert_eq!(next.max_backups, 3);
+        assert_eq!(next.max_backups, 30);
     }
 
     #[test]
@@ -1298,7 +1298,7 @@ mod tests {
             ("auto_backup_retention_count", json!(1000)),
             ("auto_backup_retention_count", json!("10")),
             ("max_backups", json!(0)),
-            ("max_backups", json!(11)),
+            ("max_backups", json!(101)),
             ("max_backups", json!(2.5)),
             ("backup_saves_on_launch", json!(1)),
             ("run_args", json!(12)),
@@ -1316,11 +1316,11 @@ mod tests {
             "auto_run_todds_before_launch": true,
             "backup_saves_on_launch": true,
             "auto_backup_retention_count": -1,
-            "max_backups": 10,
+            "max_backups": 100,
             "clear_moves_dlc": true
         }))
         .expect("P1 字段均应合法");
-        assert_eq!(patch.max_backups, Some(10));
+        assert_eq!(patch.max_backups, Some(100));
         assert_eq!(patch.auto_backup_retention_count, Some(-1));
         assert_eq!(patch.run_args.as_deref(), Some("-quicktest"));
     }

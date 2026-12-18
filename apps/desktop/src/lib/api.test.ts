@@ -1128,3 +1128,33 @@ describe("数据根迁移端点（ADR 0014）", () => {
     expect(new Headers(calls[0]?.[1].headers).get(TOKEN_HEADER)).toBe("secret");
   });
 });
+
+describe("config backups API (ADR 0036)", () => {
+  it("list 用 GET，restore 用 POST 发送 id", async () => {
+    const responses = [
+      jsonResponse({ items: [{ id: "ModsConfig-1.xml", created_at: 1700000000, mod_count: 2 }] }),
+      jsonResponse({ task_id: "task-restore" }),
+    ];
+    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    const listed = await api.listConfigBackups();
+    expect(listed.items).toEqual([
+      { id: "ModsConfig-1.xml", created_at: 1700000000, mod_count: 2 },
+    ]);
+    await expect(api.restoreConfigBackup("ModsConfig-1.xml")).resolves.toEqual({
+      task_id: "task-restore",
+    });
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/mods/config-backups",
+      "http://x/api/mods/config-restore",
+    ]);
+    expect(calls[1]?.[1].method).toBe("POST");
+    expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({ id: "ModsConfig-1.xml" });
+  });
+});

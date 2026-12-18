@@ -4,6 +4,7 @@ import type {
   ApiErrorCode,
   Bootstrap,
   CheckReport,
+  ConfigBackupList,
   DbBuildRequest,
   DbCompareResponse,
   DbFileRef,
@@ -197,6 +198,10 @@ export interface ApiClient {
   setActive(active: string[]): Promise<void>;
   startSort(): Promise<TaskRef>;
   applySort(): Promise<TaskRef>;
+  /** 列出可恢复的 ModsConfig.xml 历史备份（只读，不含路径）。 */
+  listConfigBackups(): Promise<ConfigBackupList>;
+  /** 用指定备份恢复当前 ModsConfig.xml（202 + task_id，kind = restore）。 */
+  restoreConfigBackup(id: string): Promise<TaskRef>;
   /** 检查活动 + 未活动模组的依赖、冲突、加载顺序与无效条目（只读）。 */
   checkMods(): Promise<CheckReport>;
   /** 创建启动游戏任务（202 + task_id，kind = launch）。 */
@@ -451,6 +456,12 @@ export function createApi(options: ApiOptions): ApiClient {
       request<void>("/api/mods/active", { method: "POST", body: JSON.stringify({ active }) }),
     startSort: () => request<TaskRef>("/api/sort", { method: "POST", body: "{}" }),
     applySort: () => request<TaskRef>("/api/sort/apply", { method: "POST", body: "{}" }),
+    listConfigBackups: () => request<ConfigBackupList>("/api/mods/config-backups"),
+    restoreConfigBackup: (id) =>
+      request<TaskRef>("/api/mods/config-restore", {
+        method: "POST",
+        body: JSON.stringify({ id }),
+      }),
     checkMods: () => request<CheckReport>("/api/check"),
     launchGame: () => request<TaskRef>("/api/launch", { method: "POST", body: "{}" }),
     importModList: (format, content) =>

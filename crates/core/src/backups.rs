@@ -6,7 +6,96 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::Serialize;
+
 use crate::error::{CoreError, CoreResult};
+
+const MODS_CONFIG_BACKUP_PREFIX: &str = "ModsConfig-";
+
+/// `ModsConfig.xml` 改前备份的列表项（ADR 0036）。`id` 是纯文件名，不含目录与绝对路径。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModsConfigBackupInfo {
+    pub id: String,
+    pub created_at: i64,
+    pub mod_count: usize,
+}
+
+/// 校验加载顺序历史 id：只接受无路径的 `.xml` 文件名，拒绝分隔符、`..` 与非常规字符。
+pub fn is_valid_mods_config_backup_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 255
+        && !id.starts_with('.')
+        && id.len() > ".xml".len()
+        && id.ends_with(".xml")
+        && !id.contains("..")
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_'))
+}
+
+/// 列出 `dir` 中可解析且 `activeMods` 非空的 `ModsConfig` 备份，按时间与文件名降序取前 `limit` 条。
+///
+/// 目录不存在返回空列表；无时间戳或无法解析的文件跳过，不报错。
+pub fn list_mods_config_backups(dir: &Path, limit: usize) -> CoreResult<Vec<ModsConfigBackupInfo>> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(CoreError::io(dir, error)),
+    };
+    let mut items = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if !is_valid_mods_config_backup_id(&id) {
+            continue;
+        }
+        let metadata = match entry.metadata() {
+            Ok(metadata) if metadata.is_file() => metadata,
+            _ => continue,
+        };
+        let modified = metadata.modified().unwrap_or(UNIX_EPOCH);
+        let mtime = modified
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_secs() as i64)
+            .unwrap_or(0);
+        let config = match crate::mods::ModsConfig::from_file(&entry.path()) {
+            Ok(config) => config,
+            Err(_) => continue,
+        };
+        let mod_count = config
+            .active_mods()
+            .iter()
+            .filter(|entry| !entry.as_str().trim().is_empty())
+            .count();
+        if mod_count == 0 {
+            continue;
+        }
+        let created_at = backup_timestamp(&id).unwrap_or(mtime);
+        items.push(ModsConfigBackupInfo {
+            id,
+            created_at,
+            mod_count,
+        });
+    }
+    items.sort_by(|left, right| {
+        right
+            .created_at
+            .cmp(&left.created_at)
+            .then_with(|| right.id.cmp(&left.id))
+    });
+    items.truncate(limit);
+    Ok(items)
+}
+
+fn backup_timestamp(id: &str) -> Option<i64> {
+    let stem = id
+        .strip_prefix(MODS_CONFIG_BACKUP_PREFIX)?
+        .strip_suffix(".xml")?;
+    let stamp = stem.split_once('-').map_or(stem, |(stamp, _)| stamp);
+    if stamp.is_empty() || !stamp.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    stamp.parse::<i64>().ok()
+}
 
 /// 一次存档备份的结果；`path` 只供调用方内部使用，不应回显到前端（H12）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,6 +361,93 @@ mod tests {
         assert_eq!(backup.removed, 0);
         assert!(backup_root.join("old").exists());
         fs::remove_dir_all(&root).ok();
+    }
+
+    fn config_xml(active: &[&str]) -> String {
+        let entries: Vec<String> = active
+            .iter()
+            .map(|id| format!("    <li>{id}</li>"))
+            .collect();
+        format!(
+            "<ModsConfigData>\n  <version>1.5.4243 rev1261</version>\n  <activeMods>\n{}\n  </activeMods>\n  <knownExpansions />\n</ModsConfigData>\n",
+            entries.join("\n")
+        )
+    }
+
+    #[test]
+    fn config_backup_id_rejects_paths_and_odd_characters() {
+        assert!(is_valid_mods_config_backup_id("ModsConfig-1700000000.xml"));
+        assert!(is_valid_mods_config_backup_id(
+            "ModsConfig-1700000000-1.xml"
+        ));
+        for bad in [
+            "",
+            ".xml",
+            "../ModsConfig-1.xml",
+            "sub/ModsConfig-1.xml",
+            "sub\\ModsConfig-1.xml",
+            "ModsConfig-1.txt",
+            "ModsConfig-1..xml",
+            ".hidden.xml",
+            "ModsConfig 1.xml",
+        ] {
+            assert!(!is_valid_mods_config_backup_id(bad), "应拒绝：{bad}");
+        }
+    }
+
+    #[test]
+    fn list_config_backups_sorts_filters_and_limits() {
+        let dir = temp("config-list");
+        fs::create_dir_all(&dir).expect("建目录");
+        fs::write(dir.join("ModsConfig-100.xml"), config_xml(&["a", "b"])).expect("写备份");
+        fs::write(
+            dir.join("ModsConfig-200-1.xml"),
+            config_xml(&["core", "a", "b", "c"]),
+        )
+        .expect("写备份");
+        fs::write(dir.join("ModsConfig-150.xml"), config_xml(&["x"])).expect("写备份");
+        // 空 activeMods、坏 XML、非 xml、无关字段都应被过滤或忽略。
+        fs::write(dir.join("ModsConfig-300.xml"), config_xml(&[])).expect("写空备份");
+        fs::write(dir.join("ModsConfig-400.xml"), "<bad").expect("写坏备份");
+        fs::write(dir.join("ModsConfig-500.txt"), config_xml(&["a"])).expect("写非 xml");
+        fs::write(dir.join("notes.json"), config_xml(&["a"])).expect("写无关文件");
+        fs::create_dir_all(dir.join("ModsConfig-600.xml")).expect("建同名目录");
+
+        let items = list_mods_config_backups(&dir, 2).expect("列备份");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].id, "ModsConfig-200-1.xml");
+        assert_eq!(items[0].created_at, 200);
+        assert_eq!(items[0].mod_count, 4);
+        assert_eq!(items[1].id, "ModsConfig-150.xml");
+        assert_eq!(items[1].mod_count, 1);
+
+        let all = list_mods_config_backups(&dir, 200).expect("列全部");
+        assert_eq!(all.len(), 3);
+        assert_eq!(
+            all.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(),
+            [
+                "ModsConfig-200-1.xml",
+                "ModsConfig-150.xml",
+                "ModsConfig-100.xml"
+            ]
+        );
+        assert!(
+            list_mods_config_backups(&dir.join("missing"), 10)
+                .expect("缺目录")
+                .is_empty()
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn list_config_backups_falls_back_to_mtime_without_timestamp() {
+        let dir = temp("config-mtime");
+        fs::write(dir.join("custom.xml"), config_xml(&["a"])).expect("写自定义备份");
+        fs::write(dir.join("ModsConfig-abc.xml"), config_xml(&["a", "b"])).expect("写无时间戳");
+        let items = list_mods_config_backups(&dir, 10).expect("列备份");
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|item| item.created_at > 1_600_000_000));
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -52,6 +52,7 @@
 | [S0015](0015-instance-lifecycle.md) | 实例生命周期与受管归档 | 4 个实例生命周期端点、`instance` 任务与互斥、受管工作区 / ZIP 归档格式与安全上限、保护规则、设置页实例管理分组（ADR 0030 P0） | `crates/server/src/instance_lifecycle.rs`、`apps/desktop/src/components/InstancesSettingsSection.svelte`、`apps/desktop/src/lib/api.ts` |
 | [S0016](0016-mod-groups-and-links.md) | 模组分组与联动 | `aux.db` 三张新表、9 个分组 / 联动 / 标签端点、`ModSummary.group_id/link_id`、`ModQuery.group` 与 `sort=group`、前端分组 / 联动 / 折叠 / 撤销重做入口（ADR 0031 / ADR 0032） | `crates/core/src/aux_db/mod.rs`、`crates/server/src/mods_groups.rs`、`apps/desktop/src/lib/stores/groups.svelte.ts` |
 | [S0017](0017-p5-settings-dividers-insights.md) | P5 设置扩面、分隔线与只读体验提示 | 4 个摘要字段与九组设置页、`GET/PUT /api/mods/dividers` 与活动列表交互、翻译缺失徽标、最新存档对比（ADR 0030 P1） | `crates/server/src/mods_dividers.rs`、`crates/server/src/mods_compare.rs`、`crates/server/src/mods_view.rs`、`apps/desktop/src/lib/list/ModList.svelte` |
+| [S0018](0018-load-order-history.md) | 加载顺序历史与一键回滚 | `backups/mods_config/` 备份命名与保留、`max_backups` 1..=100 默认 30、`GET /api/mods/config-backups` 与 `POST /api/mods/config-restore`、`LoadOrderHistoryDialog`（ADR 0036） | `crates/core/src/backups.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/LoadOrderHistoryDialog.svelte` |
 
 ## 什么时候写规格书
 

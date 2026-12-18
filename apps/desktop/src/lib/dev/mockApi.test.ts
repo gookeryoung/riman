@@ -762,3 +762,39 @@ describe("mockApi 分组、联动与标签（ADR 0031 / 0032）", () => {
     expect(tagged.items.every((item) => item.tags.includes(second.tag))).toBe(true);
   });
 });
+
+describe("mockApi 加载顺序历史 (ADR 0036)", () => {
+  it("写回记录历史，恢复按备份顺序还原活动列表并生成 restore 任务", async () => {
+    const api = createMockApi();
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const initial = (await api.listMods(defaultQuery("active"))).items.map((item) => item.id);
+    expect(initial.length).toBeGreaterThan(2);
+    expect((await api.listConfigBackups()).items).toEqual([]);
+
+    await api.applySort();
+    const { items } = await api.listConfigBackups();
+    expect(items).toHaveLength(1);
+    expect(items[0]!.mod_count).toBe(initial.length);
+
+    const reordered = [...initial];
+    [reordered[0], reordered[1]] = [reordered[1]!, reordered[0]!];
+    await api.setActive(reordered);
+    expect((await api.listMods(defaultQuery("active"))).items.map((item) => item.id)).toEqual(
+      reordered,
+    );
+
+    const ref = await api.restoreConfigBackup(items[0]!.id);
+    const task = (await api.listTasks()).items.find((item) => item.id === ref.task_id);
+    expect(task).toMatchObject({ kind: "restore", status: "succeeded" });
+    expect((await api.listMods(defaultQuery("active"))).items.map((item) => item.id)).toEqual(
+      initial,
+    );
+    const after = await api.listConfigBackups();
+    expect(after.items).toHaveLength(2);
+    expect(after.items.some((item) => item.id === items[0]!.id)).toBe(true);
+
+    await expect(api.restoreConfigBackup("ModsConfig-missing.xml")).rejects.toMatchObject({
+      status: 404,
+    });
+  });
+});

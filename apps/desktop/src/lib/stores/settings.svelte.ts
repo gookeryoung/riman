@@ -24,7 +24,7 @@ const DEFAULTS: SettingsSummary = {
   auto_run_todds_before_launch: false,
   backup_saves_on_launch: false,
   auto_backup_retention_count: 10,
-  max_backups: 3,
+  max_backups: 30,
   clear_moves_dlc: false,
   external_steam_metadata_source: "Configured URL",
   external_steam_metadata_file_path: "",

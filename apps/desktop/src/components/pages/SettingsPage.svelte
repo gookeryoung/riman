@@ -916,7 +916,7 @@
                   class="settings-input settings-input-number"
                   type="number"
                   min="1"
-                  max="10"
+                  max="100"
                   step="1"
                   bind:value={draft.max_backups}
                   disabled={saving || settings.readOnly}
