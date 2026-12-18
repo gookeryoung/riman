@@ -1,6 +1,6 @@
 # ADR 0039: 列表追加、分享与存档视图
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-18
 Related: `crates/core/src/mods/import.rs`、`crates/core/src/mods/save_list.rs`、`crates/server/src/mods_io.rs`、`crates/server/src/mods_compare.rs`、`apps/desktop/src/components/ModListIoDialog.svelte`、`apps/desktop/src/components/RentryDialog.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`docs/specs/0002-data-layout-and-settings.md`、`docs/specs/0006-http-api.md`、`docs/specs/0007-http-api-integrations.md`、ADR 0012、ADR 0030、ADR 0018、ADR 0024
 
@@ -157,13 +157,14 @@ Related: `crates/core/src/mods/import.rs`、`crates/core/src/mods/save_list.rs`�
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `crates/core/src/mods/share_list.rs`、`crates/core/src/mods/import.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/lib.rs`、`crates/server/src/mods_io.rs`、`apps/desktop/src/components/ModListIoDialog.svelte`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts`、`docs/specs/0021-mod-list-share.md` | `crates/core/src/mods/share_list.rs`、`crates/core/src/mods/import.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | `081a791` |
-| P1 | 未开始 | `crates/core/src/mods/save_meta.rs`、`crates/server/src/saves.rs`、`apps/desktop/src/components/SavesDialog.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts` | `crates/core/src/mods/save_meta.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/stores/mods.test.ts` | — |
+| P1 | 已落地 | `crates/core/src/mods/save_meta.rs`、`crates/server/src/saves.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/SavesDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/saveView.ts`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`docs/specs/0022-save-view.md` | `crates/core/src/mods/save_meta.rs`、`crates/server/src/saves.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/saveView.test.ts`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`、`apps/desktop/src/lib/stores/mods.test.ts` | `de8e85a` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted（P0 / F4 已落地，P1 / F5 未开始）
+- 当前阶段：Implemented（P0 / F4、P1 / F5 均已落地）
 - 已完成：P0 F4 列表追加与分享——`ImportMode`（`replace` / `append`）与 `resolve_import_with_mode`、`share_list` 渲染 / 解析与转义、`POST /api/mods/import` / upload 的 `format=share` 与 `mode`、缺失项 `missing_items` 元数据、`GET /api/mods/export?format=share`、`ModListIoDialog` 导入模式 / 分享导出 / 缺失项工坊链接与订阅 / SteamCMD 下载门控、`api.ts` / `mockApi.ts` / 类型 / 中英文案、S0021 规格与用户指南；`make check`、`make ui`、`npm test -- --run`（217 tests）通过
-- 下一步：实现 P1（F5）——`parse_save_meta` 流式前缀解析、`GET /api/saves` / `detail`、四组分类与 `active_order`、`SavesDialog`、`ModsStore.applySaveOrder` 撤销栈联动，并同步 S0021（或新规格）/ 用户指南 / E2E
-- 已知坑：导入默认必须保持 `replace`、导出默认必须保持 ModsConfig XML；响应与错误不得出现绝对路径（H12）；`.rws` 只读且只读 `<meta>` 前缀（H10）；订阅 / SteamCMD 只走现有门控，离线不得崩溃（H19）；share 名称转义按反斜杠优先顺序处理「竖线 / 反斜杠」
+- 已完成：P1 F5 存档视图——`SaveMeta` / `parse_save_meta` 流式前缀解析（不读 `<game>`，UTF-16 / 控制字符兜底）、只读 `GET /api/saves` 与 `/api/saves/detail`（顶层 `.rws`、8 MiB / 200 条上限、四组分类、`active_order`、`extra_active_count`、不含绝对路径）、`SavesDialog` 列表 / 四组详情 / 确认 / 只读禁用 / stale 提示、`ModsStore.applySaveOrder`（过滤未知 id、单步撤销、dirty、清详情缓存、刷新、提示保存）、`saveView.ts` 分组工具、类型 / API / mock / 中英文案、S0022 规格与用户指南；`make check`、`make ui`、`npm test -- --run`（224 tests）通过；实现提交 `de8e85a`
+- 下一步：ADR 0039 全部完成；0.3 剩余 F6 列表内诊断与关系高亮、F7 纹理优化增强，按 roadmap §6 分别起草 ADR 后推进（ADR 0036 / 0037 / 0038 的可选 P1 仍未开始）
+- 已知坑：导入默认必须保持 `replace`、导出默认必须保持 ModsConfig XML；响应与错误不得出现绝对路径（H12）；`.rws` 只读且只读 `<meta>` 前缀（H10）；存档 `id` 必须按纯文件名严格校验（拒绝 `..` 与路径分隔符），损坏 / 超限详情固定 `422 parse_error` 不回显路径；`applySaveOrder` 只改内存、过滤未知 id 并保留 50 步撤销栈，不自动保存；订阅 / SteamCMD 只走现有门控，离线不得崩溃（H19）；share 名称转义按反斜杠优先顺序处理「竖线 / 反斜杠」
