@@ -14,6 +14,8 @@ export class GroupsStore {
   /** 联动集：`{ link_id, ids }`，只含当前扫描到的模组。 */
   links = $state<ModLinkSet[]>([]);
   loaded = $state(false);
+  private groupIndex: { source: ModGroupItem[]; byId: Map<number, ModGroupItem> } | null = null;
+  private linkIndex: { source: ModLinkSet[]; byId: Map<number, ModLinkSet> } | null = null;
 
   async load(): Promise<void> {
     try {
@@ -26,15 +28,33 @@ export class GroupsStore {
     }
   }
 
+  private groupMap(): Map<number, ModGroupItem> {
+    if (!this.groupIndex || this.groupIndex.source !== this.items) {
+      const byId = new Map<number, ModGroupItem>();
+      for (const group of this.items) byId.set(group.id, group);
+      this.groupIndex = { source: this.items, byId };
+    }
+    return this.groupIndex.byId;
+  }
+
+  private linkMap(): Map<number, ModLinkSet> {
+    if (!this.linkIndex || this.linkIndex.source !== this.links) {
+      const byId = new Map<number, ModLinkSet>();
+      for (const link of this.links) byId.set(link.link_id, link);
+      this.linkIndex = { source: this.links, byId };
+    }
+    return this.linkIndex.byId;
+  }
+
   groupById(id: number | null): ModGroupItem | null {
     if (id === null) return null;
-    return this.items.find((item) => item.id === id) ?? null;
+    return this.groupMap().get(id) ?? null;
   }
 
   /** 某个联动集的全部成员 id（含当前被筛选隐藏的成员）。 */
   linkMemberIds(linkId: number | null): string[] {
     if (linkId === null) return [];
-    return this.links.find((set) => set.link_id === linkId)?.ids ?? [];
+    return this.linkMap().get(linkId)?.ids ?? [];
   }
 
   async create(name: string, color: string | null): Promise<boolean> {

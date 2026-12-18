@@ -5,8 +5,10 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use rayon::prelude::*;
 use serde::Serialize;
 
 use crate::logs::scrub_paths;
@@ -94,11 +96,30 @@ pub enum SearchError {
     InvalidPattern(String),
 }
 
+/// 单批并行处理的文件数。批次之间按 `(root 顺序, 相对路径)` 顺序回放结果，
+/// 因此即使达到 `limit` 时同批有文件已读，也只消费排序在前的命中，保证结果与串行一致。
+const SEARCH_BATCH_SIZE: usize = 64;
+
+struct SearchJob {
+    root_index: usize,
+    path: PathBuf,
+    relative_path: String,
+    file_name: String,
+    size: u64,
+}
+
+enum JobOutcome {
+    NoMatch,
+    Skipped,
+    Hit(SearchHit),
+}
+
 /// 在给定根目录内搜索 `options.query`。
 ///
 /// - 不跟随符号链接；跳过 `Languages` / `.git` / `Source` / `Textures` 目录；
 /// - 单文件超过 [`MAX_SEARCH_FILE_BYTES`] 或前 8 KiB 含 NUL 时跳过；
-/// - 每个文件只检查到首个匹配行，累计达到 `limit` 立即停止。
+/// - 文件按批并行读取，每个文件只检查到首个匹配行；结果按 `(root 顺序, 相对路径)`
+///   排序稳定返回，累计达到 `limit` 立即停止并置 `truncated`。
 pub fn search_files(
     roots: &[SearchRoot],
     options: &SearchOptions,
@@ -114,87 +135,39 @@ pub fn search_files(
     let matcher = Matcher::new(query, options.case_sensitive, options.use_regex)?;
     let limit = options.limit.clamp(1, MAX_RESULTS_LIMIT);
 
+    let jobs = collect_jobs(roots, options);
+    let stop = AtomicBool::new(false);
     let mut results = Vec::new();
     let mut scanned_files = 0usize;
     let mut skipped_files = 0usize;
     let mut truncated = false;
 
-    'roots: for root in roots {
-        if !root.path.is_dir() {
-            continue;
+    for batch in jobs.chunks(SEARCH_BATCH_SIZE) {
+        if stop.load(Ordering::Acquire) {
+            break;
         }
-        let mut stack = vec![root.path.clone()];
-        while let Some(dir) = stack.pop() {
-            let Ok(entries) = fs::read_dir(&dir) else {
-                continue;
-            };
-            let mut entries: Vec<_> = entries.flatten().collect();
-            entries.sort_by_key(|entry| entry.file_name());
-            for entry in entries {
-                let path = entry.path();
-                let Ok(metadata) = fs::symlink_metadata(&path) else {
-                    continue;
-                };
-                if metadata.file_type().is_symlink() {
-                    continue;
+        let outcomes: Vec<JobOutcome> = batch
+            .par_iter()
+            .map(|job| {
+                if stop.load(Ordering::Acquire) {
+                    return JobOutcome::NoMatch;
                 }
-                if metadata.is_dir() {
-                    if let Some(name) = path.file_name().and_then(|name| name.to_str())
-                        && is_skipped_directory(name, options)
-                    {
-                        continue;
-                    }
-                    stack.push(path);
-                    continue;
-                }
-                if !metadata.is_file() {
-                    continue;
-                }
-                let file_name = path
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or_default()
-                    .to_string();
-                if options.xml_only
-                    && !path
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("xml"))
-                {
-                    continue;
-                }
-                scanned_files += 1;
-                if metadata.len() > MAX_SEARCH_FILE_BYTES {
-                    skipped_files += 1;
-                    continue;
-                }
-                let Ok(bytes) = fs::read(&path) else {
-                    skipped_files += 1;
-                    continue;
-                };
-                if bytes.iter().take(8192).any(|byte| *byte == 0) {
-                    skipped_files += 1;
-                    continue;
-                }
-                let text = String::from_utf8_lossy(&bytes);
-                for (index, line) in text.lines().enumerate() {
-                    if matcher.is_match(line) {
-                        let preview = build_preview(line);
-                        let relative_path = relative_path(&root.path, &path);
-                        results.push(SearchHit {
-                            root_id: root.root_id.clone(),
-                            root_name: root.root_name.clone(),
-                            relative_path,
-                            file_name: file_name.clone(),
-                            line_number: index + 1,
-                            preview,
-                        });
+                search_job(job, roots, &matcher)
+            })
+            .collect();
+        // 顺序回放本批结果：达到 limit 后本批更靠后的文件与后续批次都不再计入统计。
+        for outcome in outcomes {
+            scanned_files += 1;
+            match outcome {
+                JobOutcome::NoMatch => {}
+                JobOutcome::Skipped => skipped_files += 1,
+                JobOutcome::Hit(hit) => {
+                    results.push(hit);
+                    if results.len() >= limit {
+                        truncated = true;
+                        stop.store(true, Ordering::Release);
                         break;
                     }
-                }
-                if results.len() >= limit {
-                    truncated = true;
-                    break 'roots;
                 }
             }
         }
@@ -207,6 +180,111 @@ pub fn search_files(
         truncated,
         took_ms: started.elapsed().as_millis() as u64,
     })
+}
+
+fn collect_jobs(roots: &[SearchRoot], options: &SearchOptions) -> Vec<SearchJob> {
+    // 根之间互不依赖：并行遍历各根目录（每个根内部保持单线程 DFS，避免符号链接 / 跳过规则分叉）。
+    let mut jobs: Vec<SearchJob> = roots
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(root_index, root)| {
+            collect_root_jobs(root_index, root, options).into_iter()
+        })
+        .collect();
+    jobs.sort_by(|left, right| {
+        left.root_index
+            .cmp(&right.root_index)
+            .then_with(|| left.relative_path.cmp(&right.relative_path))
+    });
+    jobs
+}
+
+fn collect_root_jobs(
+    root_index: usize,
+    root: &SearchRoot,
+    options: &SearchOptions,
+) -> Vec<SearchJob> {
+    let mut jobs = Vec::new();
+    if !root.path.is_dir() {
+        return jobs;
+    }
+    let mut stack = vec![root.path.clone()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            if metadata.is_dir() {
+                if let Some(name) = path.file_name().and_then(|name| name.to_str())
+                    && is_skipped_directory(name, options)
+                {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            if !metadata.is_file() {
+                continue;
+            }
+            if options.xml_only
+                && !path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("xml"))
+            {
+                continue;
+            }
+            let file_name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_string();
+            jobs.push(SearchJob {
+                root_index,
+                relative_path: relative_path(&root.path, &path),
+                path,
+                file_name,
+                size: metadata.len(),
+            });
+        }
+    }
+    jobs
+}
+
+fn search_job(job: &SearchJob, roots: &[SearchRoot], matcher: &Matcher) -> JobOutcome {
+    if job.size > MAX_SEARCH_FILE_BYTES {
+        return JobOutcome::Skipped;
+    }
+    let Ok(bytes) = fs::read(&job.path) else {
+        return JobOutcome::Skipped;
+    };
+    if bytes.iter().take(8192).any(|byte| *byte == 0) {
+        return JobOutcome::Skipped;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    for (index, line) in text.lines().enumerate() {
+        if matcher.is_match(line) {
+            let root = &roots[job.root_index];
+            return JobOutcome::Hit(SearchHit {
+                root_id: root.root_id.clone(),
+                root_name: root.root_name.clone(),
+                relative_path: job.relative_path.clone(),
+                file_name: job.file_name.clone(),
+                line_number: index + 1,
+                preview: build_preview(line),
+            });
+        }
+    }
+    JobOutcome::NoMatch
 }
 
 fn is_skipped_directory(name: &str, options: &SearchOptions) -> bool {
@@ -1080,6 +1158,69 @@ mod tests {
         assert!(preview.contains("<path>"));
         assert!(preview.chars().count() <= MAX_PREVIEW_CHARS);
         assert!(preview.ends_with('…'));
+    }
+
+    #[test]
+    fn parallel_search_sorts_by_root_order_then_relative_path_and_stops_at_limit() {
+        let first = temp_dir("order-first");
+        let second = temp_dir("order-second");
+        write(&second.join("z.xml"), "needle second-z");
+        write(&first.join("b.xml"), "needle first-b");
+        write(&first.join("a.xml"), "needle first-a");
+        write(&first.join("Dir/d.xml"), "needle first-d");
+        write(&first.join("Dir/c.xml"), "needle first-c");
+        write(&second.join("a.xml"), "needle second-a");
+
+        let roots = vec![
+            SearchRoot {
+                root_id: "root-first".to_string(),
+                root_name: "First".to_string(),
+                path: first.clone(),
+            },
+            SearchRoot {
+                root_id: "root-second".to_string(),
+                root_name: "Second".to_string(),
+                path: second.clone(),
+            },
+        ];
+        let options = SearchOptions {
+            query: "needle".to_string(),
+            ..SearchOptions::default()
+        };
+        let report = search_files(&roots, &options).expect("搜索应成功");
+        let order: Vec<(&str, &str)> = report
+            .results
+            .iter()
+            .map(|hit| (hit.root_id.as_str(), hit.relative_path.as_str()))
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                ("root-first", "Dir/c.xml"),
+                ("root-first", "Dir/d.xml"),
+                ("root-first", "a.xml"),
+                ("root-first", "b.xml"),
+                ("root-second", "a.xml"),
+                ("root-second", "z.xml"),
+            ]
+        );
+        assert!(!report.truncated);
+        assert_eq!(report.scanned_files, 6);
+
+        // limit 命中后截断：只保留排序最前的 2 条，且未消费的文件不计入扫描统计。
+        let limited = SearchOptions {
+            limit: 2,
+            ..options
+        };
+        let report = search_files(&roots, &limited).expect("搜索应成功");
+        assert_eq!(report.results.len(), 2);
+        assert_eq!(report.results[0].relative_path, "Dir/c.xml");
+        assert_eq!(report.results[1].relative_path, "Dir/d.xml");
+        assert!(report.truncated);
+        assert_eq!(report.scanned_files, 2);
+
+        fs::remove_dir_all(&first).ok();
+        fs::remove_dir_all(&second).ok();
     }
 
     #[test]

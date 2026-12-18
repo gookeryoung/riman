@@ -178,7 +178,7 @@ cmd_bench() {
   fi
   local bench rc=0
   mkdir -p "$BENCH_OUT"
-  for bench in sort scan save import check mods_config db logs; do
+  for bench in sort scan save import check mods_config db logs search; do
     printf '\n基准 %s\n' "$bench"
     cargo bench -p riman-core --bench "$bench" -- \
       "$@" --out "$BENCH_OUT/$bench.json" --runs "$BENCH_RUNS" || rc=1

@@ -106,6 +106,20 @@ describe("linkBlockLastIds（分隔线锚点吸附块尾）", () => {
   });
 });
 
+describe("联动派生缓存", () => {
+  it("同一数组身份复用排序与布局结果", () => {
+    const items = [summary("a", 1), summary("b", 1), summary("c", 1), summary("x")];
+    const grouped = groupLinkedItems(items);
+    expect(groupLinkedItems(items)).toBe(grouped);
+    const rails = linkRailMap(items);
+    const last = linkBlockLastIds(items);
+    expect(linkRailMap(items)).toBe(rails);
+    expect(linkBlockLastIds(items)).toBe(last);
+    expect(rails.get("a")).toBe("first");
+    expect(last.get("c")).toBe("c");
+  });
+});
+
 describe("resolveDisplayAnchor（联动视图拖拽落点换算）", () => {
   const display = [
     summary("a", 1),

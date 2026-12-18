@@ -49,6 +49,13 @@ describe("countSelectedIssues", () => {
   it("重复 id 只计一次", () => {
     expect(countSelectedIssues(items, ["a", "a"])).toEqual({ warnings: 2, errors: 1 });
   });
+
+  it("索引按数组身份缓存，数组替换后重新汇总", () => {
+    expect(countSelectedIssues(items, ["a"])).toEqual({ warnings: 2, errors: 1 });
+    const next = [...items, mod("d", 3, 2)];
+    expect(next).not.toBe(items);
+    expect(countSelectedIssues(next, ["d"])).toEqual({ warnings: 3, errors: 2 });
+  });
 });
 
 describe("hasVersionMismatch", () => {

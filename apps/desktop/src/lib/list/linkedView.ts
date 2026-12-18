@@ -3,12 +3,18 @@ import type { ModSummary } from "../types";
 /** 联动块内某一行在连线中的位置。 */
 export type LinkRailPosition = "first" | "middle" | "last";
 
-/**
- * 联动视图的展示顺序（ADR 0035）：
+/** 联动视图的展示顺序（ADR 0035）：
  * 把每个联动集的可见成员聚到该集**首个成员**所在的位置，成员内部保持原相对顺序；
  * 未联动模组保持原相对顺序不变。只重排展示，不修改实际列表顺序。
+ *
+ * 以传入数组身份缓存：Svelte 列表每次加载 / 筛选都会替换数组，同一数组在开关联动视图
+ * 或重复派生时复用结果，避免 2000+ 行再次全量扫描。
  */
+const groupedCache = new WeakMap<readonly ModSummary[], ModSummary[]>();
+
 export function groupLinkedItems<T extends ModSummary>(items: readonly T[]): T[] {
+  const cached = groupedCache.get(items);
+  if (cached) return cached as T[];
   const byLink = new Map<number, T[]>();
   for (const item of items) {
     if (item.link_id === null) continue;
@@ -29,44 +35,25 @@ export function groupLinkedItems<T extends ModSummary>(items: readonly T[]): T[]
     if (members) out.push(...members);
     else out.push(item);
   }
+  groupedCache.set(items, out);
   return out;
 }
 
-/**
- * 给展示顺序里连续且至少 2 行的联动成员标注连线端点：首行 first、中间 middle、尾行 last。
- * 只有单个可见成员的联动集不画线（其余成员可能被筛选或在另一列表）。
- */
-export function linkRailMap(items: readonly ModSummary[]): Map<string, LinkRailPosition> {
-  const out = new Map<string, LinkRailPosition>();
-  let i = 0;
-  while (i < items.length) {
-    const item = items[i];
-    if (!item) break;
-    const linkId = item.link_id;
-    if (linkId === null) {
-      i += 1;
-      continue;
-    }
-    let j = i + 1;
-    while (j < items.length && items[j]?.link_id === linkId) j += 1;
-    if (j - i >= 2) {
-      for (let k = i; k < j; k += 1) {
-        const member = items[k];
-        if (!member) continue;
-        out.set(member.id, k === i ? "first" : k === j - 1 ? "last" : "middle");
-      }
-    }
-    i = j;
-  }
-  return out;
+export interface LinkLayout {
+  rails: Map<string, LinkRailPosition>;
+  lastIds: Map<string, string>;
 }
 
+const layoutCache = new WeakMap<readonly ModSummary[], LinkLayout>();
+
 /**
- * 联动块内每个可见成员 id → 该块最后一个可见成员 id（仅块长度 ≥ 2）。
- * 用于联动视图下把落在块中间的分隔线锚点挪到块尾，避免把连线拆断。
+ * 一次遍历同时生成连线位置与块尾映射，并按数组身份缓存（调用方只读使用返回的 Map）。
  */
-export function linkBlockLastIds(items: readonly ModSummary[]): Map<string, string> {
-  const out = new Map<string, string>();
+export function linkLayout(items: readonly ModSummary[]): LinkLayout {
+  const cached = layoutCache.get(items);
+  if (cached) return cached;
+  const rails = new Map<string, LinkRailPosition>();
+  const lastIds = new Map<string, string>();
   let i = 0;
   while (i < items.length) {
     const item = items[i];
@@ -80,16 +67,34 @@ export function linkBlockLastIds(items: readonly ModSummary[]): Map<string, stri
     while (j < items.length && items[j]?.link_id === linkId) j += 1;
     if (j - i >= 2) {
       const last = items[j - 1];
-      if (last) {
-        for (let k = i; k < j; k += 1) {
-          const member = items[k];
-          if (member) out.set(member.id, last.id);
-        }
+      for (let k = i; k < j; k += 1) {
+        const member = items[k];
+        if (!member) continue;
+        rails.set(member.id, k === i ? "first" : k === j - 1 ? "last" : "middle");
+        if (last) lastIds.set(member.id, last.id);
       }
     }
     i = j;
   }
-  return out;
+  const layout = { rails, lastIds };
+  layoutCache.set(items, layout);
+  return layout;
+}
+
+/**
+ * 给展示顺序里连续且至少 2 行的联动成员标注连线端点：首行 first、中间 middle、尾行 last。
+ * 只有单个可见成员的联动集不画线（其余成员可能被筛选或在另一列表）。
+ */
+export function linkRailMap(items: readonly ModSummary[]): Map<string, LinkRailPosition> {
+  return linkLayout(items).rails;
+}
+
+/**
+ * 联动块内每个可见成员 id → 该块最后一个可见成员 id（仅块长度 ≥ 2）。
+ * 用于联动视图下把落在块中间的分隔线锚点挪到块尾，避免把连线拆断。
+ */
+export function linkBlockLastIds(items: readonly ModSummary[]): Map<string, string> {
+  return linkLayout(items).lastIds;
 }
 
 /**

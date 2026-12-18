@@ -612,7 +612,15 @@ pub fn list(
     };
 
     let mut entries: Vec<(ModSummary, i64, Option<u64>)> = Vec::new();
+    let need_modified = query.sort == Some(SortKey::ModifiedTime);
     for item in &mods {
+        // 先在原始字段上做与 matches_needle 等价的轻量预筛，避免为未命中的模组构造
+        // ModSummary、读 aux / 翻译目录。Notes / Tags 仍等 facts 后由 matches_needle 判定。
+        if let Some(needle) = &needle
+            && !prefilter_needle(item, query, needle)
+        {
+            continue;
+        }
         let kind = kind_of(item);
         if !query.kind.matches(kind) {
             continue;
@@ -665,7 +673,11 @@ pub fn list(
         {
             continue;
         }
-        let modified = filesystem_modified(item).unwrap_or(0);
+        let modified = if need_modified {
+            filesystem_modified(item).unwrap_or(0)
+        } else {
+            0
+        };
         entries.push((summary, modified, None));
     }
 
@@ -764,6 +776,34 @@ impl Ord for SortValue {
             (Self::Text(_), Self::Number(_)) => std::cmp::Ordering::Less,
             (Self::Number(_), Self::Text(_)) => std::cmp::Ordering::Greater,
         }
+    }
+}
+
+fn prefilter_needle(item: &ListedMod, query: &ListQuery, needle: &str) -> bool {
+    match query.field {
+        SearchField::Name if !query.include_notes_in_name => {
+            item.name().to_lowercase().contains(needle)
+        }
+        SearchField::PackageId => package_id_string(item).to_lowercase().contains(needle),
+        SearchField::Authors => item
+            .about
+            .as_ref()
+            .map(|about| about.authors.join(" ").to_lowercase().contains(needle))
+            .unwrap_or(false),
+        SearchField::Version => item
+            .about
+            .as_ref()
+            .and_then(|about| about.mod_version.as_deref())
+            .unwrap_or_default()
+            .to_lowercase()
+            .contains(needle),
+        SearchField::PublishedFileId => item
+            .published_file_id
+            .as_deref()
+            .unwrap_or_default()
+            .to_lowercase()
+            .contains(needle),
+        SearchField::Name | SearchField::Notes | SearchField::Tags => true,
     }
 }
 

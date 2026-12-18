@@ -18,6 +18,7 @@
     { "name": "modsconfig.parse.2000", "median_ms": 0.723, "budget_ms": 5.0 },
     { "name": "modsconfig.render.2000", "median_ms": 0.220, "budget_ms": 2.0 },
     { "name": "db.load.steam.10000", "median_ms": 14.608, "budget_ms": 50.0 },
-    { "name": "logs.analyze.8mib", "median_ms": 26.206, "budget_ms": 60.0 }
+    { "name": "logs.analyze.8mib", "median_ms": 26.206, "budget_ms": 60.0 },
+    { "name": "search.files.2000", "median_ms": 125.347, "budget_ms": 300.0 }
   ]
 }

@@ -107,10 +107,21 @@
   const selectedItems = $derived(
     selectionInList ? viewItems.filter((item) => selection.has(item.id)) : [],
   );
+  // 拆出文本 / 非文本筛选的布尔值：输入每个字符都会替换 query 对象，但只有布尔值翻转时
+  // 才需要重跑 looseLinkIds 这类全量扫描派生。
+  const hasTextQuery = $derived(listState.query.query.trim().length > 0);
+  const hasNonTextFilters = $derived(
+    listState.query.sources.length !== ALL_SOURCES.length ||
+      listState.query.type !== "all" ||
+      listState.query.tags.length > 0 ||
+      listState.query.include_no_tags ||
+      listState.query.todds !== "all" ||
+      listState.query.group !== null,
+  );
   // 联动集在活动列表里的成员不连续（且未开筛选、未开联动视图）时显示为松散联动（ADR 0032 D4）。
   const looseLinkIds = $derived.by<Set<number>>(() => {
     const out = new Set<number>();
-    if (list !== "active" || mods.linkView || hasActiveFilters(listState.query)) return out;
+    if (list !== "active" || mods.linkView || hasTextQuery || hasNonTextFilters) return out;
     const spans = new Map<number, { count: number; first: number; last: number }>();
     items.forEach((item, index) => {
       if (item.link_id === null) return;

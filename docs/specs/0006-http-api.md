@@ -37,7 +37,7 @@
 | GET | `/api/logs/player` | 读取 Player.log 尾部并分类 |
 | GET | `/api/logs/crash-report` | 崩溃排查 S0020 |
 | GET | `/api/logs/acf` | 合并 SteamCMD / Steam ACF 条目 |
-| POST | `/api/search/files` | 在模组 / 配置目录中搜索文本（只读，ADR 0019 D3） |
+| POST | `/api/search/files` | 文本搜索（只读，ADR 0019 D3） |
 | POST | `/api/files/open` | 按 token 打开文件/目录（ADR 0019 D5） |
 | GET | `/api/troubleshoot/audit` | 只读排查审计（ADR 0019 D7） |
 | POST | `/api/troubleshoot/apply` | 确认备份后执行排查动作（ADR 0019 D7） |
@@ -105,6 +105,6 @@
 - `GET /api/logs/player?tail=5000` → `PlayerLogReport = { available, name, size, modified_at, lines, stats }`；`tail` 收敛到 100–20000，`lines[].number` 按整个文件计，`lines[].level` 为 `info / warning / error / exception / keybind / mod_issue / other`，行文本里的绝对路径换成 `<path>`；缺日志时 `available = false` 并返回空 `lines`。
 - `GET /api/logs/crash-report`：崩溃归因与最近变更（ADR 0038、S0020）。
 - `GET /api/logs/acf` → `AcfLogReport = { items, sources }`（ADR 0019 D2）：合并实例 SteamCMD / Steam 客户端 `appworkshop_294100.acf` 条目（按 pfid）；`sources = [{ key, available, count, error }]`（坏文件只回固定 `error`）。`items[]` 含 `pfid / sources / name / authors / package_id / mod_id / folder_token / active / valid / time_updated / size / manifest_id / workshop_url`，按 `published_file_id` 或纯数字目录名匹配已扫模组（未安装 `name=null, active=false`），按 `time_updated` 倒序、pfid 升序。
-- `POST /api/search/files`：body 严格 `{ query, scope?, case_sensitive?, use_regex?, xml_only?, skip_translations?, skip_git?, skip_source?, skip_textures?, limit? }`；`scope` 缺省 `all`（`active / inactive / configs`），`limit` 1–500 缺省 200（越界 `400`，未知字段 `422`）；空 / 超长 query 或非法正则 `400`。`configs` 搜 `config_folder`（`root_id="configs"`）；不跟随符号链接，跳过 >2 MiB 或含 NUL 文件，每文件最多 1 命中，达 `limit` 停并置 `truncated`；正则子集与默认值见 ADR 0019 D3/D4。返回 `{ results, scanned_files, skipped_files, truncated, took_ms }`，命中 `{ root_id, root_name, relative_path, file_name, line_number, preview, file_token, folder_token }`，`preview` 经 `scrub_paths` 脱敏并截断 400 字符。
+- `POST /api/search/files`：body 严格 `{ query, scope?, case_sensitive?, use_regex?, xml_only?, skip_translations?, skip_git?, skip_source?, skip_textures?, limit? }`；`scope` 缺省 `all`（active / inactive / configs），`limit` 1–500 缺省 200（越界 400 / 未知字段 422）；空 / 超长 query 或非法正则 400。`configs` 搜 `config_folder`（`root_id="configs"`）；不跟随符号链接，跳过 >2 MiB 或含 NUL 文件，每文件最多 1 命中，按 `(root 顺序, relative_path)` 排序后达 `limit` 停并置 `truncated`；正则与默认值见 ADR 0019 D3/D4。返回 `{ results, scanned_files, skipped_files, truncated, took_ms }`，命中 `{ root_id, root_name, relative_path, file_name, line_number, preview, file_token, folder_token }`，`preview` 经 `scrub_paths` 脱敏截断 400 字符。
 - `POST /api/files/open`：body 严格 `{ token, reveal? }`；未知 / 失效 token `404`；token 映射在重扫 / 切实例 / 激活变化后清空；`reveal=true` 定位文件，目录直接打开，文件用默认程序打开。返回 `{ opened: true }`，失败 `500`（不含路径）。
 - 问题排查（ADR 0019 D7）：`GET /api/troubleshoot/audit` 返回 `{ checks: [{ key, status, count?, detail? }] }`（5 项只读脱敏审计）；`POST /api/troubleshoot/apply` 严格 `{ action, confirm: true }`（否则 `400`），只读 `409`，先写 `backups/troubleshoot/` 再执行，返回 `{ action, message, detail? }`，动作与前端确认见 S0007。
