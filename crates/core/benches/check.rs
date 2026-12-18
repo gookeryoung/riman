@@ -1,4 +1,4 @@
-//! 健康检查基准：2000 个活动模组，测 `check` 的完整检查路径。
+//! 健康检查基准：2000 / 5000 个活动模组，测 `check` 的完整检查路径。
 //!
 //! 语料带链式与跨段 `loadAfter`、声明的 `modDependencies`、少量 `incompatibleWith`，
 //! 让规则合并、依赖判定、不兼容对、加载顺序与环检测都实际运行；不读磁盘。
@@ -12,12 +12,11 @@ use riman_core::check::check;
 use riman_core::mods::{AboutXml, ListedMod, ModDependency, ModType, PackageId, Rules};
 use riman_core::sort::SortOptions;
 
-const MOD_COUNT: usize = 2000;
-const BUDGET_MS: f64 = 100.0;
+const MOD_COUNTS: [usize; 2] = [2000, 5000];
 
-fn synthetic_mods() -> Vec<ListedMod> {
-    let mut mods = Vec::with_capacity(MOD_COUNT);
-    for index in 0..MOD_COUNT {
+fn synthetic_mods(count: usize) -> Vec<ListedMod> {
+    let mut mods = Vec::with_capacity(count);
+    for index in 0..count {
         let mut rules = Rules::default();
         if index > 0 {
             let previous = PackageId::new(format!("bench.mod{:04}", index - 1));
@@ -36,7 +35,7 @@ fn synthetic_mods() -> Vec<ListedMod> {
                 .load_after
                 .push(PackageId::new(format!("bench.mod{:04}", index - 10)));
         }
-        if index % 50 == 0 && index + 1 < MOD_COUNT {
+        if index % 50 == 0 && index + 1 < count {
             rules
                 .incompatible_with
                 .push(PackageId::new(format!("bench.mod{:04}", index + 1)));
@@ -67,41 +66,45 @@ fn synthetic_mods() -> Vec<ListedMod> {
 
 fn main() {
     let args = common::parse_args();
-    let mods = synthetic_mods();
-    let active_order: Vec<PathBuf> = mods.iter().map(|item| item.path.clone()).collect();
     let community = BTreeMap::new();
     let user = BTreeMap::new();
+    let mut metrics = Vec::new();
 
-    let report = check(
-        &mods,
-        &active_order,
-        SortOptions::default(),
-        &community,
-        &user,
-    );
-    assert_eq!(report.active_mods, MOD_COUNT);
-    assert!(report.incompatibilities.len() >= MOD_COUNT / 50);
+    for count in MOD_COUNTS {
+        let mods = synthetic_mods(count);
+        let active_order: Vec<PathBuf> = mods.iter().map(|item| item.path.clone()).collect();
+        let report = check(
+            &mods,
+            &active_order,
+            SortOptions::default(),
+            &community,
+            &user,
+        );
+        assert_eq!(report.active_mods, count);
+        assert!(report.incompatibilities.len() >= count / 50);
 
-    let metrics = vec![common::measure(
-        "check.report.2000",
-        Some(BUDGET_MS),
-        args.runs,
-        || {
-            let report = check(
-                &mods,
-                &active_order,
-                SortOptions::default(),
-                &community,
-                &user,
-            );
-            std::hint::black_box((
-                report.active_mods,
-                report.missing_dependencies.len(),
-                report.incompatibilities.len(),
-                report.cycles.len(),
-            ));
-        },
-    )];
+        let budget = if count == 2000 { 100.0 } else { 150.0 };
+        metrics.push(common::measure(
+            format!("check.report.{count}"),
+            Some(budget),
+            args.runs,
+            || {
+                let report = check(
+                    &mods,
+                    &active_order,
+                    SortOptions::default(),
+                    &community,
+                    &user,
+                );
+                std::hint::black_box((
+                    report.active_mods,
+                    report.missing_dependencies.len(),
+                    report.incompatibilities.len(),
+                    report.cycles.len(),
+                ));
+            },
+        ));
+    }
 
     std::process::exit(common::finish("check", &metrics, &args));
 }

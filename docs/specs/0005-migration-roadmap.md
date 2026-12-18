@@ -164,12 +164,9 @@
 > 1280x800 `riman` 窗口并扫描 2000 模组存活（详见 `docs/releases/smoke-2026-12-16-linux.md` §4）。
 > `scripts/package.mjs` 尚未内置 AppImage 裁剪步骤，后续 CI 出包前需补齐。
 >
-> 2026-12-17 打包补齐（WSL2 Ubuntu 26.04，ext4，当前 main + 打包改动）：`scripts/package.mjs` 内置 AppImage
-> 裁剪与重打（解包 → 移除随包 WebKitGTK / JavaScriptCore / ICU → `chmod -R a+rX` → 复用原 runtime →
-> 用 Tauri 缓存 `linuxdeploy-plugin-appimage` 自带 appimagetool 重打，裁剪/重打阶段不联网）；桌面壳独立
+> 2026-12-17 打包补齐（WSL2 Ubuntu 26.04）：`scripts/package.mjs` 内置 AppImage 裁剪重打（移除 WebKitGTK / JavaScriptCore / ICU，复用缓存 appimagetool）；桌面壳 release strip 符号；修 Linux `availability.rs` 编译错误。AppImage 87.98 MiB → 36,325,880 B（≤35 MB），deb 8,574,516 B；Xvfb 下扫描 2000 模组存活。
 > Cargo 项目加 `[profile.release] strip = "symbols"`（去掉约 8 MB 符号表）；同步修复 Linux 专属
 > `availability.rs::run_status` 的按值 / `&mut` 编译错误。实测 Tauri 默认 AppImage 87.98 MiB →
-> **36,325,880 B（34.6 MiB，≤ 35 MB）**，deb **8,574,516 B（8.18 MiB）**；AppImage 在 Xvfb 下扫描 2000 模组存活。
 >
 > 2026-12-17 扩展性能基准（Windows x64，Intel Core Ultra 9 285K，Windows 11 10.0.26300；`make bench`
 > 三次中位数，口径与设计见 `docs/benchmarks/README.md`）：H3 三项为冷扫描 85.21 ms、拓扑排序 26.16 ms、
@@ -178,12 +175,10 @@
 > steamDB 读取（10000 条）15.08 ms、Player.log 分析（约 8 MiB）23.59 ms。基线同步写入
 > `docs/benchmarks/baseline.json`（`recorded_at` 2026-12-17），8 个 bench 目标由 `make bench` 统一执行。
 >
-> 2026-12-17 0.1.1 发布准备（ADR 0014–0026 落地后）：`make bench-check`（8 个 bench 目标 / 10 项指标）冷扫描 91.53 ms、
-> 拓扑 26.73 ms、字母 33.00 ms；扩展项存档解析 91.93 ms、导入匹配 11.55 ms、健康检查 38.75 ms、ModsConfig 解析 / 渲染
-> 0.70 / 0.23 ms、steamDB 读取 15.20 ms、Player.log 分析 23.88 ms；全部在预算内，相对 2026-12-17 基线变化 -8.1%～+7.4%
-> （容差 20%）。0.1.1 产物待 tag 后由 CI 构建记录；发布说明见 `docs/releases/v0.1.1.md`。
+> 2026-12-17 0.1.1 发布准备：`make bench-check`（8 目标 / 10 指标）冷扫描 91.53、拓扑 26.73、字母 33.00、存档 91.93、导入 11.55、检查 38.75、ModsConfig 0.70/0.23、steamDB 15.20、Player.log 23.88 ms；全部预算内，相对基线 -8.1%～+7.4%。发布说明见 `docs/releases/v0.1.1.md`。
 >
 > 2026-12-18 0.2 P1 性能项：`/api/dbs` 按六库与备份目录指纹缓存并在写操作后主动失效；`analyze_player_log` 从文件尾分块反查 tail 起点并分块统计前缀换行；字母排序用节点 id + 位置索引；`make bench-check` 全绿（字母排序 27.14 ms / -17.2%，Player.log 8 MiB 27.32 ms / +15.8%，steamDB 15.14 ms / +0.4%，10 项在预算内）。
+> 2026-12-18 0.2 P2：sort/scan/check 补 5000 指标并入 baseline（拓扑 74.49/150、字母 74.42/300、冷扫描 303.44/500、检查 106.09/150 ms）；perf-fixture/perf-ui 固化口径：2000 首屏 959.12 ms、RSS 422.24 MB、筛选 p95 32.66 ms；5000 首屏 1718.17 ms、RSS 419.67 MB、筛选 p95 69.92 ms（5000 首屏 / 筛选未达标，转后续优化）。
 
 ## 9. 交付物清单
 

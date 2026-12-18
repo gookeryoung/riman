@@ -1,4 +1,4 @@
-//! 排序基准：2000 个合成模组，测 Topological / Alphabetical 两条主路径。
+//! 排序基准：2000 / 5000 个合成模组，测 Topological / Alphabetical 两条主路径。
 //!
 //! 语料是**确定性合成**的（固定 LCG 与链式 loadAfter），不读磁盘、不联网（H14），
 //! 所以同一台机器上任意两次 `make bench` 的差异只来自代码，不来自数据。
@@ -11,15 +11,14 @@ use std::path::PathBuf;
 use riman_core::mods::{AboutXml, ListedMod, ModType, PackageId, Rules};
 use riman_core::sort::{SortAlgorithm, Sorter};
 
-/// H3：2000 模组单次排序 ≤ 300 ms。
-const MOD_COUNT: usize = 2000;
-const BUDGET_MS: f64 = 300.0;
+/// H3：2000 模组单次排序 ≤ 300 ms；0.2 P2 工程护栏：5000 模组拓扑 ≤ 150 ms、字母 ≤ 300 ms。
+const MOD_COUNTS: [usize; 2] = [2000, 5000];
 
-fn synthetic_mods() -> (Vec<ListedMod>, BTreeSet<PathBuf>) {
-    let mut mods = Vec::with_capacity(MOD_COUNT);
+fn synthetic_mods(count: usize) -> (Vec<ListedMod>, BTreeSet<PathBuf>) {
+    let mut mods = Vec::with_capacity(count);
     let mut active = BTreeSet::new();
 
-    for i in 0..MOD_COUNT {
+    for i in 0..count {
         let package_id = PackageId::new(format!("bench.mod{i:04}"));
         let path = PathBuf::from(format!("/bench/Mod{i:04}"));
         active.insert(path.clone());
@@ -63,22 +62,35 @@ fn synthetic_mods() -> (Vec<ListedMod>, BTreeSet<PathBuf>) {
 
 fn main() {
     let args = common::parse_args();
-    let (mods, active) = synthetic_mods();
+    let mut metrics = Vec::new();
 
-    let metrics = vec![
-        common::measure("sort.topological.2000", Some(BUDGET_MS), args.runs, || {
-            Sorter::new(&mods, &active)
-                .with_algorithm(SortAlgorithm::Topological)
-                .sort()
-                .expect("合成语料无环，排序不应失败");
-        }),
-        common::measure("sort.alphabetical.2000", Some(BUDGET_MS), args.runs, || {
-            Sorter::new(&mods, &active)
-                .with_algorithm(SortAlgorithm::Alphabetical)
-                .sort()
-                .expect("合成语料无环，排序不应失败");
-        }),
-    ];
+    for count in MOD_COUNTS {
+        let (mods, active) = synthetic_mods(count);
+        let topological_budget = if count == 2000 { 300.0 } else { 150.0 };
+        let alphabetical_budget = 300.0;
+        metrics.push(common::measure(
+            format!("sort.topological.{count}"),
+            Some(topological_budget),
+            args.runs,
+            || {
+                Sorter::new(&mods, &active)
+                    .with_algorithm(SortAlgorithm::Topological)
+                    .sort()
+                    .expect("合成语料无环，排序不应失败");
+            },
+        ));
+        metrics.push(common::measure(
+            format!("sort.alphabetical.{count}"),
+            Some(alphabetical_budget),
+            args.runs,
+            || {
+                Sorter::new(&mods, &active)
+                    .with_algorithm(SortAlgorithm::Alphabetical)
+                    .sort()
+                    .expect("合成语料无环，排序不应失败");
+            },
+        ));
+    }
 
     std::process::exit(common::finish("sort", &metrics, &args));
 }

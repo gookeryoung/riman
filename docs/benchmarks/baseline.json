@@ -1,19 +1,23 @@
 {
   "schema": 1,
-  "recorded_at": "2026-12-17",
+  "recorded_at": "2026-12-18",
   "platform": "windows-x86_64",
   "machine": "Intel Core Ultra 9 285K（24 线程）/ Windows 11（10.0.26300），release bench profile，三次取中位数",
   "note": "基线只代表一台机器。换机器或换 CI 机型后重录，并在 ADR 0009 交接里写清平台差异；跨平台比较见 docs/benchmarks/README.md。",
   "metrics": [
-    { "name": "sort.topological.2000", "median_ms": 26.159, "budget_ms": 300.0 },
-    { "name": "sort.alphabetical.2000", "median_ms": 32.773, "budget_ms": 300.0 },
-    { "name": "scan.cold.2000", "median_ms": 85.205, "budget_ms": 2000.0 },
-    { "name": "save.parse.64mib", "median_ms": 90.200, "budget_ms": 200.0 },
-    { "name": "import.resolve.2000", "median_ms": 11.595, "budget_ms": 30.0 },
-    { "name": "check.report.2000", "median_ms": 38.022, "budget_ms": 100.0 },
-    { "name": "modsconfig.parse.2000", "median_ms": 0.762, "budget_ms": 5.0 },
-    { "name": "modsconfig.render.2000", "median_ms": 0.225, "budget_ms": 2.0 },
-    { "name": "db.load.steam.10000", "median_ms": 15.076, "budget_ms": 50.0 },
-    { "name": "logs.analyze.8mib", "median_ms": 23.592, "budget_ms": 60.0 }
+    { "name": "sort.topological.2000", "median_ms": 26.304, "budget_ms": 300.0 },
+    { "name": "sort.alphabetical.2000", "median_ms": 26.389, "budget_ms": 300.0 },
+    { "name": "sort.topological.5000", "median_ms": 74.489, "budget_ms": 150.0 },
+    { "name": "sort.alphabetical.5000", "median_ms": 74.415, "budget_ms": 300.0 },
+    { "name": "scan.cold.2000", "median_ms": 85.002, "budget_ms": 2000.0 },
+    { "name": "scan.cold.5000", "median_ms": 303.441, "budget_ms": 500.0 },
+    { "name": "save.parse.64mib", "median_ms": 93.043, "budget_ms": 200.0 },
+    { "name": "import.resolve.2000", "median_ms": 11.419, "budget_ms": 30.0 },
+    { "name": "check.report.2000", "median_ms": 37.785, "budget_ms": 100.0 },
+    { "name": "check.report.5000", "median_ms": 106.092, "budget_ms": 150.0 },
+    { "name": "modsconfig.parse.2000", "median_ms": 0.723, "budget_ms": 5.0 },
+    { "name": "modsconfig.render.2000", "median_ms": 0.220, "budget_ms": 2.0 },
+    { "name": "db.load.steam.10000", "median_ms": 14.608, "budget_ms": 50.0 },
+    { "name": "logs.analyze.8mib", "median_ms": 26.206, "budget_ms": 60.0 }
   ]
 }

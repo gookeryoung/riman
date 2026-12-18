@@ -19,22 +19,26 @@ ModsConfig 解析与渲染、steamDB 读取、Player.log 分析。所有指标�
 
 ## 2. 指标
 
-当前基线见 [`baseline.json`](baseline.json)：2026-12-17 在 Windows x64 参考机
+当前基线见 [`baseline.json`](baseline.json)：2026-12-18 在 Windows x64 参考机
 （Intel Core Ultra 9 285K，Windows 11 10.0.26300）上 `make bench` 实测，release bench profile，
-三次取中位数。
+三次取中位数，共 14 项指标（2000 与 5000 模组两组）。
 
 | 指标 | 对应环节 | 合成语料 / 测法 | 预算（类型） | 当前基线 |
 |---|---|---|---|---|
-| `sort.topological.2000` | 拓扑排序 | 2000 个合成模组，链式 `loadAfter` + 跨 10 格依赖边 | 300 ms（H3） | 26.16 ms |
-| `sort.alphabetical.2000` | 字母排序 | 同数据量，纯字母序排序 | 300 ms（H3） | 32.77 ms |
-| `scan.cold.2000` | 冷扫描 | 临时目录 2000 个模组，每 3 个带 `PublishedFileId.txt` | 2000 ms（H3） | 85.21 ms |
-| `save.parse.64mib` | `.rws` 存档模组列表解析 | 约 64 MiB 合成存档：`<game>` 里塞满带假 `<modIds>` 的 `<pawn>` 噪声，800 个模组在末尾 `meta`；只计解析，不含读盘 | 200 ms（工程，2.2×基线） | 90.20 ms |
-| `import.resolve.2000` | ModsConfig / 存档导入匹配 | 2000 个已扫模组 × 2000 个 packageId：倒序、混大小写、`_steam` 后缀、重复项与 1 个未安装项 | 30 ms（工程，2.6×基线） | 11.60 ms |
-| `check.report.2000` | 模组健康检查 | 2000 个活动模组：链式 + 跨段 `loadAfter`、`modDependencies`、少量 `incompatibleWith` | 100 ms（工程，2.6×基线） | 38.02 ms |
-| `modsconfig.parse.2000` | 读取激活列表 | 2000 个 `<li>` `activeMods` + `knownExpansions`；批量 50 次折算单次 | 5 ms（工程，6.6×基线） | 0.762 ms |
-| `modsconfig.render.2000` | 写回激活列表 | 同配置渲染完整 XML；批量 50 次折算单次 | 2 ms（工程，8.9×基线） | 0.225 ms |
-| `db.load.steam.10000` | 启动 / 刷新数据库 | 10000 条合成 steamDB，4 空格缩进 JSON 落临时文件后 `load_steam_db` | 50 ms（工程，3.3×基线） | 15.08 ms |
-| `logs.analyze.8mib` | Player.log 分析 | 约 8 MiB / 60000 行，含 Windows、Unix 路径、错误与异常栈；整文件脱敏并分类 | 60 ms（工程，2.5×基线） | 23.59 ms |
+| `sort.topological.2000` | 拓扑排序 | 2000 个合成模组，链式 `loadAfter` + 跨 10 格依赖边 | 300 ms（H3） | 26.30 ms |
+| `sort.alphabetical.2000` | 字母排序 | 同数据量，纯字母序排序 | 300 ms（H3） | 26.39 ms |
+| `sort.topological.5000` | 拓扑排序 | 5000 个合成模组，同上生成方式 | 150 ms（工程） | 74.49 ms |
+| `sort.alphabetical.5000` | 字母排序 | 同上数据量，纯字母序排序 | 300 ms（工程） | 74.42 ms |
+| `scan.cold.2000` | 冷扫描 | 临时目录 2000 个模组，每 3 个带 `PublishedFileId.txt` | 2000 ms（H3） | 85.00 ms |
+| `scan.cold.5000` | 冷扫描 | 临时目录 5000 个模组，同上生成方式 | 500 ms（工程） | 303.44 ms |
+| `save.parse.64mib` | `.rws` 存档模组列表解析 | 约 64 MiB 合成存档：`<game>` 里塞满带假 `<modIds>` 的 `<pawn>` 噪声，800 个模组在末尾 `meta`；只计解析，不含读盘 | 200 ms（工程，2.2×基线） | 93.04 ms |
+| `import.resolve.2000` | ModsConfig / 存档导入匹配 | 2000 个已扫模组 × 2000 个 packageId：倒序、混大小写、`_steam` 后缀、重复项与 1 个未安装项 | 30 ms（工程，2.6×基线） | 11.42 ms |
+| `check.report.2000` | 模组健康检查 | 2000 个活动模组：链式 + 跨段 `loadAfter`、`modDependencies`、少量 `incompatibleWith` | 100 ms（工程，2.6×基线） | 37.79 ms |
+| `check.report.5000` | 模组健康检查 | 5000 个活动模组，同上规则生成 | 150 ms（工程） | 106.09 ms |
+| `modsconfig.parse.2000` | 读取激活列表 | 2000 个 `<li>` `activeMods` + `knownExpansions`；批量 50 次折算单次 | 5 ms（工程，6.6×基线） | 0.723 ms |
+| `modsconfig.render.2000` | 写回激活列表 | 同配置渲染完整 XML；批量 50 次折算单次 | 2 ms（工程，8.9×基线） | 0.220 ms |
+| `db.load.steam.10000` | 启动 / 刷新数据库 | 10000 条合成 steamDB，4 空格缩进 JSON 落临时文件后 `load_steam_db` | 50 ms（工程，3.3×基线） | 14.61 ms |
+| `logs.analyze.8mib` | Player.log 分析 | 约 8 MiB / 60000 行，含 Windows、Unix 路径、错误与异常栈；整文件脱敏并分类 | 60 ms（工程，2.5×基线） | 26.21 ms |
 
 **预算类型**：H3 是 [`docs/CONSTRAINTS.md`](../CONSTRAINTS.md) 的硬约束（绝对值，任何平台都判）；
 「工程」是给新增性能敏感环节设的项目护栏，用来尽早拦住数量级退化，不是新的 H 约束。
@@ -45,7 +49,8 @@ ModsConfig 解析与渲染、steamDB 读取、Player.log 分析。所有指标�
 
 选这些环节是因为它们要么有硬预算，要么在真实使用里随数据量线性放大、且出过卡顿：
 
-- **扫描 / 排序**：H3 硬预算，打开模组页与每次排序必走；
+- **扫描 / 排序 / 检查**：2000 模组是 H3 硬预算，5000 模组是 0.2 工程护栏（冷扫描 ≤ 500 ms、
+  拓扑 ≤ 150 ms、字母 ≤ 300 ms、健康检查 ≤ 150 ms）；打开模组页与每次排序必走；
 - **存档解析**：`.rws` 主体几十到数百 MB，曾因整份 XML DOM 解析卡死；现走 quick-xml 事件流，
   只读 `savegame/meta/modIds` 并在读完即返回。基准只测纯解析 CPU，故意在 `<game>` 放同名
   `<modIds>` 噪声验证不会误收；
@@ -71,7 +76,8 @@ make bench-check    # 跑基准 + 和基线比（CI 与发版前用这个）
 ```
 
 当前 `make bench` 依次运行 `sort`、`scan`、`save`、`import`、`check`、`mods_config`、`db`、`logs`
-共 8 个 bench 目标（对应同名的 `target/bench/<kind>.json`）。新增 bench 时要同步
+共 8 个 bench 目标、14 项指标（对应同名的 `target/bench/<kind>.json`；`sort` / `scan` / `check`
+各含 2000 与 5000 两组）。新增 bench 时要同步
 `crates/core/Cargo.toml` 的 `[[bench]]` 和 `scripts/make.sh` 的 `for bench in ...` 列表。
 
 要单跑某一个，直接调 cargo，但 `--out` 必须给绝对路径：
@@ -132,7 +138,43 @@ D7 的原话是「相对上一 tag 退化 > 20%」。仓库里只有一个基线
 当前基线录在 Windows x64 开发机上，所以 CI（ubuntu-latest）只守预算；等 Linux CI 上录一份
 稳定基线后，再把该平台的相对退化判定打开。
 
-## 7. 与 ADR 的关系
+## 7. 前端、RSS 与筛选长任务（0.2 P2）
+
+桌面壳首屏、进程树 RSS 与筛选主线程任务由可重复的本地脚本采集（依赖显示环境与 WebView2，
+不进入 `check-bench.mjs`；发版前按冒烟清单同一口径记录）：
+
+```bash
+# 1. 生成 2000 / 5000 合成模组夹具（隔离目录，不动真实数据根）
+node scripts/perf-fixture.mjs --count 2000 --out target/perf-ui/run-2000
+node scripts/perf-fixture.mjs --count 5000 --out target/perf-ui/run-5000
+
+# 2. 用当前发布桌面壳测量（--app 指向 tauri build 产出的 riman-desktop.exe）
+node scripts/perf-ui.mjs --app <riman-desktop.exe> --home target/perf-ui/run-2000/home \
+  --count 2000 --launches 3 --samples 20 --out target/perf-ui/2000.json
+node scripts/perf-ui.mjs --app <riman-desktop.exe> --home target/perf-ui/run-5000/home \
+  --count 5000 --launches 3 --samples 20 --out target/perf-ui/5000.json
+```
+
+口径：
+
+- **首屏**：spawn 桌面壳（每轮新建 WebView2 用户目录）→ 活动列表面板出现可见行与计数且无连接错误；
+  三轮取中位数；
+- **RSS**：主进程 + 全部 WebView2 子进程 WorkingSet 之和；基线取首屏就绪时中位数，筛选后值另记在 JSON 的 `runs` 明细；
+- **筛选**：向 `[data-global-search]` 派发 input 事件，等列表标题 / 首行 / 行数变化并完成两帧渲染；
+  主线程任务取 CDP `Performance.getMetrics` 的 `TaskDuration` 差值（不含防抖等待），
+  并用 `PerformanceObserver('longtask')` 统计 ≥ 50 ms 长任务；20 个查询取 p95。
+
+2026-12-18 本机实测（Windows x64 参考机，release 桌面壳，3 轮 / 每轮 20 次筛选）：
+
+| 模组数 | 首屏中位数 | 目标 | RSS 中位数 | 筛选 p95 主线程任务 | 目标 | >100 ms 长任务 | 判定 |
+|---|---|---|---|---|---|---|---|
+| 2000 | 959.12 ms | ≤ 1000 ms | 422.24 MB | 32.66 ms | ≤ 50 ms | 0 | 通过 |
+| 5000 | 1718.17 ms | ≤ 1500 ms | 419.67 MB | 69.92 ms | ≤ 50 ms | 0 | 首屏 / 筛选未达标 |
+
+未达标项按实测记录，不调阈值：5000 模组首屏与筛选主线程任务作为后续前端派生缓存 / 筛选优化
+（S0005 0.3 P3）的输入。
+
+## 8. 与 ADR 的关系
 
 - 交付形态与验收口径：[ADR 0009](../adr/0009-delivery-and-acceptance.md)（D7 = 基准固化 + 20% 退化门禁）；
 - 预算数值的硬约束口径：[`docs/CONSTRAINTS.md`](../CONSTRAINTS.md) 的 H3；

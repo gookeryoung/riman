@@ -38,3 +38,17 @@
 - 1、2、6 三项任一不过：**不得进入 beta**（排序与回退是最高风险路径）。
 - 3、4、5 不过：可以修完再发，或写清「已知问题」并经人工确认后按受限灰度发布。
 - 记录随 tag 一起留在仓库（`docs/releases/`），发布说明里链到本次记录。
+
+## 4. 性能与内存采样（0.2 P2）
+
+发版前在目标平台用发布构建的桌面壳按固定口径采集 2000 / 5000 合成模组：
+
+1. `cd apps/desktop && npm run tauri build -- --no-bundle`（或按 `scripts/package.mjs` 出包），记下 `riman-desktop.exe` 路径；
+2. `node scripts/perf-fixture.mjs --count 2000 --out target/perf-ui/run-2000`，5000 同理换 `--count 5000 --out target/perf-ui/run-5000`；
+3. `node scripts/perf-ui.mjs --app <exe> --home target/perf-ui/run-2000/home --count 2000 --launches 3 --samples 20 --out target/perf-ui/2000.json`，5000 同理；
+4. 首屏目标：2000 ≤ 1.0 s、5000 ≤ 1.5 s；筛选 p95 主线程任务 ≤ 50 ms 且无 > 100 ms 长任务；RSS 仅固定记录，较上次记录退化 > 20% 先定位。
+
+| 日期 | 版本 / 构建 | 模组数 | 首屏中位数 | RSS 中位数（首屏就绪） | 筛选 p95 | >100 ms 长任务 | 结果 |
+|---|---|---|---|---|---|---|---|
+| 2026-12-18 | 0.1.1 release 桌面壳（当前工作树） | 2000 | 959.12 ms | 422.24 MB | 32.66 ms | 0 | 通过 |
+| 2026-12-18 | 0.1.1 release 桌面壳（当前工作树） | 5000 | 1718.17 ms | 419.67 MB | 69.92 ms | 0 | 首屏与筛选未达标（记入后续优化） |
