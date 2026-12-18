@@ -1,6 +1,6 @@
 # ADR 0040: 列表内诊断与关系高亮
 
-Status: Proposed
+Status: Implemented
 Date: 2026-12-18
 Related: `crates/core/src/mods/relations.rs`、`crates/server/src/check_view.rs`、`crates/server/src/mod_diagnostics.rs`、`crates/server/src/mod_relations.rs`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/lib/list/diagnostics.ts`、`apps/desktop/src/lib/checkFilter.ts`、`apps/desktop/src/components/CheckDialog.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`docs/specs/0006-http-api.md`、`docs/specs/0007-http-api-integrations.md`、ADR 0012、ADR 0029、ADR 0032、ADR 0035、ADR 0037
 
@@ -118,13 +118,13 @@ H4（领域逻辑在 core 可单测）、H10（只读旧数据）、H12（响应
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/mods/relations.rs`、`crates/server/src/mod_diagnostics.rs`、`crates/server/src/mod_relations.rs`、`apps/desktop/src/lib/list/diagnostics.ts`、`apps/desktop/src/lib/list/relations.ts`、`apps/desktop/src/lib/checkFilter.ts`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/components/CheckDialog.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts` | `crates/core/src/mods/relations.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/list/diagnostics.test.ts`、`apps/desktop/src/lib/list/relations.test.ts`、`apps/desktop/src/lib/checkFilter.test.ts`、`apps/desktop/src/lib/stores/mods.test.ts` | — |
+| P0 | 已落地 | `crates/core/src/mods/relations.rs`、`crates/server/src/mod_diagnostics.rs`、`crates/server/src/mod_relations.rs`、`crates/server/src/api.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/lib/list/diagnostics.ts`、`apps/desktop/src/lib/list/relations.ts`、`apps/desktop/src/lib/checkFilter.ts`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/components/CheckDialog.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts` | `crates/core/src/mods/relations.rs`、`crates/server/src/mod_diagnostics.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/list/diagnostics.test.ts`、`apps/desktop/src/lib/list/relations.test.ts`、`apps/desktop/src/lib/checkFilter.test.ts`、`apps/desktop/src/lib/stores/mods.test.ts`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | `a67be8b` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Proposed（ADR 0040 已起草，待人工评审）
-- 已完成：F6 现状调查（检查视图、列表行与虚拟窗口、选中状态、检查弹窗、依赖 / 联动数据源）与方案拆分（两个只读端点、四类徽标映射、关系口径与翻译启发式、筛选与定位流程）
-- 下一步：人工评审通过后改 `Status: Accepted`，实现 P0 并同步新规格 / S0006 / S0007 / 用户指南 / roadmap 与 ADR 0037 P1 边界
-- 已知坑：诊断必须复用 `/api/check` 同一检查管线且不含路径 / 正文（H12）；行内徽标与关系高亮不得改变行高与 virtual window 命中；`relations` 的翻译项只是保守启发式且不联网；未知关系 id 404、非法 id 400；检查筛选不得影响修复计划；`revealMod` 只重置目标列表且不写盘；S0006 / S0007 新增内容需同轮压缩保持大小上限
+- 当前阶段：Implemented（P0 已落地，`a67be8b`）
+- 已完成：ADR 0040 P0 全部内容——core 关系纯函数与单测、server 诊断 / 关系只读端点与 E2E、前端诊断徽标 / 选中关系高亮 / 检查弹窗严重度与类别筛选 / `revealMod` 定位行、mock 与 i18n，以及 S0023、S0006 / S0007 / 用户指南 / roadmap 同步；`make check`、`make ui`、`make doc-lint`、`make constraint-check`、`make adr-check` 全通过
+- 下一步：0.3 剩余项按 roadmap §6 推进 F7 纹理优化增强与显存估算（先起草对应 ADR 草案评审）
+- 已知坑：诊断必须复用 `/api/check` 同一检查管线且不含路径 / 正文（H12）；行内徽标与关系高亮不得改变行高与 virtual window 命中；`relations` 的翻译项只是保守启发式且不联网；未知关系 id 404、非法 id 400；检查筛选不得影响修复计划；`revealMod` 只重置目标列表且不写盘；S0006 / S0007 新增内容需同轮压缩保持大小上限（当前 32658 / 32764 字节）
