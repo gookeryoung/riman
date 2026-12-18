@@ -4,6 +4,7 @@
 //! server 只负责读文件与协议，界面不重复判定。这里只读，不改日志。
 //! 不引入正则依赖：判定是若干大小写不敏感的子串检查，够用且没有回溯风险。
 
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde::Serialize;
@@ -187,6 +188,113 @@ fn skip_path(chars: &[char], start: usize) -> usize {
     index
 }
 
+/// 流式读取日志尾部窗口的结果（ADR 0038 D2）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WindowScanInfo {
+    pub size: u64,
+    pub modified_at: Option<u64>,
+    pub truncated: bool,
+    pub scanned_bytes: u64,
+}
+
+/// 从文件末尾最多 `window_bytes` 字节按 `chunk_size` 分块扫描完整行，回调绝对行号与原文（不含 `\n`）。
+///
+/// 窗口前字节只用于累计换行数；窗口起始若落在半行中间则丢弃该半行，保证证据行完整且行号
+/// 从文件头开始计（I3 / I4）。额外内存为单个行缓冲（不超过窗口）加常量块缓冲。
+pub(crate) fn scan_window_lines(
+    path: &Path,
+    window_bytes: u64,
+    chunk_size: usize,
+    on_line: &mut dyn FnMut(usize, &str),
+) -> CoreResult<WindowScanInfo> {
+    let metadata = std::fs::metadata(path).map_err(|error| CoreError::io(path, error))?;
+    let size = metadata.len();
+    let modified_at = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|elapsed| elapsed.as_secs());
+    let truncated = size > window_bytes;
+    let start_offset = size.saturating_sub(window_bytes);
+    let scanned_bytes = size - start_offset;
+    let chunk_size = chunk_size.max(1);
+    let mut file = std::fs::File::open(path).map_err(|error| CoreError::io(path, error))?;
+    let mut buffer = vec![0_u8; chunk_size];
+
+    let mut lines_before: u64 = 0;
+    let mut skip_partial = false;
+    if start_offset > 0 {
+        file.seek(SeekFrom::Start(0))
+            .map_err(|error| CoreError::io(path, error))?;
+        let mut remaining = start_offset;
+        let mut last_byte = 0_u8;
+        while remaining > 0 {
+            let want = usize::try_from(remaining.min(chunk_size as u64)).unwrap_or(chunk_size);
+            let read = file
+                .read(&mut buffer[..want])
+                .map_err(|error| CoreError::io(path, error))?;
+            if read == 0 {
+                break;
+            }
+            for byte in &buffer[..read] {
+                if *byte == b'\n' {
+                    lines_before = lines_before.saturating_add(1);
+                }
+                last_byte = *byte;
+            }
+            remaining -= read as u64;
+        }
+        skip_partial = last_byte != b'\n';
+    }
+
+    file.seek(SeekFrom::Start(start_offset))
+        .map_err(|error| CoreError::io(path, error))?;
+    let mut remaining = scanned_bytes;
+    let mut in_partial = skip_partial;
+    let mut line_no = usize::try_from(lines_before)
+        .unwrap_or(usize::MAX)
+        .saturating_add(1);
+    let mut current_line: Vec<u8> = Vec::new();
+    while remaining > 0 {
+        let want = usize::try_from(remaining.min(chunk_size as u64)).unwrap_or(chunk_size);
+        let read = file
+            .read(&mut buffer[..want])
+            .map_err(|error| CoreError::io(path, error))?;
+        if read == 0 {
+            break;
+        }
+        for byte in &buffer[..read] {
+            if in_partial {
+                if *byte == b'\n' {
+                    in_partial = false;
+                    line_no = line_no.saturating_add(1);
+                }
+                continue;
+            }
+            if *byte == b'\n' {
+                let text = String::from_utf8_lossy(&current_line);
+                on_line(line_no, text.as_ref());
+                current_line.clear();
+                line_no = line_no.saturating_add(1);
+            } else {
+                current_line.push(*byte);
+            }
+        }
+        remaining -= read as u64;
+    }
+    if !in_partial && !current_line.is_empty() {
+        let text = String::from_utf8_lossy(&current_line);
+        on_line(line_no, text.as_ref());
+    }
+
+    Ok(WindowScanInfo {
+        size,
+        modified_at,
+        truncated,
+        scanned_bytes,
+    })
+}
+
 /// 读日志尾部若干行并分类；文件不存在时返回 `available = false`。
 ///
 /// 行号按整个文件计：先数总行数，再取最后 `tail` 行，界面看到的就是真实行号。
@@ -312,6 +420,48 @@ mod tests {
         assert_eq!(report.stats.total, 2);
         assert_eq!(report.stats.warning, 1);
         assert!(report.modified_at.is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn window_scan_keeps_absolute_line_numbers_and_drops_partial_first_line() {
+        let dir = std::env::temp_dir().join(format!(
+            "riman-window-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("系统时间应晚于 UNIX_EPOCH")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("建目录");
+        let path = dir.join("Player.log");
+        let content = "line1\nline2\nline3\nline4\n";
+        std::fs::write(&path, content).expect("写日志");
+
+        let mut lines = Vec::new();
+        let info = scan_window_lines(&path, 15, 3, &mut |number, text| {
+            lines.push((number, text.to_string()));
+        })
+        .expect("窗口扫描");
+        assert!(info.truncated);
+        assert_eq!(info.scanned_bytes, 15);
+        assert_eq!(
+            lines,
+            vec![(3, "line3".to_string()), (4, "line4".to_string())],
+            "窗口起点在 line2 中间时丢弃半行，行号保持绝对"
+        );
+
+        let mut all = Vec::new();
+        let info_all = scan_window_lines(&path, 1024, 2, &mut |number, text| {
+            all.push((number, text.to_string()));
+        })
+        .expect("整文件扫描");
+        assert!(!info_all.truncated);
+        assert_eq!(info_all.scanned_bytes, content.len() as u64);
+        assert_eq!(all.len(), 4);
+        assert_eq!(all[0], (1, "line1".to_string()));
+        assert_eq!(all[3], (4, "line4".to_string()));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

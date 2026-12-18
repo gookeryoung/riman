@@ -931,6 +931,60 @@ export interface PlayerLogReport {
   stats: LogStats;
 }
 
+/** `GET /api/logs/crash-report` 的置信度（ADR 0038）。 */
+export type CrashConfidence = "high" | "medium" | "low";
+
+/** `GET /api/logs/crash-report` 的分析状态。 */
+export type CrashStatus = "ok" | "no_errors" | "unattributed" | "unavailable";
+
+export interface CrashEvidence {
+  line: number;
+  text: string;
+}
+
+export interface CrashCandidate {
+  id: string;
+  package_id: string;
+  name: string;
+  score: number;
+  confidence: CrashConfidence;
+  evidence: CrashEvidence[];
+}
+
+export interface RecentAdded {
+  id: string;
+  package_id: string;
+  name: string;
+  installed: boolean;
+}
+
+export interface RecentRemoved {
+  package_id: string;
+  name: string;
+}
+
+export interface RecentChanges {
+  backup_available: boolean;
+  backup_id: string | null;
+  backup_created_at: number | null;
+  added_count: number;
+  removed_count: number;
+  added: RecentAdded[];
+  removed: RecentRemoved[];
+}
+
+export interface CrashReport {
+  available: boolean;
+  status: CrashStatus;
+  size: number;
+  modified_at: number | null;
+  truncated: boolean;
+  scanned_bytes: number;
+  error_lines: number;
+  candidates: CrashCandidate[];
+  recent_changes: RecentChanges;
+}
+
 /** `GET /api/logs/acf` 的单来源状态（ADR 0019 D2）。 */
 export interface AcfSourceStatus {
   key: "steamcmd" | "steam";

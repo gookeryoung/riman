@@ -19,6 +19,7 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
   import { app } from "$lib/stores/app.svelte";
   import { drag } from "$lib/stores/drag.svelte";
   import { mods } from "$lib/stores/mods.svelte";
+import { navigation } from "$lib/stores/navigation.svelte";
   import { settings } from "$lib/stores/settings.svelte";
   import { status } from "$lib/stores/status.svelte";
   import { tasks } from "$lib/stores/tasks.svelte";
@@ -27,7 +28,7 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
   import { isSortWarningsDetail } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
 
-  let page = $state<PageId>("mods");
+  const page = $derived(navigation.page);
   let warningTask = $state<Task | null>(null);
   const warningDetail = $derived(
     warningTask && isSortWarningsDetail(warningTask.detail) ? warningTask.detail : null,
@@ -274,7 +275,7 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
       const next = pages[Number(event.key) - 1];
       if (next) {
         event.preventDefault();
-        page = next;
+        navigation.go(next);
       }
     }
   }
@@ -314,7 +315,7 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
       onrefresh={() => void refresh()}
     />
 
-    <NavRail page={page} onselect={(next) => (page = next)} />
+    <NavRail page={page} onselect={(next) => navigation.go(next)} />
 
     <main class="app-main">
       {#if page === "mods"}
@@ -337,7 +338,7 @@ import MigrationWizard from "./components/MigrationWizard.svelte";
       {/if}
     </main>
 
-    <StatusBar onopenerror={() => (page = "log")} />
+    <StatusBar onopenerror={() => navigation.go("log")} />
   </div>
 
   <ToastStack />

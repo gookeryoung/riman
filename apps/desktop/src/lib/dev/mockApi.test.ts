@@ -4,6 +4,16 @@ import { createMockApi } from "./mockApi";
 import type { ModQuery } from "../types";
 
 describe("mockApi ADR 0016", () => {
+  it("崩溃排查返回结构化报告并带只读最近变更占位", async () => {
+    const api = createMockApi();
+    const report = await api.getCrashReport();
+    expect(report.available).toBe(true);
+    expect(["ok", "no_errors", "unattributed"]).toContain(report.status);
+    expect(Array.isArray(report.candidates)).toBe(true);
+    expect(report.candidates.length).toBeLessThanOrEqual(10);
+    expect(report.recent_changes.backup_available).toBe(false);
+    expect(report.scanned_bytes).toBe(report.size);
+  });
   it("设置摘要暴露 20 个外部来源字段并可持久化修改", async () => {
     const api = createMockApi();
     const settings = await api.getSettings();

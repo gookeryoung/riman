@@ -30,6 +30,7 @@
   } from "$lib/modDelete";
   import { app } from "$lib/stores/app.svelte";
   import { mods } from "$lib/stores/mods.svelte";
+  import { navigation } from "$lib/stores/navigation.svelte";
   import { selection } from "$lib/stores/selection.svelte";
   import { settings } from "$lib/stores/settings.svelte";
   import { steamStatus } from "$lib/stores/steam.svelte";
@@ -104,6 +105,8 @@
 
   onMount(() => {
     void steamStatus.load();
+    const pending = navigation.takePendingMod();
+    if (pending) void mods.select(pending);
     const query = window.matchMedia("(max-width: 820px)");
     const update = () => {
       isNarrow = query.matches;

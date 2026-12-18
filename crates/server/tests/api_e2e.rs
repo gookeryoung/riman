@@ -2456,6 +2456,69 @@ async fn player_log_is_unavailable_without_a_path() {
 }
 
 #[tokio::test]
+async fn crash_report_is_unavailable_without_a_log_path() {
+    let root = unique_root("crash-none");
+    let state = AppState::with_token(Paths::from_root(root), Token::new(TOKEN));
+    let (status, body) = call(router(state), get_with_token("/api/logs/crash-report")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["available"], false);
+    assert_eq!(body["status"], "unavailable");
+    assert_eq!(body["candidates"], serde_json::json!([]));
+    assert_eq!(body["recent_changes"]["backup_available"], false);
+}
+
+#[tokio::test]
+async fn crash_report_attributes_candidate_and_recent_changes_without_paths() {
+    let root = unique_root("crash-report");
+    let backups = root.join("backups").join("mods_config");
+    std::fs::create_dir_all(&backups).expect("建备份目录");
+    std::fs::write(
+        backups.join("ModsConfig-200.xml"),
+        "<ModsConfigData><version>1.5</version><activeMods><li>Bob.Tools</li><li>Old.Mod</li></activeMods><knownExpansions/></ModsConfigData>",
+    )
+    .expect("写备份");
+    let log = root.join("Player.log");
+    std::fs::write(
+        &log,
+        "[Error] Exception in Bob.Tools loader from C:\\Users\\zhou\\mods\\Bob.Tools\n  at Bob.Tools.Loader () [0x00000]\n",
+    )
+    .expect("写日志");
+    let state = AppState::with_token(Paths::from_root(root), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true),
+        listed("C:/mods/Carol.Core", "Carol.Core", "Core", true),
+    ]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/mods/Bob.Tools"),
+        PathBuf::from("C:/mods/Carol.Core"),
+    ]);
+    state.set_player_log(Some(log));
+
+    let (status, body) = call(router(state), get_with_token("/api/logs/crash-report")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["available"], true);
+    assert_eq!(body["status"], "ok");
+    let candidates = body["candidates"].as_array().expect("candidates 数组");
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0]["package_id"], "Bob.Tools");
+    assert_eq!(candidates[0]["confidence"], "high");
+    let evidence = candidates[0]["evidence"].as_array().expect("evidence 数组");
+    assert_eq!(evidence.len(), 2);
+    assert!(
+        evidence
+            .iter()
+            .all(|item| !item["text"].as_str().unwrap_or_default().contains("zhou")),
+        "证据行要脱敏"
+    );
+    let changes = &body["recent_changes"];
+    assert_eq!(changes["backup_available"], true);
+    assert_eq!(changes["added_count"], 1);
+    assert_eq!(changes["added"][0]["package_id"], "Carol.Core");
+    assert_eq!(changes["removed_count"], 1);
+    assert_eq!(changes["removed"][0]["package_id"], "Old.Mod");
+}
+
+#[tokio::test]
 async fn player_log_returns_tail_with_levels_and_scrubbed_paths() {
     let root = unique_root("log-tail");
     let log = root.join("Player.log");

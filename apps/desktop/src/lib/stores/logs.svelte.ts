@@ -6,7 +6,7 @@ import {
   parseBookmarks,
   serializeBookmarks,
 } from "../logs";
-import type { LogFilter, LogLine, PlayerLogReport } from "../types";
+import type { CrashReport, LogFilter, LogLine, PlayerLogReport } from "../types";
 
 const BOOKMARK_KEY = "riman.log.bookmarks.v1";
 const AUTO_REFRESH_KEY = "riman.log.auto_refresh";
@@ -32,7 +32,7 @@ function readAutoRefresh(): boolean {
   return storageGet(AUTO_REFRESH_KEY) !== "0";
 }
 
-class LogsStore {
+export class LogsStore {
   report = $state<PlayerLogReport | null>(null);
   loading = $state(false);
   error = $state<string | null>(null);
@@ -40,6 +40,9 @@ class LogsStore {
   query = $state("");
   autoRefresh = $state(readAutoRefresh());
   bookmarks = $state<number[]>([]);
+  crashReport = $state<CrashReport | null>(null);
+  crashLoading = $state(false);
+  crashError = $state<string | null>(null);
   private loaded = false;
   private bookmarkSignature = "";
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -117,6 +120,20 @@ class LogsStore {
       if (!silent) this.error = errorMessage(error);
     } finally {
       if (!silent) this.loading = false;
+    }
+  }
+
+  /** 按需拉取崩溃排查报告（ADR 0038）；不参与自动刷新，只读不修改任何模组。 */
+  async loadCrashReport(): Promise<void> {
+    if (this.crashLoading) return;
+    this.crashLoading = true;
+    this.crashError = null;
+    try {
+      this.crashReport = await getApi().getCrashReport();
+    } catch (error) {
+      this.crashError = errorMessage(error);
+    } finally {
+      this.crashLoading = false;
     }
   }
 

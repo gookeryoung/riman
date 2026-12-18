@@ -167,6 +167,7 @@ describe("createApi", () => {
       jsonResponse({ timestamp: 1, rules: {} }),
       jsonResponse({ task_id: "task-db" }),
       jsonResponse({ available: true, name: "Player.log", size: 1, modified_at: null, lines: [], stats: {} }),
+      jsonResponse({ available: false, status: "unavailable", candidates: [] }),
     ];
     const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
     const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
@@ -176,6 +177,7 @@ describe("createApi", () => {
     await api.putRules("user", doc);
     await api.updateDb("steam");
     await api.getPlayerLog(120);
+    await api.getCrashReport();
 
     const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
       string,
@@ -186,6 +188,7 @@ describe("createApi", () => {
       "http://x/api/rules/user",
       "http://x/api/dbs/update",
       "http://x/api/logs/player?tail=120",
+      "http://x/api/logs/crash-report",
     ]);
     expect(calls[1]?.[1].method).toBe("PUT");
     expect(JSON.parse(String(calls[1]?.[1].body))).toEqual(doc);

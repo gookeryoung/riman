@@ -5,6 +5,7 @@ import type {
   Bootstrap,
   CheckReport,
   ConfigBackupList,
+  CrashReport,
   DbBuildRequest,
   DbCompareResponse,
   DbFileRef,
@@ -256,6 +257,8 @@ export interface ApiClient {
   mergeDb(base: DbFileRef, source: DbFileRef): Promise<DbMergeResponse>;
   /** 读取 Player.log 的尾部；server 已脱敏绝对路径。 */
   getPlayerLog(tail?: number): Promise<PlayerLogReport>;
+  /** Player.log 崩溃归因与最近变更（ADR 0038，只读）。 */
+  getCrashReport(): Promise<CrashReport>;
   /** 读取并合并 SteamCMD / Steam 客户端 ACF 工坊条目（ADR 0019 D2）。 */
   getAcfLog(): Promise<AcfLogReport>;
   /** 在模组 / 配置目录中搜索文本（ADR 0019 D3）。 */
@@ -555,6 +558,7 @@ export function createApi(options: ApiOptions): ApiClient {
       const limit = Math.min(Math.max(Math.trunc(tail), 100), 20_000);
       return request<PlayerLogReport>(`/api/logs/player?tail=${limit}`);
     },
+    getCrashReport: () => request<CrashReport>("/api/logs/crash-report"),
     getAcfLog: () => request<AcfLogReport>("/api/logs/acf"),
     searchFiles: (options) =>
       request<FileSearchReport>("/api/search/files", {

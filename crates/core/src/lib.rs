@@ -13,6 +13,7 @@ pub mod aux_db;
 pub mod availability;
 pub mod backups;
 pub mod check;
+pub mod crash_report;
 pub mod db;
 pub mod error;
 pub mod fix_plan;

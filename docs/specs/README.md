@@ -54,6 +54,7 @@
 | [S0017](0017-p5-settings-dividers-insights.md) | P5 设置扩面、分隔线与只读体验提示 | 4 个摘要字段与九组设置页、`GET/PUT /api/mods/dividers` 与活动列表交互、翻译缺失徽标、最新存档对比（ADR 0030 P1） | `crates/server/src/mods_dividers.rs`、`crates/server/src/mods_compare.rs`、`crates/server/src/mods_view.rs`、`apps/desktop/src/lib/list/ModList.svelte` |
 | [S0018](0018-load-order-history.md) | 加载顺序历史与一键回滚 | `backups/mods_config/` 备份命名与保留、`max_backups` 1..=100 默认 30、`GET /api/mods/config-backups` 与 `POST /api/mods/config-restore`、`LoadOrderHistoryDialog`（ADR 0036） | `crates/core/src/backups.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/LoadOrderHistoryDialog.svelte` |
 | [S0019](0019-check-fix-plan.md) | 检查结果一键修复计划 | `POST /api/check/fix-plan`、四类修复动作（`enable` / `disable` / `replace` / `reorder`）、依赖闭包与官方内容保护、`CheckDialog` 预览 / 应用 / 复查（ADR 0037） | `crates/core/src/fix_plan.rs`、`crates/server/src/api.rs`、`crates/server/src/check_view.rs`、`apps/desktop/src/components/CheckDialog.svelte` |
+| [S0020](0020-crash-report.md) | 崩溃排查与日志归因 | `GET /api/logs/crash-report`、8 MiB 窗口扫描、信号权重与置信度、证据脱敏、最近变更、`LogTab` 崩溃排查面板（ADR 0038） | `crates/core/src/crash_report.rs`、`crates/core/src/logs.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/tools/LogTab.svelte` |
 
 ## 什么时候写规格书
 

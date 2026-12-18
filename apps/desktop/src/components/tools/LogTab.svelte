@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
 
+  import { crashConfidenceLabel, crashReportToText } from "$lib/crashReport";
   import { formatBytes, formatUnix } from "$lib/format";
   import { i18n, t } from "$lib/i18n/index.svelte";
   import {
@@ -12,6 +13,7 @@
   } from "$lib/logs";
   import { logs } from "$lib/stores/logs.svelte";
   import { mods } from "$lib/stores/mods.svelte";
+  import { navigation } from "$lib/stores/navigation.svelte";
   import { toasts } from "$lib/stores/toast.svelte";
   import type { LogFilter } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
@@ -29,6 +31,10 @@
 
   const locale = $derived(i18n.locale === "zh" ? "zh-CN" : "en-US");
   const report = $derived(logs.report);
+  const crash = $derived(logs.crashReport);
+  const crashVisible = $derived(
+    logs.crashLoading || logs.crashError !== null || logs.crashReport !== null,
+  );
   const stats = $derived(report?.stats ?? null);
   const candidates = $derived(
     buildLogModCandidates([...mods.active.items, ...mods.inactive.items]),
@@ -78,6 +84,20 @@
     anchor.click();
     URL.revokeObjectURL(url);
     toasts.push(t("log.exported", { count: lines.length }), "success");
+  }
+
+  function openCandidate(id: string): void {
+    navigation.openMod(id);
+  }
+
+  async function copyCrashReport(): Promise<void> {
+    if (!crash) return;
+    try {
+      await navigator.clipboard.writeText(crashReportToText(crash, i18n.locale));
+      toasts.push(t("log.crash.copied"), "success");
+    } catch {
+      toasts.push(t("log.crash.copy_failed"), "error");
+    }
   }
 
   async function jumpToBookmark(lineNumber: number): Promise<void> {
@@ -130,6 +150,16 @@
     <div class="log-actions">
       <button
         class="btn"
+        class:active={crashVisible}
+        disabled={logs.crashLoading}
+        title={t("log.crash.button")}
+        onclick={() => void logs.loadCrashReport()}
+      >
+        <Icon name="warning" size={13} />
+        {t("log.crash.button")}
+      </button>
+      <button
+        class="btn"
         class:active={logs.autoRefresh}
         aria-pressed={logs.autoRefresh}
         title={t(logs.autoRefresh ? "log.auto_on" : "log.auto_off")}
@@ -148,6 +178,118 @@
       </button>
     </div>
   </div>
+
+  {#if crashVisible}
+    <section class="log-crash" aria-label={t("log.crash.title")}>
+      <div class="log-crash-head">
+        <div class="log-crash-title">
+          <Icon name="warning" size={15} />
+          <span>{t("log.crash.title")}</span>
+          {#if !logs.crashLoading && crash}
+            <span class="log-crash-status status-{crash.status}">
+              {t(`log.crash.status.${crash.status}`)}
+            </span>
+          {/if}
+        </div>
+        <div class="log-crash-actions">
+          <button class="btn" disabled={!crash || logs.crashLoading} onclick={() => void copyCrashReport()}>
+            <Icon name="copy" size={13} />
+            {t("log.crash.copy")}
+          </button>
+          <button class="btn" disabled={logs.crashLoading} onclick={() => void logs.loadCrashReport()}>
+            <Icon name="refresh" size={13} class={logs.crashLoading ? "spin" : ""} />
+            {t("log.crash.reanalyze")}
+          </button>
+        </div>
+      </div>
+
+      {#if logs.crashLoading && !crash}
+        <div class="log-crash-note">{t("log.crash.loading")}</div>
+      {:else if logs.crashError}
+        <div class="rule-banner error">{t("log.crash.error", { message: logs.crashError })}</div>
+      {:else if crash}
+        {#if crash.available}
+          <div class="log-crash-note">
+            {t("log.crash.summary", { errors: crash.error_lines, bytes: formatBytes(crash.scanned_bytes, locale) })}
+            {#if crash.truncated}
+              <span class="log-crash-truncated">{t("log.crash.truncated")}</span>
+            {/if}
+          </div>
+        {/if}
+
+        {#if crash.candidates.length > 0}
+          <div class="log-crash-section-title">{t("log.crash.candidates", { count: crash.candidates.length })}</div>
+          <div class="log-crash-candidates">
+            {#each crash.candidates as candidate (candidate.id)}
+              <div class="log-crash-candidate">
+                <div class="log-crash-candidate-head">
+                  <button
+                    class="log-crash-mod"
+                    title={t("log.crash.open_mod")}
+                    onclick={() => openCandidate(candidate.id)}
+                  >
+                    <span class="log-crash-mod-name">{candidate.name || candidate.package_id}</span>
+                    <span class="log-crash-package">{candidate.package_id}</span>
+                  </button>
+                  <span class="log-crash-badge confidence-{candidate.confidence}">
+                    {t("log.crash.confidence")} {crashConfidenceLabel(candidate.confidence, i18n.locale)}
+                  </span>
+                  <span class="log-crash-score">{t("log.crash.score", { score: candidate.score })}</span>
+                </div>
+                <div class="log-crash-evidence">
+                  {#each candidate.evidence as evidence (evidence.line)}
+                    <div class="log-crash-evidence-row">
+                      <span class="log-crash-line">L{evidence.line}</span>
+                      <span class="log-crash-evidence-text">{evidence.text}</span>
+                    </div>
+                  {/each}
+                </div>
+              </div>
+            {/each}
+          </div>
+        {:else if crash.status !== "unavailable" && crash.status !== "no_errors"}
+          <div class="log-crash-note">{t("log.crash.no_candidates")}</div>
+        {/if}
+
+        {#if crash.recent_changes.backup_available}
+          <div class="log-crash-section-title">
+            {t("log.crash.recent_changes", {
+              added: crash.recent_changes.added_count,
+              removed: crash.recent_changes.removed_count,
+            })}
+          </div>
+          <div class="log-crash-changes">
+            {#if crash.recent_changes.added.length > 0}
+              <div class="log-crash-change-group">
+                <span class="log-crash-change-label">{t("log.crash.added")}</span>
+                <ul>
+                  {#each crash.recent_changes.added as item (item.package_id)}
+                    <li>
+                      {item.name || item.package_id}
+                      <span class="log-crash-package">{item.package_id}</span>
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+            {#if crash.recent_changes.removed.length > 0}
+              <div class="log-crash-change-group">
+                <span class="log-crash-change-label">{t("log.crash.removed")}</span>
+                <ul>
+                  {#each crash.recent_changes.removed as item (item.package_id)}
+                    <li>
+                      {item.name || item.package_id}
+                      <span class="log-crash-package">{item.package_id}</span>
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      {/if}
+    </section>
+  {/if}
 
   <div class="log-body">
     <aside class="log-sidebar">

@@ -9,6 +9,7 @@ import type {
   CheckDuplicatePackageIssue,
   CheckReport,
   ConfigBackup,
+  CrashReport,
   DbBuildRequest,
   DbCompareDiscrepancy,
   DbCompareResponse,
@@ -51,7 +52,7 @@ import type {
   ZipConflictPolicy,
 } from "../types";
 import { createFixture, createPlayerLog, createRulesDocuments, filterAndSort } from "./fixtures";
-import { computeLogStats } from "../logs";
+import { computeLogStats, scrubPaths } from "../logs";
 import { isValidHexColor, normalizeTagList } from "../modaux";
 
 const DELAY_MS = 60;
@@ -1731,6 +1732,78 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       const keep = Math.min(Math.max(tail, 100), playerLog.lines.length);
       const lines = playerLog.lines.slice(-keep);
       return { ...playerLog, lines, stats: computeLogStats(lines) };
+    },
+
+    async getCrashReport(): Promise<CrashReport> {
+      await wait(DELAY_MS);
+      const errorLines = playerLog.lines.filter(
+        (line) => line.level === "error" || line.level === "exception",
+      );
+      if (!playerLog.available) {
+        return {
+          available: false,
+          status: "unavailable",
+          size: 0,
+          modified_at: null,
+          truncated: false,
+          scanned_bytes: 0,
+          error_lines: 0,
+          candidates: [],
+          recent_changes: {
+            backup_available: false,
+            backup_id: null,
+            backup_created_at: null,
+            added_count: 0,
+            removed_count: 0,
+            added: [],
+            removed: [],
+          },
+        };
+      }
+      const candidates: CrashReport["candidates"] = [];
+      for (const mod of mods) {
+        const needles = [mod.package_id, mod.name]
+          .map((value) => value.trim().toLowerCase())
+          .filter((value) => value.length >= 3);
+        const evidence = errorLines
+          .filter((line) => {
+            const lowered = line.text.toLowerCase();
+            return needles.some((needle) => lowered.includes(needle));
+          })
+          .slice(0, 3)
+          .map((line) => ({ line: line.number, text: scrubPaths(line.text) }));
+        if (evidence.length > 0) {
+          candidates.push({
+            id: mod.id,
+            package_id: mod.package_id,
+            name: mod.name,
+            score: 5,
+            confidence: "high",
+            evidence,
+          });
+        }
+      }
+      candidates.sort((left, right) => right.score - left.score || left.package_id.localeCompare(right.package_id));
+      const status = errorLines.length === 0 ? "no_errors" : candidates.length === 0 ? "unattributed" : "ok";
+      return {
+        available: true,
+        status,
+        size: playerLog.size,
+        modified_at: playerLog.modified_at,
+        truncated: false,
+        scanned_bytes: playerLog.size,
+        error_lines: errorLines.length,
+        candidates: candidates.slice(0, 10),
+        recent_changes: {
+          backup_available: false,
+          backup_id: null,
+          backup_created_at: null,
+          added_count: 0,
+          removed_count: 0,
+          added: [],
+          removed: [],
+        },
+      };
     },
 
     async getAcfLog(): Promise<AcfLogReport> {

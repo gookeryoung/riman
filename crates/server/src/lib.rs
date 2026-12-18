@@ -169,6 +169,7 @@ pub fn router(state: AppState) -> Router {
             get(api::get_rules).put(api::put_rules),
         )
         .route("/api/logs/player", get(api::player_log))
+        .route("/api/logs/crash-report", get(api::crash_report))
         .route("/api/logs/acf", get(log_tools::acf_log))
         .route("/api/search/files", post(log_tools::search_files))
         .route("/api/files/open", post(log_tools::open_file))

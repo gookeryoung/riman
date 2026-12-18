@@ -53,6 +53,7 @@ H4 的可判定口径：`cargo tree -p riman-core` 的输出里不出现上表�
 | `paths` | 目录解析、单实例锁 | `Paths` |
 | `fs` | 原子写、临时目录、zip | `atomic_write` |
 | `check` / `fix_plan` | 模组健康检查与一键修复计划 | `CheckReport`、`FixPlan` |
+| `logs` / `crash_report` | Player.log 分类脱敏、窗口扫描、崩溃归因与最近变更 | `PlayerLogReport`、`CrashReport` |
 
 
 ## 4. HTTP 面

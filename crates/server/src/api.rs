@@ -3424,6 +3424,31 @@ pub struct PlayerLogQuery {
 /// `GET /api/logs/player?tail=5000`：读日志尾部、按行分类、抹掉绝对路径。
 ///
 /// 找不到日志不是错误：返回 `available = false`，界面显示「没有日志」即可。
+/// `GET /api/logs/crash-report`：Player.log 崩溃归因与最近变更（只读，ADR 0038）。
+///
+/// 日志缺失返回 `200 + available=false / status=unavailable`；读取 IO 错误返回 500；
+/// 只读模式不受影响；响应只含脱敏证据行与 path_hash，不含绝对路径。
+pub async fn crash_report(
+    State(state): State<AppState>,
+) -> Result<Json<riman_core::crash_report::CrashReport>, ApiError> {
+    let log_path = state.player_log();
+    let mods = state.mods();
+    let active_order = state.active_order();
+    let backups_dir = state.paths().backups_dir().join("mods_config");
+    let report = tokio::task::spawn_blocking(move || {
+        riman_core::crash_report::build_crash_report(
+            log_path.as_deref(),
+            &mods,
+            &active_order,
+            &backups_dir,
+        )
+    })
+    .await
+    .map_err(|error| ApiError::internal(format!("分析 Player.log 失败：{error}")))?
+    .map_err(|error| ApiError::internal(format!("分析 Player.log 失败：{error}")))?;
+    Ok(Json(report))
+}
+
 pub async fn player_log(
     State(state): State<AppState>,
     Query(query): Query<PlayerLogQuery>,
