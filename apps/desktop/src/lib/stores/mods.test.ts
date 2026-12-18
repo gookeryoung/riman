@@ -281,18 +281,66 @@ describe("mods.move 联动块移动（ADR 0032 D4）", () => {
     expect(mods.dirty).toBe(true);
   });
 
-  it("跨列表移动不扩展联动集", async () => {
+  it("拖到未活动列表时联动成员一起停用", async () => {
     const a = { ...summary("a"), link_id: 1 };
     const b = { ...summary("b"), link_id: 1 };
     const x = summary("x");
-    const stub = installStub([x, a, b], []);
-    mods.active.items = [x, a, b];
+    const y = summary("y");
+    const stub = installStub([x, a, b, y]);
+    mods.active.items = [x, a, b, y];
     mods.inactive.items = [];
     groups.links = [{ link_id: 1, ids: ["a", "b"] }];
 
-    await mods.move({ ids: ["b"], source: "active", target: { list: "inactive", index: 0 } });
+    await mods.move({ ids: ["a"], source: "active", target: { list: "inactive", index: 0 } });
 
-    expect(stub.setCalls).toEqual([["x", "a"]]);
+    expect(stub.setCalls).toEqual([["x", "y"]]);
+    expect(mods.active.items.map((item) => item.id)).toEqual(["x", "y"]);
+  });
+
+  it("从未活动拖到活动列表时联动成员一起启用并落在同一位置", async () => {
+    const a = { ...summary("a"), link_id: 1, active: true };
+    const b = { ...summary("b"), link_id: 1, active: true };
+    const x = summary("x");
+    const y = summary("y");
+    const stub = installStub([x, y], [a, b]);
+    mods.active.items = [x, y];
+    mods.inactive.items = [a, b];
+    groups.links = [{ link_id: 1, ids: ["a", "b"] }];
+
+    await mods.move({ ids: ["a"], source: "inactive", target: { list: "active", index: 1 } });
+
+    expect(stub.setCalls).toEqual([["x", "a", "b", "y"]]);
+    expect(mods.active.items.map((item) => item.id)).toEqual(["x", "a", "b", "y"]);
+  });
+
+  it("联动集跨列表时把另一端成员一起带走（活动 → 未活动）", async () => {
+    const a = { ...summary("a"), link_id: 1, active: true };
+    const b = { ...summary("b"), link_id: 1, active: true };
+    const x = summary("x");
+    const stub = installStub([x, a], [b, summary("c")]);
+    mods.active.items = [x, a];
+    mods.inactive.items = [b, summary("c")];
+    groups.links = [{ link_id: 1, ids: ["a", "b"] }];
+
+    await mods.move({ ids: ["a"], source: "active", target: { list: "inactive", index: 1 } });
+
+    expect(stub.setCalls).toEqual([["x"]]);
+  });
+
+  it("联动集跨列表时把另一端活动成员并入目标块（未活动 → 活动）", async () => {
+    const a = { ...summary("a"), link_id: 1, active: true };
+    const b = { ...summary("b"), link_id: 1, active: true };
+    const x = summary("x");
+    const y = summary("y");
+    const stub = installStub([x, a, y], [b]);
+    mods.active.items = [x, a, y];
+    mods.inactive.items = [b];
+    groups.links = [{ link_id: 1, ids: ["a", "b"] }];
+
+    await mods.move({ ids: ["b"], source: "inactive", target: { list: "active", index: 2 } });
+
+    expect(stub.setCalls).toEqual([["x", "b", "a", "y"]]);
+    expect(mods.active.items.map((item) => item.id)).toEqual(["x", "b", "a", "y"]);
   });
 
   it("gatherLink 把联动集聚拢到首位成员的位置；已连续时 no-op", async () => {

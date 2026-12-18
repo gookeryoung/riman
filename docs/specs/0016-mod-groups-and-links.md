@@ -63,6 +63,6 @@
 - `ModsPage.svelte`：页头动作栏在「排序」左侧提供「分组与标签」下拉入口（`管理分组` / `管理标签`）；工具菜单「分组与标签」区与 FilterCard 链接入口保留。
 - `ModList.svelte`：模组行右键菜单新增 `管理分组` / `管理标签` 入口（打开对应对话框）；选区非空时 pane-head 显示批量工具条（设组下拉、设为联动、取消联动、启用、停用）；未启用列表折叠后派生 `items` 过滤并提示已折叠数量。
 - `ModRow.svelte`：联动徽标（松散时带提示）、分组色（无自有色时作行色条回退）。
-- `ModsStore`：`move` 在 `source = active` 且 `target = active` 时扩展到联动全集；`gatherLink`；`undo` / `redo`（内存态活动顺序，最多 50 步）；`Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl+Y`。
+- `ModsStore`：`move` 在活动列表内拖动联动成员时扩展到当前活动的联动成员（含筛选隐藏），跨列表（active↔inactive）拖动扩展到联动集两端全部成员并整体进入目标列表（拖到未活动全部停用，拖到活动整块插入活动顺序）；`gatherLink`；`undo` / `redo`（内存态活动顺序，最多 50 步）；`Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl+Y`。
 - `TagsDialog.svelte` 与标签端点：`GET /api/tags` → `{ items: [{ tag, count }] }`；`POST /api/tags/rename { from, to }` → `{ renamed }`（`to` 去空白转小写，已存在则合并去重）；`POST /api/tags/delete { tag }` → `{ deleted }`；成功后刷新模组列表并重建 `knownTags`。
 - 后端测试：`crates/core/src/aux_db/mod.rs` 单测（`groups_crud_reorder_and_membership`、`links_merge_unlink_and_singleton_cleanup`、`tags_rename_merge_and_delete`）与 `crates/server/tests/groups_e2e.rs`。
