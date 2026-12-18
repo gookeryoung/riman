@@ -76,6 +76,10 @@ import type {
   Task,
   TaskRef,
   TextureConvertRequest,
+  TextureEstimateResponse,
+  TextureManifestDetail,
+  TextureManifestListResponse,
+  TextureRollbackRequest,
   ToddsAction,
   ToddsOpenFolderResult,
   ToddsStatus,
@@ -364,6 +368,14 @@ export interface ApiClient {
   runTodds(action?: ToddsAction): Promise<TaskRef>;
   /** 选中模组内的 PNG 纹理批量转 DDS（返回 202 + task_id，kind = texture_convert）。 */
   runTextureConvert(request: TextureConvertRequest): Promise<TaskRef>;
+  /** 估算活动非官方模组的贴图显存（只读，不写盘）。 */
+  getTextureEstimate(): Promise<TextureEstimateResponse>;
+  /** 列出纹理转换清单摘要（按时间倒序）。 */
+  listTextureManifests(): Promise<TextureManifestListResponse>;
+  /** 读取单份纹理清单详情（含逐文件条目）。 */
+  getTextureManifest(id: string): Promise<TextureManifestDetail>;
+  /** 按清单回滚纹理（返回 202 + task_id，kind = texture_rollback）。 */
+  rollbackTextureManifest(id: string): Promise<TaskRef>;
 }
 
 export function createApi(options: ApiOptions): ApiClient {
@@ -752,6 +764,18 @@ export function createApi(options: ApiOptions): ApiClient {
         method: "POST",
         body: JSON.stringify(requestBody),
       }),
+    getTextureEstimate: () => request<TextureEstimateResponse>("/api/textures/estimate"),
+    listTextureManifests: () =>
+      request<TextureManifestListResponse>("/api/textures/manifests"),
+    getTextureManifest: (id) =>
+      request<TextureManifestDetail>(`/api/textures/manifests/${encodeURIComponent(id)}`),
+    rollbackTextureManifest: (id) => {
+      const body: TextureRollbackRequest = { id };
+      return request<TaskRef>("/api/textures/rollback", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    },
   };
 }
 

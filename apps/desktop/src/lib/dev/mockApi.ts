@@ -52,6 +52,9 @@ import type {
   SettingsSummary,
   Task,
   TextureConvertDetail,
+  TextureEstimateResponse,
+  TextureManifestDetail,
+  TextureManifestSummary,
   TroubleshootAction,
   TroubleshootApplyResult,
   TroubleshootReport,
@@ -116,6 +119,88 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     { id: 2, name: "界面与 QoL", color: "#22c55e", sort_order: 1 },
   ];
   let nextGroupId = 3;
+  const sampleTextureModId =
+    mods.find(
+      (mod) =>
+        mod.source !== "expansion" &&
+        !mod.package_id.toLowerCase().startsWith("ludeon.rimworld"),
+    )?.id ?? "mod-demo";
+  const summarizeManifest = (manifest: TextureManifestDetail): TextureManifestSummary => {
+    const { entries, ...summary } = clone(manifest);
+    return {
+      ...summary,
+      file_count: entries.length,
+      total_bytes: entries.reduce((sum, entry) => sum + entry.size, 0),
+    };
+  };
+  let textureManifests: TextureManifestDetail[] = [
+    {
+      id: "m-1766000000-demo-1",
+      created_at: 1766000000,
+      source: "texture_convert",
+      backend: "rust",
+      format: "auto",
+      max_edge: 1024,
+      file_count: 2,
+      total_bytes: 300000,
+      rolled_back_at: null,
+      entries: [
+        {
+          mod_id: sampleTextureModId,
+          source_file: "Textures/Things/Wall.png",
+          target_file: "Textures/Things/Wall.dds",
+          sha256: "a".repeat(64),
+          size: 160000,
+          width: 1024,
+          height: 512,
+          mode: "created",
+        },
+        {
+          mod_id: sampleTextureModId,
+          source_file: "Textures/Things/Floor.png",
+          target_file: "Textures/Things/Floor.dds",
+          sha256: "b".repeat(64),
+          size: 140000,
+          width: 1024,
+          height: 512,
+          mode: "overwritten",
+          previous_sha256: "c".repeat(64),
+          backup_file: "prior-1.bin",
+        },
+      ],
+    },
+    {
+      id: "m-1765900000-demo-2",
+      created_at: 1765900000,
+      source: "texture_convert",
+      backend: "todds",
+      format: "bc7",
+      max_edge: null,
+      file_count: 1,
+      total_bytes: 64000,
+      rolled_back_at: 1765950000,
+      entries: [
+        {
+          mod_id: sampleTextureModId,
+          source_file: "Textures/Things/Tree.png",
+          target_file: "Textures/Things/Tree.dds",
+          sha256: "d".repeat(64),
+          size: 64000,
+          width: 512,
+          height: 512,
+          mode: "created",
+        },
+      ],
+    },
+  ];
+  function findTextureManifest(id: string): TextureManifestDetail {
+    if (!/^[a-z0-9-]{1,128}$/.test(id)) {
+      throw new ApiError("invalid_request", "id 格式无效", 400);
+    }
+    const manifest = textureManifests.find((item) => item.id === id);
+    if (!manifest) throw new ApiError("not_found", "纹理清单不存在", 404);
+    return manifest;
+  }
   // 演示用初始分组与一组联动（只改内存态摘要，模拟 aux.db 里的归属）。
   {
     const candidates = mods.filter((mod) => mod.source !== "expansion");
@@ -2865,6 +2950,18 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       ) {
         throw new ApiError("invalid_request", "options.overwrite 只接受 skip / overwrite / rename", 400);
       }
+      const maxEdge = options.max_edge ?? null;
+      if (maxEdge !== null && ![2048, 1024, 512].includes(maxEdge)) {
+        throw new ApiError("invalid_request", "options.max_edge 只接受 null / 2048 / 1024 / 512", 400);
+      }
+      const backend = options.backend ?? "todds";
+      if (backend === "todds" && maxEdge !== null) {
+        throw new ApiError(
+          "invalid_request",
+          "TODDS 后端不支持最大边长缩放，请改用内置 Rust 编码器或关闭缩放",
+          400,
+        );
+      }
       const now = Math.floor(Date.now() / 1000);
       for (const id of targets) {
         const mod = byId.get(id);
@@ -2873,6 +2970,31 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
           mod.todds_converted_at = now;
           mod.todds_converted_source = "texture_convert";
         }
+      }
+      const entries: TextureManifestDetail["entries"] = targets.map((id) => ({
+        mod_id: id,
+        source_file: "Textures/Demo.png",
+        target_file: "Textures/Demo.dds",
+        sha256: "e".repeat(64),
+        size: 4096,
+        width: maxEdge ? Math.min(maxEdge, 512) : 512,
+        height: 256,
+        mode: "created" as const,
+      }));
+      if (entries.length > 0) {
+        const id = `m-${now}-demo-${textureManifests.length + 1}`;
+        textureManifests.unshift({
+          id,
+          created_at: now,
+          source: "texture_convert",
+          backend,
+          format: options.format ?? "auto",
+          max_edge: maxEdge,
+          file_count: entries.length,
+          total_bytes: entries.reduce((sum, entry) => sum + entry.size, 0),
+          rolled_back_at: null,
+          entries,
+        });
       }
       const message =
         targets.length === 0
@@ -2884,6 +3006,64 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
             : "Demo texture conversion finished";
       return demoTask("texture_convert", message, {
         detail: { converted: 0, skipped, failed: [] },
+      });
+    },
+
+    async getTextureEstimate() {
+      await wait(DELAY_MS);
+      const official = (mod: ModSummary): boolean =>
+        mod.source === "expansion" || mod.package_id.toLowerCase().startsWith("ludeon.rimworld");
+      const items = activeMods()
+        .filter((mod) => !official(mod))
+        .slice(0, 6)
+        .map((mod, index) => ({
+          id: mod.id,
+          name: mod.name,
+          bytes: (index + 1) * 8 * 1024 * 1024,
+          texture_count: (index + 1) * 4,
+        }));
+      const response: TextureEstimateResponse = {
+        total_bytes: items.reduce((sum, item) => sum + item.bytes, 0),
+        texture_count: items.reduce((sum, item) => sum + item.texture_count, 0),
+        skipped_count: 1,
+        items,
+      };
+      return response;
+    },
+
+    async listTextureManifests() {
+      await wait(DELAY_MS);
+      const items = [...textureManifests]
+        .sort((a, b) => b.created_at - a.created_at || b.id.localeCompare(a.id))
+        .map(summarizeManifest);
+      return { items };
+    },
+
+    async getTextureManifest(id) {
+      await wait(DELAY_MS);
+      return clone(findTextureManifest(id));
+    },
+
+    async rollbackTextureManifest(id) {
+      await wait(DELAY_MS);
+      const manifest = findTextureManifest(id);
+      if (manifest.rolled_back_at !== null) {
+        throw new ApiError("conflict", "该纹理清单已回滚", 409);
+      }
+      const now = Math.floor(Date.now() / 1000);
+      manifest.rolled_back_at = now;
+      const removed = manifest.entries.filter((entry) => entry.mode === "created").length;
+      const restored = manifest.entries.filter((entry) => entry.mode === "overwritten").length;
+      for (const entry of manifest.entries) {
+        const mod = byId.get(entry.mod_id);
+        if (mod) {
+          mod.todds_converted = false;
+          mod.todds_converted_at = null;
+          mod.todds_converted_source = null;
+        }
+      }
+      return demoTask("texture_rollback", "Demo texture rollback finished", {
+        detail: { removed, restored, skipped: [], failed: [] },
       });
     },
 

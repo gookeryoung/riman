@@ -8,6 +8,7 @@
   import type {
     TextureConvertBackend,
     TextureConvertFormat,
+    TextureMaxEdge,
     TextureOverwritePolicy,
   } from "$lib/types";
   import Modal from "$lib/ui/Modal.svelte";
@@ -25,6 +26,7 @@
   let mipmaps = $state(true);
   let fixSize = $state(true);
   let overwrite = $state<TextureOverwritePolicy>("skip");
+  let maxEdge = $state<TextureMaxEdge | null>(null);
   let toddsAvailable = $state<boolean | null>(null);
   let checking = $state(true);
   let submitting = $state(false);
@@ -79,6 +81,7 @@
           mipmaps,
           fix_size: fixSize,
           overwrite,
+          max_edge: backend === "rust" ? maxEdge : null,
         },
       });
       if (!alive) return;
@@ -138,6 +141,7 @@
         onchange={(event) => {
           backend = (event.currentTarget as HTMLSelectElement)
             .value as TextureConvertBackend;
+          if (backend === "todds") maxEdge = null;
         }}
       >
         <option value="todds">{t("mods.texture_convert.backend.todds")}</option>
@@ -159,6 +163,27 @@
         <option value="bc1">{t("mods.texture_convert.format.bc1")}</option>
         <option value="bc7">{t("mods.texture_convert.format.bc7")}</option>
       </select>
+    </label>
+
+    <label class="field" for="texture-convert-max-edge">
+      <span class="field-label">{t("mods.texture_convert.max_edge")}</span>
+      <select
+        id="texture-convert-max-edge"
+        value={maxEdge === null ? "none" : String(maxEdge)}
+        disabled={submitting || backend === "todds"}
+        onchange={(event) => {
+          const value = (event.currentTarget as HTMLSelectElement).value;
+          maxEdge = value === "none" ? null : (Number(value) as TextureMaxEdge);
+        }}
+      >
+        <option value="none">{t("mods.texture_convert.max_edge.none")}</option>
+        <option value="2048">{t("mods.texture_convert.max_edge.2048")}</option>
+        <option value="1024">{t("mods.texture_convert.max_edge.1024")}</option>
+        <option value="512">{t("mods.texture_convert.max_edge.512")}</option>
+      </select>
+      {#if backend === "todds"}
+        <span class="hint">{t("mods.texture_convert.max_edge.todds_hint")}</span>
+      {/if}
     </label>
 
     <label class="field" for="texture-convert-overwrite">

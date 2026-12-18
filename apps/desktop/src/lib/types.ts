@@ -482,6 +482,7 @@ export type TaskDetail =
   | ZipInstallDetail
   | ZipConflictDetail
   | TextureConvertDetail
+  | TextureRollbackDetail
   | AppUpdateDetail
   | GitHubModTaskDetail
   | GitHubModTaskErrorDetail
@@ -1552,6 +1553,9 @@ export type TextureConvertBackend = "todds" | "rust";
 /** 目标 `.dds` 已存在时的处理策略。 */
 export type TextureOverwritePolicy = "skip" | "overwrite" | "rename";
 
+/** Rust 后端允许的最大边长档位（ADR 0041 D1）；`null` 表示不缩放。 */
+export type TextureMaxEdge = 2048 | 1024 | 512;
+
 /** `POST /api/textures/convert` 的转换选项（缺省值由服务端补全）。 */
 export interface TextureConvertOptions {
   backend?: TextureConvertBackend;
@@ -1559,6 +1563,8 @@ export interface TextureConvertOptions {
   mipmaps?: boolean;
   fix_size?: boolean;
   overwrite?: TextureOverwritePolicy;
+  /** 仅 rust 后端支持；todds 携带非空值会被服务端拒绝。 */
+  max_edge?: TextureMaxEdge | null;
 }
 
 /** `POST /api/textures/convert` 请求体（202 返回 `{ task_id }`，kind = `texture_convert`）。 */
@@ -1580,6 +1586,81 @@ export interface TextureConvertDetail {
   converted: number;
   skipped: TextureConvertEntry[];
   failed: TextureConvertEntry[];
+}
+
+/** `GET /api/textures/estimate` 里单个模组的显存估算（粗略估算，非承诺）。 */
+export interface TextureEstimateItem {
+  id: string;
+  name: string;
+  bytes: number;
+  texture_count: number;
+}
+
+/** `GET /api/textures/estimate` 响应（只含活动、有效、非官方模组）。 */
+export interface TextureEstimateResponse {
+  total_bytes: number;
+  texture_count: number;
+  skipped_count: number;
+  items: TextureEstimateItem[];
+}
+
+/** 转换清单条目：模组内相对路径与输出指纹（无绝对路径）。 */
+export interface TextureManifestEntry {
+  mod_id: string;
+  source_file: string;
+  target_file: string;
+  sha256: string;
+  size: number;
+  width: number;
+  height: number;
+  mode: TextureManifestMode;
+  previous_sha256?: string | null;
+  backup_file?: string | null;
+}
+
+export type TextureManifestMode = "created" | "overwritten";
+
+/** `GET /api/textures/manifests` 列表摘要。 */
+export interface TextureManifestSummary {
+  id: string;
+  created_at: number;
+  source: string;
+  backend: TextureConvertBackend;
+  format: TextureConvertFormat;
+  max_edge: TextureMaxEdge | null;
+  file_count: number;
+  total_bytes: number;
+  rolled_back_at: number | null;
+}
+
+/** `GET /api/textures/manifests` 响应。 */
+export interface TextureManifestListResponse {
+  items: TextureManifestSummary[];
+}
+
+/** `GET /api/textures/manifests/{id}` 详情。 */
+export interface TextureManifestDetail extends TextureManifestSummary {
+  entries: TextureManifestEntry[];
+}
+
+/** 回滚任务 `detail` 里跳过 / 失败的条目（模组内相对路径）。 */
+export interface TextureRollbackEntry {
+  id: string;
+  file: string;
+  reason: string;
+}
+
+/** `kind = "texture_rollback"` 任务终态 `detail`。 */
+export interface TextureRollbackDetail {
+  removed: number;
+  restored: number;
+  skipped: TextureRollbackEntry[];
+  failed: TextureRollbackEntry[];
+}
+
+/** `POST /api/textures/rollback` 请求体。 */
+export interface TextureRollbackRequest {
+  id: string;
 }
 
 /** `POST /api/github/pull-request` 里的一个待写入文件（UTF-8 文本）。 */

@@ -163,7 +163,12 @@ pub async fn install(
     let task = state
         .try_create_exclusive_task(
             "todds_install",
-            &["todds_install", "todds", "texture_convert"],
+            &[
+                "todds_install",
+                "todds",
+                "texture_convert",
+                "texture_rollback",
+            ],
         )
         .ok_or_else(|| ApiError::conflict("已有 TODDS 安装或运行任务进行中"))?;
     let worker = state.clone();

@@ -16570,3 +16570,712 @@ async fn mod_diagnostics_and_relations_are_readonly_and_sanitized() {
     std::fs::remove_dir_all(&readonly_root).ok();
     std::fs::remove_dir_all(&root).ok();
 }
+
+// ---------------------------------------------------------------------------
+// 纹理缩放、显存估算、转换清单与回滚（ADR 0041）
+// ---------------------------------------------------------------------------
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = if crc & 1 != 0 { 0xEDB8_8320 } else { 0 };
+            crc = (crc >> 1) ^ mask;
+        }
+    }
+    !crc
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let mut a = 1u32;
+    let mut b = 0u32;
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+fn push_png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let mut crc_input = Vec::with_capacity(4 + data.len());
+    crc_input.extend_from_slice(kind);
+    crc_input.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+}
+
+fn make_png_rgba(width: u32, height: u32, pixel: [u8; 4]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity(((width * 4 + 1) * height) as usize);
+    for _ in 0..height {
+        raw.extend_from_slice(&[0]);
+        for _ in 0..width {
+            raw.extend_from_slice(&pixel);
+        }
+    }
+    let mut zlib = vec![0x78, 0x01];
+    let mut offset = 0usize;
+    while offset < raw.len() {
+        let chunk = (raw.len() - offset).min(65_535);
+        let is_last = offset + chunk == raw.len();
+        zlib.push(u8::from(is_last));
+        let len = chunk as u16;
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(&raw[offset..offset + chunk]);
+        offset += chunk;
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+    let mut out = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    push_png_chunk(&mut out, b"IHDR", &ihdr);
+    push_png_chunk(&mut out, b"IDAT", &zlib);
+    push_png_chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+fn make_png_header(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    bytes.extend_from_slice(&13u32.to_be_bytes());
+    bytes.extend_from_slice(b"IHDR");
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&height.to_be_bytes());
+    bytes.extend_from_slice(&[8, 6, 0, 0, 0]);
+    bytes
+}
+
+fn make_dds_header(width: u32, height: u32, fourcc: &[u8; 4]) -> Vec<u8> {
+    let mut bytes = vec![0u8; 128];
+    bytes[..4].copy_from_slice(b"DDS ");
+    bytes[4..8].copy_from_slice(&124u32.to_le_bytes());
+    bytes[12..16].copy_from_slice(&height.to_le_bytes());
+    bytes[16..20].copy_from_slice(&width.to_le_bytes());
+    bytes[76..80].copy_from_slice(&32u32.to_le_bytes());
+    bytes[80..84].copy_from_slice(&4u32.to_le_bytes());
+    bytes[84..88].copy_from_slice(fourcc);
+    bytes
+}
+
+fn write_manifest_fixture(root: &std::path::Path, id: &str, manifest: Value) {
+    let dir = root.join("backups").join("textures").join(id);
+    std::fs::create_dir_all(&dir).expect("建清单目录");
+    std::fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&manifest).expect("manifest json"),
+    )
+    .expect("写清单");
+}
+
+#[tokio::test]
+async fn texture_convert_rust_max_edge_scales_and_records_manifest() {
+    let root = unique_root("texture-adr41-scale");
+    let mod_dir = root.join("mods").join("ScaleMod");
+    let textures = mod_dir.join("Textures");
+    let source_png = textures.join("big.png");
+    let original_png = make_png_rgba(520, 260, [255, 0, 0, 255]);
+    write_png_bytes(&source_png, &original_png);
+    write_todds_settings(&root, serde_json::json!({}));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_todds_host_autodetect(false);
+    let item = listed_at(&mod_dir, "Test.Scale");
+    let probe = item.clone();
+    let id = item.path_hash.clone();
+    state.set_mods(vec![item]);
+    let app = router(state.clone());
+
+    let body = serde_json::json!({
+        "ids": [id.clone()],
+        "options": {
+            "backend": "rust",
+            "format": "bc1",
+            "mipmaps": true,
+            "fix_size": true,
+            "overwrite": "skip",
+            "max_edge": 512
+        }
+    })
+    .to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["converted"], 1, "实际：{task}");
+    assert!(state.is_todds_converted(&probe));
+
+    let dds_path = textures.join("big.dds");
+    let dds = std::fs::read(&dds_path).expect("应生成缩放后的 DDS");
+    assert_eq!(&dds[..4], b"DDS ");
+    assert_eq!(u32::from_le_bytes(dds[12..16].try_into().expect("h")), 256);
+    assert_eq!(u32::from_le_bytes(dds[16..20].try_into().expect("w")), 512);
+    assert_eq!(&dds[84..88], b"DXT1");
+    assert_eq!(u32::from_le_bytes(dds[28..32].try_into().expect("mip")), 10);
+    assert_eq!(
+        std::fs::read(&source_png).expect("源 PNG 应保留"),
+        original_png,
+        "源 PNG 字节不得变化"
+    );
+
+    let (status, list) = call(app.clone(), get_with_token("/api/textures/manifests")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{list}");
+    let items = list["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "实际：{list}");
+    let summary = &items[0];
+    let manifest_id = summary["id"].as_str().expect("id").to_string();
+    assert_eq!(summary["source"], "texture_convert");
+    assert_eq!(summary["backend"], "rust");
+    assert_eq!(summary["format"], "bc1");
+    assert_eq!(summary["max_edge"], 512);
+    assert_eq!(summary["file_count"], 1);
+    assert_eq!(summary["total_bytes"], dds.len());
+    assert!(summary["rolled_back_at"].is_null());
+    assert!(!list.to_string().contains(&root.display().to_string()));
+    assert!(!summary.to_string().contains("big.png"));
+
+    let (status, detail) = call(
+        app.clone(),
+        get_with_token(&format!("/api/textures/manifests/{manifest_id}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{detail}");
+    assert_eq!(detail["id"], manifest_id);
+    let entry = &detail["entries"][0];
+    assert_eq!(entry["mod_id"], id);
+    assert_eq!(entry["source_file"], "Textures/big.png");
+    assert_eq!(entry["target_file"], "Textures/big.dds");
+    assert_eq!(entry["mode"], "created");
+    assert_eq!(entry["sha256"], riman_core::sha256_bytes(&dds));
+    assert_eq!(entry["size"], dds.len());
+    assert_eq!(entry["width"], 512);
+    assert_eq!(entry["height"], 256);
+    assert!(!detail.to_string().contains(&root.display().to_string()));
+
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/textures/rollback",
+            &serde_json::json!({"id": manifest_id}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let rollback = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(rollback["kind"], "texture_rollback", "实际：{rollback}");
+    assert_eq!(rollback["status"], "succeeded", "实际：{rollback}");
+    assert_eq!(rollback["detail"]["removed"], 1, "实际：{rollback}");
+    assert_eq!(rollback["detail"]["restored"], 0, "实际：{rollback}");
+    assert_eq!(rollback["detail"]["skipped"], serde_json::json!([]));
+    assert_eq!(rollback["detail"]["failed"], serde_json::json!([]));
+    assert!(!dds_path.exists(), "回滚应删除本工具新建的 DDS");
+    assert_eq!(
+        std::fs::read(&source_png).expect("源 PNG 保留"),
+        original_png
+    );
+    assert!(!state.is_todds_converted(&probe), "回滚后应清除已转换标记");
+
+    let (_, detail) = call(
+        app.clone(),
+        get_with_token(&format!("/api/textures/manifests/{manifest_id}")),
+    )
+    .await;
+    assert!(!detail["rolled_back_at"].is_null(), "实际：{detail}");
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/textures/rollback",
+            &serde_json::json!({"id": manifest_id}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "已回滚清单应 409：{body}");
+    assert_eq!(body["code"], "conflict");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn texture_convert_overwrite_backup_and_rollback_restores() {
+    let root = unique_root("texture-adr41-overwrite");
+    let mod_dir = root.join("mods").join("OverwriteMod");
+    let textures = mod_dir.join("Textures");
+    write_png_bytes(&textures.join("a.png"), PNG_OPAQUE_RED);
+    std::fs::create_dir_all(&textures).expect("建 Textures");
+    std::fs::write(textures.join("a.dds"), b"old-dds-content").expect("写旧 DDS");
+    write_todds_settings(&root, serde_json::json!({}));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_todds_host_autodetect(false);
+    let item = listed_at(&mod_dir, "Test.Overwrite");
+    let id = item.path_hash.clone();
+    state.set_mods(vec![item]);
+    let app = router(state.clone());
+
+    let body = serde_json::json!({
+        "ids": [id],
+        "options": {
+            "backend": "rust",
+            "format": "bc1",
+            "mipmaps": false,
+            "fix_size": true,
+            "overwrite": "overwrite"
+        }
+    })
+    .to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(
+        &std::fs::read(textures.join("a.dds")).expect("新 DDS")[..4],
+        b"DDS "
+    );
+
+    let (_, list) = call(app.clone(), get_with_token("/api/textures/manifests")).await;
+    let manifest_id = list["items"][0]["id"].as_str().expect("id").to_string();
+    let (_, detail) = call(
+        app.clone(),
+        get_with_token(&format!("/api/textures/manifests/{manifest_id}")),
+    )
+    .await;
+    let entry = &detail["entries"][0];
+    assert_eq!(entry["mode"], "overwritten");
+    assert_eq!(
+        entry["previous_sha256"],
+        riman_core::sha256_bytes(b"old-dds-content")
+    );
+    assert_eq!(entry["backup_file"], "prior-0.bin");
+    let backup = root
+        .join("backups")
+        .join("textures")
+        .join(&manifest_id)
+        .join("prior-0.bin");
+    assert_eq!(
+        std::fs::read(&backup).expect("覆盖前应备份旧 DDS"),
+        b"old-dds-content"
+    );
+
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/textures/rollback",
+            &serde_json::json!({"id": manifest_id}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let rollback = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(rollback["status"], "succeeded", "实际：{rollback}");
+    assert_eq!(rollback["detail"]["restored"], 1, "实际：{rollback}");
+    assert_eq!(rollback["detail"]["removed"], 0, "实际：{rollback}");
+    assert_eq!(
+        std::fs::read(textures.join("a.dds")).expect("应恢复旧 DDS"),
+        b"old-dds-content"
+    );
+    assert_eq!(
+        std::fs::read(textures.join("a.png")).expect("源 PNG 保留"),
+        PNG_OPAQUE_RED
+    );
+    assert!(!backup.exists(), "回滚完成后应清理备份文件");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn texture_rollback_skips_modified_missing_and_unsafe_paths() {
+    let root = unique_root("texture-adr41-rollback-skip");
+    let mod_dir = root.join("mods").join("SkipMod");
+    let textures = mod_dir.join("Textures");
+    std::fs::create_dir_all(&textures).expect("建 Textures");
+    write_png_bytes(&textures.join("a.png"), PNG_OPAQUE_RED);
+    std::fs::write(textures.join("a.dds"), b"user-changed").expect("写目标");
+    write_todds_settings(&root, serde_json::json!({}));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let item = listed_at(&mod_dir, "Test.Skip");
+    let id = item.path_hash.clone();
+    state.set_mods(vec![item]);
+    let app = router(state);
+
+    let manifest_id = "m-100-task-000001";
+    write_manifest_fixture(
+        &root,
+        manifest_id,
+        serde_json::json!({
+            "schema_version": 1,
+            "id": manifest_id,
+            "created_at": 100,
+            "source": "texture_convert",
+            "backend": "rust",
+            "format": "auto",
+            "max_edge": null,
+            "entries": [
+                {
+                    "mod_id": id,
+                    "source_file": "Textures/a.png",
+                    "target_file": "Textures/a.dds",
+                    "sha256": riman_core::sha256_bytes(b"different-output"),
+                    "size": 16,
+                    "width": 4,
+                    "height": 4,
+                    "mode": "created"
+                },
+                {
+                    "mod_id": "no-such-mod",
+                    "source_file": "Textures/b.png",
+                    "target_file": "Textures/b.dds",
+                    "sha256": "aa",
+                    "size": 1,
+                    "width": 1,
+                    "height": 1,
+                    "mode": "created"
+                },
+                {
+                    "mod_id": id,
+                    "source_file": "Textures/a.png",
+                    "target_file": "Textures/../escape.dds",
+                    "sha256": "aa",
+                    "size": 1,
+                    "width": 1,
+                    "height": 1,
+                    "mode": "created"
+                }
+            ]
+        }),
+    );
+
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/textures/rollback",
+            &serde_json::json!({"id": manifest_id}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+    assert_eq!(task["detail"]["removed"], 0);
+    assert_eq!(task["detail"]["restored"], 0);
+    let skipped = task["detail"]["skipped"].as_array().expect("skipped");
+    let reasons: Vec<&str> = skipped
+        .iter()
+        .filter_map(|item| item["reason"].as_str())
+        .collect();
+    assert!(reasons.contains(&"modified"), "实际：{skipped:?}");
+    assert!(reasons.contains(&"mod_missing"), "实际：{skipped:?}");
+    assert!(reasons.contains(&"not_allowed"), "实际：{skipped:?}");
+    assert_eq!(
+        std::fs::read(textures.join("a.dds")).expect("被改动的 DDS 应保留"),
+        b"user-changed"
+    );
+    assert!(!mod_dir.join("escape.dds").exists());
+    let (_, detail) = call(
+        app.clone(),
+        get_with_token(&format!("/api/textures/manifests/{manifest_id}")),
+    )
+    .await;
+    assert!(!detail["rolled_back_at"].is_null());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn texture_estimate_only_counts_active_non_official_and_readonly_mode() {
+    let root = unique_root("texture-adr41-estimate");
+    let active_dir = root.join("mods").join("Active");
+    let active_textures = active_dir.join("Textures");
+    std::fs::create_dir_all(active_textures.join("Sub")).expect("建活动纹理");
+    std::fs::write(active_textures.join("a.png"), make_png_header(100, 50)).expect("png");
+    std::fs::write(
+        active_textures.join("a.dds"),
+        make_dds_header(10, 10, b"DXT1"),
+    )
+    .expect("dds");
+    std::fs::write(
+        active_textures.join("Sub").join("b.PNG"),
+        make_png_header(20, 10),
+    )
+    .expect("png");
+    std::fs::write(active_textures.join("broken.dds"), b"DDS broken").expect("broken");
+    let inactive_dir = root.join("mods").join("Inactive");
+    std::fs::create_dir_all(inactive_dir.join("Textures")).expect("建非活动");
+    std::fs::write(
+        inactive_dir.join("Textures").join("x.png"),
+        make_png_header(8, 8),
+    )
+    .expect("png");
+    let official_dir = root.join("mods").join("Official");
+    std::fs::create_dir_all(official_dir.join("Textures")).expect("建官方");
+    std::fs::write(
+        official_dir.join("Textures").join("o.png"),
+        make_png_header(16, 16),
+    )
+    .expect("png");
+    write_todds_settings(&root, serde_json::json!({}));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let active = listed_at(&active_dir, "Test.Active");
+    let active_id = active.path_hash.clone();
+    let inactive = listed_at(&inactive_dir, "Test.Inactive");
+    let official = listed_at(&official_dir, "Ludeon.RimWorld.Royalty");
+    let mut invalid = listed_at(&root.join("mods").join("Invalid"), "Test.Invalid");
+    invalid.valid = false;
+    state.set_mods(vec![active, inactive, official, invalid]);
+    state.set_active_order(vec![
+        active_dir.clone(),
+        official_dir.clone(),
+        root.join("mods").join("Invalid"),
+    ]);
+    let app = router(state);
+
+    let (status, unauthorized) = call(app.clone(), get("/api/textures/estimate")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "实际：{unauthorized}");
+    let (status, body) = call(app.clone(), get_with_token("/api/textures/estimate")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    let expected = riman_core::estimate_texture_bytes(10, 10, 4)
+        + riman_core::estimate_texture_bytes(20, 10, 32);
+    assert_eq!(body["total_bytes"], expected, "实际：{body}");
+    assert_eq!(body["texture_count"], 2, "实际：{body}");
+    assert_eq!(body["skipped_count"], 1, "实际：{body}");
+    let items = body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "只应返回活动非官方模组：{body}");
+    assert_eq!(items[0]["id"], active_id);
+    assert_eq!(items[0]["name"], "Test.Active");
+    assert_eq!(items[0]["bytes"], expected);
+    assert_eq!(items[0]["texture_count"], 2);
+    let text = body.to_string();
+    assert!(!text.contains(&root.display().to_string()));
+    assert!(!text.contains("a.png"));
+    assert!(!text.contains("b.PNG"));
+
+    // 只读模式：估算 / 清单只读可用，回滚 409。
+    let readonly_root = unique_root("texture-adr41-readonly");
+    let readonly_mod = readonly_root.join("mods").join("One");
+    std::fs::create_dir_all(readonly_mod.join("Textures")).expect("建只读模组");
+    std::fs::write(
+        readonly_mod.join("Textures").join("a.png"),
+        make_png_header(10, 10),
+    )
+    .expect("png");
+    std::fs::write(
+        readonly_root.join("settings.json"),
+        r#"{"schema_version":99}"#,
+    )
+    .expect("写未来设置");
+    let readonly = AppState::with_token(Paths::from_root(readonly_root.clone()), Token::new(TOKEN));
+    let item = listed_at(&readonly_mod, "Test.One");
+    readonly.set_mods(vec![item]);
+    readonly.set_active_order(vec![readonly_mod.clone()]);
+    let readonly_app = router(readonly);
+    let (status, body) = call(
+        readonly_app.clone(),
+        get_with_token("/api/textures/estimate"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "只读估算应可用：{body}");
+    assert_eq!(body["items"][0]["texture_count"], 1);
+    let (status, body) = call(
+        readonly_app.clone(),
+        get_with_token("/api/textures/manifests"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "只读清单应可用：{body}");
+    write_manifest_fixture(
+        &readonly_root,
+        "m-1-task-000001",
+        serde_json::json!({
+            "schema_version": 1,
+            "id": "m-1-task-000001",
+            "created_at": 1,
+            "source": "texture_convert",
+            "backend": "rust",
+            "format": "auto",
+            "max_edge": null,
+            "entries": []
+        }),
+    );
+    let (status, body) = call(
+        readonly_app.clone(),
+        get_with_token("/api/textures/manifests/m-1-task-000001"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "只读详情应可用：{body}");
+    let (status, body) = call(
+        readonly_app,
+        post_json_with_token(
+            "/api/textures/rollback",
+            &serde_json::json!({"id": "m-1-task-000001"}).to_string(),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "只读回滚应 409：{body}");
+
+    std::fs::remove_dir_all(&readonly_root).ok();
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn texture_max_edge_and_manifest_endpoints_validate_and_gate() {
+    let root = unique_root("texture-adr41-validate");
+    let mod_dir = root.join("mods").join("One");
+    let textures = mod_dir.join("Textures");
+    write_png_bytes(&textures.join("a.png"), PNG_OPAQUE_RED);
+    write_todds_settings(&root, serde_json::json!({}));
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_todds_host_autodetect(false);
+    let item = listed_at(&mod_dir, "Test.One");
+    let id = item.path_hash.clone();
+    state.set_mods(vec![item]);
+    let app = router(state.clone());
+
+    for (options, expected) in [
+        (
+            serde_json::json!({"backend": "rust", "max_edge": 4096}),
+            "max_edge",
+        ),
+        (
+            serde_json::json!({"backend": "rust", "max_edge": "1024"}),
+            "max_edge",
+        ),
+        (
+            serde_json::json!({"backend": "todds", "max_edge": 1024}),
+            "TODDS 后端不支持最大边长缩放",
+        ),
+        (
+            serde_json::json!({"max_edge": 512}),
+            "TODDS 后端不支持最大边长缩放",
+        ),
+    ] {
+        let body = serde_json::json!({"ids": [id], "options": options}).to_string();
+        let (status, response) = call(
+            app.clone(),
+            post_json_with_token("/api/textures/convert", &body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{response}");
+        assert_eq!(response["code"], "invalid_request");
+        assert!(
+            response["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(expected),
+            "实际：{response}"
+        );
+    }
+
+    // 合法 max_edge=null：不缩放，清单记录 null。
+    let body = serde_json::json!({
+        "ids": [id],
+        "options": {"backend": "rust", "overwrite": "overwrite", "max_edge": null}
+    })
+    .to_string();
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let task = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded", "实际：{task}");
+
+    let (status, body) = call(
+        app.clone(),
+        get_with_token("/api/textures/manifests/Bad_ID"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{body}");
+    let (status, body) = call(
+        app.clone(),
+        get_with_token("/api/textures/manifests/m-1-task-000001"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "实际：{body}");
+
+    for raw in [
+        "{}",
+        r#"{"id":"m-1-task-000001","extra":1}"#,
+        r#"{"id":"Bad_ID"}"#,
+    ] {
+        let (status, body) = call(
+            app.clone(),
+            post_json_with_token("/api/textures/rollback", raw),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{body}");
+    }
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/rollback", r#"{"id":"m-1-task-000001"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "实际：{body}");
+
+    // 互斥：已有 todds / texture_rollback 任务时转换与回滚返回 409。
+    write_manifest_fixture(
+        &root,
+        "m-1-task-000001",
+        serde_json::json!({
+            "schema_version": 1,
+            "id": "m-1-task-000001",
+            "created_at": 1,
+            "source": "texture_convert",
+            "backend": "rust",
+            "format": "auto",
+            "max_edge": null,
+            "entries": []
+        }),
+    );
+    let held = state
+        .try_create_exclusive_task("todds", &["todds"])
+        .expect("创建占位任务");
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/rollback", r#"{"id":"m-1-task-000001"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{body}");
+    state.cancel_task(&held.id);
+    let held = state
+        .try_create_exclusive_task("texture_rollback", &[])
+        .expect("创建回滚占位任务");
+    let body = serde_json::json!({
+        "ids": [id],
+        "options": {"backend": "rust"}
+    })
+    .to_string();
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/convert", &body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "实际：{body}");
+    state.cancel_task(&held.id);
+
+    // 空清单回滚：成功标记 rolled_back_at，再次回滚 409。
+    let (status, response) = call(
+        app.clone(),
+        post_json_with_token("/api/textures/rollback", r#"{"id":"m-1-task-000001"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{response}");
+    let rollback = wait_for_task(app.clone(), response["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(rollback["status"], "succeeded", "实际：{rollback}");
+    assert_eq!(rollback["detail"]["removed"], 0);
+    let (status, body) = call(
+        app,
+        post_json_with_token("/api/textures/rollback", r#"{"id":"m-1-task-000001"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "已回滚清单应 409：{body}");
+
+    std::fs::remove_dir_all(&root).ok();
+}

@@ -15,6 +15,7 @@
   import GitUpdateDialog from "../tools/GitUpdateDialog.svelte";
   import SteamBrowserDialog from "../tools/SteamBrowserDialog.svelte";
   import TextureConvertDialog from "../tools/TextureConvertDialog.svelte";
+  import TextureManagerDialog from "../tools/TextureManagerDialog.svelte";
   import WorkshopUpdatesDialog from "../tools/WorkshopUpdatesDialog.svelte";
   import ZipInstallDialog from "../tools/ZipInstallDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
@@ -62,6 +63,7 @@
   let workshopUpdatesOpen = $state(false);
   let steamBrowserOpen = $state(false);
   let textureConvertIds = $state<string[] | null>(null);
+  let textureManagerOpen = $state(false);
   let gitUpdateOpen = $state(false);
   let githubModsOpen = $state(false);
   let zipInstallOpen = $state(false);
@@ -477,6 +479,15 @@
             <button
               class="action-menu-item"
               role="menuitem"
+              aria-label={t("mods.texture_manager.action")}
+              onclick={() => runToolAction(() => (textureManagerOpen = true))}
+            >
+              <Icon name="layers" size={14} />
+              <span>{t("mods.texture_manager.action")}</span>
+            </button>
+            <button
+              class="action-menu-item"
+              role="menuitem"
               onclick={() => runToolAction(() => (zipInstallOpen = true))}
             >
               <Icon name="upload" size={14} />
@@ -706,6 +717,10 @@
 
 {#if textureConvertIds}
   <TextureConvertDialog ids={textureConvertIds} onclose={() => (textureConvertIds = null)} />
+{/if}
+
+{#if textureManagerOpen}
+  <TextureManagerDialog onclose={() => (textureManagerOpen = false)} />
 {/if}
 
 {#if gitUpdateOpen}

@@ -42,19 +42,20 @@ Windows 安装包（NSIS）仍用 `perMachine` 装到 `%ProgramFiles%\riman`；�
 | `dbs/UseThisInstead/replacements.json.gz` | 替换建议 | 库更新 |
 | `dbs/rimworld-versions/rimworld_versions.json` | 游戏版本清单 | 库更新 |
 | `dbs/aux.db` | 辅助 SQLite | 颜色 / 标签 / 备注 |
-| `modlists/` | 保存的模组列表（`*.json` / `*.rkw` 等用户文件） | 用户操作 |
+| `modlists/` | 保存的模组列表（用户文件） | 用户操作 |
 | `themes/` | 用户主题 | 用户操作 |
 | `backups/settings/` | 设置备份（保留 10 份） | 迁移与备份 |
-| `backups/saves/` | 启动前存档目录备份（`<UTC 时间戳>/`，按 `auto_backup_retention_count` 清理） | 启动功能 |
-| `backups/rimsort_installation/` | 安装目录备份（沿用旧版目录名） | 更新前备份 |
-| `backups/instances/` | 实例受管 ZIP 与覆盖恢复预备份（格式见 S0015） | 实例生命周期 |
+| `backups/saves/` | 启动前存档备份（`<UTC 时间戳>/`，按 `auto_backup_retention_count` 清理） | 启动功能 |
+| `backups/rimsort_installation/` | 安装目录备份（旧版目录名） | 更新前备份 |
+| `backups/instances/` | 实例 ZIP 与恢复预备份（S0015） | 实例生命周期 |
+| `backups/textures/` | 纹理转换清单与覆盖备份（`<manifest_id>/manifest.json` + `prior-*.bin`；full 随根复制，config 不复制；ADR 0041 / S0010） | 图片转 DDS / 回滚 |
 | `instances/<名字>/` | 实例工作区（结构见 S0015） | 实例管理 |
 | `instances.lock` | 单实例锁（操作系统文件锁，不是「文件存在即锁定」） | 启动时 |
 | `cache/steam/` | WebAPI 缓存 | 集成层 |
-| `cache/todds.txt` | TODDS 每次运行前重写的路径列表（每行一个目录，最后作为位置参数传给 todds） | server |
-| `todds/` | 托管 TODDS 安装目录（`POST /api/todds/install` 写入 `todds(.exe)` 与 `.riman-version` 标记，兼容旧 `.rimsort-version`；ADR 0024 / 0033） | 外部集成 |
-| `todds-converted.json` | TODDS 已转换模组状态（`schema_version`、`mods` 按 `path_hash` 记录 `package_id` / `published_file_id` / 指纹 / 时间；full 迁移随根复制，config 不复制；ADR 0025） | 转换 / clean / 删除 / 更新 / 安装 / Steam 入口 |
-| `availability.json` | 设置页路径与数据库来源可用性快照（`schema_version`、`paths` / `sources` 各条目只存配置指纹、状态码、原因码、`checked_at`；full 迁移随根复制，config 不复制；ADR 0026 / S0012） | `POST /api/settings/availability/check` |
+| `cache/todds.txt` | TODDS 运行前重写的路径列表（每行一个目录，作为位置参数传给 todds） | server |
+| `todds/` | 托管 TODDS 目录（`POST /api/todds/install` 写 `todds(.exe)` 与 `.riman-version`，兼容旧 `.rimsort-version`；ADR 0024 / 0033） | 外部集成 |
+| `todds-converted.json` | TODDS 已转换状态（`schema_version`、`mods` 按 `path_hash` 记 packageId / 指纹 / 时间；full 随根复制，config 不复制；ADR 0025） | 转换 / clean / 删除 / 更新 / 安装 / Steam |
+| `availability.json` | 设置页可用性快照（`schema_version`、`paths` / `sources` 仅存配置指纹、状态码、原因码、`checked_at`；full 随根复制，config 不复制；ADR 0026 / S0012） | `POST /api/settings/availability/check` |
 | `logs/` | 运行日志，按天滚动；不迁移、不备份（ADR 0014） | 运行时 |
 
 ## 2. 环境变量

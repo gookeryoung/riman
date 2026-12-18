@@ -8,13 +8,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
+pub mod estimate;
+pub mod manifest;
 pub mod state;
 
 use crate::mods::{ListedMod, ModType};
 
 /// 输出 DDS 格式。TODDS 只支持 BC1 / BC7（没有 BC3），`Auto` 对应现有
 /// `optimized` 预设的「主体 BC1、带 alpha 用 BC7」。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum DdsFormat {
     Auto,
     Bc1,
@@ -68,7 +73,8 @@ impl OverwritePolicy {
 }
 
 /// 编码后端（ADR 0023 P1）：默认沿用外部 TODDS，可显式选择内置纯 Rust 编码器。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum TextureBackend {
     Todds,
     Rust,
@@ -91,6 +97,16 @@ impl TextureBackend {
     }
 }
 
+/// 允许的最大边长档位（ADR 0041 D1）。
+pub const TEXTURE_MAX_EDGES: [u16; 3] = [2048, 1024, 512];
+
+/// 校验并解析最大边长档位：只接受 2048 / 1024 / 512。
+pub fn parse_texture_max_edge(value: u64) -> Option<u16> {
+    u16::try_from(value)
+        .ok()
+        .filter(|edge| TEXTURE_MAX_EDGES.contains(edge))
+}
+
 /// 单次转换选项（来自请求体，不落设置）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TextureConvertOptions {
@@ -99,6 +115,8 @@ pub struct TextureConvertOptions {
     pub mipmaps: bool,
     pub fix_size: bool,
     pub overwrite: OverwritePolicy,
+    /// Rust 后端的最大边长（ADR 0041 D1）；`None` 表示不缩放，TODDS 后端必须为 `None`。
+    pub max_edge: Option<u16>,
 }
 
 impl Default for TextureConvertOptions {
@@ -109,6 +127,7 @@ impl Default for TextureConvertOptions {
             mipmaps: true,
             fix_size: true,
             overwrite: OverwritePolicy::Skip,
+            max_edge: None,
         }
     }
 }
@@ -469,5 +488,16 @@ mod tests {
         assert_eq!(files, vec!["Textures/real.png"]);
 
         fs::remove_dir_all(&root).expect("清理");
+    }
+
+    #[test]
+    fn max_edge_accepts_only_supported_tiers() {
+        assert_eq!(TEXTURE_MAX_EDGES, [2048, 1024, 512]);
+        assert_eq!(parse_texture_max_edge(2048), Some(2048));
+        assert_eq!(parse_texture_max_edge(1024), Some(1024));
+        assert_eq!(parse_texture_max_edge(512), Some(512));
+        assert_eq!(parse_texture_max_edge(4096), None);
+        assert_eq!(parse_texture_max_edge(0), None);
+        assert_eq!(parse_texture_max_edge(u64::MAX), None);
     }
 }

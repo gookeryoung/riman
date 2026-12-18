@@ -141,6 +141,11 @@ impl Paths {
         self.backups_dir().join("settings")
     }
 
+    /// 纹理转换 / 优化清单与覆盖备份（ADR 0041 D4）：随 `backups/` 复制。
+    pub fn textures_backups_dir(&self) -> PathBuf {
+        self.backups_dir().join("textures")
+    }
+
     pub fn cache_dir(&self) -> PathBuf {
         self.root.join("cache")
     }

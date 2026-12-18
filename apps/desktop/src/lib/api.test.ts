@@ -1304,3 +1304,82 @@ describe("saves API (ADR 0039 P1)", () => {
     expect(calls[1]?.[1].method).toBeUndefined();
   });
 });
+
+describe("textures API (ADR 0041)", () => {
+  it("估算 / 清单 / 详情 / 回滚使用约定方法与路径，详情 id 做 URL 编码", async () => {
+    const estimate = {
+      total_bytes: 1024,
+      texture_count: 2,
+      skipped_count: 1,
+      items: [{ id: "a", name: "A", bytes: 1024, texture_count: 2 }],
+    };
+    const list = { items: [] };
+    const detail = {
+      id: "m-1-a b",
+      created_at: 1766000000,
+      source: "texture_convert",
+      backend: "rust",
+      format: "auto",
+      max_edge: 1024,
+      file_count: 0,
+      total_bytes: 0,
+      rolled_back_at: null,
+      entries: [],
+    };
+    const responses = [
+      jsonResponse(estimate),
+      jsonResponse(list),
+      jsonResponse(detail),
+      jsonResponse({ task_id: "task-rollback" }),
+    ];
+    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await expect(api.getTextureEstimate()).resolves.toEqual(estimate);
+    await expect(api.listTextureManifests()).resolves.toEqual(list);
+    await expect(api.getTextureManifest("m-1-a b")).resolves.toEqual(detail);
+    await expect(api.rollbackTextureManifest("m-1-a b")).resolves.toEqual({
+      task_id: "task-rollback",
+    });
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/textures/estimate",
+      "http://x/api/textures/manifests",
+      "http://x/api/textures/manifests/m-1-a%20b",
+      "http://x/api/textures/rollback",
+    ]);
+    expect(calls.slice(0, 3).map(([, init]) => init.method)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(calls[3]?.[1].method).toBe("POST");
+    expect(JSON.parse(String(calls[3]?.[1].body))).toEqual({ id: "m-1-a b" });
+    expect(new Headers(calls[3]?.[1].headers).get(TOKEN_HEADER)).toBe("t");
+  });
+
+  it("runTextureConvert 透传 max_edge 与 null", async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ task_id: "task-convert" })) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await api.runTextureConvert({ ids: ["a"], options: { backend: "rust", max_edge: 1024 } });
+    await api.runTextureConvert({ ids: ["a"], options: { backend: "rust", max_edge: null } });
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(JSON.parse(String(calls[0]?.[1].body))).toEqual({
+      ids: ["a"],
+      options: { backend: "rust", max_edge: 1024 },
+    });
+    expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({
+      ids: ["a"],
+      options: { backend: "rust", max_edge: null },
+    });
+  });
+});

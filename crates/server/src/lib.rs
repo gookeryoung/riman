@@ -232,6 +232,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/todds/install", post(todds_install::install))
         .route("/api/todds/update/check", post(todds_install::check_update))
         .route("/api/textures/convert", post(textures::convert))
+        .route("/api/textures/estimate", get(textures::estimate))
+        .route("/api/textures/manifests", get(textures::list_manifests))
+        .route(
+            "/api/textures/manifests/{id}",
+            get(textures::manifest_detail),
+        )
+        .route("/api/textures/rollback", post(textures::rollback))
         .route("/api/sort", post(api::start_sort))
         .route("/api/sort/apply", post(api::apply_sort))
         .route("/api/check", get(api::check_mods))

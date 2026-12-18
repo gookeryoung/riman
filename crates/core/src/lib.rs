@@ -51,11 +51,23 @@ pub use mods::{
 };
 pub use paths::{InstanceLock, Paths, RootSource};
 pub use settings::{LoadStatus, LoadedSettings, Settings, SettingsStore};
+pub use textures::estimate::{
+    ModTextureEstimate, PNG_BPP, TextureEstimateItem, TextureEstimateResponse,
+    build_estimate_response, dds_file_dimensions, dds_header_info, estimate_mod_textures,
+    estimate_texture_bytes, png_dimensions,
+};
+pub use textures::manifest::{
+    TEXTURE_MANIFEST_SCHEMA_VERSION, TEXTURE_MANIFEST_SOURCE, TextureManifest,
+    TextureManifestEntry, TextureManifestMode, TextureManifestSummary, is_safe_backup_file,
+    is_safe_texture_relative_path, is_valid_manifest_id, load_manifest_file, make_manifest_id,
+    restore_file_atomic, save_manifest_file, sha256_bytes, sha256_file, write_backup_file,
+};
 pub use textures::state::{
     TODDS_CONVERTED_SCHEMA_VERSION, ToddsConvertedEntry, ToddsConvertedSource, ToddsConvertedState,
     load_todds_converted_file, mod_fingerprint, save_todds_converted_file,
 };
 pub use textures::{
-    DdsFormat, ModTexturePlan, OverwritePolicy, TextureConvertOptions, TextureJob, TextureSkip,
-    is_official_mod, mod_has_png_textures, plan_mod_textures,
+    DdsFormat, ModTexturePlan, OverwritePolicy, TEXTURE_MAX_EDGES, TextureBackend,
+    TextureConvertOptions, TextureJob, TextureSkip, is_official_mod, mod_has_png_textures,
+    parse_texture_max_edge, plan_mod_textures,
 };

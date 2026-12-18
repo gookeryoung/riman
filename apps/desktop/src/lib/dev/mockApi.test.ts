@@ -953,3 +953,71 @@ describe("mockApi 行内诊断与关系 (ADR 0040)", () => {
     await expect(api.getModRelations("missing-id")).rejects.toMatchObject({ status: 404 });
   });
 });
+
+describe("mockApi 纹理与显存 (ADR 0041)", () => {
+  it("估算返回总字节、贴图数与逐模组项，总数与明细一致", async () => {
+    const api = createMockApi();
+    const estimate = await api.getTextureEstimate();
+    expect(estimate.items.length).toBeGreaterThan(0);
+    expect(estimate.total_bytes).toBe(
+      estimate.items.reduce((sum, item) => sum + item.bytes, 0),
+    );
+    expect(estimate.texture_count).toBe(
+      estimate.items.reduce((sum, item) => sum + item.texture_count, 0),
+    );
+    expect(estimate.skipped_count).toBeGreaterThanOrEqual(0);
+    expect(JSON.stringify(estimate)).not.toContain("/home/");
+  });
+
+  it("清单列表与详情包含 created / overwritten，回滚置 rolled_back_at 且不可重复", async () => {
+    const api = createMockApi();
+    const listed = await api.listTextureManifests();
+    expect(listed.items.length).toBe(2);
+    expect(listed.items[0]?.id).toBe("m-1766000000-demo-1");
+    expect(listed.items[0]?.rolled_back_at).toBeNull();
+
+    const detail = await api.getTextureManifest("m-1766000000-demo-1");
+    expect(detail.entries.map((entry) => entry.mode)).toEqual(["created", "overwritten"]);
+
+    const { task_id } = await api.rollbackTextureManifest("m-1766000000-demo-1");
+    expect(task_id).toContain("texture_rollback");
+    const after = await api.getTextureManifest("m-1766000000-demo-1");
+    expect(after.rolled_back_at).not.toBeNull();
+    await expect(api.rollbackTextureManifest("m-1766000000-demo-1")).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(api.getTextureManifest("m-missing")).rejects.toMatchObject({ status: 404 });
+    await expect(api.getTextureManifest("Bad_ID")).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("runTextureConvert 校验 max_edge 并拒绝 todds 缩放组合", async () => {
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const api = createMockApi();
+    const active = (await api.listMods(defaultQuery("active"))).items;
+    const target = active.find(
+      (mod) =>
+        mod.source !== "expansion" &&
+        !mod.package_id.toLowerCase().startsWith("ludeon.rimworld"),
+    )!;
+    expect(target).toBeTruthy();
+
+    await expect(
+      api.runTextureConvert({
+        ids: [target.id],
+        options: { backend: "rust", max_edge: 1024 },
+      }),
+    ).resolves.toHaveProperty("task_id");
+    await expect(
+      api.runTextureConvert({
+        ids: [target.id],
+        options: { backend: "todds", max_edge: 1024 },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      api.runTextureConvert({
+        ids: [target.id],
+        options: { backend: "rust", max_edge: 999 as never },
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+});
