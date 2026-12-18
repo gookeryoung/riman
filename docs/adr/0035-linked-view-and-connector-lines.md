@@ -1,6 +1,6 @@
 # ADR 0035: 可切换的联动视图与连线
 
-Status: Accepted
+Status: Implemented
 Date: 2026-12-18
 Related: ADR 0032（分组与联动交互）、ADR 0031（分组与联动数据模型）、ADR 0030（活动列表分隔线）、ADR 0007（前端契约）；S0016
 相关约束：H2、H7、H16、H18
@@ -84,13 +84,13 @@ ADR 0032 已提供联动集、联动块拖动与松散徽标，但联动成员�
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 进行中 | `apps/desktop/src/lib/list/linkedView.ts`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/app.css`、`apps/desktop/src/lib/ui/Icon.svelte`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts`、`docs/specs/0016-mod-groups-and-links.md`、`docs/adr/0032-mod-groups-ui-and-interactions.md` | `apps/desktop/src/lib/list/linkedView.test.ts`、`apps/desktop/src/lib/stores/mods.test.ts` | — |
+| P0 | 已落地 | `apps/desktop/src/lib/list/linkedView.ts`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/lib/list/ModRow.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/app.css`、`apps/desktop/src/lib/ui/Icon.svelte`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts`、`docs/specs/0016-mod-groups-and-links.md`、`docs/adr/0032-mod-groups-ui-and-interactions.md` | `apps/desktop/src/lib/list/linkedView.test.ts`、`apps/desktop/src/lib/stores/mods.test.ts`；`make check`、`make ui`、`npm test -- --run`（203 passed）全绿 | 657c6a1 |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 代码、单测与文档已完成并暂存；工作区有他人在途改动（`crates/integrations/src/update.rs` 等）触发 pre-commit 格式门禁，按 AGENTS.md §6.2 停在提交前
-- 已完成：`linkedView.ts`、`ModsStore` 联动视图与拖拽锚点换算、`ModList` / `ModRow` 渲染、页头开关、样式、i18n、单测（203 个前端测试通过，`make ui` 通过）、S0016 与 ADR 0032 更新
-- 下一步：待其他在途改动处理完毕后提交本次路径，回填 P0 为「已落地」并填写 commit sha，Status 改为 Implemented
-- 已知坑：联动视图下 `ModList` 的命中 / 选择 / 拖拽 / 键盘统一基于 `viewItems`；`ModsStore.move` 只改真实顺序，展示层聚拢是派生的，不要在 store 里改写 `active.items` 为聚拢顺序
+- 当前阶段：Implemented，P0 已落地并通过门禁
+- 已完成：`linkedView.ts`、`ModsStore` 联动视图与拖拽锚点换算、`ModList` / `ModRow` 渲染、页头开关、样式、i18n、单测、S0016 与 ADR 0032 / 0035 更新；`make check`、`make ui`、`npm test -- --run`（203 passed）与文档门禁全绿
+- 下一步：无未完成项
+- 已知坑：联动视图下 `ModList` 的命中 / 选择 / 拖拽 / 键盘统一基于 `viewItems`；`ModsStore.move` 只改真实顺序，展示层聚拢是派生的，不要在 store 里改写 `active.items` 为聚拢顺序；若 IDE 的 `rust-analyzer` 占用默认 `CARGO_TARGET_DIR` 中的 proc-macro DLL，clippy 会报 `LNK1104`，用独立 `CARGO_TARGET_DIR` 跑门禁即可绕过文件锁（不改仓库配置）
