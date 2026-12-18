@@ -1,6 +1,6 @@
 # ADR 0036: 加载顺序历史与一键回滚
 
-Status: Proposed
+Status: Implemented
 Date: 2026-12-18
 Related: `crates/server/src/api.rs`、`crates/core/src/mods/mods_config.rs`、`crates/core/src/backups.rs`、`crates/core/src/settings/mod.rs`、`crates/server/src/settings.rs`、`crates/server/src/instance.rs`、`crates/server/src/troubleshoot.rs`、`docs/specs/0002-data-layout-and-settings.md`、`docs/specs/0006-http-api.md`、ADR 0002、ADR 0012
 
@@ -104,12 +104,12 @@ POST /api/mods/config-restore
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/backups.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/LoadOrderHistoryDialog.svelte` | `crates/server/tests/api_e2e.rs` | — |
+| P0 | 已落地 | `crates/core/src/backups.rs`、`crates/core/src/settings/mod.rs`、`crates/server/src/api.rs`、`crates/server/src/settings.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/LoadOrderHistoryDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`docs/specs/0018-load-order-history.md`、`docs/user-guide.md` | `crates/core/src/backups.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`；`make check`、`make ui`、`npm test -- --run`（205 passed）全绿 | 972d243 |
 | P1 | 未开始 | `crates/server/src/api.rs`、`apps/desktop/src/components/LoadOrderHistoryDialog.svelte` | `crates/server/tests/api_e2e.rs` | — |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：ADR 草案评审（Proposed）
-- 已完成：现状核查、接口与写回口径设计
-- 下一步：人工确认 D2 默认值 / 保留范围与 D4 恢复语义后改为 Accepted，按 P0 实现
-- 已知坑：备份目录是数据根级共享目录，不按实例分；`troubleshoot` 的备份在另一目录；`max_backups` 现有测试断言默认 3（`crates/server/tests/api_e2e.rs:232`），改默认值需同步修改
+- 当前阶段：P0 已落地（Status: Implemented），P1 未开始
+- 已完成：`backups/mods_config/` 历史列表与恢复接口、`max_backups` 1..=100 / 默认 30、`apply` 与 `restore` 互斥、`LoadOrderHistoryDialog` 与确认恢复流、S0018 规格与用户指南同步
+- 下一步：可选 P1（恢复前差异预览、按实例过滤历史），或按路线图推进 ADR 0037
+- 已知坑：备份目录是数据根级共享目录，不按实例分；`troubleshoot` 的备份在另一目录；本机 `core.autocrlf=true` 会把规格文档检出为 CRLF，`scripts/check-docs.mjs` 按工作区字节计数，S0002 / S0006 已贴近 32 KB 上限（改动后需保持 LF 或把细节放进 S0018）
