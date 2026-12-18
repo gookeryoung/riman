@@ -2585,6 +2585,12 @@ select.settings-input {
   border-color: transparent;
 }
 
+.btn.ghost.active {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
 .btn.danger {
   color: var(--danger);
 }
@@ -5269,6 +5275,63 @@ select.settings-input {
 .badge.link-badge.loose {
   border-style: dashed;
   opacity: 0.75;
+}
+
+.badge.link-badge .link-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+
+/* 联动视图：左侧连线把聚拢后的联动成员关联起来（ADR 0035） */
+.list-viewport.link-view .mod-row {
+  padding-left: 24px;
+}
+
+.list-viewport.link-view .divider-row {
+  padding-left: 26px;
+}
+
+.mod-row .link-rail {
+  position: absolute;
+  left: 7px;
+  top: 0;
+  bottom: -1px;
+  width: 11px;
+  pointer-events: none;
+}
+
+.mod-row .link-rail::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  width: 2px;
+  background: color-mix(in srgb, var(--accent) 72%, transparent);
+}
+
+.mod-row .link-rail.first::before {
+  top: 50%;
+  bottom: 0;
+}
+
+.mod-row .link-rail.middle::before {
+  top: -1px;
+  bottom: 0;
+}
+
+.mod-row .link-rail.last::before {
+  top: -1px;
+  bottom: 50%;
+}
+
+.mod-row .link-rail::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: calc(50% - 1px);
+  width: 8px;
+  height: 2px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--accent) 72%, transparent);
 }
 
 .drag-ghost .drag-link {

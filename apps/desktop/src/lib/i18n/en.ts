@@ -1383,6 +1383,8 @@ export const en: Record<string, string> = {
   "action.undo": "Undo (Ctrl+Z)",
   "action.redo": "Redo (Ctrl+Shift+Z / Ctrl+Y)",
   "mods.tools.section.organize": "Groups & tags",
+  "mods.link_view.action": "Linked view",
+  "mods.link_view.hint": "Linked view: gather linked mods together with connector lines. Display only; the real load order is unchanged.",
   "filter.group": "Group",
   "filter.ungrouped": "Ungrouped",
   "filter.collapse_groups": "Collapse groups",

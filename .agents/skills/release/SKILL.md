@@ -13,8 +13,9 @@ description: 'Use to prepare a riman release: version bump, release notes, artif
 ## 步骤
 
 1. **版本**：`make bump`（默认只升 patch）或 `make bump V=X.Y.Z`；`make version` 校验各落点一致。
-2. **发布说明**：写 `docs/releases/vX.Y.Z.md`，含「包含 / 更新 / 升级说明」三段；
-   升级说明必须写清是否有配置 schema、HTTP API、数据库格式或排序口径的破坏性变更。
+2. **发布说明**：写 `docs/releases/vX.Y.Z.md`，按 `AGENTS.md` §5.6 面向使用者（模板见
+   `docs/releases/README.md` §4）：写清这一版的变化、数据目录 / 配置兼容与回退方式；
+   不写 ADR 编号、分期、门禁、CI 与冒烟过程。
 3. **README**：下载链接指向当前 tag。
 4. **门禁**：`make check` 全绿；改动涉及前端时 `make ui` 通过。
 5. **产物校验**：按 `docs/development.md` 的打包章节 dry-run，确认三个平台产物与签名步骤无误。

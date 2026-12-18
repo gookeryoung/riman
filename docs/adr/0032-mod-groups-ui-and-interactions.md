@@ -24,11 +24,11 @@ ADR 0031 只给了数据与端点；本 ADR 定前端交互。现状证据：
 | D5 | 分组筛选 / 排序 / 折叠 | `ModQuery.group`（组 id 数字、「ungrouped」或 null，默认 null，`encodeModQuery` 写 `group` 参数），`hasActiveFilters` / `countFilters` / `resetFilters` 与 FilterCard chips 同步；FilterCard 新增「分组」行：`未分组` + 各分组单 chips +「管理分组」链接；`SortKey` 增加 `"group"`。**折叠**：`ModListState.collapsedGroups: number[]`（仅未启用列表生效，内存态）；在 FilterCard 分组行每个组 chip 旁放折叠开关（`aria-pressed`），折叠后 `ModList` 用派生 `items` 过滤掉该组成员（虚拟窗口 / 命中测试 / 键盘导航全部基于过滤后的 `items`），列表底部提示「已折叠 N 个分组（M 个模组）」并提供「全部展开」 | 折叠不改服务端查询与分页契约，纯展示层过滤；分组筛选与排序走 ADR 0031 D6 端点 | 把折叠状态写进 settings（无必要持久化）；用分组标题行重写虚拟列表（`windowing.ts` 假定等高行，改动面与回归风险大） | `apps/desktop/src/components/FilterCard.svelte`、`apps/desktop/src/lib/list/ModList.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/lib/api.ts` |
 | D6 | 撤销 / 重做（内存态活动列表） | `ModsStore` 维护 `undoStack` / `redoStack`（各最多 50 步，元素为完整活动列表 id 顺序）：`move` 成功改动活动顺序、`clearActive` 改动时把变更前的全量顺序压入 undo 并清空 redo；`undo()` / `redo()` 调 `setActive` → `dirty = true` → `refreshAll()` → `onChanged`；`loadAll()`（实例切换 / 首屏）清空两栈。窗口级快捷键：`Ctrl/Cmd+Z` 撤销、`Ctrl/Cmd+Shift+Z` 或 `Ctrl+Y` 重做（焦点在 input / textarea / select / contenteditable 时不拦截）；头部出现「撤销 / 重做」小按钮并带 disabled 与 tooltip | 只存 id 数组，快照成本低；与现有「内存态活动列表 + 保存才落盘」模型一致（ADR 0010 I3） | 服务端持久化撤销历史（越权扩大范围，无需求）；基于拖拽逆操作推算（多步与 clearActive 难以还原） | `apps/desktop/src/lib/stores/mods.svelte.ts`、`apps/desktop/src/components/pages/ModsPage.svelte` |
 | D7 | 标签管理（P2） | 新增端点：`GET /api/tags` → `{ items: [{ tag, count }] }`；`POST /api/tags/rename { from, to }` → `{ renamed }`（`to` 规范化为去空白小写，与 `normalize_tags` 一致；`to` 已存在则合并并去重）；`POST /api/tags/delete { tag }` → `{ deleted }`（删 `tags_table` 引用与 `mod_tags` 行）。新增 `TagsDialog.svelte`（入口：FilterCard 标签行「管理标签」链接）：列出标签与计数，可重命名 / 删除，成功后 `mods.refreshAll()` 与重新拉取标签列表 | 避免前端逐模组 `PATCH aux` 循环（N 次请求且中途失败半完成）；标签全局管理需要跨模组事务 | 前端循环调用 `patchModAux`（慢且非原子）；只允许删除不允许重命名（合并标签是常见需求） | `crates/core/src/aux_db/mod.rs`、`crates/server/src/mods_groups.rs`、`apps/desktop/src/components/TagsDialog.svelte`、`apps/desktop/src/components/FilterCard.svelte` |
-| D8 | 与 ADR 0030 分隔线的边界 | 分隔线仍是纯视觉锚点（`ui-prefs` / settings，不进 ModsConfig、不参与成员关系）；分组是成员关系，不在活动列表里重排显示（活动列表严格按加载顺序），分组折叠仅用于未启用列表；两者字段不重叠 | ADR 0030 尚未落地 / 评审，保持其口径不被本需求污染 | 把分隔线改成「无成员分组」（两个概念耦合，ADR 0030 范围膨胀）；活动列表按组折叠显示（显示顺序 ≠ 加载顺序，违反排序可视化与 H7 预期） | `apps/desktop/src/lib/list/ModList.svelte` |
+| D8 | 与 ADR 0030 分隔线的边界 | 分隔线仍是纯视觉锚点（`ui-prefs` / settings，不进 ModsConfig、不参与成员关系）；分组是成员关系，不在活动列表里重排显示（活动列表严格按加载顺序），分组折叠仅用于未启用列表；两者字段不重叠。**例外（ADR 0035）**：用户主动开启的联动视图仅在展示层聚拢联动成员并画连线，默认关闭，不改实际加载顺序 | ADR 0030 尚未落地 / 评审，保持其口径不被本需求污染 | 把分隔线改成「无成员分组」（两个概念耦合，ADR 0030 范围膨胀）；活动列表默认按组 / 按联动重排显示（显示顺序 ≠ 加载顺序，违反排序可视化与 H7 预期） | `apps/desktop/src/lib/list/ModList.svelte` |
 
 ## 不变量
 
-- **I1 活动列表显示顺序 = 加载顺序**：分组 / 折叠不重排活动列表的可见顺序（折叠仅未启用列表）。
+- **I1 活动列表显示顺序 = 加载顺序**：分组 / 折叠不重排活动列表的可见顺序（折叠仅未启用列表）；例外见 ADR 0035：仅用户主动开启的联动视图在展示层聚拢联动成员，默认关闭且不改实际加载顺序。
 - **I2 联动移动的扩展范围**：同一活动列表内拖动扩展到当前活动的联动成员（含筛选隐藏）；跨列表（active↔inactive）移动到联动集两端全部成员并整体进入目标列表；未联动模组保持现有多选语义。
 - **I3 前端不维护「假」分组 / 联动数据**：分组与联动的真值来自 ADR 0031 的端点；前端只在 `groups.svelte.ts` 缓存并在每次写操作后重拉。
 - **I4 官方内容不进组 / 不联动**：前端在发请求前剔除 `source = "expansion"` 的 id；后端仍按 ADR 0031 D5 强校验。
@@ -85,6 +85,6 @@ ADR 0031 只给了数据与端点；本 ADR 定前端交互。现状证据：
 
 - 当前阶段：Implemented，P0 / P1 / P2 均已落地并通过门禁
 - 已完成：D1–D8 与 I1–I6；分组管理对话框、批量工具条（设组 / 设为联动 / 取消联动 / 启停）、分组筛选行与未启用列表折叠、联动块拖动 / 松散徽标 / 聚拢联动组、撤销重做（快捷键与头部按钮）、标签管理对话框
-- 后续调整：页头动作栏「排序」左侧新增「分组与标签」下拉入口（管理分组 / 管理标签），模组行右键菜单新增「管理分组 / 管理标签」；工具菜单与 FilterCard 链接入口保留（S0016 §4）。联动拖动扩展到跨列表整体移动：拖到未活动 / 活动时联动集两端成员一起过去，不再限于活动列表内拖动（D4 / I2）
+- 后续调整：页头动作栏「排序」左侧新增「分组与标签」下拉入口（管理分组 / 管理标签），模组行右键菜单新增「管理分组 / 管理标签」；工具菜单与 FilterCard 链接入口保留（S0016 §4）。联动拖动扩展到跨列表整体移动：拖到未活动 / 活动时联动集两端成员一起过去，不再限于活动列表内拖动（D4 / I2）。后续新增可切换的联动视图与连线，作为 D8 / I1 的展示层例外由 ADR 0035 约束
 - 下一步：无未完成项；若要给活动列表也加折叠或按组重排显示，另起 ADR（ADR 0030 分隔线与 I1 仍有效）
 - 已知坑：折叠过滤后 `ModList` 的虚拟窗口 / 命中 / 键盘统一用派生 `items`；`make ui` 的 svelte-check 要求所有 `ModSummary` 字面量补齐 `group_id` / `link_id`；`ConfirmDialog.svelte` 与对话框同目录，用 `./ConfirmDialog.svelte` 引入

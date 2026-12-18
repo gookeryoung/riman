@@ -533,6 +533,17 @@
         {/if}
       </div>
       <button
+        class="btn ghost"
+        class:active={mods.linkView}
+        title={t("mods.link_view.hint")}
+        aria-label={t("mods.link_view.action")}
+        aria-pressed={mods.linkView}
+        onclick={() => mods.toggleLinkView()}
+      >
+        <Icon name="link" size={15} />
+        <span class="label">{t("mods.link_view.action")}</span>
+      </button>
+      <button
         class="btn"
         title={t("action.sort")}
         aria-label={t("action.sort")}

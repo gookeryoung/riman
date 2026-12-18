@@ -242,6 +242,7 @@ describe("mods.move 联动块移动（ADR 0032 D4）", () => {
     mods.redoStack = [];
     groups.items = [];
     groups.links = [];
+    mods.linkView = false;
   });
 
   function installStub(activeItems: ModSummary[], inactiveItems: ModSummary[] = []) {
@@ -390,5 +391,110 @@ describe("mods.move 联动块移动（ADR 0032 D4）", () => {
     ]);
     expect(mods.canUndo).toBe(true);
     expect(mods.canRedo).toBe(false);
+  });
+});
+
+describe("mods.move 联动视图（ADR 0035）", () => {
+  beforeEach(() => {
+    mods.active.items = [];
+    mods.inactive.items = [];
+    mods.details = {};
+    mods.active.query = defaultQuery("active");
+    mods.inactive.query = defaultQuery("inactive");
+    mods.dirty = false;
+    mods.undoStack = [];
+    mods.redoStack = [];
+    mods.linkView = false;
+    groups.items = [];
+    groups.links = [];
+  });
+
+  afterEach(() => {
+    mods.linkView = false;
+  });
+
+  function installStub(activeItems: ModSummary[], inactiveItems: ModSummary[] = []) {
+    const setCalls: string[][] = [];
+    let active = [...activeItems];
+    let inactive = [...inactiveItems];
+    setApiClient({
+      listMods: async (query: { list?: string }) => {
+        const items = query.list === "active" ? active : inactive;
+        return { total: items.length, offset: 0, limit: 10_000, items };
+      },
+      setActive: async (ids: string[]) => {
+        setCalls.push([...ids]);
+        inactive = active.filter((item) => !ids.includes(item.id));
+        active = ids.map((id) => active.find((item) => item.id === id) ?? summary(id));
+        return { ok: true };
+      },
+      listGroups: async () => ({ items: [] }),
+      getModLinks: async () => ({ items: [] }),
+      getModDividers: async () => ({ items: [] }),
+    } as unknown as ApiClient);
+    return { setCalls };
+  }
+
+  it("按展示顺序拖动联动块到末尾，提交真实顺序并保持块内顺序", async () => {
+    const a = { ...summary("a"), link_id: 1 };
+    const b = { ...summary("b"), link_id: 1 };
+    const x = summary("x");
+    const y = summary("y");
+    const stub = installStub([a, x, b, y]);
+    mods.active.items = [a, x, b, y];
+    groups.links = [{ link_id: 1, ids: ["a", "b"] }];
+    mods.linkView = true;
+
+    await mods.move({ ids: ["a"], source: "active", target: { list: "active", index: 3 } });
+
+    expect(stub.setCalls).toEqual([["x", "y", "a", "b"]]);
+    expect(mods.active.items.map((item) => item.id)).toEqual(["x", "y", "a", "b"]);
+  });
+
+  it("把分散的联动块拖到未联动项之前会吸附到锚点并聚合成连续块", async () => {
+    const a = { ...summary("a"), link_id: 1 };
+    const b = { ...summary("b"), link_id: 1 };
+    const x = summary("x");
+    const y = summary("y");
+    const stub = installStub([a, x, b, y]);
+    mods.active.items = [a, x, b, y];
+    groups.links = [{ link_id: 1, ids: ["a", "b"] }];
+    mods.linkView = true;
+
+    await mods.move({ ids: ["a"], source: "active", target: { list: "active", index: 1 } });
+
+    expect(stub.setCalls).toEqual([["a", "b", "x", "y"]]);
+  });
+
+  it("联动视图下拖动未联动项按展示位置落点", async () => {
+    const a = { ...summary("a"), link_id: 1 };
+    const b = { ...summary("b"), link_id: 1 };
+    const x = summary("x");
+    const y = summary("y");
+    const stub = installStub([a, x, b, y]);
+    mods.active.items = [a, x, b, y];
+    groups.links = [{ link_id: 1, ids: ["a", "b"] }];
+    mods.linkView = true;
+
+    await mods.move({ ids: ["x"], source: "active", target: { list: "active", index: 0 } });
+
+    expect(stub.setCalls).toEqual([["x", "a", "b", "y"]]);
+  });
+
+  it("从未活动拖入活动列表时按联动视图的展示块锚点插入", async () => {
+    const a = { ...summary("a"), link_id: 1, active: true };
+    const b = { ...summary("b"), link_id: 1, active: true };
+    const x = summary("x");
+    const y = summary("y");
+    const stub = installStub([x, a, y], [b, summary("z")]);
+    mods.active.items = [x, a, y];
+    mods.inactive.items = [b, summary("z")];
+    groups.links = [{ link_id: 1, ids: ["a", "b"] }];
+    mods.linkView = true;
+
+    await mods.move({ ids: ["b"], source: "inactive", target: { list: "active", index: 2 } });
+
+    expect(stub.setCalls).toEqual([["x", "b", "a", "y"]]);
+    expect(mods.active.items.map((item) => item.id)).toEqual(["x", "b", "a", "y"]);
   });
 });

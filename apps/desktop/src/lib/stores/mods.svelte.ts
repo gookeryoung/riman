@@ -5,6 +5,7 @@ import { errorMessage } from "../errors";
 import { t } from "../i18n/index.svelte";
 import type { DropPayload } from "../dnd/session";
 import { insertAt, moveWithin, removeIds } from "../dnd/session";
+import { groupLinkedItems, resolveDisplayAnchor } from "../list/linkedView";
 import {
   ALL_SOURCES,
   type ListId,
@@ -196,6 +197,8 @@ export class ModsStore {
   knownTags = $state<string[]>([]);
   /** 顶栏全局搜索作用域（只存内存）；默认「全部」：同时过滤活动与未活动列表。 */
   searchScope = $state<SearchScope>("all");
+  /** 可切换的联动视图（仅内存态，ADR 0035）：列表按联动集聚拢展示并画连线，不改实际加载顺序。 */
+  linkView = $state(false);
   /** 内存里的活动列表或顺序已偏离磁盘上的 ModsConfig.xml；保存成功后清零（ADR 0010 I3）。 */
   dirty = $state(false);
   /** 活动列表分隔线（settings.json 的 active_mods_dividers，独立于 ModsConfig）。 */
@@ -221,6 +224,10 @@ export class ModsStore {
 
   get canRedo(): boolean {
     return this.redoStack.length > 0;
+  }
+
+  toggleLinkView(): void {
+    this.linkView = !this.linkView;
   }
 
   private pushUndo(previous: readonly string[]): void {
@@ -651,6 +658,28 @@ export class ModsStore {
       }
     }
 
+    // 联动视图下展示顺序按联动块聚合；拖动 / 跨列表插入时按展示顺序保持块内成员的相对顺序。
+    if (this.linkView && ids.length > 1) {
+      const rank = new Map<string, number>();
+      let order = 0;
+      if (sameList && payload.source === "active" && activeAll) {
+        for (const item of groupLinkedItems(activeAll)) rank.set(item.id, order++);
+      } else if (!sameList && payload.target.list === "active") {
+        for (const item of groupLinkedItems(sourceState.items)) rank.set(item.id, order++);
+        for (const item of groupLinkedItems(this.active.items)) {
+          if (!rank.has(item.id)) rank.set(item.id, order++);
+        }
+      }
+      if (rank.size > 0) {
+        const fallback = new Map(ids.map((id, index) => [id, index]));
+        ids = [...ids].sort((a, b) => {
+          const ra = rank.get(a) ?? Number.MAX_SAFE_INTEGER;
+          const rb = rank.get(b) ?? Number.MAX_SAFE_INTEGER;
+          return ra !== rb ? ra - rb : (fallback.get(a) ?? 0) - (fallback.get(b) ?? 0);
+        });
+      }
+    }
+
     const activeSet = new Set(previous ?? []);
     const summaryById = new Map<string, ModSummary>();
     for (const item of targetState.items) summaryById.set(item.id, item);
@@ -660,29 +689,62 @@ export class ModsStore {
       for (const [id, item] of crossListById) summaryById.set(id, item);
     }
 
-    let targetInsertIndex = payload.target.index;
-    let crossListAnchorId: string | null = null;
-    if (!sameList && payload.target.list === "active") {
-      // 跨列表拖入活动列表：跳过已被并入联动块、原本就在活动列表里的成员，找到真正的插入锚点。
-      let scan = payload.target.index;
-      while (scan < targetState.items.length) {
-        const candidate = targetState.items[scan];
-        if (!candidate) break;
-        if (!ids.includes(candidate.id)) {
-          crossListAnchorId = candidate.id;
-          break;
+    const linked = this.linkView;
+    const expandedSet = new Set(ids);
+    let displayAnchorId: string | null = null;
+    let displayRestIndex: number | null = null;
+    let activeAnchorId: string | null = null;
+    let activeInsertIndex = payload.target.index;
+
+    if (sameList && linked) {
+      displayAnchorId = resolveDisplayAnchor(
+        groupLinkedItems(sourceState.items),
+        payload.target.index,
+        expandedSet,
+        new Set(payload.ids),
+      );
+      const rest = removeIds(sourceState.items, ids);
+      const at = displayAnchorId ? rest.findIndex((item) => item.id === displayAnchorId) : -1;
+      displayRestIndex = at >= 0 ? at : rest.length;
+      if (payload.target.list === "active") activeAnchorId = displayAnchorId;
+    } else if (!sameList && payload.target.list === "active") {
+      if (linked) {
+        activeAnchorId = resolveDisplayAnchor(
+          groupLinkedItems(this.active.items),
+          payload.target.index,
+          expandedSet,
+        );
+      } else {
+        // 跨列表拖入活动列表：跳过已被并入联动块、原本就在活动列表里的成员，找到真正的插入锚点。
+        let scan = payload.target.index;
+        while (scan < targetState.items.length) {
+          const candidate = targetState.items[scan];
+          if (!candidate) break;
+          if (!ids.includes(candidate.id)) {
+            activeAnchorId = candidate.id;
+            break;
+          }
+          scan += 1;
         }
-        scan += 1;
       }
-      const restVisible = removeIds(targetState.items, ids);
-      const at = crossListAnchorId
-        ? restVisible.findIndex((item) => item.id === crossListAnchorId)
-        : -1;
-      targetInsertIndex = at >= 0 ? at : restVisible.length;
+      const rest = removeIds(targetState.items, ids);
+      const at = activeAnchorId ? rest.findIndex((item) => item.id === activeAnchorId) : -1;
+      activeInsertIndex = at >= 0 ? at : rest.length;
     }
 
     if (sameList) {
-      sourceState.items = moveWithin(sourceState.items, ids, payload.target.index);
+      if (linked) {
+        const current = sourceState.items;
+        const presentIds = new Set(current.map((item) => item.id));
+        const base = removeIds(current, ids);
+        const moved = ids
+          .filter((id) => presentIds.has(id))
+          .map((id) => summaryById.get(id))
+          .filter((item): item is ModSummary => item !== undefined);
+        sourceState.items = insertAt(base, displayRestIndex ?? base.length, moved);
+      } else {
+        sourceState.items = moveWithin(sourceState.items, ids, payload.target.index);
+      }
     } else if (payload.target.list === "active") {
       const restVisible = removeIds(targetState.items, ids);
       const insertItems = ids
@@ -690,7 +752,7 @@ export class ModsStore {
         .filter((item): item is ModSummary => item !== undefined)
         .map((item) => ({ ...item, active: true }));
       sourceState.items = removeIds(sourceState.items, ids);
-      targetState.items = insertAt(restVisible, targetInsertIndex, insertItems);
+      targetState.items = insertAt(restVisible, activeInsertIndex, insertItems);
     } else {
       const insertItems = ids
         .filter((id) => activeSet.has(id))
@@ -698,7 +760,7 @@ export class ModsStore {
         .filter((item): item is ModSummary => item !== undefined)
         .map((item) => ({ ...item, active: false }));
       sourceState.items = removeIds(sourceState.items, ids);
-      targetState.items = insertAt(targetState.items, targetInsertIndex, insertItems);
+      targetState.items = insertAt(targetState.items, payload.target.index, insertItems);
     }
     for (const id of ids) delete this.details[id];
 
@@ -708,11 +770,17 @@ export class ModsStore {
     }
 
     try {
+      const orderAnchorId =
+        payload.target.list === "active"
+          ? sameList && !linked
+            ? anchorId
+            : activeAnchorId
+          : null;
       const next = this.computeActiveOrder(
         payload,
         previous,
         ids,
-        sameList ? anchorId : crossListAnchorId,
+        orderAnchorId,
         sameList,
       );
       if (!next.changed) {
@@ -745,8 +813,8 @@ export class ModsStore {
     if (payload.target.list !== "active") {
       return { order: base, changed: !sameOrder(previous, base) };
     }
-    if (!sameList) {
-      // 跨列表拖入活动列表：按目标列表（可能带筛选）解析出的锚点插入整块。
+    if (!sameList || this.linkView) {
+      // 跨列表拖入活动列表，或联动视图下按展示块锚点插入整块。
       let index = base.length;
       if (anchorId) {
         const position = base.indexOf(anchorId);

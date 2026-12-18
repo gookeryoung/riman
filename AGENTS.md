@@ -10,6 +10,7 @@
 | 角色操作卡 | `.agents/skills/{plan,implement,review,env,release}/SKILL.md` |
 | 架构全貌 | `docs/specs/0001-architecture.md` |
 | 开发环境与命令 | `docs/development.md` |
+| 安装与使用（面向玩家） | `README.md`、`docs/user-guide.md` |
 | 迁移路线与验收 | `docs/specs/0005-migration-roadmap.md` |
 
 同一规则只在一个文件维护，别处只写摘要 + `H#`；三类文档不混写：**ADR 记决策、规格书记现状、指南记用法**。
@@ -73,7 +74,7 @@ riman 是 RimWorld 的跨平台模组管理器。本仓库采用 **Rust + Tauri 
 | `apps/desktop` | Svelte 5 + TS + Vite 界面 | 不引入 UI 框架/组件库（H2）；不进运行时 Node |
 | `apps/desktop/src-tauri` | Tauri 壳 | 独立 Cargo 项目（建 workspace 时 exclude），只做窗口、IPC 与更新 |
 | `scripts/` | 门禁与构建工具 | 不削弱校验；dry-run 友好 |
-| `docs/` | 方案、约束、决策、规格 | 中文；不编造未验证的基准 |
+| `docs/` | 用户文档与工程文档（分工见 §5.6） | 中文；面向读者；不编造未验证的基准 |
 | `packaging/` | 随包脚本与安装器资产 | 终端用户执行，勿并入 `scripts/` |
 
 ---
@@ -114,6 +115,13 @@ riman 是 RimWorld 的跨平台模组管理器。本仓库采用 **Rust + Tauri 
 
 - 不提交密钥 / 令牌 / 个人路径（H13）；日志与错误不含 API key、token、模组描述正文（H12）。
 - 本地服务默认只绑 `127.0.0.1`（H11）；不新增遥测、上报、远程配置。
+
+### 5.6 文档面向读者
+
+- **用户文档**（`README.md`、`docs/user-guide.md`、发布说明）面向 RimWorld 玩家：只写是什么、能做什么、怎么安装与使用、已知问题、兼容与迁移、许可。
+- 用户文档**不写开发过程**：阶段 / 分期（P0–P5）、ADR / S / H 编号、提交哈希、crate 与源文件路径、`make` / `cargo` / `npm` 等命令、CI / 门禁 / 冒烟 / 基准记录、内部端点与配置字段名。
+- **工程文档**（`docs/adr/`、`docs/specs/`、`docs/development.md`、`docs/CONSTRAINTS.md`、`docs/benchmarks/`、`docs/releases/README.md`、`smoke-*.md`）承载决策、规格、验证与发布流程；历史发布说明与冒烟记录是快照，不改写（ADR 0033 D7）。
+- 写用户文档前先问：读者是玩家而不是本仓开发者；这句话能帮玩家用起来或做决定吗？不能就删。
 
 ---
 
@@ -180,7 +188,7 @@ riman 是 RimWorld 的跨平台模组管理器。本仓库采用 **Rust + Tauri 
 - [ ] 按 §3.2 跑到对应级别全绿；
 - [ ] 新增行为有对应测试，或说明为何无法自动化（H14 / H15）；
 - [ ] 改动已提交，或命中 §6.2 例外且写明原因；
-- [ ] 用户可见变化已更新 `README.md` / `docs/`；改对外格式 / 端点 / 目录 / 阈值时同轮同步规格书；S2 已回填 ADR 落地状态；
+- [ ] 用户可见变化已更新 `README.md` / `docs/user-guide.md`（面向使用者，§5.6）；改对外格式 / 端点 / 目录 / 阈值时同轮同步规格书；S2 已回填 ADR 落地状态；
 - [ ] 汇报含真实命令与结果，失败项明确标注。
 
 ## 11. 环境与配置

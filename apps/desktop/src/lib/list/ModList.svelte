@@ -5,6 +5,12 @@
   import { t } from "$lib/i18n/index.svelte";
   import { activeDisplayRows, type ActiveDisplayRow } from "./dividers";
   import { countSelectedIssues } from "./issues";
+  import {
+    groupLinkedItems,
+    linkBlockLastIds,
+    linkRailMap,
+    type LinkRailPosition,
+  } from "./linkedView";
   import { computeWindow, DEFAULT_ROW_HEIGHT, maxScrollTop } from "./windowing";
   import ModRow from "./ModRow.svelte";
   import Icon from "$lib/ui/Icon.svelte";
@@ -85,13 +91,26 @@
       : [],
   );
   const hiddenByCollapse = $derived(listState.items.length - items.length);
-  const selectedItems = $derived(
-    selectionInList ? items.filter((item) => selection.has(item.id)) : [],
+  const viewItems = $derived(mods.linkView ? groupLinkedItems(items) : items);
+  const linkRails = $derived(
+    mods.linkView ? linkRailMap(viewItems) : new Map<string, LinkRailPosition>(),
   );
-  // 联动集在活动列表里的成员不连续（且未开筛选）时显示为松散联动（ADR 0032 D4）。
+  const displayDividers = $derived.by(() => {
+    if (!mods.linkView || mods.dividers.length === 0) return mods.dividers;
+    const lastByMod = linkBlockLastIds(viewItems);
+    return mods.dividers.map((divider) => {
+      if (divider.after === null) return divider;
+      const last = lastByMod.get(divider.after);
+      return last && last !== divider.after ? { ...divider, after: last } : divider;
+    });
+  });
+  const selectedItems = $derived(
+    selectionInList ? viewItems.filter((item) => selection.has(item.id)) : [],
+  );
+  // 联动集在活动列表里的成员不连续（且未开筛选、未开联动视图）时显示为松散联动（ADR 0032 D4）。
   const looseLinkIds = $derived.by<Set<number>>(() => {
     const out = new Set<number>();
-    if (list !== "active" || hasActiveFilters(listState.query)) return out;
+    if (list !== "active" || mods.linkView || hasActiveFilters(listState.query)) return out;
     const spans = new Map<number, { count: number; first: number; last: number }>();
     items.forEach((item, index) => {
       if (item.link_id === null) return;
@@ -122,7 +141,7 @@
   const menuMod = $derived.by(() => {
     if (!menu) return null;
     const id = menu.id;
-    return items.find((item) => item.id === id) ?? null;
+    return viewItems.find((item) => item.id === id) ?? null;
   });
   let draggingDividerId = $state<string | null>(null);
   let editingDividerId = $state<string | null>(null);
@@ -150,8 +169,8 @@
 
   const displayRows: ActiveDisplayRow[] = $derived(
     list === "active"
-      ? activeDisplayRows(items, mods.dividers)
-      : items.map((mod, index) => ({ kind: "mod", mod, index })),
+      ? activeDisplayRows(viewItems, displayDividers)
+      : viewItems.map((mod, index) => ({ kind: "mod", mod, index })),
   );
   const win = $derived(
     computeWindow({
@@ -167,10 +186,10 @@
   );
   const dropDisplayIndex = $derived.by(() => {
     if (dropIndex === null) return null;
-    if (list !== "active" || mods.dividers.length === 0) return dropIndex;
+    if (list !== "active" || displayDividers.length === 0) return dropIndex;
     const at = displayRows.findIndex((row) => row.kind === "mod" && row.index === dropIndex);
     if (at >= 0) return at;
-    return dropIndex >= items.length ? displayRows.length : null;
+    return dropIndex >= viewItems.length ? displayRows.length : null;
   });
   const filterCount = $derived(countFilters(listState.query));
 
@@ -203,7 +222,7 @@
   });
 
   $effect(() => {
-    if (selection.list === list) selection.prune(items);
+    if (selection.list === list) selection.prune(viewItems);
   });
 
   $effect(() => {
@@ -232,13 +251,13 @@
     if (!hit) return;
     const target = event.target;
     if (target instanceof Element && target.closest("button, a, input, select, textarea")) return;
-    const mod = items[hit.index];
+    const mod = viewItems[hit.index];
     if (!mod) return;
 
     const additive = event.shiftKey || event.metaKey || event.ctrlKey;
     onfocuslist?.();
     if (!(selection.list === list && selection.has(mod.id)) || additive) {
-      selection.click(list, mod.id, items, {
+      selection.click(list, mod.id, viewItems, {
         shift: event.shiftKey,
         meta: event.metaKey || event.ctrlKey,
       });
@@ -248,10 +267,10 @@
     if (additive) return;
     const ids =
       selection.list === list
-        ? items.filter((item) => selection.has(item.id)).map((item) => item.id)
+        ? viewItems.filter((item) => selection.has(item.id)).map((item) => item.id)
         : [mod.id];
     const indices = ids
-      .map((id) => items.findIndex((item) => item.id === id))
+      .map((id) => viewItems.findIndex((item) => item.id === id))
       .filter((index) => index >= 0);
     drag.begin({
       pointerId: event.pointerId,
@@ -271,7 +290,7 @@
     event.preventDefault();
     const hit = hitFromEvent(event);
     if (!hit) return;
-    const mod = items[hit.index];
+    const mod = viewItems[hit.index];
     if (!mod) return;
     selection.selectOnly(list, mod.id);
     void mods.select(mod.id);
@@ -454,32 +473,32 @@
 
   function handleKeyDown(event: KeyboardEvent): void {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
-    if (items.length === 0) return;
+    if (viewItems.length === 0) return;
 
     const current =
       selection.list === list && selection.anchor
-        ? items.findIndex((item) => item.id === selection.anchor)
+        ? viewItems.findIndex((item) => item.id === selection.anchor)
         : -1;
 
     const modifier = event.ctrlKey || event.metaKey;
     if (modifier && event.key.toLowerCase() === "a") {
       event.preventDefault();
-      selection.selectAll(list, items);
+      selection.selectAll(list, viewItems);
       return;
     }
 
     if (event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       event.preventDefault();
       if (selection.list !== list || selection.count === 0) return;
-      const selected = items.filter((item) => selection.has(item.id));
+      const selected = viewItems.filter((item) => selection.has(item.id));
       const firstId = selected[0]?.id;
       const lastId = selected.at(-1)?.id;
       if (!firstId || !lastId) return;
-      const first = items.findIndex((item) => item.id === firstId);
-      const last = items.findIndex((item) => item.id === lastId);
+      const first = viewItems.findIndex((item) => item.id === firstId);
+      const last = viewItems.findIndex((item) => item.id === lastId);
       if (first < 0 || last < 0) return;
       if (event.key === "ArrowUp" && first === 0) return;
-      if (event.key === "ArrowDown" && last === items.length - 1) return;
+      if (event.key === "ArrowDown" && last === viewItems.length - 1) return;
       const targetIndex = event.key === "ArrowUp" ? first - 1 : last + 2;
       const ids = selected.map((item) => item.id);
       void mods.move({ ids, source: list, target: { list, index: targetIndex } });
@@ -488,13 +507,13 @@
 
     if (event.key === " ") {
       event.preventDefault();
-      const item = items[current];
+      const item = viewItems[current];
       if (item) void mods.toggleActive(item.id);
       return;
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      const item = items[current];
+      const item = viewItems[current];
       if (item) {
         void mods.select(item.id);
         onrequestdetail?.();
@@ -503,15 +522,15 @@
     }
 
     let next = current;
-    if (event.key === "ArrowDown") next = Math.min(items.length - 1, current + 1);
+    if (event.key === "ArrowDown") next = Math.min(viewItems.length - 1, current + 1);
     else if (event.key === "ArrowUp") next = Math.max(0, current - 1);
     else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = items.length - 1;
+    else if (event.key === "End") next = viewItems.length - 1;
     else return;
 
     event.preventDefault();
     if (next < 0) next = 0;
-    const item = items[next];
+    const item = viewItems[next];
     if (!item) return;
     selection.selectOnly(list, item.id);
     void mods.select(item.id);
@@ -782,7 +801,8 @@
     bind:this={viewport}
     data-list-viewport
     data-list={list}
-    data-count={items.length}
+    data-count={viewItems.length}
+    class:link-view={mods.linkView}
     role="listbox"
     aria-multiselectable="true"
     aria-label={t(list === "active" ? "list.active" : "list.inactive", { count: listState.total })}
@@ -807,7 +827,9 @@
                 showTags={listState.showTags}
                 {showKind}
                 colorBackground={settings.data.color_background_instead_of_text_toggle}
-                loose={row.mod.link_id !== null && looseLinkIds.has(row.mod.link_id)}
+                loose={!mods.linkView && row.mod.link_id !== null && looseLinkIds.has(row.mod.link_id)}
+                rail={linkRails.get(row.mod.id) ?? null}
+                linkedView={mods.linkView}
               />
             {:else}
               <div
@@ -908,7 +930,7 @@
       <div class="list-state">
         {hasActiveFilters(listState.query) ? t("list.empty") : t("list.empty_plain")}
       </div>
-    {:else if items.length === 0 && hiddenByCollapse > 0}
+    {:else if viewItems.length === 0 && hiddenByCollapse > 0}
       <div class="list-state">{t("list.collapsed_all")}</div>
     {/if}
   </div>

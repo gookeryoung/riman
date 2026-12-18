@@ -1,73 +1,59 @@
-# riman（Rust + Tauri）
+# riman
 
-RimWorld跨平台模组管理器。
+riman 是 RimWorld 的跨平台模组管理器，支持 Windows 与 Linux。它把模组扫描、启用停用、排序、检查与游戏配置写回集中在一个桌面应用里完成。
 
-当前仓库已完成 P0–P4 代码主体（Rust 工作区、内嵌 HTTP 面、Svelte 5 界面与 Tauri 2 壳都已落地），
-P5 正在收口（实例生命周期、设置扩面与模组分组见 ADR 0030–0032）。设计目标是
-**行为稳定 + 分发变轻 + 领域可测**：排序规则与数据库格式保持既有契约，旧版数据通过迁移向导沿用，
-不需要重新配置。
+## 能做什么
 
-## 下载
+- **模组管理**：扫描本地模组、Steam 创意工坊、SteamCMD、Git 与官方内容；在「活动 / 未活动」两栏间拖拽启用或禁用，支持搜索、筛选、分组、联动、标签、颜色标记与备注。
+- **排序与检查**：按社区规则与用户规则做拓扑排序或字母排序，支持置顶、置底、前后加载与互不兼容等规则；排序后给出警告，并可对全部模组做一次检查（版本兼容、依赖、冲突、加载顺序、完整性、重复、配置与环境）。
+- **安全写回**：按当前实例的 `ModsConfig.xml` 还原激活列表；保存前自动生成备份，写回时保持文件格式、编码与未知字段不变。
+- **规则与数据库**：内置规则编辑器，可按模组编辑用户规则；数据库页可查看并更新 Steam Workshop、社区规则等数据库，也支持数据库构建、比较与合并。
+- **启动与导入导出**：一键启动游戏（可选启动前纹理优化与存档备份）；导入导出 `ModsConfig.xml`、`.rws` 存档与 Rentry 列表，也可从 Steam 合集导入。
+- **模组工具**：安装 ZIP / Git 模组、检查并更新 Workshop 与 Git 模组、删除模组（可选保留或清理贴图）、图片转 DDS、TODDS 纹理优化，以及日志分析（Player.log、ACF 读取器、文件搜索、问题排查）。
+- **多实例**：为不同存档或整合包维护彼此独立的实例，随时切换，支持克隆、备份与恢复。
 
-当前版本：[v0.1.1](https://cnb.cool/gkzhou/riman/-/releases/tag/v0.1.1)（发布说明见 [docs/releases/v0.1.1.md](docs/releases/v0.1.1.md)）。
-v0.1.1 是更名前发布的最后一个版本，各平台产物仍使用当时的名称，可在发布页获取；
-自下一版本起产物统一命名为 `riman-<版本>-…`（ADR 0033）。
+## 下载与安装
 
-## 先读哪几份
+当前版本：[v0.1.1](https://cnb.cool/gkzhou/riman/-/releases/tag/v0.1.1)（[发布说明](docs/releases/v0.1.1.md)）
 
-| 想了解 | 读这里 |
-|---|---|
-| 工作规则与定级流程 | `AGENTS.md` |
-| 为什么这么设计 | `docs/adr/`（0001–0033） |
-| 现在的格式 / 字段 / 阈值 | `docs/specs/`（S0001–S0017） |
-| 怎么跑起来 | `docs/development.md` |
-| 迁移阶段与验收 | `docs/specs/0005-migration-roadmap.md` |
+- **Windows**：`-setup.exe` 是安装版，需要管理员权限；`-portable.zip` 是便携版，解压到任意目录即可运行，删除解压目录即卸载。Windows 10/11 需要 WebView2（系统通常已自带）。
+- **Linux**：提供 AppImage 与 deb，运行需要系统已安装 WebKitGTK。
 
-## 快速开始
+> v0.1.1 是更名前发布的最后一个版本：安装包、应用名与可执行文件仍为 RimSort，默认数据目录为 `%USERPROFILE%\.rimsort-rs`（Linux `~/.rimsort-rs`）。自下一版本起统一更名为 riman（可执行文件 `riman-desktop.exe`），默认数据目录改为 `%USERPROFILE%\.riman`（Linux `~/.riman`）。从旧版升级时，首次启动会检测旧数据并提供迁移向导。
 
-```bash
-make doctor        # 工具链体检
-make preflight     # 开工体检（环境 + 脏工作区 + 快速门禁）
-make check         # 完整门禁（含测试，P0 起生效）
-```
+## 快速上手
 
-前端（演示数据，不需要 server）：
+1. 启动应用。首次运行会自动探测 RimWorld 的游戏目录、配置目录与模组目录；探测不到时，到「设置 → RimWorld 路径」手动填写或点「自动探测」。
+2. 进入「模组」页：拖动调整顺序，或在活动 / 未活动两栏间拖拽启用、禁用；顶部可搜索、筛选，并可切换显示排序方式。
+3. 点「检查」查看版本兼容、依赖与加载顺序等问题；点「排序」按规则自动排序。
+4. 确认无误后点「保存」写回 `ModsConfig.xml`（保存前会自动备份）；点「运行」启动游戏。
 
-```bash
-cd apps/desktop
-npm install
-npm run dev
-# 打开 http://localhost:1420/?mock=1
-```
+完整说明见 [使用指南](docs/user-guide.md)。
 
-## 结构
+## 数据放在哪里
 
-| 路径 | 内容 |
-|---|---|
-| `crates/core` | 领域层：模组、XML、排序、数据库、配置、路径 |
-| `crates/integrations` | Steam / SteamCMD / ACF、GitHub、git、TODDS |
-| `crates/server` | 本地 HTTP + SSE（只绑回环） |
-| `crates/cli` | `riman` 命令行 |
-| `apps/desktop` | Svelte 5 界面 + Tauri 2 壳 |
-| `docs` | ADR、规格书、指南 |
+设置、模组列表、数据库、备份与实例工作空间默认存放在：
 
-## 状态
+- Windows：`%USERPROFILE%\.riman`
+- Linux：`~/.riman`
 
-| 项 | 状态 |
-|---|---|
-| agent 规则与角色卡 | 已迁移 |
-| 工程门禁（文档 / 约束 / ADR / 依赖方向 / fmt / clippy） | 已就位 |
-| 架构与迁移决策 | ADR 0002 / 0006 已实现；ADR 0001 落地 P0–P2（P3 起步）、ADR 0004 / 0007 / 0008 已接受并落地 P0–P2；ADR 0005 已实现（P0/P1/P2 全部落地）；ADR 0003 已接受；ADR 0009 已接受，P0 / P2 已落地、P1 在 Windows 上实证（Linux 待首个 tag）；ADR 0011 / 0012 / 0013 已接受，ADR 0012 的 P0（排序 / 扫描选项、排序警告、aux 编辑）与 P1（启动 / 备份 / 导入导出 / 设置分组）已落地，ADR 0013 的 P0（排序警告仅覆盖活动模组、`GET /api/check` 全量模组检查与界面检查按钮）已落地 |
-| 交付与发布 | 版本单一来源（`VERSION`）+ Windows / Linux 打包脚本 + tag 触发的 `release.yml`；v0.1.0 实测 Windows NSIS 5.3 MB / 便携 zip 7.2 MB、Linux deb 7.26 MB；性能基准与 20% 回归门禁（`make bench-check`）；冒烟清单与灰度 / 回退流程见 `docs/releases/`，首个版本说明见 [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md)（Windows 冒烟记录见 `docs/releases/smoke-2026-12-16-windows.md`） |
-| Rust 工作区 | P0–P2 已落地（core 读取链 + ModsConfig 保真写回 + server 回环面/排序任务/SSE/五库 `/api/dbs`/`/api/rules` 读写/`/api/logs/player` 日志分析/`/api/dbs/update` 本地元数据更新/`/api/sort/apply` + 实例装配 + CLI `serve`/`sort` + Steam WebAPI/ACF/SteamCMD 适配 + Git/GitHub 集成 + 设置读写与 0→1 迁移；ADR 0012 P0 接入 5 个排序 / 扫描设置开关、脱敏排序警告 `Task.detail` 与 `PATCH /api/mods/{id}/aux`；P1 新增 `POST /api/launch`、`POST /api/mods/import` / `GET /api/mods/export`、`max_backups` 轮转与 `clear_moves_dlc` 清除语义；ADR 0013 P0 新增只读 `GET /api/check` 检查活动 + 未活动模组，排序警告仅覆盖活动模组） |
-| 桌面壳与界面 | Svelte 界面 P0/P1/P2 已落地（列表 / 详情 / 拖拽 / 筛选 / 设置 / 规则编辑器 / 数据库 / 日志分析，`?mock=1` 演示）；Tauri 2 壳已建并接实例（读 `settings.json`、扫描内置 DLC（`<game_folder>/Data`）+ 本地 + 创意工坊、按 `ModsConfig.xml` 还原激活顺序，内嵌 server + token 注入）；server 已提供 `/api/rules`、`/api/logs/player` 与 `/api/dbs/update`；排序设置开关、排序警告面板与详情抽屉 aux 元数据编辑已接通；模组页新增「检查」按钮与检查弹窗（依赖 / 不兼容 / 加载顺序 / 循环 / 无效条目 / 重复 packageId）、Run 按钮与「导入 / 导出」弹窗（ModsConfig / `.rws` 导入、导出复制 / 原生保存对话框（默认 `~/.riman/modlists`，浏览器回退下载）、Steam 合集入口），设置页按排序 / 启动 / 备份分组；模组列表头在「已选 N 个」右侧按所选模组汇总显示警告 / 错误数量徽标 |
+旧版本（含 v0.1.x）使用 `~/.rimsort-rs` 或更早的平台数据目录。首次启动如果检测到旧数据目录，会提供迁移向导：可完整迁移（推荐）、仅迁移配置，或全新开始。迁移采用只读复制，不会修改或删除旧目录。也可以用环境变量 `RIMAN_HOME` 指定其他数据目录。
 
-## 兼容与迁移
+## 平台说明
 
-首次启动时如检测到旧版数据目录，会通过迁移向导只读复制到新的默认数据根 `~/.riman`；
-旧目录不被修改或删除，也可以选择全新开始。数据布局与迁移口径见
-[docs/specs/0002-data-layout-and-settings.md](docs/specs/0002-data-layout-and-settings.md)。
+- Windows 安装版默认安装到 `%ProgramFiles%\riman`，需要管理员权限；不想提权时可用便携版。
+- Linux 桌面版不包含 Steam 订阅联动（订阅、取消订阅、重新订阅仅在 Windows 桌面版可用）；运行需要系统 WebKitGTK。
+- 断网时扫描、排序与写回仍可用，在线更新等功能会给出失败提示。
+
+## 已知问题
+
+- Linux 桌面版暂不支持 Steam 订阅联动；最小化 Linux 环境缺少中文字体时，界面中文可能显示为方框。
+- 2000 个模组以上的真实列表排序后在游戏内加载的表现仍在验证中；首次对大规模列表排序前，请确认自动备份已生成。
+
+## 参与开发
+
+构建、测试与工程文档入口见 [docs/development.md](docs/development.md)。
 
 ## 许可
 
-GPL-3.0，全文见 `LICENSE.md`。
+GPL-3.0，全文见 [LICENSE.md](LICENSE.md)。

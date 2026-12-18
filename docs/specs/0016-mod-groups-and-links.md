@@ -2,8 +2,8 @@
 
 规格编号：S0016
 来源代码：`crates/core/src/aux_db/mod.rs`、`crates/server/src/mods_groups.rs`、`crates/server/src/mods_view.rs`、`crates/server/src/api.rs`、`apps/desktop/src/lib/stores/groups.svelte.ts`、`apps/desktop/src/components/GroupsDialog.svelte`
-最后核对：2026-12-18（ADR 0031 / ADR 0032）
-相关 ADR：ADR 0031、ADR 0032、ADR 0028
+最后核对：2026-12-18（ADR 0031 / ADR 0032 / ADR 0035）
+相关 ADR：ADR 0031、ADR 0032、ADR 0035、ADR 0028
 相关约束：H3、H4、H5、H7、H8、H9、H10、H12、H14、H18
 
 ## 1. aux.db 新表（Rust 附加，ADR 0031 D2）
@@ -62,7 +62,8 @@
 - `FilterCard.svelte` 新增分组筛选行（未分组 + 各分组单选 chips、切换筛选、未启用列表的折叠开关、`管理分组` 链接）；标签行新增 `管理标签` 链接。
 - `ModsPage.svelte`：页头动作栏在「排序」左侧提供「分组与标签」下拉入口（`管理分组` / `管理标签`）；工具菜单「分组与标签」区与 FilterCard 链接入口保留。
 - `ModList.svelte`：模组行右键菜单新增 `管理分组` / `管理标签` 入口（打开对应对话框）；选区非空时 pane-head 显示批量工具条（设组下拉、设为联动、取消联动、启用、停用）；未启用列表折叠后派生 `items` 过滤并提示已折叠数量。
-- `ModRow.svelte`：联动徽标（松散时带提示）、分组色（无自有色时作行色条回退）。
+- `ModRow.svelte`：联动徽标（松散时带提示）、分组色（无自有色时作行色条回退）；联动视图下联动徽标显示成员数并隐藏松散样式，行左侧按 `first / middle / last` 渲染连线端点。
 - `ModsStore`：`move` 在活动列表内拖动联动成员时扩展到当前活动的联动成员（含筛选隐藏），跨列表（active↔inactive）拖动扩展到联动集两端全部成员并整体进入目标列表（拖到未活动全部停用，拖到活动整块插入活动顺序）；`gatherLink`；`undo` / `redo`（内存态活动顺序，最多 50 步）；`Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl+Y`。
+- 可切换的联动视图（ADR 0035）：`ModsStore.linkView`（默认关闭、仅内存态）由页头「排序」左侧按钮切换；开启后 `ModList` 派生 `viewItems = groupLinkedItems(items)`，把每个联动集的可见成员聚到首个可见成员位置（成员内保序，未联动项沿用当前排序规则），连续且至少 2 行的联动块在行左侧 gutter 画竖向连线与短横刻度，分隔线锚点临时吸附到块尾；关闭后恢复原顺序。展示顺序与底层 `active.items` 解耦：联动视图下拖拽按展示锚点（`resolveDisplayAnchor`）换算后写回真实活动顺序，并保持联动块内顺序。不改写 `ModsConfig.xml`、不调用排序引擎。
 - `TagsDialog.svelte` 与标签端点：`GET /api/tags` → `{ items: [{ tag, count }] }`；`POST /api/tags/rename { from, to }` → `{ renamed }`（`to` 去空白转小写，已存在则合并去重）；`POST /api/tags/delete { tag }` → `{ deleted }`；成功后刷新模组列表并重建 `knownTags`。
 - 后端测试：`crates/core/src/aux_db/mod.rs` 单测（`groups_crud_reorder_and_membership`、`links_merge_unlink_and_singleton_cleanup`、`tags_rename_merge_and_delete`）与 `crates/server/tests/groups_e2e.rs`。

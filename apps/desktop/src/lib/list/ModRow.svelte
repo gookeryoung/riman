@@ -6,6 +6,7 @@
   import type { ModSource, ModSummary } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
   import { hasVersionMismatch } from "./issues";
+  import type { LinkRailPosition } from "./linkedView";
 
   interface Props {
     mod: ModSummary;
@@ -16,9 +17,23 @@
     colorBackground: boolean;
     /** 联动成员在活动列表里不连续（松散联动，ADR 0032 D4）。 */
     loose?: boolean;
+    /** 联动视图下该行在所属联动连线中的位置（ADR 0035）。 */
+    rail?: LinkRailPosition | null;
+    /** 是否处于联动视图（徽标显示成员数）。 */
+    linkedView?: boolean;
   }
 
-  let { mod, index, selected, showTags, showKind, colorBackground, loose = false }: Props = $props();
+  let {
+    mod,
+    index,
+    selected,
+    showTags,
+    showKind,
+    colorBackground,
+    loose = false,
+    rail = null,
+    linkedView = false,
+  }: Props = $props();
 
   const SOURCE_SHORT: Record<ModSource, string> = {
     workshop: "WS",
@@ -84,6 +99,9 @@
   data-index={index}
   title={rowTitle}
 >
+  {#if rail}
+    <span class="link-rail {rail}" aria-hidden="true"></span>
+  {/if}
   {#if color}
     <span class="mod-color" style:background={color}></span>
   {/if}
@@ -109,6 +127,9 @@
         aria-label={t(loose ? "list.link_loose" : "list.link_badge", { count: linkCount })}
       >
         <Icon name="layers" size={11} />
+        {#if linkedView}
+          <span class="link-count">{linkCount}</span>
+        {/if}
       </span>
     {/if}
     {#if mod.todds_converted}

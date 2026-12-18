@@ -185,6 +185,26 @@ mod tests {
         dir
     }
 
+    // 固定目录的修改时间；写入目录内容会刷新 mtime，测试旧备份前先设回过去。
+    fn set_dir_mtime(dir: &Path, time: SystemTime) {
+        #[cfg(windows)]
+        let file = {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+            // Windows 打开目录句柄需要 FILE_FLAG_BACKUP_SEMANTICS。
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            fs::File::options()
+                .access_mode(FILE_WRITE_ATTRIBUTES)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(dir)
+        };
+        #[cfg(not(windows))]
+        let file = fs::File::open(dir);
+        file.expect("打开备份目录")
+            .set_modified(time)
+            .expect("设目录修改时间");
+    }
+
     #[test]
     fn timestamp_is_utc_readable() {
         assert_eq!(timestamp_name(UNIX_EPOCH), "1970-01-01_00-00-00");
@@ -208,6 +228,15 @@ mod tests {
         fs::create_dir_all(&old_a).expect("建旧备份 1");
         fs::create_dir_all(&old_b).expect("建旧备份 2");
         fs::write(old_a.join("stale.rws"), b"old").expect("写旧备份内容");
+        // 写文件会把 old_a 的目录 mtime 刷成现在；按时间戳把两份旧备份固定到过去。
+        set_dir_mtime(
+            &old_a,
+            UNIX_EPOCH + std::time::Duration::from_secs(1_577_836_800),
+        );
+        set_dir_mtime(
+            &old_b,
+            UNIX_EPOCH + std::time::Duration::from_secs(1_577_923_200),
+        );
 
         let backup = backup_saves(&saves, &backup_root, 2)
             .expect("备份应成功")

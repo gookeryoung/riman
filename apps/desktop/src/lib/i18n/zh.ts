@@ -33,6 +33,8 @@ export const zh: Record<string, string> = {
   "mods.tools.section.list": "列表",
   "mods.tools.section.tools": "模组工具",
   "mods.tools.section.danger": "危险操作",
+  "mods.link_view.action": "联动视图",
+  "mods.link_view.hint": "联动视图：把联动成员聚拢显示并用连线标出；只改变展示顺序，不改动实际加载顺序",
 
   "list.all": "全部 [{count}]",
   "list.active": "活动 [{count}]",
