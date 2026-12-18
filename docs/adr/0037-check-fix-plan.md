@@ -98,7 +98,7 @@ Related: `crates/core/src/check.rs`、`crates/core/src/sort/mod.rs`、`crates/se
 | 期 | 内容 | 风险 |
 |---|---|---|
 | **P0** | `fix_plan` 领域模块、`POST /api/check/fix-plan`、`CheckDialog` 预览 / 应用 / 复查、i18n 与规格同步 | 中：算法需覆盖依赖闭包与排序契约的交互 |
-| **P1** | 动作可勾选（只应用部分动作）；按检查类别开关自动修复范围；列表行内问题徽标复用同一 `after` 数据 | 中：需要重新计算部分计划与保持确定性 |
+| **P1** | 动作可勾选（只应用部分动作）；按检查类别开关自动修复范围（列表行内徽标与关系高亮由 ADR 0040 承接） | 中：需要重新计算部分计划与保持确定性 |
 
 ## 后果
 
@@ -117,5 +117,5 @@ Related: `crates/core/src/check.rs`、`crates/core/src/sort/mod.rs`、`crates/se
 
 - 当前阶段：0.2 阶段 F2 P0 已落地（`5c53aaf`；S0019 已新增，S0006 / S0001 与用户指南已同步）
 - 已完成：`fix_plan` 领域模块与单测、`POST /api/check/fix-plan` 与 HTTP E2E、`CheckDialog` 预览 / 应用并复查、`ModsStore.applyFixPlan` 单步撤销与 `dirty`、mock 与 i18n
-- 下一步：按路线图推进 ADR 0038 P0（崩溃排查 v1）；ADR 0037 P1（动作可勾选、按类别开关、行内徽标）待后续排期
+- 下一步：ADR 0037 P1（动作可勾选、按类别开关）待后续排期；列表内诊断与关系高亮由 ADR 0040 承接
 - 已知坑：`check.rs` 的 `installed_match` / `satisfied_in` 已提升为 `pub(crate)`；`S0006` 体积贴近 32 KB，后续端点细节优先写入独立规格；`after` 的 `config_issues` 仍来自磁盘配置，不随内存修复变化
