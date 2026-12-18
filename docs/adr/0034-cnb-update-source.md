@@ -123,8 +123,8 @@ Status: Implemented
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 已落地 | `crates/integrations/src/cnb.rs`、`crates/integrations/src/update.rs`、`crates/server/src/github.rs`、`crates/server/src/app_update.rs`、`crates/server/src/state.rs` | `crates/integrations/src/cnb.rs`、`crates/integrations/tests/cnb_mock.rs`、`crates/server/tests/api_e2e.rs` | 待回填 |
-| P1 | 已落地 | `docs/adr/0034-cnb-update-source.md`、`docs/specs/0013-app-update.md`、`docs/specs/0007-http-api-integrations.md`、`docs/adr/0033-rename-to-riman.md`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `make check-fast`、`make check` | 待回填 |
+| P0 | 已落地 | `crates/integrations/src/cnb.rs`、`crates/integrations/src/update.rs`、`crates/server/src/github.rs`、`crates/server/src/app_update.rs`、`crates/server/src/state.rs` | `crates/integrations/src/cnb.rs`、`crates/integrations/tests/cnb_mock.rs`、`crates/server/tests/api_e2e.rs` | 1e875b3 |
+| P1 | 已落地 | `docs/adr/0034-cnb-update-source.md`、`docs/specs/0013-app-update.md`、`docs/specs/0007-http-api-integrations.md`、`docs/adr/0033-rename-to-riman.md`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `make check-fast`、`make check` | 1e875b3 |
 
 ## 交接（会话结束更新）
 
