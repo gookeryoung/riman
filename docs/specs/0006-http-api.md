@@ -14,6 +14,8 @@
 | GET | `/api/bootstrap` | 启动摘要（设置/实例/计数/库） |
 | GET | `/api/mods` | 模组列表（支持过滤/排序/分页参数） |
 | GET | `/api/mods/{path_hash}` | 单个模组详情 |
+| GET | `/api/mods/diagnostics` | 诊断标记 |
+| GET | `/api/mods/relations` | 关系集合 |
 | PATCH | `/api/mods/{path_hash}/aux` | 编辑模组辅助元数据（颜色/标签/备注/忽略警告） |
 | POST | `/api/mods/delete` | 批量删除（S0009） |
 | POST | `/api/mods/install-zip` | ZIP 下载安装（ADR 0022） |
@@ -102,6 +104,7 @@
 - `PATCH /api/mods/{path_hash}/aux`：body 是以下白名单字段的任意子集（JSON 对象）：`color`（`#rrggbb` 十六进制颜色，大小写均可并原样保存，或 `null` 清除）、`tags`（字符串数组，服务端去首尾空白、去空、去重后存为小写排序列表）、`notes`（字符串）、`ignore_warnings`（布尔）；未知字段、类型不符、非法颜色 `400 invalid_request`，设置只读 `409 conflict`，未知 `path_hash` `404 not_found`。依次写入 `dbs/aux.db` 后返回 `200 + ModDetail`（同 `GET /api/mods/{path_hash}`，含更新后的颜色 / 标签 / 备注 / `ignore_warnings`）；错误消息不回显文件系统路径。
 - `POST /api/mods/import`（JSON）与 `/api/mods/import/upload`（原始字节）：详见 S0021；返回 `ModListImportResult`，只改内存不写盘；非法参数 / 解析失败 / 空 body / 超限 `400`。
 - `GET /api/mods/export?format=modsconfig|share`：缺省 / `modsconfig` 返回 `{ content }` 为 ModsConfig.xml 文本（按激活顺序、忽略无 packageId 项、写小写 packageId；优先保留实例文件其余字段，不可读回落 `ModsConfig::new("1.5")`）；`share` 返回分享清单文本（S0021）；其他 `format` `400`；均不改写磁盘。
+- 行内诊断、关系端点见 S0023
 - `GET /api/saves` / `/api/saves/detail?id=`：只读扫描 Saves/ 顶层 `.rws` 前缀，返回列表与四组分类 / `active_order`；详见 S0022（H10 / H12）。
 - `POST /api/launch`：无 body，返回 `202 { task_id }`，任务 `kind = "launch"`。设置只读 `409 conflict`，无活动实例 `400 invalid_request`，已有未终态 launch 任务 `409 conflict`。按顺序执行：若 `backup_saves_on_launch` 把实例 `config_folder` 同级的 `Saves/` 复制到 `backups/saves/<UTC时间戳>/`（`auto_backup_retention_count` -1 保留全部、0 清空旧备份、其他值保留最近 N 份；缺目录 `skipped`，失败不阻断）；若 `auto_run_todds_before_launch` 运行 TODDS optimize（失败不阻断，原因脱敏）；按 `launch_via_steam_protocol` 调 Steam 协议（AppID 294100）或直启游戏目录可执行文件，透传 `run_args`（支持 `%command%` 前环境变量 / 包装命令与游戏参数，Windows 反斜杠按字面量）。成功任务 `detail = { via_protocol, backup: { status: disabled|created|skipped|failed, files?, removed?, reason? }, todds: { status: disabled|succeeded|failed, reason? } }`，失败另带 `reason`，不含绝对路径。
 - `GET /api/logs/player?tail=5000` → `PlayerLogReport = { available, name, size, modified_at, lines, stats }`；`tail` 收敛到 100–20000，`lines[].number` 按整个文件计，`lines[].level` 为 `info / warning / error / exception / keybind / mod_issue / other`，行文本里的绝对路径换成 `<path>`；缺日志时 `available = false` 并返回空 `lines`。

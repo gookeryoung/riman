@@ -6,6 +6,7 @@ import { t } from "../i18n/index.svelte";
 import type { DropPayload } from "../dnd/session";
 import { insertAt, moveWithin, removeIds } from "../dnd/session";
 import { groupLinkedItems, resolveDisplayAnchor } from "../list/linkedView";
+import { issueFlagsFromItems } from "../list/diagnostics";
 import {
   ALL_SOURCES,
   type ListId,
@@ -14,7 +15,9 @@ import {
   type ModDeleteResult,
   type ModDetail,
   type ModDivider,
+  type ModIssueFlags,
   type ModQuery,
+  type ModRelations,
   type ModSummary,
   type SaveComparison,
   type SearchScope,
@@ -185,6 +188,32 @@ export class ModListState {
       }
     }
   }
+
+  /** 立即清空筛选与折叠状态并重载（定位行用，取消待触发的防抖加载）。 */
+  async resetFiltersAndLoad(): Promise<void> {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    const base = defaultQuery(this.list);
+    this.query = {
+      ...this.query,
+      query: "",
+      field: "name",
+      sources: [...ALL_SOURCES],
+      type: "all",
+      tags: [],
+      tag_mode: "any",
+      include_no_tags: false,
+      todds: "all",
+      group: null,
+      offset: 0,
+      sort: base.sort,
+      desc: base.desc,
+    };
+    this.collapsedGroups = [];
+    await this.load(true);
+  }
 }
 
 export class ModsStore {
@@ -208,6 +237,16 @@ export class ModsStore {
   /** 活动列表整表顺序快照（撤销 / 重做，ADR 0032 D7）；只记录会改变活动列表的操作。 */
   undoStack = $state<string[][]>([]);
   redoStack = $state<string[][]>([]);
+  /** 列表行内诊断标记：id → 四类问题码（ADR 0040 D2 / D3）。 */
+  diagnostics = $state<Record<string, ModIssueFlags>>({});
+  diagnosticsLoaded = $state(false);
+  /** 当前选中行的关系集合；仅当 id 与 selectedId 一致时用于高亮（ADR 0040 D5）。 */
+  relations = $state<ModRelations | null>(null);
+  /** 检查弹窗定位行的请求；由目标 ModList 消费后清除（ADR 0040 D6）。 */
+  revealRequest = $state<{ id: string; list: ListId; nonce: number } | null>(null);
+  private diagnosticsSeq = 0;
+  private relationsSeq = 0;
+  private revealNonce = 0;
 
   constructor() {
     this.active.onLoaded = (items) => this.rememberTags(items);
@@ -312,6 +351,7 @@ export class ModsStore {
       this.inactive.load(),
       this.loadDividers(),
       groups.load(),
+      this.loadDiagnostics(),
     ]);
     this.undoStack = [];
     this.redoStack = [];
@@ -324,8 +364,34 @@ export class ModsStore {
       this.inactive.load(true),
       this.loadDividers(),
       groups.load(),
+      this.loadDiagnostics(),
     ]);
     this.maybeCheckWorkshopUpdates();
+  }
+
+  /** 静默读取行内诊断标记；失败保留旧值或空对象，不打断列表（ADR 0040 D3）。 */
+  async loadDiagnostics(): Promise<void> {
+    const seq = ++this.diagnosticsSeq;
+    try {
+      const response = await getApi().getModDiagnostics();
+      if (seq !== this.diagnosticsSeq) return;
+      this.diagnostics = issueFlagsFromItems(response.items);
+      this.diagnosticsLoaded = true;
+    } catch {
+      if (seq === this.diagnosticsSeq) this.diagnosticsLoaded = false;
+    }
+  }
+
+  /** 读取选中模组的关系集合；与当前 selectedId 不一致的过期响应直接丢弃。 */
+  async loadRelations(id: string): Promise<void> {
+    const seq = ++this.relationsSeq;
+    if (this.selectedId !== id) return;
+    try {
+      const next = await getApi().getModRelations(id);
+      if (seq === this.relationsSeq && this.selectedId === id) this.relations = next;
+    } catch {
+      if (seq === this.relationsSeq && this.selectedId === id) this.relations = null;
+    }
   }
 
   async loadDividers(): Promise<void> {
@@ -433,10 +499,14 @@ export class ModsStore {
     if (!id) {
       this.selectedId = null;
       this.detailError = null;
+      this.relationsSeq += 1;
+      this.relations = null;
       return;
     }
     this.selectedId = id;
     this.detailError = null;
+    this.relations = null;
+    void this.loadRelations(id);
     if (this.details[id]) {
       this.detailLoading = false;
       return;
@@ -450,6 +520,66 @@ export class ModsStore {
     } finally {
       if (this.selectedId === id) this.detailLoading = false;
     }
+  }
+
+  /**
+   * 检查弹窗定位行（ADR 0040 D6）：找到所在列表，按需重置该列表筛选 / 展开折叠分组，
+   * 记录一次性 revealRequest 供 ModList 选中、滚动并闪现目标行。只改界面，不写盘。
+   */
+  async revealMod(id: string): Promise<boolean> {
+    if (!id) return false;
+    let target: ListId | null = null;
+    let item: ModSummary | undefined;
+    item = this.active.items.find((entry) => entry.id === id);
+    if (item) target = "active";
+    if (!target) {
+      item = this.inactive.items.find((entry) => entry.id === id);
+      if (item) target = "inactive";
+    }
+    if (!target) {
+      try {
+        const [activePage, inactivePage] = await Promise.all([
+          getApi().listMods(defaultQuery("active")),
+          getApi().listMods(defaultQuery("inactive")),
+        ]);
+        const activeAll = await this.collectAll("active", activePage);
+        const inactiveAll = await this.collectAll("inactive", inactivePage);
+        item = activeAll.find((entry) => entry.id === id);
+        if (item) target = "active";
+        if (!target) {
+          item = inactiveAll.find((entry) => entry.id === id);
+          if (item) target = "inactive";
+        }
+      } catch {
+        target = null;
+      }
+    }
+    if (!target || !item) {
+      toasts.push(t("toast.mod_not_found"), "error", 2600);
+      return false;
+    }
+    const state = target === "active" ? this.active : this.inactive;
+    let visible = state.items.some((entry) => entry.id === id);
+    if (!visible) {
+      await state.resetFiltersAndLoad();
+      visible = state.items.some((entry) => entry.id === id);
+    } else if (
+      target === "inactive" &&
+      item.group_id !== null &&
+      state.collapsedGroups.includes(item.group_id)
+    ) {
+      state.collapsedGroups = state.collapsedGroups.filter((groupId) => groupId !== item.group_id);
+    }
+    if (!visible) {
+      toasts.push(t("toast.mod_not_found"), "error", 2600);
+      return false;
+    }
+    this.revealRequest = { id, list: target, nonce: ++this.revealNonce };
+    return true;
+  }
+
+  consumeReveal(nonce: number): void {
+    if (this.revealRequest?.nonce === nonce) this.revealRequest = null;
   }
 
   /** 批量保存同一组元数据（多选改颜色等）；逐项调用既有接口并回写缓存。 */
@@ -502,6 +632,8 @@ export class ModsStore {
         this.selectedId = null;
         this.detailError = null;
         this.detailLoading = false;
+        this.relationsSeq += 1;
+        this.relations = null;
       }
       await this.refreshAll();
       this.onChanged?.();

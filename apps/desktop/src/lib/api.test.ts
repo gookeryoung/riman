@@ -1273,4 +1273,34 @@ describe("saves API (ADR 0039 P1)", () => {
     expect(calls[0]?.[1].method).toBeUndefined();
     expect(calls[1]?.[1].method).toBeUndefined();
   });
+
+  it("读取行内诊断与关系响应，关系 id 做 URL 编码", async () => {
+    const diagnostics = {
+      items: [{ id: "hash-a", kinds: ["missing_dependency", "duplicate"] }],
+    };
+    const relations = {
+      id: "hash/a b",
+      dependencies: ["dep"],
+      dependents: [],
+      linked: [],
+      translations: [],
+    };
+    const responses = [jsonResponse(diagnostics), jsonResponse(relations)];
+    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await expect(api.getModDiagnostics()).resolves.toEqual(diagnostics);
+    await expect(api.getModRelations("hash/a b")).resolves.toEqual(relations);
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/mods/diagnostics",
+      "http://x/api/mods/relations?id=hash%2Fa%20b",
+    ]);
+    expect(calls[0]?.[1].method).toBeUndefined();
+    expect(calls[1]?.[1].method).toBeUndefined();
+  });
 });

@@ -785,6 +785,36 @@ export interface FixPlan {
   after: CheckReport;
 }
 
+/** 列表行内诊断的四类问题码（ADR 0040 D2 / D3）。 */
+export type ModIssueKind =
+  | "missing_dependency"
+  | "load_order"
+  | "duplicate"
+  | "version_mismatch";
+
+/** 单个模组的行内诊断标记（由 `/api/mods/diagnostics` 归并）。 */
+export type ModIssueFlags = Record<ModIssueKind, boolean>;
+
+/** `GET /api/mods/diagnostics` 的单项：只含 path_hash 与固定顺序的问题码。 */
+export interface ModDiagnosticItem {
+  id: string;
+  kinds: ModIssueKind[];
+}
+
+/** `GET /api/mods/diagnostics` 响应（只读、不含路径 / 名称）。 */
+export interface ModDiagnosticsResponse {
+  items: ModDiagnosticItem[];
+}
+
+/** `GET /api/mods/relations` 响应：选中模组的依赖 / 被依赖 / 同联动集 / 参考翻译线索。 */
+export interface ModRelations {
+  id: string;
+  dependencies: string[];
+  dependents: string[];
+  linked: string[];
+  translations: string[];
+}
+
 /** `PATCH /api/mods/{id}/aux` 请求体（字段均可选）。 */
 export interface ModAuxPatch {
   /** `#rrggbb`；传 null 清除颜色。 */

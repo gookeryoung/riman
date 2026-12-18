@@ -4,7 +4,9 @@
   import ConfirmDialog from "../../components/ConfirmDialog.svelte";
   import { t } from "$lib/i18n/index.svelte";
   import { activeDisplayRows, type ActiveDisplayRow } from "./dividers";
+  import { issueKindsOf } from "./diagnostics";
   import { countSelectedIssues } from "./issues";
+  import { relationLabelFor, relationRoleFor } from "./relations";
   import {
     groupLinkedItems,
     linkBlockLastIds,
@@ -155,6 +157,9 @@
     return viewItems.find((item) => item.id === id) ?? null;
   });
   let draggingDividerId = $state<string | null>(null);
+  let revealingId = $state<string | null>(null);
+  let revealTimer: ReturnType<typeof setTimeout> | null = null;
+  let handledRevealNonce = 0;
   let editingDividerId = $state<string | null>(null);
   let editingDividerLabel = $state("");
   let confirmSub = $state<{
@@ -481,6 +486,30 @@
       element.scrollTop = top + DEFAULT_ROW_HEIGHT - element.clientHeight;
     }
   }
+
+  // 检查弹窗定位行（ADR 0040 D6）：目标列表加载 / 展开完成后找到行，选中、滚动并闪现。
+  $effect(() => {
+    const request = mods.revealRequest;
+    if (!request || request.list !== list) return;
+    if (handledRevealNonce === request.nonce) return;
+    const index = viewItems.findIndex((item) => item.id === request.id);
+    if (index < 0) return;
+    handledRevealNonce = request.nonce;
+    selection.selectOnly(list, request.id);
+    void mods.select(request.id);
+    scrollRowIntoView(index);
+    revealingId = request.id;
+    if (revealTimer) clearTimeout(revealTimer);
+    revealTimer = setTimeout(() => {
+      revealingId = null;
+      revealTimer = null;
+    }, 1300);
+    mods.consumeReveal(request.nonce);
+  });
+
+  $effect(() => () => {
+    if (revealTimer) clearTimeout(revealTimer);
+  });
 
   function handleKeyDown(event: KeyboardEvent): void {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
@@ -841,6 +870,15 @@
                 loose={!mods.linkView && row.mod.link_id !== null && looseLinkIds.has(row.mod.link_id)}
                 rail={linkRails.get(row.mod.id) ?? null}
                 linkedView={mods.linkView}
+                issueKinds={issueKindsOf(mods.diagnostics[row.mod.id])}
+                relation={relationRoleFor(row.mod.id, mods.selectedId, mods.relations)}
+                relationLabel={relationLabelFor(
+                  row.mod.id,
+                  mods.selectedId,
+                  mods.relations,
+                  (key) => t(key),
+                )}
+                revealing={revealingId === row.mod.id}
               />
             {:else}
               <div

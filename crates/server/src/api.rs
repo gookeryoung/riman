@@ -695,7 +695,7 @@ pub struct TaskRef {
 }
 
 /// `GET /api/check` 与 `POST /api/check/fix-plan` 共享的检查输入。
-struct CheckInputs {
+pub(crate) struct CheckInputs {
     mods: Vec<ListedMod>,
     active_order: Vec<std::path::PathBuf>,
     sort_options: SortOptions,
@@ -705,7 +705,7 @@ struct CheckInputs {
 }
 
 /// 读取排序规则、实例环境与辅助库，组装与 `GET /api/check` 完全一致的检查上下文。
-fn load_check_inputs(
+pub(crate) fn load_check_inputs(
     mods: Vec<ListedMod>,
     active_order: Vec<std::path::PathBuf>,
     sort_options: SortOptions,
@@ -794,9 +794,10 @@ fn load_check_inputs(
 ///
 /// 显式检查动作，不受 `check_dependencies_on_sort` 开关影响；只读、不修改任何状态。
 /// 规则合并与环检测复用 `riman_core::check`，对外只回脱敏视图（不含真实路径）。
-pub async fn check_mods(
-    State(state): State<AppState>,
-) -> Result<Json<crate::check_view::CheckReportView>, ApiError> {
+/// 共享检查管线：`/api/check` 与 `/api/mods/diagnostics` 使用同一输入与视图映射（ADR 0040 D2）。
+pub(crate) async fn build_check_view(
+    state: &AppState,
+) -> Result<crate::check_view::CheckReportView, ApiError> {
     let mods = state.mods();
     let active_order = state.active_order();
     let summary = state.settings_summary();
@@ -806,8 +807,8 @@ pub async fn check_mods(
     };
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
     let instance = state.instance();
-    let hint_options = hint_options_for(&state);
-    let view = tokio::task::spawn_blocking(move || {
+    let hint_options = hint_options_for(state);
+    tokio::task::spawn_blocking(move || {
         let inputs = load_check_inputs(
             mods,
             active_order,
@@ -831,8 +832,13 @@ pub async fn check_mods(
         ))
     })
     .await
-    .map_err(|error| ApiError::internal(format!("检查模组失败：{error}")))??;
-    Ok(Json(view))
+    .map_err(|error| ApiError::internal(format!("检查模组失败：{error}")))?
+}
+
+pub async fn check_mods(
+    State(state): State<AppState>,
+) -> Result<Json<crate::check_view::CheckReportView>, ApiError> {
+    Ok(Json(build_check_view(&state).await?))
 }
 
 /// `POST /api/check/fix-plan`：按当前检查上下文计算一键修复计划（ADR 0037）。

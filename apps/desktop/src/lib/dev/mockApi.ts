@@ -28,11 +28,13 @@ import type {
   MigrationReport,
   ModDetail,
   ModDeleteResult,
+  ModDiagnosticsResponse,
   ModDivider,
   ModDividerList,
   ModGroupItem,
   ModLinkList,
   ModListExportFormat,
+  ModRelations,
   ModListFormat,
   ModListImportMode,
   ModListImportMissingItem,
@@ -58,6 +60,7 @@ import type {
   ZipConflictPolicy,
 } from "../types";
 import { createFixture, createPlayerLog, createRulesDocuments, filterAndSort } from "./fixtures";
+import { diagnosticItemsFromReport } from "../list/diagnostics";
 import { computeLogStats, scrubPaths } from "../logs";
 import { isValidHexColor, normalizeTagList } from "../modaux";
 
@@ -1173,6 +1176,84 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         group_id: current?.group_id ?? null,
         link_id: current?.link_id ?? null,
       };
+    },
+
+    async getModDiagnostics() {
+      await wait(DELAY_MS / 2);
+      const report = await api.checkMods();
+      const response: ModDiagnosticsResponse = {
+        items: diagnosticItemsFromReport(report),
+      };
+      return response;
+    },
+
+    async getModRelations(id) {
+      await wait(DELAY_MS / 2);
+      const selected = byId.get(id);
+      if (!selected) throw new ApiError("not_found", "模组不存在", 404);
+      const byPackage = new Map<string, ModSummary>();
+      for (const mod of mods) {
+        const key = mod.package_id.toLowerCase();
+        if (key && !byPackage.has(key)) byPackage.set(key, mod);
+      }
+      const dependencies = new Set<string>();
+      for (const dep of fixture.detail(id)?.dependencies ?? []) {
+        const target = dep.id ? byId.get(dep.id) : byPackage.get(dep.package_id.toLowerCase());
+        if (target && target.id !== id) dependencies.add(target.id);
+      }
+      const dependents = new Set<string>();
+      const selectedPackage = selected.package_id.toLowerCase();
+      for (const mod of mods.slice(0, 800)) {
+        if (mod.id === id) continue;
+        const candidate = fixture.detail(mod.id);
+        if (!candidate) continue;
+        const hit = candidate.dependencies.some(
+          (dep) =>
+            dep.id === id ||
+            dep.package_id.toLowerCase() === selectedPackage ||
+            (dep.id !== null && dep.id === id),
+        );
+        if (hit) dependents.add(mod.id);
+      }
+      const linked =
+        selected.link_id === null
+          ? []
+          : mods
+              .filter((mod) => mod.id !== id && mod.link_id === selected.link_id)
+              .map((mod) => mod.id);
+      const translations: string[] = [];
+      if (selected.source !== "expansion") {
+        const cue = /汉化|翻译|翻譯|translation|translate|localization|localisation|language ?pack|简中|简体/i;
+        const cueMatch = mods.find(
+          (mod) =>
+            mod.id !== id &&
+            mod.valid &&
+            mod.source !== "expansion" &&
+            (cue.test(mod.name) || cue.test(mod.package_id)),
+        );
+        const firstWord = selected.name.split(/\s+/)[0]?.toLowerCase() ?? "";
+        const demoMatch =
+          firstWord.length >= 2
+            ? mods.find(
+                (mod) =>
+                  mod.id !== id &&
+                  mod.valid &&
+                  mod.source !== "expansion" &&
+                  mod.name.toLowerCase().includes(firstWord) &&
+                  !mod.name.startsWith(selected.name),
+              )
+            : undefined;
+        const translation = cueMatch ?? demoMatch;
+        if (translation) translations.push(translation.id);
+      }
+      const relations: ModRelations = {
+        id,
+        dependencies: [...dependencies].sort(),
+        dependents: [...dependents].sort(),
+        linked: [...new Set(linked)].sort(),
+        translations: [...new Set(translations)].sort(),
+      };
+      return relations;
     },
 
     async patchModAux(id, patch) {

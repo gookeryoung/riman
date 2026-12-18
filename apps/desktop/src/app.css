@@ -1750,6 +1750,40 @@ select.settings-input {
   color: var(--text);
 }
 
+/* 选中行关系高亮（ADR 0040 D5）：只用背景 / inset 阴影，不改变行高与 padding。 */
+.mod-row.relation-dependency:not(.selected) {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.mod-row.relation-dependent:not(.selected) {
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  box-shadow: inset 2px 0 0 var(--ok);
+}
+
+.mod-row.relation-translation:not(.selected) {
+  background: color-mix(in srgb, var(--warning) 9%, transparent);
+  box-shadow: inset 2px 0 0 var(--warning);
+}
+
+.mod-row.relation-linked:not(.selected) {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.mod-row.reveal-flash {
+  animation: mod-row-reveal 1.1s ease-out;
+}
+
+@keyframes mod-row-reveal {
+  0% {
+    background: color-mix(in srgb, var(--accent) 32%, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
 .mod-row.color-bg:not(.selected):not(:hover) {
   background: color-mix(in srgb, var(--mod-color) 32%, var(--bg));
 }
@@ -1875,7 +1909,9 @@ select.settings-input {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .badge {
@@ -4210,6 +4246,40 @@ select.settings-input {
   border-color: transparent;
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.check-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+
+.check-filter-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.check-filter-field select {
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.check-filter-empty {
+  align-items: flex-start;
 }
 
 .check-stat {

@@ -2,6 +2,14 @@
   import { onMount } from "svelte";
 
   import ConfirmDialog from "./ConfirmDialog.svelte";
+  import {
+    CHECK_CATEGORIES,
+    emptyCheckReport,
+    filterCheckReport,
+    isCheckFilterActive,
+    type CheckCategoryFilter,
+    type CheckSeverityFilter,
+  } from "$lib/checkFilter";
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
   import { t } from "$lib/i18n/index.svelte";
@@ -29,6 +37,17 @@
   let planNotice = $state<string | null>(null);
   let generating = $state(false);
   let applying = $state(false);
+  // 仅影响展示的严重度 / 类别筛选；修复计划与完整性勾选仍基于完整报告（ADR 0040 D6）。
+  let severityFilter = $state<CheckSeverityFilter>("all");
+  let categoryFilter = $state<CheckCategoryFilter>("all");
+  const checkFilter = $derived({ severity: severityFilter, category: categoryFilter });
+  const view = $derived(filterCheckReport(report ?? emptyCheckReport(), checkFilter));
+  const filterActive = $derived(isCheckFilterActive(checkFilter));
+
+  function resetFilter(): void {
+    severityFilter = "all";
+    categoryFilter = "all";
+  }
 
   async function run(showLoading = true): Promise<void> {
     if (showLoading) loading = true;
@@ -110,7 +129,7 @@
   function openMod(id: string | null): void {
     if (!id) return;
     onclose();
-    void mods.select(id);
+    void mods.revealMod(id);
   }
 
   function toggleInvalid(id: string, checked: boolean): void {
@@ -180,31 +199,29 @@
 
   const dependencyHasError = $derived(
     Boolean(
-      report &&
-        (report.cycles.length > 0 ||
-          report.missing_dependencies.some(
-            (item) => item.kind === "not_active" || item.owner_active,
-          )),
+      view.cycles.length > 0 ||
+        view.missing_dependencies.some(
+          (item) => item.kind === "not_active" || item.owner_active,
+        ),
     ),
   );
   const compatibilityHasError = $derived(
-    Boolean(report?.incompatibilities.some((pair) => pair.both_active)),
+    Boolean(view.incompatibilities.some((pair) => pair.both_active)),
   );
   const configurationHasError = $derived(
-    Boolean(report?.config_issues.some((issue) => issue.severity === "error")),
+    Boolean(view.config_issues.some((issue) => issue.severity === "error")),
   );
   const configurationHasWarning = $derived(
     Boolean(
-      report &&
-        (report.unknown_active_paths > 0 ||
-          report.config_issues.some((issue) => issue.severity === "warning")),
+      view.unknown_active_paths > 0 ||
+        view.config_issues.some((issue) => issue.severity === "warning"),
     ),
   );
   const configurationCount = $derived(
-    (report?.config_issues.length ?? 0) + (report?.unknown_active_paths ?? 0),
+    view.config_issues.length + view.unknown_active_paths,
   );
   const dependencyCount = $derived(
-    (report?.missing_dependencies.length ?? 0) + (report?.cycles.length ?? 0),
+    view.missing_dependencies.length + view.cycles.length,
   );
   const invalidIds = $derived(
     report ? [...new Set(report.invalid_mods.map((item) => item.id))] : [],
@@ -302,6 +319,35 @@
       </span>
     </div>
 
+    <div class="check-filter-bar">
+      <label class="check-filter-field">
+        <span>{t("check.filter.severity")}</span>
+        <select bind:value={severityFilter} aria-label={t("check.filter.severity")}>
+          <option value="all">{t("check.filter.all")}</option>
+          <option value="error">{t("check.severity.error")}</option>
+          <option value="warning">{t("check.severity.warning")}</option>
+          <option value="info">{t("check.severity.info")}</option>
+        </select>
+      </label>
+      <label class="check-filter-field">
+        <span>{t("check.filter.category")}</span>
+        <select bind:value={categoryFilter} aria-label={t("check.filter.category")}>
+          <option value="all">{t("check.filter.all")}</option>
+          {#each CHECK_CATEGORIES as category (category)}
+            <option value={category}>{t(`check.category.${category}`)}</option>
+          {/each}
+        </select>
+      </label>
+      {#if filterActive}
+        <span class="field-hint">
+          {t("check.filter.count", { shown: view.total_issues, total: report.total_issues })}
+        </span>
+        <button class="btn ghost" type="button" onclick={resetFilter}>
+          {t("check.filter.reset")}
+        </button>
+      {/if}
+    </div>
+
     {#if planError}
       <p class="field-hint check-fix-note danger" role="alert">
         {t("check.fix.error", { message: planError })}
@@ -358,15 +404,26 @@
         </div>
       </div>
     {:else}
-      {#if report.version_issues.length > 0}
+      {#if view.total_issues === 0}
+        <div class="check-clean check-filter-empty">
+          <span class="check-clean-icon"><Icon name="filter" size={20} /></span>
+          <div>
+            <div class="check-clean-title">{t("check.filter.empty")}</div>
+            <button class="btn ghost" type="button" onclick={resetFilter}>
+              {t("check.filter.reset")}
+            </button>
+          </div>
+        </div>
+      {:else}
+      {#if view.version_issues.length > 0}
         <div class="detail-section check-section">
           <div class="check-section-head">
             <span class="check-section-icon warning"><Icon name="refresh" size={14} /></span>
             <span class="sort-warning-section-title">{t("check.category.version")}</span>
-            <span class="check-section-count">{report.version_issues.length}</span>
+            <span class="check-section-count">{view.version_issues.length}</span>
           </div>
           <ul class="check-list">
-            {#each report.version_issues as item, index (`${item.id}-${item.code}-${index}`)}
+            {#each view.version_issues as item, index (`${item.id}-${item.code}-${index}`)}
               <li class="check-item">
                 <div class="check-row-main">
                   <span class="tag-chip warning">{severityLabel("warning")}</span>
@@ -424,7 +481,7 @@
             <span class="check-section-count">{dependencyCount}</span>
           </div>
           <ul class="check-list">
-            {#each report.missing_dependencies as item, index (`${item.owner_id}-${item.declared_package_id}-${index}`)}
+            {#each view.missing_dependencies as item, index (`${item.owner_id}-${item.declared_package_id}-${index}`)}
               {@const severity: CheckSeverity =
                 item.kind === "not_active" || item.owner_active ? "error" : "warning"}
               {@const code = item.kind === "not_active" ? "not_active" : "not_installed"}
@@ -468,7 +525,7 @@
               </li>
             {/each}
 
-            {#each report.cycles as cycle, index (`cycle-${index}`)}
+            {#each view.cycles as cycle, index (`cycle-${index}`)}
               <li class="check-item">
                 <div class="check-row-main">
                   <span class="tag-chip danger">{severityLabel("error")}</span>
@@ -497,17 +554,17 @@
         </div>
       {/if}
 
-      {#if report.incompatibilities.length > 0}
+      {#if view.incompatibilities.length > 0}
         <div class="detail-section check-section">
           <div class="check-section-head">
             <span class="check-section-icon {compatibilityHasError ? 'danger' : 'warning'}">
               <Icon name="error" size={14} />
             </span>
             <span class="sort-warning-section-title">{t("check.category.compatibility")}</span>
-            <span class="check-section-count">{report.incompatibilities.length}</span>
+            <span class="check-section-count">{view.incompatibilities.length}</span>
           </div>
           <ul class="check-list">
-            {#each report.incompatibilities as pair, index (`${pair.left_id}-${pair.right_id}-${index}`)}
+            {#each view.incompatibilities as pair, index (`${pair.left_id}-${pair.right_id}-${index}`)}
               {@const severity: CheckSeverity = pair.both_active ? "error" : "warning"}
               {@const code = pair.both_active ? "incompatible_active" : "incompatible_potential"}
               <li class="check-item">
@@ -543,15 +600,15 @@
         </div>
       {/if}
 
-      {#if report.load_order_violations.length > 0}
+      {#if view.load_order_violations.length > 0}
         <div class="detail-section check-section">
           <div class="check-section-head">
             <span class="check-section-icon warning"><Icon name="sort" size={14} /></span>
             <span class="sort-warning-section-title">{t("check.category.load_order")}</span>
-            <span class="check-section-count">{report.load_order_violations.length}</span>
+            <span class="check-section-count">{view.load_order_violations.length}</span>
           </div>
           <ul class="check-list">
-            {#each report.load_order_violations as item, index (`${item.owner_id}-${item.target_id}-${index}`)}
+            {#each view.load_order_violations as item, index (`${item.owner_id}-${item.target_id}-${index}`)}
               <li class="check-item">
                 <div class="check-row-main">
                   <span class="tag-chip warning">{severityLabel("warning")}</span>
@@ -580,12 +637,12 @@
         </div>
       {/if}
 
-      {#if report.invalid_mods.length > 0}
+      {#if view.invalid_mods.length > 0}
         <div class="detail-section check-section">
           <div class="check-section-head">
             <span class="check-section-icon danger"><Icon name="warning" size={14} /></span>
             <span class="sort-warning-section-title">{t("check.category.integrity")}</span>
-            <span class="check-section-count">{report.invalid_mods.length}</span>
+            <span class="check-section-count">{view.invalid_mods.length}</span>
             <div class="check-section-actions">
               <button
                 class="btn ghost"
@@ -612,7 +669,7 @@
           </div>
           <p class="field-hint check-integrity-hint">{t("check.integrity.note")}</p>
           <ul class="check-list">
-            {#each report.invalid_mods as item, index (`${item.id}-${index}`)}
+            {#each view.invalid_mods as item, index (`${item.id}-${index}`)}
               <li class="check-item">
                 <div class="check-row-main">
                   <input
@@ -648,15 +705,15 @@
         </div>
       {/if}
 
-      {#if report.duplicate_packages.length > 0}
+      {#if view.duplicate_packages.length > 0}
         <div class="detail-section check-section">
           <div class="check-section-head">
             <span class="check-section-icon warning"><Icon name="copy" size={14} /></span>
             <span class="sort-warning-section-title">{t("check.category.duplicate")}</span>
-            <span class="check-section-count">{report.duplicate_packages.length}</span>
+            <span class="check-section-count">{view.duplicate_packages.length}</span>
           </div>
           <ul class="check-list">
-            {#each report.duplicate_packages as item, index (`${item.duplicate_id}-${index}`)}
+            {#each view.duplicate_packages as item, index (`${item.duplicate_id}-${index}`)}
               <li class="check-item">
                 <div class="check-row-main">
                   <span class="tag-chip warning">{severityLabel("warning")}</span>
@@ -705,7 +762,7 @@
             <span class="check-section-count">{configurationCount}</span>
           </div>
           <ul class="check-list">
-            {#each report.config_issues as issue, index (`${issue.code}-${issue.package_id ?? issue.field ?? index}-${index}`)}
+            {#each view.config_issues as issue, index (`${issue.code}-${issue.package_id ?? issue.field ?? index}-${index}`)}
               <li class="check-item">
                 <div class="check-row-main">
                   <span class="tag-chip {severityTone(issue.severity)}">
@@ -734,7 +791,7 @@
               </li>
             {/each}
 
-            {#if report.unknown_active_paths > 0}
+            {#if view.unknown_active_paths > 0}
               <li class="check-item">
                 <div class="check-row-main">
                   <span class="tag-chip warning">{severityLabel("warning")}</span>
@@ -742,7 +799,7 @@
                   <span class="check-scope inactive">{t("check.scope.instance")}</span>
                 </div>
                 <div class="check-row-detail">
-                  <span>{t("check.unknown_paths", { count: report.unknown_active_paths })}</span>
+                  <span>{t("check.unknown_paths", { count: view.unknown_active_paths })}</span>
                 </div>
                 <div class="check-hint">
                   <Icon name="info" size={12} />
@@ -755,6 +812,7 @@
       {/if}
 
       <p class="field-hint check-total-hint">{t("check.total_hint")}</p>
+      {/if}
     {/if}
   {/if}
 </Modal>

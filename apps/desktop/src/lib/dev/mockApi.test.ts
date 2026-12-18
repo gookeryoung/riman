@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { createMockApi } from "./mockApi";
 import type { ModQuery } from "../types";
+import { ALL_SOURCES } from "../types";
 
 describe("mockApi ADR 0016", () => {
   it("崩溃排查返回结构化报告并带只读最近变更占位", async () => {
@@ -903,5 +904,52 @@ describe("mockApi 存档视图 (ADR 0039 P1)", () => {
     expect(crash.mods.every((item) => item.group === "same")).toBe(true);
     expect(crash.extra_active_count).toBeGreaterThanOrEqual(0);
     await expect(api.getSaveDetail("Missing.rws")).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("mockApi 行内诊断与关系 (ADR 0040)", () => {
+  it("诊断给出固定顺序问题码且至少覆盖活动与未活动行", async () => {
+    const api = createMockApi();
+    const response = await api.getModDiagnostics();
+    expect(response.items.length).toBeGreaterThan(0);
+    const kinds = new Set(response.items.flatMap((item) => item.kinds));
+    expect(kinds.has("missing_dependency")).toBe(true);
+    expect(kinds.has("duplicate")).toBe(true);
+    for (const item of response.items) {
+      expect(item.id).toBeTruthy();
+      expect(item.kinds.length).toBeGreaterThan(0);
+      expect(JSON.stringify(item)).not.toContain(":\\\\");
+    }
+  });
+
+  it("关系返回同形集合、稳定排序、不包含自身，未知 id 返回 404", async () => {
+    const api = createMockApi();
+    const mods = await api.listMods({
+      list: "active",
+      query: "",
+      field: "name",
+      sources: [...ALL_SOURCES],
+      type: "all",
+      tags: [],
+      tag_mode: "any",
+      include_no_tags: false,
+      todds: "all",
+      group: null,
+      sort: null,
+      desc: false,
+      offset: 0,
+      limit: 40,
+    });
+    const selected = mods.items.find((item) => item.id !== undefined);
+    expect(selected).toBeTruthy();
+    const relations = await api.getModRelations(selected!.id);
+    expect(relations.id).toBe(selected!.id);
+    expect(relations.dependencies).not.toContain(selected!.id);
+    expect(relations.dependents).not.toContain(selected!.id);
+    expect(relations.linked).not.toContain(selected!.id);
+    expect(relations.translations).not.toContain(selected!.id);
+    const sorted = [...relations.dependencies].sort();
+    expect(relations.dependencies).toEqual(sorted);
+    await expect(api.getModRelations("missing-id")).rejects.toMatchObject({ status: 404 });
   });
 });

@@ -670,3 +670,135 @@ describe("mods.move 联动视图（ADR 0035）", () => {
     expect(mods.active.items.map((item) => item.id)).toEqual(["x", "b", "a", "y"]);
   });
 });
+
+describe("mods 行内诊断、关系竞态与定位行（ADR 0040）", () => {
+  beforeEach(() => {
+    mods.active.items = [];
+    mods.inactive.items = [];
+    mods.active.query = defaultQuery("active");
+    mods.inactive.query = defaultQuery("inactive");
+    mods.active.collapsedGroups = [];
+    mods.inactive.collapsedGroups = [];
+    mods.diagnostics = {};
+    mods.diagnosticsLoaded = false;
+    mods.selectedId = null;
+    mods.relations = null;
+    mods.details = {};
+    mods.revealRequest = null;
+  });
+
+  it("诊断读取失败静默保留旧值并清除已加载标记，成功后覆盖为合并后的标记", async () => {
+    const store = new ModsStore();
+    store.diagnostics = { old: { missing_dependency: true } } as never;
+    store.diagnosticsLoaded = true;
+    const getModDiagnostics = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce({
+        items: [{ id: "a", kinds: ["version_mismatch"] }],
+      });
+    setApiClient({ getModDiagnostics } as unknown as ApiClient);
+
+    await store.loadDiagnostics();
+    expect(store.diagnosticsLoaded).toBe(false);
+    expect((store.diagnostics as Record<string, unknown>).old).toBeTruthy();
+
+    await store.loadDiagnostics();
+    expect(store.diagnosticsLoaded).toBe(true);
+    expect(store.diagnostics.a).toEqual({
+      missing_dependency: false,
+      load_order: false,
+      duplicate: false,
+      version_mismatch: true,
+    });
+    expect((store.diagnostics as Record<string, unknown>).old).toBeUndefined();
+  });
+
+  it("切换选中会丢弃过期的关系响应，清空选择时关系也清空", async () => {
+    const store = new ModsStore();
+    const pending: Record<string, (value: unknown) => void> = {};
+    const getModRelations = vi.fn(
+      (id: string) => new Promise((resolve) => (pending[id] = resolve)),
+    );
+    setApiClient({
+      getMod: vi.fn(async (id: string) => detail(id, null)),
+      getModRelations,
+    } as unknown as ApiClient);
+
+    const first = store.select("a");
+    await Promise.resolve();
+    const second = store.select("b");
+    expect(store.relations).toBeNull();
+    pending.b!({
+      id: "b",
+      dependencies: [],
+      dependents: [],
+      linked: [],
+      translations: [],
+    });
+    await second;
+    expect(store.relations?.id).toBe("b");
+
+    pending.a!({
+      id: "a",
+      dependencies: ["x"],
+      dependents: [],
+      linked: [],
+      translations: [],
+    });
+    await first;
+    expect(store.relations?.id).toBe("b");
+
+    await store.select(null);
+    expect(store.selectedId).toBeNull();
+    expect(store.relations).toBeNull();
+    expect(store.detailError).toBeNull();
+  });
+
+  it("revealMod 在列表中直接命中时只记录一次请求，折叠分组被展开", async () => {
+    const store = new ModsStore();
+    const target = { ...summary("target"), group_id: 7 };
+    store.inactive.items = [target];
+    store.inactive.collapsedGroups = [7];
+    const listMods = vi.fn(async () => ({ total: 1, offset: 0, limit: 10_000, items: [target] }));
+    setApiClient({ listMods } as unknown as ApiClient);
+
+    await expect(store.revealMod("target")).resolves.toBe(true);
+    expect(store.inactive.collapsedGroups).toEqual([]);
+    expect(store.revealRequest).toEqual({ id: "target", list: "inactive", nonce: 1 });
+    expect(listMods).not.toHaveBeenCalled();
+
+    store.consumeReveal(1);
+    expect(store.revealRequest).toBeNull();
+    store.consumeReveal(1);
+    expect(store.revealRequest).toBeNull();
+  });
+
+  it("revealMod 命中被当前筛选隐藏的项会重置该列表并重载后定位", async () => {
+    const store = new ModsStore();
+    const target = summary("hidden");
+    store.active.query = { ...defaultQuery("active"), query: "filtered", group: 3 };
+    const listMods = vi.fn(async (query: { list?: string; query?: string }) => {
+      const all = query.list === "active" ? [target] : [];
+      const items = query.query ? all.filter((item) => item.name.includes(query.query!)) : all;
+      return { total: items.length, offset: 0, limit: 10_000, items };
+    });
+    setApiClient({ listMods } as unknown as ApiClient);
+
+    await expect(store.revealMod("hidden")).resolves.toBe(true);
+    expect(store.active.query.query).toBe("");
+    expect(store.active.query.group).toBeNull();
+    expect(store.active.items.map((item) => item.id)).toEqual(["hidden"]);
+    expect(store.revealRequest).toEqual({ id: "hidden", list: "active", nonce: 1 });
+  });
+
+  it("revealMod 找不到模组时返回 false、不产生定位请求", async () => {
+    const store = new ModsStore();
+    const listMods = vi.fn(async () => ({ total: 0, offset: 0, limit: 10_000, items: [] }));
+    setApiClient({ listMods } as unknown as ApiClient);
+
+    await expect(store.revealMod("ghost")).resolves.toBe(false);
+    expect(store.revealRequest).toBeNull();
+    expect(listMods).toHaveBeenCalled();
+  });
+});

@@ -16332,3 +16332,241 @@ async fn p1_dividers_endpoint_validates_and_persists_without_touching_modsconfig
     std::fs::remove_dir_all(&readonly_root).ok();
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[tokio::test]
+async fn mod_diagnostics_and_relations_are_readonly_and_sanitized() {
+    let root = unique_root("mod-insights");
+    let config_dir = root.join("config");
+    let game_dir = root.join("game");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    std::fs::create_dir_all(&game_dir).expect("建游戏目录");
+    std::fs::write(game_dir.join("Version.txt"), "1.5.4104 rev435").expect("写 Version.txt");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    let original_config = r#"<ModsConfigData><version>1.5</version><activeMods><li>owner.mod</li><li>ordered.mod</li><li>author.lib</li><li>author.base</li><li>old.mod</li></activeMods><knownExpansions/></ModsConfigData>"#;
+    std::fs::write(&mods_config, original_config).expect("写 ModsConfig.xml");
+
+    let mut base = listed("C:/secret/Base", "author.base", "Base", true);
+    base.about
+        .as_mut()
+        .expect("About")
+        .rules
+        .dependencies
+        .push(riman_core::ModDependency {
+            package_id: PackageId::new("author.lib"),
+            display_name: None,
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+    let lib = listed("C:/secret/Lib", "author.lib", "Lib", true);
+    let mut dependent = listed("C:/secret/Dependent", "other.dependent", "Dependent", true);
+    dependent
+        .about
+        .as_mut()
+        .expect("About")
+        .rules
+        .dependencies
+        .push(riman_core::ModDependency {
+            package_id: PackageId::new("some.dep"),
+            display_name: None,
+            workshop_url: None,
+            alternative_package_ids: vec![PackageId::new("author.base")],
+        });
+    let translation = listed(
+        "C:/secret/Translate",
+        "community.basehan",
+        "Base 汉化",
+        true,
+    );
+    let sibling = listed("C:/secret/Sibling", "author.sibling", "Sibling", true);
+    let duplicate = listed("C:/secret/Dup", "author.base", "Base Dup", true);
+    let mut owner = listed("C:/secret/Owner", "owner.mod", "Owner", true);
+    owner
+        .about
+        .as_mut()
+        .expect("About")
+        .rules
+        .dependencies
+        .push(riman_core::ModDependency {
+            package_id: PackageId::new("missing.mod"),
+            display_name: None,
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+    let mut ordered = listed("C:/secret/Ordered", "ordered.mod", "Ordered", true);
+    ordered
+        .about
+        .as_mut()
+        .expect("About")
+        .rules
+        .load_after
+        .push(PackageId::new("author.lib"));
+    let old = mod_with_versions("C:/secret/Old", "old.mod", "Old", Some("111"), &["1.4"]);
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config: mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: Some(game_dir),
+    });
+    state.set_mods(vec![
+        base,
+        lib,
+        dependent,
+        translation,
+        sibling,
+        duplicate,
+        owner,
+        ordered,
+        old,
+    ]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/secret/Owner"),
+        PathBuf::from("C:/secret/Ordered"),
+        PathBuf::from("C:/secret/Lib"),
+        PathBuf::from("C:/secret/Base"),
+        PathBuf::from("C:/secret/Old"),
+    ]);
+    let app = router(state);
+
+    // 通过现有联动端点写入 aux.db（测试前置数据）；随后只读调用不应改动任何文件。
+    let (status, linked) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/mod-links",
+            r#"{"ids":["C:-secret-Base","C:-secret-Sibling"]}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{linked}");
+    let aux_path = root.join("dbs").join("aux.db");
+    let aux_before = std::fs::read(&aux_path).expect("读 aux.db");
+
+    let (status, diagnostics) = call(app.clone(), get_with_token("/api/mods/diagnostics")).await;
+    assert_eq!(status, StatusCode::OK, "{diagnostics}");
+    let items = diagnostics["items"].as_array().expect("items");
+    let ids: Vec<&str> = items
+        .iter()
+        .map(|item| item["id"].as_str().unwrap_or_default())
+        .collect();
+    let mut sorted_ids = ids.clone();
+    sorted_ids.sort_unstable();
+    assert_eq!(ids, sorted_ids, "诊断应按 id 升序：{diagnostics}");
+    let kinds_of = |id: &str| -> Vec<&str> {
+        items
+            .iter()
+            .find(|item| item["id"] == id)
+            .and_then(|item| item["kinds"].as_array())
+            .map(|kinds| {
+                kinds
+                    .iter()
+                    .filter_map(|kind| kind.as_str())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
+    };
+    assert_eq!(kinds_of("C:-secret-Base"), vec!["duplicate"]);
+    assert_eq!(kinds_of("C:-secret-Dup"), vec!["duplicate"]);
+    assert_eq!(kinds_of("C:-secret-Owner"), vec!["missing_dependency"]);
+    assert_eq!(kinds_of("C:-secret-Ordered"), vec!["load_order"]);
+    assert_eq!(kinds_of("C:-secret-Old"), vec!["version_mismatch"]);
+    let diag_text = diagnostics.to_string();
+    assert!(
+        !diag_text.contains("C:/secret")
+            && !diag_text.contains("C:\\secret")
+            && !diag_text.contains(&root.display().to_string())
+            && !diag_text.contains("author.base")
+            && !diag_text.contains("Base 汉化"),
+        "诊断响应不得含绝对路径、packageId 或模组名：{diag_text}"
+    );
+
+    let (status, relations) = call(
+        app.clone(),
+        get_with_token("/api/mods/relations?id=C:-secret-Base"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{relations}");
+    assert_eq!(relations["id"], "C:-secret-Base");
+    assert_eq!(
+        relations["dependencies"],
+        serde_json::json!(["C:-secret-Lib"])
+    );
+    assert_eq!(
+        relations["dependents"],
+        serde_json::json!(["C:-secret-Dependent"])
+    );
+    assert_eq!(
+        relations["linked"],
+        serde_json::json!(["C:-secret-Sibling"])
+    );
+    assert_eq!(
+        relations["translations"],
+        serde_json::json!(["C:-secret-Translate"])
+    );
+    let rel_text = relations.to_string();
+    assert!(
+        !rel_text.contains("C:/secret")
+            && !rel_text.contains("C:\\secret")
+            && !rel_text.contains(&root.display().to_string())
+            && !rel_text.contains("author.base")
+            && !rel_text.contains("Base 汉化"),
+        "关系响应不得含绝对路径、packageId 或模组名：{rel_text}"
+    );
+
+    for path in [
+        "/api/mods/relations",
+        "/api/mods/relations?id=",
+        "/api/mods/relations?id=bad%2Fid",
+        "/api/mods/relations?id=has%20space",
+    ] {
+        let (status, body) = call(app.clone(), get_with_token(path)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+        assert_eq!(body["code"], "invalid_request");
+    }
+    let (status, body) = call(
+        app.clone(),
+        get_with_token("/api/mods/relations?id=deadbeefdeadbeef"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(body["code"], "not_found");
+    let (status, body) = call(app.clone(), get("/api/mods/diagnostics")).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+
+    assert_eq!(
+        std::fs::read_to_string(&mods_config).expect("ModsConfig 仍在"),
+        original_config
+    );
+    assert_eq!(std::fs::read(&aux_path).expect("aux 仍在"), aux_before);
+
+    // 只读设置（未来 schema 触发只读模式）下两个只读端点仍可用。
+    let readonly_root = unique_root("mod-insights-readonly");
+    std::fs::write(
+        readonly_root.join("settings.json"),
+        r#"{"schema_version":99}"#,
+    )
+    .expect("未来版本设置");
+    let readonly = AppState::with_token(Paths::from_root(readonly_root.clone()), Token::new(TOKEN));
+    readonly.set_mods(vec![
+        listed("C:/secret/Base", "author.base", "Base", true),
+        listed("C:/secret/Lib", "author.lib", "Lib", true),
+    ]);
+    let readonly_app = router(readonly);
+    let (status, body) = call(
+        readonly_app.clone(),
+        get_with_token("/api/mods/diagnostics"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "只读模式诊断应可用：{body}");
+    let (status, body) = call(
+        readonly_app,
+        get_with_token("/api/mods/relations?id=C:-secret-Base"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "只读模式关系应可用：{body}");
+
+    std::fs::remove_dir_all(&readonly_root).ok();
+    std::fs::remove_dir_all(&root).ok();
+}

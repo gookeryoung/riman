@@ -3,10 +3,12 @@
   import { BASE_GAME_PACKAGE_ID } from "$lib/clear";
   import { formatVersionTag, safeCssColor } from "$lib/format";
   import { groups } from "$lib/stores/groups.svelte";
-  import type { ModSource, ModSummary } from "$lib/types";
+  import type { ModIssueKind, ModSource, ModSummary } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
+  import { DIAGNOSTIC_META } from "./diagnostics";
   import { hasVersionMismatch } from "./issues";
   import type { LinkRailPosition } from "./linkedView";
+  import { relationLabelFor, relationLabelKey, type RelationRole } from "./relations";
 
   interface Props {
     mod: ModSummary;
@@ -21,6 +23,13 @@
     rail?: LinkRailPosition | null;
     /** 是否处于联动视图（徽标显示成员数）。 */
     linkedView?: boolean;
+    /** 行内诊断徽标（固定顺序，ADR 0040 D3）。 */
+    issueKinds?: readonly ModIssueKind[];
+    /** 相对当前选中行的关系高亮角色（单值，ADR 0040 D5）。 */
+    relation?: RelationRole | null;
+    relationLabel?: string | null;
+    /** 检查弹窗定位后的临时闪现。 */
+    revealing?: boolean;
   }
 
   let {
@@ -33,6 +42,10 @@
     loose = false,
     rail = null,
     linkedView = false,
+    issueKinds = [],
+    relation = null,
+    relationLabel = null,
+    revealing = false,
   }: Props = $props();
 
   const SOURCE_SHORT: Record<ModSource, string> = {
@@ -70,10 +83,12 @@
         : null,
       mod.tags.length > 0 ? `${t("detail.tags")}: ${mod.tags.join(", ")}` : null,
       group ? `${t("filter.group")}: ${group.name}` : null,
+      relationLabel,
     ]
       .filter(Boolean)
       .join("\n"),
   );
+  const relationText = $derived(relation ? t(relationLabelKey(relation)) : null);
   const warningTitle = $derived(
     mod.warnings
       .map((code) => {
@@ -92,12 +107,19 @@
   class:color-bg={Boolean(color) && colorBackground}
   class:color-text={Boolean(color) && !colorBackground}
   class:group-color={Boolean(groupColor)}
+  class:relation-dependency={relation === "dependency"}
+  class:relation-dependent={relation === "dependent"}
+  class:relation-translation={relation === "translation"}
+  class:relation-linked={relation === "linked"}
+  class:reveal-flash={revealing}
   style={color ? `--mod-color: ${color}` : undefined}
   role="option"
   aria-selected={selected}
   data-id={mod.id}
   data-index={index}
+  data-relation={relation ?? undefined}
   title={rowTitle}
+  aria-label={relationText ? `${mod.name} · ${relationText}` : undefined}
 >
   {#if rail}
     <span class="link-rail {rail}" aria-hidden="true"></span>
@@ -162,6 +184,18 @@
         {mod.errors.length}
       </span>
     {/if}
+    {#each issueKinds as kind (kind)}
+      {@const meta = DIAGNOSTIC_META[kind]}
+      <span
+        class="badge issue issue-{kind}"
+        data-issue-kind={kind}
+        title={t(meta.labelKey)}
+        aria-label={t(meta.labelKey)}
+        role="img"
+      >
+        <Icon name={meta.icon} size={11} />
+      </span>
+    {/each}
   </div>
 </div>
 
@@ -200,5 +234,22 @@
     color: var(--ok);
     font-weight: 600;
     letter-spacing: 0.03em;
+  }
+
+  :global(.badge.issue) {
+    flex: 0 0 auto;
+    padding: 0 3px;
+  }
+
+  :global(.badge.issue-missing_dependency),
+  :global(.badge.issue-version_mismatch) {
+    background: var(--danger-soft);
+    color: var(--danger);
+  }
+
+  :global(.badge.issue-load_order),
+  :global(.badge.issue-duplicate) {
+    background: var(--warning-soft);
+    color: var(--warning);
   }
 </style>

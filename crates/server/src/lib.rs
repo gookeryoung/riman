@@ -21,6 +21,8 @@ mod instance_lifecycle;
 mod instance_paths;
 mod launch;
 mod log_tools;
+mod mod_diagnostics;
+mod mod_relations;
 mod mods_compare;
 mod mods_delete;
 mod mods_dividers;
@@ -119,6 +121,8 @@ pub fn router(state: AppState) -> Router {
             delete(instance_lifecycle::delete_instance),
         )
         .route("/api/mods", get(api::list_mods))
+        .route("/api/mods/diagnostics", get(mod_diagnostics::get))
+        .route("/api/mods/relations", get(mod_relations::get))
         .route(
             "/api/groups",
             get(mods_groups::list_groups).post(mods_groups::create_group),

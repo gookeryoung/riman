@@ -107,6 +107,7 @@
 
   onMount(() => {
     void steamStatus.load();
+    void mods.loadDiagnostics();
     const pending = navigation.takePendingMod();
     if (pending) void mods.select(pending);
     const query = window.matchMedia("(max-width: 820px)");
@@ -124,6 +125,12 @@
 
   $effect(() => {
     if (!mods.selectedId) detailOpen = false;
+  });
+
+  // 窄屏下检查弹窗定位行时切到目标模组所在列表。
+  $effect(() => {
+    const request = mods.revealRequest;
+    if (request && isNarrow) narrowList = request.list;
   });
 
   function openFilters(list: ListId): void {

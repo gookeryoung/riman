@@ -38,11 +38,13 @@ import type {
   ModDeleteRequest,
   ModDeleteResult,
   ModDetail,
+  ModDiagnosticsResponse,
   ModDividerList,
   ModGroupItem,
   ModGroupList,
   ModLinkList,
   ModListExportFormat,
+  ModRelations,
   ModListExportResult,
   ModListFormat,
   ModListImportMode,
@@ -196,6 +198,10 @@ export interface ApiClient {
   renameTag(from: string, to: string): Promise<{ renamed: number }>;
   deleteTag(tag: string): Promise<{ deleted: number }>;
   getMod(id: string): Promise<ModDetail>;
+  /** 列表行内诊断标记：四类问题码，只读、不含路径（ADR 0040 D2）。 */
+  getModDiagnostics(): Promise<ModDiagnosticsResponse>;
+  /** 选中模组的关系集合：依赖 / 被依赖 / 同联动集 / 参考翻译线索（ADR 0040 D4）。 */
+  getModRelations(id: string): Promise<ModRelations>;
   /** 编辑颜色 / 标签 / 备注 / 忽略警告，返回更新后的详情。 */
   patchModAux(id: string, patch: ModAuxPatch): Promise<ModDetail>;
   /** 批量删除模组（五个删除动作，含 Steam 订阅联动 / DDS 子集删除；ADR 0020）。 */
@@ -464,6 +470,9 @@ export function createApi(options: ApiOptions): ApiClient {
         body: JSON.stringify({ tag }),
       }),
     getMod: (id) => request<ModDetail>(`/api/mods/${encodeURIComponent(id)}`),
+    getModDiagnostics: () => request<ModDiagnosticsResponse>("/api/mods/diagnostics"),
+    getModRelations: (id) =>
+      request<ModRelations>(`/api/mods/relations?id=${encodeURIComponent(id)}`),
     patchModAux: (id, patch) =>
       request<ModDetail>(`/api/mods/${encodeURIComponent(id)}/aux`, {
         method: "PATCH",
