@@ -507,6 +507,7 @@ pub async fn install(
     Json(body): Json<GitHubModInstallBody>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     ensure_writable(&state)?;
+    crate::bisect::ensure_not_active(&state)?;
     let repo = parse_github_repo(&body.url).ok_or_else(|| {
         ApiError::invalid_request("无效的 GitHub 仓库地址：仅支持 github.com 的 owner/repo")
     })?;
@@ -559,6 +560,7 @@ pub async fn switch(
     Json(body): Json<GitHubModSwitchBody>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     ensure_writable(&state)?;
+    crate::bisect::ensure_not_active(&state)?;
     let version = normalize_version(Some(&body.version), true)?.unwrap_or_default();
     let asset = normalize_asset(body.asset.as_deref())?;
     let paths = state.paths().clone();
@@ -614,6 +616,7 @@ pub async fn convert_to_git(
     AxumPath(id): AxumPath<String>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     ensure_writable(&state)?;
+    crate::bisect::ensure_not_active(&state)?;
     let paths = state.paths().clone();
     let env_token = state.github_env_token();
     let (entry, settings, resolved) = tokio::task::spawn_blocking(move || {

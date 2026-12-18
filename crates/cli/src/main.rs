@@ -256,6 +256,9 @@ async fn serve(
     };
 
     let listener = bind_local(port).await?;
+    if !migration_required {
+        riman_server::recover_bisect_on_startup(&state);
+    }
     let addr = listener.local_addr()?;
 
     println!("riman {}", env!("CARGO_PKG_VERSION"));

@@ -637,6 +637,7 @@ pub async fn import_collection(
     State(state): State<AppState>,
     Json(body): Json<ImportCollectionBody>,
 ) -> Result<Json<CollectionImportResult>, ApiError> {
+    crate::bisect::ensure_not_active(&state)?;
     let input = body.input.trim().to_string();
     if input.is_empty() {
         return Err(ApiError::invalid_request(

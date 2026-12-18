@@ -142,6 +142,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("info: 扫描到 {scanned} 个模组，激活 {active} 个");
     }
     state.set_player_log(riman_server::default_player_log_path());
+    if !migration_required {
+        riman_server::recover_bisect_on_startup(&state);
+    }
     // 导出模组的默认目录来自 Paths::modlists_dir()（默认 ~/.riman/modlists）。
     app.manage(paths);
     // 应用更新安装交接（ADR 0027）：原生命令需要从 managed AppState 取 prepared 安装包。

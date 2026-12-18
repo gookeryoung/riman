@@ -1102,3 +1102,67 @@ describe("mockApi 纹理与显存 (ADR 0041)", () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 });
+describe("mockApi ADR 0042", () => {
+  it("二分排查开始、回报与取消保持同形并恢复活动顺序", async () => {
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const api = createMockApi();
+    expect(await api.getBisect()).toEqual({ active: false, session: null });
+    const before = (await api.listMods(defaultQuery("active"))).items.map((item) => item.id);
+
+    const started = await api.startBisect();
+    expect(started.id).not.toBe("");
+    expect(started.result).toBeNull();
+    expect(started.disabled.length).toBeGreaterThan(0);
+    expect(started.remaining_count).toBeGreaterThan(started.disabled.length);
+    expect(started.test_active.length).toBeLessThan(before.length);
+    await expect(api.startBisect()).rejects.toMatchObject({ status: 409 });
+
+    const cancelled = await api.cancelBisect();
+    expect(cancelled).toEqual({ active: false, restored: true });
+    expect(await api.cancelBisect()).toEqual({ active: false, restored: false });
+    expect(await api.getBisect()).toEqual({ active: false, session: null });
+    expect((await api.listMods(defaultQuery("active"))).items.map((item) => item.id)).toEqual(
+      before,
+    );
+
+    const restarted = await api.startBisect();
+    let resultKind: string | null = null;
+    let round = restarted.round_number;
+    for (let index = 0; index < 20; index += 1) {
+      const step = await api.answerBisect(index % 2 === 0 ? "persists" : "gone");
+      if (!step.active) {
+        resultKind = step.result?.kind ?? null;
+        expect(step.result?.mods.length).toBeGreaterThan(0);
+        break;
+      }
+      expect(step.session?.round_number).toBeGreaterThan(round);
+      round = step.session!.round_number;
+    }
+    expect(["single", "pair", "inconclusive"]).toContain(resultKind);
+    expect(await api.getBisect()).toEqual({ active: false, session: null });
+    expect((await api.listMods(defaultQuery("active"))).items.map((item) => item.id)).toEqual(
+      before,
+    );
+  });
+
+  it("加载耗时历史包含相邻增减与干净单增估算", async () => {
+    const api = createMockApi();
+    const history = await api.getLoadHistory(50);
+    expect(history.available).toBe(true);
+    expect(history.total).toBe(4);
+    expect(history.entries).toHaveLength(4);
+    expect(history.entries[0]?.added_count).toBe(0);
+    expect(history.entries.at(-1)?.added_count).toBe(1);
+    expect(history.mod_estimates).toHaveLength(1);
+    expect(history.mod_estimates[0]?.sample_count).toBe(1);
+    expect(history.mod_estimates[0]?.median_delta_ms).toBe(2400);
+
+    const limited = await api.getLoadHistory(2);
+    expect(limited.total).toBe(4);
+    expect(limited.entries.map((entry) => entry.id)).toEqual([3, 4]);
+
+    const sync = await api.syncLoadHistory();
+    expect(sync.recorded).toBe(false);
+    expect(sync.reason).toBe("missing_end");
+  });
+});

@@ -218,6 +218,7 @@ pub async fn patch_instance(
         let reason = health.reason.clone().unwrap_or_default();
         return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
     }
+    crate::bisect::ensure_not_active(&state)?;
     let patch = InstancePathsPatch::parse(&body).map_err(ApiError::invalid_request)?;
     let paths = state.paths().clone();
     let (next, boot) = tokio::task::spawn_blocking(move || {
@@ -286,6 +287,7 @@ pub async fn switch_instance(
         let reason = health.reason.clone().unwrap_or_default();
         return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
     }
+    crate::bisect::ensure_not_active(&state)?;
     let busy = state.tasks().iter().any(|task| {
         matches!(task.kind.as_str(), "sort" | "apply" | "instance") && !task.status.is_terminal()
     });
@@ -331,6 +333,7 @@ pub async fn set_active_mods(
     State(state): State<AppState>,
     Json(body): Json<SetActiveBody>,
 ) -> Result<Json<ActiveList>, ApiError> {
+    crate::bisect::ensure_not_active(&state)?;
     let mut order = Vec::with_capacity(body.active.len());
     let mut unknown = Vec::new();
     for path_hash in &body.active {
@@ -976,12 +979,15 @@ pub async fn check_fix_plan(
 ///
 /// 请求体忽略：排序算法取设置快照的 `sorting_algorithm`（`PATCH /api/settings` 可改）。
 /// 排序是 CPU 活，扔进 blocking 池，不占 async worker（AGENTS.md §5.2）。
-pub async fn start_sort(State(state): State<AppState>) -> (StatusCode, Json<TaskRef>) {
+pub async fn start_sort(
+    State(state): State<AppState>,
+) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    crate::bisect::ensure_not_active(&state)?;
     let task = state.create_task("sort");
     let worker = state.clone();
     let task_id = task.id.clone();
     tokio::task::spawn_blocking(move || run_sort(worker, task_id));
-    (StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id }))
+    Ok((StatusCode::ACCEPTED, Json(TaskRef { task_id: task.id })))
 }
 
 fn run_sort(state: AppState, task_id: String) {
@@ -1382,6 +1388,7 @@ pub async fn restore_config_backup(
     State(state): State<AppState>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    crate::bisect::ensure_not_active(&state)?;
     let id = parse_restore_config_id(&body)?;
     let check_state = state.clone();
     let check_id = id.clone();

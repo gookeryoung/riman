@@ -58,6 +58,7 @@
 | [S0021](0021-mod-list-share.md) | 模组列表追加与分享清单 | 导入 `mode=replace/append`、分享清单文本格式与转义、导出 `format=share`、缺失项元数据与订阅 / SteamCMD 入口、`ModListIoDialog`（ADR 0039 P0） | `crates/core/src/mods/share_list.rs`、`crates/core/src/mods/import.rs`、`crates/server/src/mods_io.rs`、`apps/desktop/src/components/ModListIoDialog.svelte` |
 | [S0022](0022-save-view.md) | 存档视图 | `parse_save_meta` 前缀解析、`GET /api/saves` 与 `/api/saves/detail`、四组分类与 `active_order`、`SavesDialog` 与 `ModsStore.applySaveOrder`（ADR 0039 P1） | `crates/core/src/mods/save_meta.rs`、`crates/server/src/saves.rs`、`apps/desktop/src/lib/saveView.ts`、`apps/desktop/src/components/SavesDialog.svelte` |
 | [S0023](0023-inline-diagnostics-relations.md) | 行内诊断、关系高亮与检查定位 | `GET /api/mods/diagnostics` 与 `/api/mods/relations`、四类徽标与固定行高、关系优先级与翻译启发式、检查筛选与 `revealMod` 定位（ADR 0040） | `crates/core/src/mods/relations.rs`、`crates/server/src/mod_diagnostics.rs`、`crates/server/src/mod_relations.rs`、`apps/desktop/src/lib/list/diagnostics.ts`、`apps/desktop/src/lib/checkFilter.ts` |
+| [S0024](0024-bisect-and-load-time.md) | 二分排查与加载耗时历史 | `sessions/bisect.json` 状态机与恢复、4 个 `/api/bisect*` 端点、`load_time_history` 表与解析口径、`/api/load-history*`、`BisectDialog` / `LoadTimeTab`（ADR 0042） | `crates/core/src/bisect.rs`、`crates/core/src/load_time.rs`、`crates/server/src/bisect.rs`、`crates/server/src/load_history.rs`、`apps/desktop/src/components/tools/BisectDialog.svelte` |
 
 ## 什么时候写规格书
 

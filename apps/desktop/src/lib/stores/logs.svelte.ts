@@ -6,11 +6,13 @@ import {
   parseBookmarks,
   serializeBookmarks,
 } from "../logs";
+import { hasLoadCompleteMarker } from "../loadHistory";
 import type { CrashReport, LogFilter, LogLine, PlayerLogReport } from "../types";
 
 const BOOKMARK_KEY = "riman.log.bookmarks.v1";
 const AUTO_REFRESH_KEY = "riman.log.auto_refresh";
 const POLL_INTERVAL_MS = 2000;
+const LOAD_HISTORY_SYNC_DEBOUNCE_MS = 1200;
 
 function storageGet(key: string): string | null {
   try {
@@ -45,7 +47,9 @@ export class LogsStore {
   crashError = $state<string | null>(null);
   private loaded = false;
   private bookmarkSignature = "";
+  private reportFingerprint = "";
   private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private loadSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private visibilityHandler: (() => void) | null = null;
 
   get filtered(): LogLine[] {
@@ -112,15 +116,38 @@ export class LogsStore {
     }
     try {
       const report = await getApi().getPlayerLog(5000);
+      const fingerprint = report.available
+        ? `${report.modified_at ?? ""}:${report.size}`
+        : "";
+      const changed = !this.loaded || fingerprint !== this.reportFingerprint;
       this.report = report;
       this.loaded = true;
       this.error = null;
+      this.reportFingerprint = fingerprint;
       this.syncBookmarks(report);
+      if (
+        changed &&
+        report.available &&
+        hasLoadCompleteMarker(report.lines)
+      ) {
+        this.scheduleLoadHistorySync();
+      }
     } catch (error) {
       if (!silent) this.error = errorMessage(error);
     } finally {
       if (!silent) this.loading = false;
     }
+  }
+
+  /** 检测到日志变化且出现完成界标后防抖写入加载耗时历史（ADR 0042 F9）；失败静默。 */
+  private scheduleLoadHistorySync(): void {
+    if (this.loadSyncTimer !== null) clearTimeout(this.loadSyncTimer);
+    this.loadSyncTimer = setTimeout(() => {
+      this.loadSyncTimer = null;
+      const api = getApi();
+      if (typeof api.syncLoadHistory !== "function") return;
+      void api.syncLoadHistory().catch(() => {});
+    }, LOAD_HISTORY_SYNC_DEBOUNCE_MS);
   }
 
   /** 按需拉取崩溃排查报告（ADR 0038）；不参与自动刷新，只读不修改任何模组。 */
@@ -156,6 +183,10 @@ export class LogsStore {
     if (this.pollTimer !== null) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
+    }
+    if (this.loadSyncTimer !== null) {
+      clearTimeout(this.loadSyncTimer);
+      this.loadSyncTimer = null;
     }
     if (this.visibilityHandler && typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.visibilityHandler);

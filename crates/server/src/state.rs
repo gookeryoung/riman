@@ -9,9 +9,10 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::{Duration, Instant};
 
+use riman_core::bisect::BisectSession;
 use riman_core::migration::{self, LegacyStats, MigrationStatus};
 use riman_core::settings::{UiPrefs, UiPrefsStore};
 use riman_core::{
@@ -407,6 +408,10 @@ struct Inner {
     mods: RwLock<Vec<ListedMod>>,
     /// 激活顺序即加载顺序（排序结果落这里）。
     active: RwLock<Vec<PathBuf>>,
+    /// 进行中的二分排查会话（ADR 0042 F8）；只存 `path_hash`，持久化在 `sessions/bisect.json`。
+    bisect: RwLock<Option<BisectSession>>,
+    /// 串行化 start / answer / cancel，保证会话文件与内存状态不半写（ADR 0042 D5）。
+    bisect_lock: Mutex<()>,
     /// 启动时解析的实例；没配置实例时为空（`POST /api/sort/apply` 会拒绝）。
     instance: RwLock<Option<InstanceRuntime>>,
     /// `Player.log` 的读取位置；`None` 时日志端点返回 `available = false`。
@@ -514,6 +519,8 @@ impl AppState {
                 autodetect: RwLock::new(Arc::new(autodetect::detect)),
                 mods: RwLock::new(Vec::new()),
                 active: RwLock::new(Vec::new()),
+                bisect: RwLock::new(None),
+                bisect_lock: Mutex::new(()),
                 instance: RwLock::new(None),
                 player_log: RwLock::new(None),
                 steam_base: RwLock::new(DEFAULT_BASE_URL.to_string()),
@@ -1261,6 +1268,25 @@ impl AppState {
     /// 当前激活顺序（加载顺序）。
     pub fn active_order(&self) -> Vec<PathBuf> {
         read_lock(&self.inner.active).clone()
+    }
+
+    pub(crate) fn bisect_session(&self) -> Option<BisectSession> {
+        read_lock(&self.inner.bisect).clone()
+    }
+
+    pub(crate) fn set_bisect_session(&self, session: Option<BisectSession>) {
+        *write_lock(&self.inner.bisect) = session;
+    }
+
+    pub(crate) fn bisect_active(&self) -> bool {
+        read_lock(&self.inner.bisect).is_some()
+    }
+
+    pub(crate) fn lock_bisect(&self) -> MutexGuard<'_, ()> {
+        match self.inner.bisect_lock.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
     }
 
     pub fn active_set(&self) -> BTreeSet<PathBuf> {

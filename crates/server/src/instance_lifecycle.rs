@@ -346,6 +346,7 @@ pub async fn create_instance(
     Json(value): Json<Value>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     ensure_writable(&state)?;
+    crate::bisect::ensure_not_active(&state)?;
     ensure_idle(&state)?;
     let object = parse_object(
         &value,
@@ -386,6 +387,7 @@ pub async fn backup_instance(
     AxumPath(name): AxumPath<String>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     ensure_writable(&state)?;
+    crate::bisect::ensure_not_active(&state)?;
     ensure_idle(&state)?;
     let name = validate_instance_name(&name)?;
     let settings = load_settings_read_only(&state).await?;
@@ -401,6 +403,7 @@ pub async fn restore_instance(
     Json(value): Json<Value>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     ensure_writable(&state)?;
+    crate::bisect::ensure_not_active(&state)?;
     ensure_idle(&state)?;
     let object = parse_object(&value, &["archive", "name", "overwrite"])?;
     let archive_raw = required_string(object, "archive")?;
@@ -447,6 +450,7 @@ pub async fn delete_instance(
     AxumPath(name): AxumPath<String>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     ensure_writable(&state)?;
+    crate::bisect::ensure_not_active(&state)?;
     ensure_idle(&state)?;
     let name = validate_instance_name(&name)?;
     let settings = load_settings_read_only(&state).await?;

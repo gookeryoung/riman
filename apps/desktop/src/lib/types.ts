@@ -1812,3 +1812,105 @@ export interface TroubleshootApplyResult {
   message: string;
   detail?: string;
 }
+
+/** F8 二分排查 / F9 加载耗时里的模组引用（`id` 是 path_hash 或 package_id，绝不含路径）。 */
+export interface BisectModRef {
+  id: string;
+  name: string;
+  package_id: string | null;
+}
+
+/** 二分排查回报：禁用测试组后问题消失 / 仍然存在（ADR 0042 D4）。 */
+export type BisectAnswer = "gone" | "persists";
+
+/** 二分排查终态：单个 / 两个无法再拆 / 不可拆的依赖簇。 */
+export type BisectOutcomeKind = "single" | "pair" | "inconclusive";
+
+export interface BisectResultView {
+  kind: BisectOutcomeKind;
+  mods: BisectModRef[];
+}
+
+export interface BisectSessionView {
+  /** 立即结果（single / pair / inconclusive）时为空字符串。 */
+  id: string;
+  instance_name: string | null;
+  started_at: number;
+  round_number: number;
+  total_candidates: number;
+  remaining_count: number;
+  disabled: BisectModRef[];
+  remaining: BisectModRef[];
+  test_active: BisectModRef[];
+  result: BisectResultView | null;
+}
+
+/** `GET /api/bisect` 响应。 */
+export interface BisectGetResponse {
+  active: boolean;
+  session: BisectSessionView | null;
+}
+
+/** `POST /api/bisect/answer` 响应：继续时带 session，结束时带 result。 */
+export interface BisectAnswerResponse {
+  active: boolean;
+  session?: BisectSessionView;
+  result?: BisectResultView;
+}
+
+/** `POST /api/bisect/cancel` 响应。 */
+export interface BisectCancelResponse {
+  active: boolean;
+  restored: boolean;
+}
+
+/** 加载耗时相邻记录差集里的模组引用。 */
+export interface LoadHistoryModRef {
+  id: string;
+  name: string;
+  package_id: string | null;
+}
+
+/** `GET /api/load-history` 的单条加载耗时记录（含相对上一条的模组增减）。 */
+export interface LoadHistoryEntry {
+  id: number;
+  captured_at: number;
+  duration_ms: number;
+  mod_count: number;
+  added_count: number;
+  removed_count: number;
+  added: LoadHistoryModRef[];
+  removed: LoadHistoryModRef[];
+}
+
+/** 干净单增样本得到的新增模组加载开销估算。 */
+export interface LoadModEstimate {
+  package_id: string;
+  name: string;
+  installed: boolean;
+  sample_count: number;
+  median_delta_ms: number;
+}
+
+/** `GET /api/load-history?limit=50` 响应。 */
+export interface LoadHistoryResponse {
+  available: boolean;
+  total: number;
+  entries: LoadHistoryEntry[];
+  mod_estimates: LoadModEstimate[];
+}
+
+/** `POST /api/load-history/sync` 成功入库时的摘要。 */
+export interface LoadHistorySyncEntry {
+  id: number;
+  captured_at: number;
+  duration_ms: number;
+  mod_count: number;
+}
+
+/** `POST /api/load-history/sync` 响应：成功或跳过均为 200。 */
+export interface LoadHistorySyncResponse {
+  recorded: boolean;
+  reason?: string;
+  entry?: LoadHistorySyncEntry;
+}

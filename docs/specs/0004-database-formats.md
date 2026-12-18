@@ -135,6 +135,7 @@ gzip 压缩的 JSON；解压后为 `{ "<旧 pfid>": entry }`。读取同时兼�
 | `tags_table` | `left_id` `right_id` | 模组与标签的多对多 |
 | `github_mods` | 见 S0014 | Rust 附加表（ADR 0028） |
 | `mod_groups` `mod_group_members` `mod_links` | 见 S0016 | Rust 附加表：分组与联动（ADR 0031），Python 版不读写 |
+| `load_time_history` | 见 S0024 | Rust 附加表：加载耗时历史（ADR 0042） |
 
 建表 DDL 与 SQLAlchemy 生成的结果逐列一致（列顺序、`NOT NULL`、类型名都不改）。读取约定：
 

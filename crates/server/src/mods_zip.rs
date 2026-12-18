@@ -231,6 +231,7 @@ pub async fn install_from_url(
     };
 
     ensure_writable(&state)?;
+    crate::bisect::ensure_not_active(&state)?;
     let settings = load_zip_settings_async(&state).await?;
     let task = state
         .try_create_task(ZIP_TASK_KIND)
@@ -268,6 +269,7 @@ pub async fn install_from_upload(
         return Err(ApiError::invalid_request("上传内容不是有效的 ZIP 压缩包"));
     }
     ensure_writable(&state)?;
+    crate::bisect::ensure_not_active(&state)?;
     let settings = load_zip_settings_async(&state).await?;
     let task = state
         .try_create_task(ZIP_TASK_KIND)

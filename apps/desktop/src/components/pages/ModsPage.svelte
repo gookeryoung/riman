@@ -11,6 +11,7 @@
   import RentryDialog from "../RentryDialog.svelte";
   import SavesDialog from "../SavesDialog.svelte";
   import TagsDialog from "../TagsDialog.svelte";
+  import BisectDialog from "../tools/BisectDialog.svelte";
   import GitHubModsDialog from "../tools/GitHubModsDialog.svelte";
   import GitUpdateDialog from "../tools/GitUpdateDialog.svelte";
   import SteamBrowserDialog from "../tools/SteamBrowserDialog.svelte";
@@ -18,6 +19,7 @@
   import TextureManagerDialog from "../tools/TextureManagerDialog.svelte";
   import WorkshopUpdatesDialog from "../tools/WorkshopUpdatesDialog.svelte";
   import ZipInstallDialog from "../tools/ZipInstallDialog.svelte";
+  import { getApi } from "$lib/client";
   import { t } from "$lib/i18n/index.svelte";
   import ModList from "$lib/list/ModList.svelte";
   import {
@@ -64,6 +66,8 @@
   let steamBrowserOpen = $state(false);
   let textureConvertIds = $state<string[] | null>(null);
   let textureManagerOpen = $state(false);
+  let bisectOpen = $state(false);
+  let bisectActive = $state(false);
   let gitUpdateOpen = $state(false);
   let githubModsOpen = $state(false);
   let zipInstallOpen = $state(false);
@@ -110,6 +114,14 @@
   onMount(() => {
     void steamStatus.load();
     void mods.loadDiagnostics();
+    if (typeof getApi().getBisect === "function") {
+      void getApi()
+        .getBisect()
+        .then((response) => {
+          bisectActive = response.active;
+        })
+        .catch(() => {});
+    }
     const pending = navigation.takePendingMod();
     if (pending) void mods.select(pending);
     const query = window.matchMedia("(max-width: 820px)");
@@ -284,6 +296,7 @@
     else if (gitUpdateOpen) gitUpdateOpen = false;
     else if (githubModsOpen) githubModsOpen = false;
     else if (zipInstallOpen) zipInstallOpen = false;
+    else if (bisectOpen) bisectOpen = false;
     else if (checkOpen) checkOpen = false;
     else if (historyOpen) historyOpen = false;
     else if (savesOpen) savesOpen = false;
@@ -468,6 +481,15 @@
             <button
               class="action-menu-item"
               role="menuitem"
+              aria-label={t("mods.bisect.action")}
+              onclick={() => runToolAction(() => (bisectOpen = true))}
+            >
+              <Icon name="search" size={14} />
+              <span>{t("mods.bisect.action")}</span>
+            </button>
+            <button
+              class="action-menu-item"
+              role="menuitem"
               aria-label={t("mods.texture_convert.action")}
               title={textureConvertDisabled ? textureConvertHint : undefined}
               disabled={textureConvertDisabled}
@@ -635,6 +657,16 @@
     </div>
   </div>
 
+  {#if bisectActive}
+    <div class="bisect-banner" role="status">
+      <Icon name="search" size={14} />
+      <span>{t("bisect.banner")}</span>
+      <button class="btn small" type="button" onclick={() => (bisectOpen = true)}>
+        {t("bisect.reopen")}
+      </button>
+    </div>
+  {/if}
+
   <FilterCard
     list={filtersList}
     expanded={filtersExpanded}
@@ -723,6 +755,13 @@
   <TextureManagerDialog onclose={() => (textureManagerOpen = false)} />
 {/if}
 
+{#if bisectOpen}
+  <BisectDialog
+    onclose={() => (bisectOpen = false)}
+    onstate={(active) => (bisectActive = active)}
+  />
+{/if}
+
 {#if gitUpdateOpen}
   <GitUpdateDialog onclose={() => (gitUpdateOpen = false)} />
 {/if}
@@ -784,6 +823,29 @@
 
   .page-actions :global(.btn.ghost.danger:hover:not(:disabled)) {
     border-color: var(--danger);
+  }
+
+  .bisect-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--accent) 10%, var(--elevated));
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .bisect-banner :global(.icon) {
+    flex: 0 0 auto;
+    color: var(--accent);
+  }
+
+  .bisect-banner span {
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
   .menu-wrap {

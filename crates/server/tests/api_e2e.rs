@@ -17603,3 +17603,567 @@ async fn texture_max_edge_and_manifest_endpoints_validate_and_gate() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+// ============================================================================
+// ADR 0042：二分排查（F8）与加载耗时历史（F9）
+// ============================================================================
+
+fn bisect_fixture(tag: &str, candidates: &[&str]) -> (AppState, PathBuf, PathBuf) {
+    let root = unique_root(tag);
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    std::fs::write(
+        &mods_config,
+        include_str!("../../core/tests/fixtures/mods_config/ModsConfig.xml"),
+    )
+    .expect("写 ModsConfig.xml");
+    let mut mods = vec![listed(
+        "C:/mods/Official.Core",
+        "Ludeon.RimWorld",
+        "Core",
+        true,
+    )];
+    let mut active = vec![PathBuf::from("C:/mods/Official.Core")];
+    for name in candidates {
+        let path = format!("C:/mods/{name}");
+        mods.push(listed(&path, &format!("Author.{name}"), name, true));
+        active.push(PathBuf::from(path));
+    }
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(mods);
+    state.set_active_order(active);
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config: mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    (state, root, mods_config)
+}
+
+#[tokio::test]
+async fn bisect_lifecycle_splits_guards_restores_and_removes_session_file() {
+    let (state, root, mods_config) = bisect_fixture(
+        "bisect-lifecycle",
+        &[
+            "Alice.Mod",
+            "Bob.Mod",
+            "Carol.Mod",
+            "Dave.Mod",
+            "Eve.Mod",
+            "Frank.Mod",
+        ],
+    );
+    let original_active = state.active_order();
+    let app = router(state.clone());
+    let session_file = root.join("sessions").join("bisect.json");
+
+    let (status, body) = call(app.clone(), get_with_token("/api/bisect")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["active"], false);
+    assert!(body["session"].is_null());
+
+    let (status, body) = call(app.clone(), post_json_with_token("/api/bisect/start", "{}")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["round_number"], 1);
+    assert_eq!(body["total_candidates"], 6);
+    assert_eq!(body["remaining_count"], 6);
+    assert_eq!(body["disabled"].as_array().expect("disabled").len(), 3);
+    assert_eq!(body["remaining"].as_array().expect("remaining").len(), 6);
+    assert_eq!(
+        body["test_active"].as_array().expect("test_active").len(),
+        4
+    );
+    assert!(
+        body["disabled"]
+            .as_array()
+            .expect("disabled")
+            .iter()
+            .all(|item| item["name"] != "Core")
+    );
+    assert!(
+        body["test_active"]
+            .as_array()
+            .expect("test_active")
+            .iter()
+            .any(|item| item["name"] == "Core")
+    );
+    assert_eq!(state.active_order().len(), 4, "内存激活列表应切到测试列表");
+    assert!(session_file.is_file());
+    let raw_session = std::fs::read_to_string(&session_file).expect("读会话文件");
+    assert!(!raw_session.contains("C:/mods"));
+    assert!(!raw_session.contains(&root.to_string_lossy().to_string()));
+    let session_json: Value = serde_json::from_str(&raw_session).expect("会话 JSON");
+    assert_eq!(session_json["schema_version"], 1);
+    assert!(session_json.get("path").is_none());
+
+    // 会话期间禁止修改 active / 排序 / 导入；显式保存允许。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/active", r#"{"active":[]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "bisect_active");
+    let (status, body) = call(app.clone(), post_with_token("/api/sort")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "bisect_active");
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token(
+            "/api/mods/import",
+            r#"{"format":"modsconfig","content":"<ModsConfigData/>","mode":"replace"}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body["code"], "bisect_active");
+
+    let (status, body) = call(app.clone(), post_with_token("/api/sort/apply")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "实际：{body}");
+    let task = wait_for_task(app.clone(), body["task_id"].as_str().expect("task_id")).await;
+    assert_eq!(task["status"], "succeeded");
+    let written = std::fs::read_to_string(&mods_config).expect("读 ModsConfig");
+    for item in body["test_active"].as_array().into_iter().flatten() {
+        let id = item["package_id"]
+            .as_str()
+            .expect("package_id")
+            .to_ascii_lowercase();
+        assert!(
+            written.contains(&id),
+            "保存文件缺少测试列表模组 {id}:\n{written}"
+        );
+    }
+
+    // 非法 answer 400。
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/bisect/answer", r#"{"answer":"maybe"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "实际：{body}");
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/bisect/answer", r#"{"answer":"persists"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["active"], true);
+    assert_eq!(body["session"]["round_number"], 2);
+    assert_eq!(body["session"]["remaining_count"], 3);
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/bisect/answer", r#"{"answer":"persists"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["active"], false);
+    assert_eq!(body["result"]["kind"], "pair");
+    assert_eq!(body["result"]["mods"].as_array().expect("mods").len(), 2);
+    assert_eq!(
+        state.active_order(),
+        original_active,
+        "结束后应恢复精确原序"
+    );
+    assert!(!session_file.exists(), "结束后应删除会话文件");
+    let (status, body) = call(app.clone(), get_with_token("/api/bisect")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["active"], false);
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/bisect/cancel", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["restored"], false);
+
+    // 再次开始后取消：恢复原序并删文件。
+    let (status, _) = call(app.clone(), post_json_with_token("/api/bisect/start", "{}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(session_file.is_file());
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/bisect/cancel", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["active"], false);
+    assert_eq!(body["restored"], true);
+    assert_eq!(state.active_order(), original_active);
+    assert!(!session_file.exists());
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn bisect_single_candidate_and_single_result() {
+    let (one_state, one_root, _) = bisect_fixture("bisect-one", &["Solo.Mod"]);
+    let one_active = one_state.active_order();
+    let one_app = router(one_state.clone());
+    let (status, body) = call(
+        one_app.clone(),
+        post_json_with_token("/api/bisect/start", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["result"]["kind"], "single");
+    assert_eq!(body["result"]["mods"].as_array().expect("mods").len(), 1);
+    assert_eq!(body["disabled"].as_array().expect("disabled").len(), 0);
+    assert_eq!(one_state.active_order(), one_active, "单候选不应改激活列表");
+    assert!(!one_root.join("sessions").join("bisect.json").exists());
+    let (_, get_body) = call(one_app, get_with_token("/api/bisect")).await;
+    assert_eq!(get_body["active"], false);
+    std::fs::remove_dir_all(&one_root).ok();
+
+    let (state, root, _) = bisect_fixture("bisect-three", &["A.Mod", "B.Mod", "C.Mod"]);
+    let original = state.active_order();
+    let app = router(state.clone());
+    let (status, body) = call(app.clone(), post_json_with_token("/api/bisect/start", "{}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["disabled"].as_array().expect("disabled").len(), 1);
+    assert!(body["result"].is_null());
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/bisect/answer", r#"{"answer":"gone"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["active"], false);
+    assert_eq!(body["result"]["kind"], "single");
+    assert_eq!(state.active_order(), original);
+    assert!(!root.join("sessions").join("bisect.json").exists());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn bisect_recovery_on_startup_restores_existing_and_keeps_corrupt_file() {
+    let (state, root, _) = bisect_fixture(
+        "bisect-recover",
+        &["A.Mod", "B.Mod", "C.Mod", "D.Mod", "E.Mod"],
+    );
+    let original_active_paths = state.active_order();
+    let app = router(state.clone());
+    let (status, body) = call(app, post_json_with_token("/api/bisect/start", "{}")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    let session_file = root.join("sessions").join("bisect.json");
+    assert!(session_file.is_file());
+    let session: Value =
+        serde_json::from_str(&std::fs::read_to_string(&session_file).expect("会话")).expect("JSON");
+    let original_hashes: Vec<String> = session["original_active"]
+        .as_array()
+        .expect("original_active")
+        .iter()
+        .map(|value| value.as_str().expect("hash").to_string())
+        .collect();
+    // 模拟重启：重建状态时少扫描到一个模组，缺失项应跳过。
+    let removed_hash = original_hashes.last().cloned().expect("hash");
+    let mut mods = state.mods();
+    mods.retain(|item| item.path_hash != removed_hash);
+    let restarted = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    restarted.set_mods(mods);
+    restarted.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: root.join("config"),
+        mods_config: root.join("config").join("ModsConfig.xml"),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    riman_server::recover_bisect_on_startup(&restarted);
+    let expected: Vec<PathBuf> = original_active_paths
+        .into_iter()
+        .filter(|path| !path.to_string_lossy().contains("E.Mod"))
+        .collect();
+    assert_eq!(restarted.active_order(), expected);
+    assert!(!session_file.exists(), "恢复后应删除会话文件");
+    let (_, body) = call(router(restarted.clone()), get_with_token("/api/bisect")).await;
+    assert_eq!(body["active"], false);
+
+    // 损坏文件：视为无会话并保持原样。
+    std::fs::write(&session_file, b"{not-json").expect("写坏文件");
+    let corrupt_state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    corrupt_state.set_mods(restarted.mods());
+    riman_server::recover_bisect_on_startup(&corrupt_state);
+    assert_eq!(std::fs::read(&session_file).expect("仍在"), b"{not-json");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn bisect_readonly_allows_get_and_rejects_mutations() {
+    let root = unique_root("bisect-readonly");
+    std::fs::write(
+        root.join("settings.json"),
+        r#"{"schema_version": 99, "unknown": true}"#,
+    )
+    .expect("预置未来版本");
+    let app = router(AppState::with_token(
+        Paths::from_root(root.clone()),
+        Token::new(TOKEN),
+    ));
+    let (status, body) = call(app.clone(), get_with_token("/api/bisect")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["active"], false);
+    for path in ["/api/bisect/start", "/api/bisect/cancel"] {
+        let (status, _) = call(app.clone(), post_json_with_token(path, "{}")).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{path}");
+    }
+    let (status, _) = call(
+        app,
+        post_json_with_token("/api/bisect/answer", r#"{"answer":"gone"}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn bisect_concurrent_answer_and_cancel_do_not_half_write() {
+    let (state, root, _) =
+        bisect_fixture("bisect-concurrent", &["A.Mod", "B.Mod", "C.Mod", "D.Mod"]);
+    let original = state.active_order();
+    let app = router(state.clone());
+    let (status, _) = call(app.clone(), post_json_with_token("/api/bisect/start", "{}")).await;
+    assert_eq!(status, StatusCode::OK);
+    let answer_req = post_json_with_token("/api/bisect/answer", r#"{"answer":"gone"}"#);
+    let cancel_req = post_json_with_token("/api/bisect/cancel", "{}");
+    let (first, second) =
+        tokio::join!(call(app.clone(), answer_req), call(app.clone(), cancel_req));
+    assert!(matches!(first.0, StatusCode::OK | StatusCode::CONFLICT));
+    assert!(matches!(second.0, StatusCode::OK | StatusCode::CONFLICT));
+    let session_file = root.join("sessions").join("bisect.json");
+    let (_, view) = call(app, get_with_token("/api/bisect")).await;
+    if view["active"] == true {
+        assert!(session_file.is_file());
+        let raw = std::fs::read_to_string(&session_file).expect("会话文件可读");
+        let parsed: Value = serde_json::from_str(&raw).expect("会话文件无半写");
+        assert_eq!(parsed["schema_version"], 1);
+        assert_ne!(state.active_order(), original);
+    } else {
+        assert!(!session_file.exists());
+        assert_eq!(state.active_order(), original);
+    }
+    std::fs::remove_dir_all(&root).ok();
+}
+
+fn write_log(root: &std::path::Path, body: &str) -> PathBuf {
+    let path = root.join("Player.log");
+    std::fs::write(&path, body).expect("写日志");
+    path
+}
+
+#[tokio::test]
+async fn load_history_sync_dedupes_and_estimates_single_addition() {
+    let root = unique_root("load-history-sync");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed("C:/mods/A", "Author.A", "Mod A", true),
+        listed("C:/mods/B", "Author.B", "Mod B", true),
+        listed("C:/mods/New", "Author.New", "New Mod", true),
+        listed("C:/mods/Official", "Ludeon.RimWorld", "Core", true),
+    ]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/mods/Official"),
+        PathBuf::from("C:/mods/A"),
+        PathBuf::from("C:/mods/B"),
+    ]);
+    let log = write_log(
+        &root,
+        "[2026-12-18 10:00:00.000] Initialize engine version: 2022.3\n\
+         [2026-12-18 10:00:10.000] Main menu loaded\n",
+    );
+    state.set_player_log(Some(log.clone()));
+    let app = router(state.clone());
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/load-history/sync", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["recorded"], true);
+    assert_eq!(body["entry"]["duration_ms"], 10_000);
+    assert_eq!(body["entry"]["mod_count"], 3);
+    let text = body.to_string();
+    assert!(!text.contains(&root.to_string_lossy().to_string()));
+    assert!(!text.contains("Author.A"), "sync 响应不应包含模组名称");
+
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/load-history/sync", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["recorded"], false);
+    assert_eq!(body["reason"], "duplicate");
+
+    state.set_active_order(vec![
+        PathBuf::from("C:/mods/Official"),
+        PathBuf::from("C:/mods/A"),
+        PathBuf::from("C:/mods/B"),
+        PathBuf::from("C:/mods/New"),
+    ]);
+    let log2 = write_log(
+        &root,
+        "[2026-12-18 11:00:00.000] Initialize engine version: 2022.3\n\
+         [2026-12-18 11:00:13.500] Main menu loaded\n",
+    );
+    state.set_player_log(Some(log2));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/load-history/sync", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["recorded"], true);
+    assert_eq!(body["entry"]["duration_ms"], 13_500);
+
+    let (status, body) = call(app.clone(), get_with_token("/api/load-history?limit=50")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["available"], true);
+    assert_eq!(body["total"], 2);
+    let entries = body["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[1]["added_count"], 1);
+    assert_eq!(entries[1]["removed_count"], 0);
+    assert_eq!(entries[1]["added"][0]["package_id"], "Author.New");
+    assert_eq!(entries[1]["added"][0]["name"], "New Mod");
+    let estimates = body["mod_estimates"].as_array().expect("mod_estimates");
+    assert_eq!(estimates.len(), 1);
+    assert_eq!(estimates[0]["package_id"], "Author.New");
+    assert_eq!(estimates[0]["name"], "New Mod");
+    assert_eq!(estimates[0]["installed"], true);
+    assert_eq!(estimates[0]["sample_count"], 1);
+    assert_eq!(estimates[0]["median_delta_ms"], 3500);
+    assert!(
+        !body
+            .to_string()
+            .contains(&root.to_string_lossy().to_string())
+    );
+
+    // limit clamp 1..200
+    let (status, body) = call(app.clone(), get_with_token("/api/load-history?limit=0")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["entries"].as_array().expect("entries").len(), 1);
+    let (status, body) = call(app.clone(), get_with_token("/api/load-history?limit=999")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["entries"].as_array().expect("entries").len(), 2);
+
+    // 库中只存 package_id，不含路径 / 名称。
+    let store = AuxStore::open_read_only(root.join("dbs").join("aux.db")).expect("只读库");
+    let rows = store.load_time_history(10).expect("记录");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[1].mod_ids,
+        vec!["Ludeon.RimWorld", "Author.A", "Author.B", "Author.New"]
+    );
+    assert!(
+        rows[1]
+            .mod_ids
+            .iter()
+            .all(|id| !id.contains('/') && !id.contains('\\'))
+    );
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn load_history_skips_bad_logs_and_readonly_get_works() {
+    let root = unique_root("load-history-bad");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![listed("C:/mods/A", "Author.A", "Mod A", true)]);
+    state.set_active_order(vec![PathBuf::from("C:/mods/A")]);
+    let app = router(state.clone());
+
+    let missing_log = root.join("does-not-exist.log");
+    state.set_player_log(Some(missing_log));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/load-history/sync", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["recorded"], false);
+    assert_eq!(body["reason"], "log_unavailable");
+
+    let log = write_log(
+        &root,
+        "12:00:00 Initialize engine version: 2022.3\n12:00:01 nothing\n",
+    );
+    state.set_player_log(Some(log));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/load-history/sync", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["reason"], "missing_end");
+    let log = write_log(
+        &root,
+        "Initialize engine version: 2022.3\n12:00:01 Main menu loaded\n",
+    );
+    state.set_player_log(Some(log));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/load-history/sync", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["reason"], "missing_timestamp");
+    let log = write_log(
+        &root,
+        "12:00:00 Initialize engine version: 2022.3\n12:40:00 Main menu loaded\n",
+    );
+    state.set_player_log(Some(log));
+    let (status, body) = call(
+        app.clone(),
+        post_json_with_token("/api/load-history/sync", "{}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["reason"], "too_long");
+    let (_, body) = call(app.clone(), get_with_token("/api/load-history")).await;
+    assert_eq!(body["total"], 0);
+    assert_eq!(body["entries"].as_array().expect("entries").len(), 0);
+
+    // 只读设置：GET 200，sync 409；旧 aux 数据保持完好。
+    let ro_root = unique_root("load-history-readonly");
+    std::fs::write(
+        ro_root.join("settings.json"),
+        r#"{"schema_version": 99, "unknown": true}"#,
+    )
+    .expect("预置未来版本");
+    let db_path = ro_root.join("dbs").join("aux.db");
+    {
+        let store = AuxStore::open(&db_path).expect("建库");
+        store
+            .set_notes("/mods/legacy", "保留的旧备注")
+            .expect("旧数据");
+        store
+            .insert_load_time(&riman_core::load_time::LoadTimeInsert {
+                launch_id: "b".repeat(64),
+                captured_at: 1_700_000_000,
+                duration_ms: 9_000,
+                mod_count: 1,
+                mod_ids: vec!["Author.A".to_string()],
+            })
+            .expect("预置记录");
+    }
+    let ro_state = AppState::with_token(Paths::from_root(ro_root.clone()), Token::new(TOKEN));
+    ro_state.set_player_log(Some(ro_root.join("Player.log")));
+    let ro_app = router(ro_state);
+    let (status, body) = call(ro_app.clone(), get_with_token("/api/load-history")).await;
+    assert_eq!(status, StatusCode::OK, "实际：{body}");
+    assert_eq!(body["available"], true);
+    assert_eq!(body["total"], 1);
+    let (status, _) = call(ro_app, post_json_with_token("/api/load-history/sync", "{}")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let store = AuxStore::open_read_only(&db_path).expect("只读旧库");
+    let legacy = store.get("/mods/legacy").expect("旧数据").expect("旧行");
+    assert_eq!(legacy.user_notes, "保留的旧备注");
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&ro_root).ok();
+}

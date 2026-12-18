@@ -125,6 +125,7 @@ pub async fn install(
     State(state): State<AppState>,
     Json(body): Json<GitInstallBody>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
+    crate::bisect::ensure_not_active(&state)?;
     let parsed = parse_repo_url(&body.url).ok_or_else(|| {
         ApiError::invalid_request(
             "无效的 Git 仓库地址：支持 http/https、ssh、git@ 与 file://，且地址里不能携带凭据",
@@ -626,6 +627,7 @@ pub async fn update(
     Json(body): Json<GitUpdateBody>,
 ) -> Result<(StatusCode, Json<TaskRef>), ApiError> {
     ensure_writable(&state)?;
+    crate::bisect::ensure_not_active(&state)?;
     if body.ids.is_empty() {
         return Err(ApiError::invalid_request("ids 不能为空"));
     }

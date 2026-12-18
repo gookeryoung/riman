@@ -7,6 +7,7 @@
 
 mod api;
 mod app_update;
+mod bisect;
 mod check_view;
 mod cors;
 pub mod data;
@@ -20,6 +21,7 @@ pub mod instance;
 mod instance_lifecycle;
 mod instance_paths;
 mod launch;
+mod load_history;
 mod log_tools;
 mod mod_diagnostics;
 mod mod_relations;
@@ -58,6 +60,7 @@ use axum::response::Response;
 use axum::routing::{delete, get, patch, post};
 use tokio::net::TcpListener;
 
+pub use bisect::recover_on_startup as recover_bisect_on_startup;
 pub use error::ApiError;
 pub use event::ServerEvent;
 pub use player_log::default_player_log_path;
@@ -185,6 +188,12 @@ pub fn router(state: AppState) -> Router {
         .route("/api/troubleshoot/apply", post(troubleshoot::apply))
         .route("/api/rentry/import", post(rentry::import))
         .route("/api/rentry/upload", post(rentry::upload))
+        .route("/api/bisect", get(bisect::get))
+        .route("/api/bisect/start", post(bisect::start))
+        .route("/api/bisect/answer", post(bisect::answer))
+        .route("/api/bisect/cancel", post(bisect::cancel))
+        .route("/api/load-history", get(load_history::list))
+        .route("/api/load-history/sync", post(load_history::sync))
         .route("/api/steam/status", get(steam::status))
         .route(
             "/api/steam/apikey/import-legacy",

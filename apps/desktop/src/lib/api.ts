@@ -2,6 +2,11 @@ import type {
   AcfLogReport,
   ApiErrorBody,
   ApiErrorCode,
+  BisectAnswer,
+  BisectAnswerResponse,
+  BisectCancelResponse,
+  BisectGetResponse,
+  BisectSessionView,
   Bootstrap,
   CheckReport,
   ConfigBackupDiff,
@@ -33,6 +38,8 @@ import type {
   InstancePathsPatch,
   InstanceRestoreRequest,
   InitializeResult,
+  LoadHistoryResponse,
+  LoadHistorySyncResponse,
   MigrationMode,
   MigrationReport,
   ModAuxPatch,
@@ -380,6 +387,18 @@ export interface ApiClient {
   getTextureManifest(id: string): Promise<TextureManifestDetail>;
   /** 按清单回滚纹理（返回 202 + task_id，kind = texture_rollback）。 */
   rollbackTextureManifest(id: string): Promise<TaskRef>;
+  /** 读取当前二分排查会话（只读模式下也可用，ADR 0042 F8）。 */
+  getBisect(): Promise<BisectGetResponse>;
+  /** 开始二分排查：返回首轮会话或立即结果（single / pair / inconclusive）。 */
+  startBisect(): Promise<BisectSessionView>;
+  /** 回报本轮测试结果并推进会话。 */
+  answerBisect(answer: BisectAnswer): Promise<BisectAnswerResponse>;
+  /** 取消二分排查并恢复原激活顺序；无会话时幂等。 */
+  cancelBisect(): Promise<BisectCancelResponse>;
+  /** 读取加载耗时历史与新增模组开销估算（只读，ADR 0042 F9）。 */
+  getLoadHistory(limit?: number): Promise<LoadHistoryResponse>;
+  /** 解析当前 Player.log 并幂等写入一条加载耗时记录。 */
+  syncLoadHistory(): Promise<LoadHistorySyncResponse>;
 }
 
 export function createApi(options: ApiOptions): ApiClient {
@@ -787,6 +806,22 @@ export function createApi(options: ApiOptions): ApiClient {
         body: JSON.stringify(body),
       });
     },
+    getBisect: () => request<BisectGetResponse>("/api/bisect"),
+    startBisect: () =>
+      request<BisectSessionView>("/api/bisect/start", { method: "POST", body: "{}" }),
+    answerBisect: (answer) =>
+      request<BisectAnswerResponse>("/api/bisect/answer", {
+        method: "POST",
+        body: JSON.stringify({ answer }),
+      }),
+    cancelBisect: () =>
+      request<BisectCancelResponse>("/api/bisect/cancel", { method: "POST", body: "{}" }),
+    getLoadHistory: (limit = 50) => {
+      const bounded = Math.min(Math.max(Math.trunc(limit), 1), 200);
+      return request<LoadHistoryResponse>(`/api/load-history?limit=${bounded}`);
+    },
+    syncLoadHistory: () =>
+      request<LoadHistorySyncResponse>("/api/load-history/sync", { method: "POST", body: "{}" }),
   };
 }
 

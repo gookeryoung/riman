@@ -263,6 +263,7 @@ pub async fn delete_mods(
         let reason = health.reason.clone().unwrap_or_default();
         return Err(ApiError::conflict(format!("设置处于只读模式：{reason}")));
     }
+    crate::bisect::ensure_not_active(&state)?;
 
     let mut targets = Vec::with_capacity(request.ids.len());
     for id in &request.ids {

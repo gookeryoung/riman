@@ -37,6 +37,7 @@ import { navigation } from "$lib/stores/navigation.svelte";
 
   let disposed = false;
   let pumping = false;
+  let loadHistorySynced = false;
   let eventsController: AbortController | null = null;
   const completedTasks = new Set<string>();
 
@@ -47,6 +48,15 @@ import { navigation } from "$lib/stores/navigation.svelte";
       eventsController?.abort();
       drag.cancel();
     };
+  });
+
+  // 应用启动后静默同步一次加载耗时（ADR 0042 F9）；失败不影响启动与界面。
+  $effect(() => {
+    if (app.connection !== "ready" || loadHistorySynced) return;
+    loadHistorySynced = true;
+    const api = getApi();
+    if (typeof api.syncLoadHistory !== "function") return;
+    void api.syncLoadHistory().catch(() => {});
   });
 
   $effect(() => {

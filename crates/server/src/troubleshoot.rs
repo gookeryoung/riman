@@ -703,6 +703,7 @@ pub async fn apply(
     if health.read_only {
         return Err(ApiError::conflict("设置处于只读模式，无法执行排查动作"));
     }
+    crate::bisect::ensure_not_active(&state)?;
     let paths = state.paths().clone();
     let result = tokio::task::spawn_blocking(move || {
         let opener =

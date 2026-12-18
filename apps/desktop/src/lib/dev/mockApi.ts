@@ -4,6 +4,13 @@ import type {
   AcfLogReport,
   AvailabilityItem,
   AvailabilityState,
+  BisectAnswer,
+  BisectAnswerResponse,
+  BisectCancelResponse,
+  BisectGetResponse,
+  BisectModRef,
+  BisectResultView,
+  BisectSessionView,
   Bootstrap,
   CheckDependencyIssue,
   CheckDuplicatePackageIssue,
@@ -27,6 +34,11 @@ import type {
   GitHubModItem,
   InstancePaths,
   InstanceTaskSuccessDetail,
+  LoadHistoryEntry,
+  LoadHistoryModRef,
+  LoadHistoryResponse,
+  LoadHistorySyncResponse,
+  LoadModEstimate,
   MigrationMode,
   MigrationReport,
   ModDetail,
@@ -68,6 +80,7 @@ import type {
 import { createFixture, createPlayerLog, createRulesDocuments, filterAndSort } from "./fixtures";
 import { diagnosticItemsFromReport } from "../list/diagnostics";
 import { computeLogStats, scrubPaths } from "../logs";
+import { hasLoadCompleteMarker } from "../loadHistory";
 import { isValidHexColor, normalizeTagList } from "../modaux";
 
 const DELAY_MS = 60;
@@ -122,6 +135,40 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     { id: 2, name: "界面与 QoL", color: "#22c55e", sort_order: 1 },
   ];
   let nextGroupId = 3;
+  let bisectSession: BisectSessionView | null = null;
+  let bisectOriginalActive: string[] | null = null;
+  type MockLoadHistoryRow = {
+    id: number;
+    captured_at: number;
+    duration_ms: number;
+    mod_ids: string[];
+  };
+  const loadHistoryBase = activeOrder
+    .map((id) => byId.get(id)?.package_id ?? "")
+    .filter(Boolean)
+    .slice(0, 4);
+  const extraLoadMod = mods.find(
+    (mod) =>
+      !activeOrder.includes(mod.id) &&
+      mod.valid &&
+      mod.source !== "expansion" &&
+      !mod.package_id.toLowerCase().startsWith("ludeon.rimworld"),
+  );
+  let loadHistoryRows: MockLoadHistoryRow[] = [
+    { id: 1, captured_at: 1_763_000_000, duration_ms: 18_400, mod_ids: [...loadHistoryBase] },
+    { id: 2, captured_at: 1_763_010_000, duration_ms: 19_100, mod_ids: [...loadHistoryBase] },
+    { id: 3, captured_at: 1_763_020_000, duration_ms: 18_900, mod_ids: [...loadHistoryBase] },
+    {
+      id: 4,
+      captured_at: 1_763_030_000,
+      duration_ms: 21_300,
+      mod_ids: [
+        ...loadHistoryBase,
+        ...(extraLoadMod ? [extraLoadMod.package_id] : []),
+      ],
+    },
+  ];
+  let nextLoadHistoryId = 5;
   const sampleTextureModId =
     mods.find(
       (mod) =>
@@ -1046,6 +1093,138 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       already_active: alreadyActive,
       missing_items: missingItems,
     };
+  }
+
+  function mockOfficialMod(mod: ModSummary): boolean {
+    return (
+      mod.source === "expansion" ||
+      mod.package_id.toLowerCase().startsWith("ludeon.rimworld")
+    );
+  }
+
+  function mockModRef(mod: ModSummary): BisectModRef {
+    return { id: mod.id, name: mod.name, package_id: mod.package_id || null };
+  }
+
+  function loadHistoryRef(packageId: string): LoadHistoryModRef {
+    const installed = mods.find(
+      (mod) => mod.package_id.toLowerCase() === packageId.toLowerCase(),
+    );
+    return {
+      id: packageId,
+      name: installed?.name ?? packageId,
+      package_id: packageId,
+    };
+  }
+
+  function packageKeyMap(ids: readonly string[]): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const raw of ids) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!map.has(key)) map.set(key, trimmed);
+    }
+    return map;
+  }
+
+  function buildMockLoadHistory(limit: number): LoadHistoryResponse {
+    const all = [...loadHistoryRows].sort((left, right) => left.id - right.id);
+    const total = all.length;
+    const bounded = Math.min(Math.max(Math.trunc(limit), 1), 200);
+    const start = Math.max(0, total - bounded);
+    const entries: LoadHistoryEntry[] = [];
+    for (let index = start; index < total; index += 1) {
+      const current = all[index]!;
+      let added: LoadHistoryModRef[] = [];
+      let removed: LoadHistoryModRef[] = [];
+      if (index > 0) {
+        const previous = all[index - 1]!;
+        const prev = packageKeyMap(previous.mod_ids);
+        const cur = packageKeyMap(current.mod_ids);
+        const addedIds = [...cur.entries()]
+          .filter(([key]) => !prev.has(key))
+          .map(([, id]) => id)
+          .sort((left, right) => left.localeCompare(right));
+        const removedIds = [...prev.entries()]
+          .filter(([key]) => !cur.has(key))
+          .map(([, id]) => id)
+          .sort((left, right) => left.localeCompare(right));
+        added = addedIds.slice(0, 20).map(loadHistoryRef);
+        removed = removedIds.slice(0, 20).map(loadHistoryRef);
+        entries.push({
+          id: current.id,
+          captured_at: current.captured_at,
+          duration_ms: current.duration_ms,
+          mod_count: current.mod_ids.length,
+          added_count: addedIds.length,
+          removed_count: removedIds.length,
+          added,
+          removed,
+        });
+      } else {
+        entries.push({
+          id: current.id,
+          captured_at: current.captured_at,
+          duration_ms: current.duration_ms,
+          mod_count: current.mod_ids.length,
+          added_count: 0,
+          removed_count: 0,
+          added: [],
+          removed: [],
+        });
+      }
+    }
+    const samples = new Map<string, { packageId: string; values: number[] }>();
+    for (let index = 1; index < all.length; index += 1) {
+      const previous = all[index - 1]!;
+      const current = all[index]!;
+      const prev = packageKeyMap(previous.mod_ids);
+      const cur = packageKeyMap(current.mod_ids);
+      const addedIds = [...cur.entries()].filter(([key]) => !prev.has(key));
+      const removedIds = [...prev.keys()].filter((key) => !cur.has(key));
+      if (addedIds.length !== 1 || removedIds.length !== 0) continue;
+      const [, packageId] = addedIds[0]!;
+      if (packageId.toLowerCase().startsWith("ludeon.rimworld")) continue;
+      const key = packageId.toLowerCase();
+      const bucket = samples.get(key) ?? { packageId, values: [] };
+      bucket.values.push(current.duration_ms - previous.duration_ms);
+      samples.set(key, bucket);
+    }
+    const mod_estimates: LoadModEstimate[] = [...samples.values()]
+      .map(({ packageId, values }) => {
+        const sorted = [...values].sort((left, right) => left - right);
+        const middle = Math.floor(sorted.length / 2);
+        const median =
+          sorted.length % 2 === 1
+            ? sorted[middle]!
+            : Math.round((sorted[middle - 1]! + sorted[middle]!) / 2);
+        const installed = mods.find(
+          (mod) => mod.package_id.toLowerCase() === packageId.toLowerCase(),
+        );
+        return {
+          package_id: packageId,
+          name: installed?.name ?? packageId,
+          installed: Boolean(installed),
+          sample_count: values.length,
+          median_delta_ms: median,
+        };
+      })
+      .sort(
+        (left, right) =>
+          right.median_delta_ms - left.median_delta_ms ||
+          left.package_id.localeCompare(right.package_id),
+      )
+      .slice(0, 10);
+    return { available: true, total, entries, mod_estimates };
+  }
+
+  function restoreMockActive(): void {
+    if (bisectOriginalActive) {
+      activeOrder = [...bisectOriginalActive];
+    }
+    bisectSession = null;
+    bisectOriginalActive = null;
   }
 
   const api: ApiClient = {
@@ -3230,6 +3409,133 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       return demoTask("texture_rollback", "Demo texture rollback finished", {
         detail: { removed, restored, skipped: [], failed: [] },
       });
+    },
+
+    async getLoadHistory(limit = 50): Promise<LoadHistoryResponse> {
+      await wait(DELAY_MS / 3);
+      return buildMockLoadHistory(limit);
+    },
+
+    async syncLoadHistory(): Promise<LoadHistorySyncResponse> {
+      await wait(DELAY_MS);
+      if (!playerLog.available) {
+        return { recorded: false, reason: "log_unavailable" };
+      }
+      if (!hasLoadCompleteMarker(playerLog.lines)) {
+        return { recorded: false, reason: "missing_end" };
+      }
+      return { recorded: false, reason: "duplicate" };
+    },
+
+    async getBisect(): Promise<BisectGetResponse> {
+      await wait(DELAY_MS / 3);
+      return {
+        active: bisectSession !== null,
+        session: bisectSession ? clone(bisectSession) : null,
+      };
+    },
+
+    async startBisect(): Promise<BisectSessionView> {
+      await wait(DELAY_MS);
+      if (bisectSession) {
+        throw new ApiError("bisect_active", "二分排查会话已在进行中", 409);
+      }
+      const candidates = activeMods().filter(
+        (mod) => mod.valid && !mockOfficialMod(mod),
+      );
+      if (candidates.length === 0) {
+        throw new ApiError("no_candidates", "没有可排查的激活模组", 400);
+      }
+      const now = Math.floor(Date.now() / 1000);
+      const testActiveRefs = activeMods().map(mockModRef);
+      if (candidates.length === 1) {
+        const refs = candidates.map(mockModRef);
+        return {
+          id: "",
+          instance_name: currentInstance,
+          started_at: now,
+          round_number: 1,
+          total_candidates: 1,
+          remaining_count: 1,
+          disabled: [],
+          remaining: refs,
+          test_active: testActiveRefs,
+          result: { kind: "single", mods: refs } satisfies BisectResultView,
+        };
+      }
+      bisectOriginalActive = [...activeOrder];
+      const cut = Math.floor(candidates.length / 2);
+      const disabled = candidates.slice(0, cut);
+      const disabledIds = new Set(disabled.map((mod) => mod.id));
+      activeOrder = bisectOriginalActive.filter((id) => !disabledIds.has(id));
+      bisectSession = {
+        id: `mock-bisect-${now}`,
+        instance_name: currentInstance,
+        started_at: now,
+        round_number: 1,
+        total_candidates: candidates.length,
+        remaining_count: candidates.length,
+        disabled: disabled.map(mockModRef),
+        remaining: candidates.map(mockModRef),
+        test_active: activeOrder
+          .map((id) => byId.get(id))
+          .filter((mod): mod is ModSummary => Boolean(mod))
+          .map(mockModRef),
+        result: null,
+      };
+      return clone(bisectSession);
+    },
+
+    async answerBisect(answer: BisectAnswer): Promise<BisectAnswerResponse> {
+      await wait(DELAY_MS);
+      if (answer !== "gone" && answer !== "persists") {
+        throw new ApiError("invalid_request", "answer 只能是 gone 或 persists", 400);
+      }
+      if (!bisectSession || !bisectOriginalActive) {
+        throw new ApiError("conflict", "没有进行中的二分排查会话", 409);
+      }
+      const current = bisectSession;
+      const disabledIds = new Set(current.disabled.map((item) => item.id));
+      const nextRemaining =
+        answer === "gone"
+          ? current.remaining.filter((item) => disabledIds.has(item.id))
+          : current.remaining.filter((item) => !disabledIds.has(item.id));
+      if (nextRemaining.length <= 2) {
+        const result: BisectResultView = {
+          kind: nextRemaining.length === 1 ? "single" : "pair",
+          mods: nextRemaining.map((item) => ({ ...item })),
+        };
+        restoreMockActive();
+        return { active: false, result };
+      }
+      const cut = Math.floor(nextRemaining.length / 2);
+      const disabled = nextRemaining.slice(0, cut);
+      const nextDisabledIds = new Set(disabled.map((item) => item.id));
+      activeOrder = bisectOriginalActive.filter(
+        (id) => !nextDisabledIds.has(id),
+      );
+      bisectSession = {
+        ...current,
+        round_number: current.round_number + 1,
+        remaining_count: nextRemaining.length,
+        disabled: disabled.map((item) => ({ ...item })),
+        remaining: nextRemaining.map((item) => ({ ...item })),
+        test_active: activeOrder
+          .map((id) => byId.get(id))
+          .filter((mod): mod is ModSummary => Boolean(mod))
+          .map(mockModRef),
+        result: null,
+      };
+      return { active: true, session: clone(bisectSession) };
+    },
+
+    async cancelBisect(): Promise<BisectCancelResponse> {
+      await wait(DELAY_MS);
+      if (!bisectSession) {
+        return { active: false, restored: false };
+      }
+      restoreMockActive();
+      return { active: false, restored: true };
     },
 
     subscribeEvents(_onEvent, signal) {

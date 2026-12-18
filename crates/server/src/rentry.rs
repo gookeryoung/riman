@@ -101,6 +101,7 @@ pub async fn import(
     State(state): State<AppState>,
     Json(body): Json<ImportRentryBody>,
 ) -> Result<Json<RentryImportResult>, ApiError> {
+    crate::bisect::ensure_not_active(&state)?;
     let link = body.link.trim();
     if link.is_empty() {
         return Err(ApiError::invalid_request(

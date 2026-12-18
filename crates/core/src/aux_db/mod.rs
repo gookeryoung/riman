@@ -124,6 +124,14 @@ CREATE TABLE IF NOT EXISTS mod_links (
 );
 CREATE INDEX IF NOT EXISTS idx_mod_group_members_group ON mod_group_members (group_id);
 CREATE INDEX IF NOT EXISTS idx_mod_links_link ON mod_links (link_id);
+CREATE TABLE IF NOT EXISTS load_time_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    launch_id TEXT NOT NULL UNIQUE,
+    captured_at INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    mod_count INTEGER NOT NULL,
+    mod_ids_json TEXT NOT NULL
+);
 "#;
 
 /// `mod_groups` 一行（ADR 0031）：用户自定义分组，单属、有序、可带颜色。
@@ -1046,6 +1054,96 @@ impl AuxStore {
         Ok(affected)
     }
 
+    /// 写入一条加载耗时记录；`launch_id` 已存在时返回 `false`（幂等）。
+    ///
+    /// 同一事务内保留最近 [`LOAD_TIME_RETENTION`] 条，提交即原子（ADR 0042 D8 / H9）。
+    pub fn insert_load_time(&self, entry: &crate::load_time::LoadTimeInsert) -> DbResult<bool> {
+        let mod_ids_json =
+            serde_json::to_string(&entry.mod_ids).map_err(|error| DbError::Serialize {
+                message: error.to_string(),
+            })?;
+        let mut conn = self.conn()?;
+        let tx = conn
+            .transaction()
+            .map_err(|error| DbError::sqlite(&self.path, &error))?;
+        let inserted = tx
+            .execute(
+                "INSERT OR IGNORE INTO load_time_history \
+                 (launch_id, captured_at, duration_ms, mod_count, mod_ids_json) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    entry.launch_id,
+                    entry.captured_at,
+                    entry.duration_ms,
+                    entry.mod_count,
+                    mod_ids_json,
+                ],
+            )
+            .map_err(|error| DbError::sqlite(&self.path, &error))?
+            > 0;
+        if inserted {
+            tx.execute(
+                "DELETE FROM load_time_history \
+                 WHERE id < (SELECT COALESCE(MAX(id), 0) - ?1 FROM load_time_history)",
+                params![crate::load_time::LOAD_TIME_RETENTION as i64 - 1],
+            )
+            .map_err(|error| DbError::sqlite(&self.path, &error))?;
+        }
+        tx.commit()
+            .map_err(|error| DbError::sqlite(&self.path, &error))?;
+        Ok(inserted)
+    }
+
+    /// 最近 `limit` 条加载耗时记录（按 `id` 升序返回）；只读库缺表时回落空列表。
+    pub fn load_time_history(
+        &self,
+        limit: usize,
+    ) -> DbResult<Vec<crate::load_time::LoadTimeEntry>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn()?;
+        if !aux_table_exists(&conn, &self.path, "load_time_history")? {
+            return Ok(Vec::new());
+        }
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, captured_at, duration_ms, mod_count, mod_ids_json \
+                 FROM load_time_history ORDER BY id DESC LIMIT ?1",
+            )
+            .map_err(|error| DbError::sqlite(&self.path, &error))?;
+        let rows = stmt
+            .query_map(params![limit], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(|error| DbError::sqlite(&self.path, &error))?;
+        let mut entries = Vec::new();
+        for row in rows {
+            let (id, captured_at, duration_ms, mod_count, mod_ids_json) =
+                row.map_err(|error| DbError::sqlite(&self.path, &error))?;
+            let Ok(mod_ids) = serde_json::from_str::<Vec<String>>(&mod_ids_json) else {
+                tracing::warn!(id, "加载耗时记录的 mod_ids_json 无法解析，已跳过");
+                continue;
+            };
+            entries.push(crate::load_time::LoadTimeEntry {
+                id,
+                captured_at,
+                duration_ms,
+                mod_count,
+                mod_ids,
+            });
+        }
+        entries.reverse();
+        Ok(entries)
+    }
+
     fn ensure_row(&self, mod_path: &str) -> DbResult<()> {
         let conn = self.conn()?;
         conn.execute(
@@ -1110,6 +1208,18 @@ impl AuxStore {
             .map_err(|err| DbError::sqlite(&self.path, &err))?;
         Ok(())
     }
+}
+
+fn aux_table_exists(conn: &Connection, path: &Path, table: &str) -> DbResult<bool> {
+    let exists = conn
+        .query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            params![table],
+            |_| Ok(()),
+        )
+        .optional()
+        .map_err(|error| DbError::sqlite(path, &error))?;
+    Ok(exists.is_some())
 }
 
 fn collect_rows(
@@ -1712,6 +1822,85 @@ mod tests {
         assert_eq!(store.delete_tag("视觉").expect("再删"), 0);
         assert!(store.tags("/mods/a").expect("标签") == vec!["qol".to_string()]);
         assert!(store.tags("/mods/b").expect("标签").is_empty());
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn load_time_history_is_idempotent_ordered_and_capped() {
+        let dir = temp_dir("load-time-history");
+        let store = AuxStore::open(dir.join("aux.db")).expect("打开");
+        let entry = crate::load_time::LoadTimeInsert {
+            launch_id: "a".repeat(64),
+            captured_at: 1_700_000_000,
+            duration_ms: 12_000,
+            mod_count: 2,
+            mod_ids: vec!["a".to_string(), "b".to_string()],
+        };
+        assert!(store.insert_load_time(&entry).expect("写入"));
+        assert!(!store.insert_load_time(&entry).expect("重复写入"));
+        let rows = store.load_time_history(50).expect("读取");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].duration_ms, 12_000);
+        assert_eq!(rows[0].mod_ids, vec!["a".to_string(), "b".to_string()]);
+
+        for index in 0..205_i64 {
+            let insert = crate::load_time::LoadTimeInsert {
+                launch_id: format!("{index:064x}"),
+                captured_at: 1_700_000_100 + index,
+                duration_ms: 10_000 + index,
+                mod_count: 1,
+                mod_ids: vec!["x".to_string()],
+            };
+            store.insert_load_time(&insert).expect("批量写入");
+        }
+        let all = store
+            .load_time_history(crate::load_time::LOAD_TIME_RETENTION)
+            .expect("全部读取");
+        assert_eq!(all.len(), crate::load_time::LOAD_TIME_RETENTION);
+        assert!(all.windows(2).all(|pair| pair[0].id < pair[1].id));
+        let recent = store.load_time_history(3).expect("最近三条");
+        assert_eq!(recent.len(), 3);
+        assert!(recent[2].captured_at >= recent[0].captured_at);
+        assert_eq!(all[0].captured_at, 1_700_000_105);
+        assert!(all.iter().all(|row| row.captured_at != entry.captured_at));
+
+        // 只读打开且旧库没有该表：返回空历史，不创建表、不报错。
+        let legacy_path = dir.join("legacy.db");
+        rusqlite::Connection::open(&legacy_path)
+            .expect("建旧库")
+            .execute_batch("CREATE TABLE auxiliary_metadata (mod_path TEXT PRIMARY KEY);")
+            .expect("旧表");
+        let readonly = AuxStore::open_read_only(&legacy_path).expect("只读打开");
+        assert!(readonly.load_time_history(50).expect("旧库读取").is_empty());
+
+        // 坏 mod_ids_json 行忽略，其余行正常返回。
+        let corrupt_path = dir.join("corrupt.db");
+        {
+            let store = AuxStore::open(&corrupt_path).expect("打开");
+            store
+                .insert_load_time(&crate::load_time::LoadTimeInsert {
+                    launch_id: "c".repeat(64),
+                    captured_at: 100,
+                    duration_ms: 5_000,
+                    mod_count: 1,
+                    mod_ids: vec!["ok".to_string()],
+                })
+                .expect("好行");
+        }
+        rusqlite::Connection::open(&corrupt_path)
+            .expect("打开原库")
+            .execute(
+                "INSERT INTO load_time_history \
+                 (launch_id, captured_at, duration_ms, mod_count, mod_ids_json) \
+                 VALUES (?1, 101, 6000, 1, '{broken')",
+                params!["d".repeat(64)],
+            )
+            .expect("坏行");
+        let ro = AuxStore::open_read_only(&corrupt_path).expect("只读打开");
+        let rows = ro.load_time_history(10).expect("读取容忍坏行");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].mod_ids, vec!["ok".to_string()]);
 
         std::fs::remove_dir_all(&dir).ok();
     }

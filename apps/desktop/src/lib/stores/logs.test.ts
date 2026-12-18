@@ -65,3 +65,68 @@ describe("LogsStore.loadCrashReport", () => {
     expect(store.crashError).toContain("boom");
   });
 });
+describe("LogsStore load history sync (ADR 0042 F9)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function playerReport(size: number, text: string) {
+    return {
+      available: true,
+      name: "Player.log",
+      size,
+      modified_at: 1764000000,
+      lines: [{ number: 1, text, level: "info" as const }],
+      stats: {
+        total: 1,
+        info: 1,
+        warning: 0,
+        error: 0,
+        exception: 0,
+        keybind: 0,
+        mod_issue: 0,
+        other: 0,
+      },
+    };
+  }
+
+  it("日志签名变化且出现完成界标时防抖调用一次 sync", async () => {
+    vi.useFakeTimers();
+    const sync = vi.fn(async () => ({ recorded: false, reason: "duplicate" }));
+    const reports = [
+      playerReport(10, "Initialize engine version: 2022"),
+      playerReport(20, "[12:00:00] Main menu loaded"),
+    ];
+    const getPlayerLog = vi.fn(async () => reports.shift()!);
+    setApiClient({ getPlayerLog, syncLoadHistory: sync } as unknown as ApiClient);
+    const store = new LogsStore();
+
+    await store.load();
+    expect(sync).not.toHaveBeenCalled();
+    await store.load(true);
+    expect(sync).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(sync).toHaveBeenCalledWith();
+  });
+
+  it("未出现完成界标或未变化时不触发 sync", async () => {
+    vi.useFakeTimers();
+    const sync = vi.fn(async () => ({ recorded: false, reason: "missing_end" }));
+    const reports = [
+      playerReport(10, "Initialize engine version: 2022"),
+      playerReport(20, "still loading"),
+      playerReport(20, "still loading"),
+    ];
+    const getPlayerLog = vi.fn(async () => reports.shift()!);
+    setApiClient({ getPlayerLog, syncLoadHistory: sync } as unknown as ApiClient);
+    const store = new LogsStore();
+
+    await store.load();
+    await store.load(true);
+    await store.load(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(sync).not.toHaveBeenCalled();
+  });
+});

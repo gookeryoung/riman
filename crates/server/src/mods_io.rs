@@ -196,6 +196,7 @@ async fn run_import<B>(
 where
     B: AsRef<[u8]> + Send + 'static,
 {
+    crate::bisect::ensure_not_active(state)?;
     let mods = state.mods();
     let previous = state.active_order();
     let existing_active = previous.clone();

@@ -19,15 +19,15 @@
 `--data-dir`（如 `riman build-db`）最高优先。主目录无法确定时告警并回退 `<cwd>/data`。
 `Paths::resolve()` 的 `root_source()` 返回 `env` / `dev` / `default` / `fallback`。
 
-旧目录只作为首次启动的**只读迁移来源**（ADR 0014 D3、ADR 0033）：旧 Rust 根
+旧目录只作首次启动**只读迁移来源**（ADR 0014 D3、ADR 0033）：旧 Rust 根
 `~/.rimsort-rs` 与旧版平台目录——Windows `%LOCALAPPDATA%\RimSort`；Linux
-`$XDG_DATA_HOME/RimSort`（若设置）与 `~/.local/share/RimSort`；macOS
+`$XDG_DATA_HOME/RimSort` 与 `~/.local/share/RimSort`；macOS
 `~/Library/Application Support/RimSort`。只在默认根且新根未初始化时探测；新根已有
 `settings.json` 时正常启动、忽略旧根。显式 `RIMAN_HOME` / `RIMAN_DEV=1` / `--data-dir`
-不做探测与迁移。首次迁移向导或 `riman data migrate` 采用复制（不移动、不改写、不删除旧根），
-详见 §6。与旧版数据由此分叉，不再共享 `settings.json`（ADR 0014 D7 取代 ADR 0008 D1/D7）。
+不做探测与迁移；首次迁移向导或 `riman data migrate` 复制（不移动、不改写、不删除旧根），
+详见 §6；不再共享 `settings.json`（ADR 0014 D7 取代 0008 D1/D7）。
 
-Windows 安装包（NSIS）仍用 `perMachine` 装到 `%ProgramFiles%\riman`；便携 zip 解压到任意目录，数据仍在 `%USERPROFILE%\.riman`。旧目录 `%LOCALAPPDATA%\RimSort` 与 `%USERPROFILE%\.rimsort-rs` 仅作首次迁移只读来源，安装器不写入。
+NSIS 安装包装到 `%ProgramFiles%\riman`；便携 zip 解压到任意目录，数据仍在 `%USERPROFILE%\.riman`。旧目录仅作迁移来源。
 
 | 相对路径 | 内容 | 由谁写 |
 |---|---|---|
@@ -41,7 +41,8 @@ Windows 安装包（NSIS）仍用 `perMachine` 装到 `%ProgramFiles%\riman`；�
 | `dbs/ModIdsToFix.xml` | 免版本警告名单 | 库更新 |
 | `dbs/UseThisInstead/replacements.json.gz` | 替换建议 | 库更新 |
 | `dbs/rimworld-versions/rimworld_versions.json` | 游戏版本清单 | 库更新 |
-| `dbs/aux.db` | 辅助 SQLite | 颜色 / 标签 / 备注 |
+| `dbs/aux.db` | 辅助 SQLite（含 `load_time_history`，见 S0024） | 颜色 / 标签 / 备注 / 加载耗时 |
+| `sessions/` | 临时态：`bisect.json`（仅 `path_hash`；full / config 迁移不复制；ADR 0042 / S0024） | 二分排查 |
 | `modlists/` | 保存的模组列表（用户文件） | 用户操作 |
 | `themes/` | 用户主题 | 用户操作 |
 | `backups/settings/` | 设置备份（保留 10 份） | 迁移与备份 |

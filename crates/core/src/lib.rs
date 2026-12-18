@@ -12,6 +12,7 @@
 pub mod aux_db;
 pub mod availability;
 pub mod backups;
+pub mod bisect;
 pub mod check;
 pub mod crash_report;
 pub mod db;
@@ -20,6 +21,7 @@ pub mod fix_plan;
 pub mod fs;
 pub mod hash;
 pub mod instances;
+pub mod load_time;
 pub mod logs;
 pub mod migration;
 pub mod mods;

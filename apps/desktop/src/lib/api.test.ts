@@ -1428,3 +1428,103 @@ describe("textures API (ADR 0041)", () => {
     });
   });
 });
+
+describe("bisect & load history API (ADR 0042)", () => {
+  it("bisect 四个端点使用约定路径、方法与 payload", async () => {
+    const session = {
+      id: "b-1",
+      instance_name: "Demo",
+      started_at: 1763000000,
+      round_number: 1,
+      total_candidates: 4,
+      remaining_count: 4,
+      disabled: [],
+      remaining: [],
+      test_active: [],
+      result: null,
+    };
+    const responses = [
+      jsonResponse({ active: false, session: null }),
+      jsonResponse(session),
+      jsonResponse({ active: true, session }),
+      jsonResponse({ active: false, result: { kind: "single", mods: [] } }),
+      jsonResponse({ active: false, restored: true }),
+    ];
+    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await api.getBisect();
+    await api.startBisect();
+    await api.answerBisect("persists");
+    await api.answerBisect("gone");
+    await api.cancelBisect();
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/bisect",
+      "http://x/api/bisect/start",
+      "http://x/api/bisect/answer",
+      "http://x/api/bisect/answer",
+      "http://x/api/bisect/cancel",
+    ]);
+    expect(calls.map(([, init]) => init.method)).toEqual([
+      undefined,
+      "POST",
+      "POST",
+      "POST",
+      "POST",
+    ]);
+    expect(calls.slice(1).map(([, init]) => JSON.parse(String(init.body)))).toEqual([
+      {},
+      { answer: "persists" },
+      { answer: "gone" },
+      {},
+    ]);
+  });
+
+  it("load history 查询限制 limit 范围，sync 使用 POST", async () => {
+    const history = { available: true, total: 0, entries: [], mod_estimates: [] };
+    const responses = [
+      jsonResponse(history),
+      jsonResponse(history),
+      jsonResponse({ recorded: false, reason: "duplicate" }),
+    ];
+    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await api.getLoadHistory(500);
+    await api.getLoadHistory(-2);
+    await api.syncLoadHistory();
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/load-history?limit=200",
+      "http://x/api/load-history?limit=1",
+      "http://x/api/load-history/sync",
+    ]);
+    expect(calls[2]?.[1].method).toBe("POST");
+    expect(JSON.parse(String(calls[2]?.[1].body))).toEqual({});
+  });
+});
+
+describe("bisect API errors (ADR 0042)", () => {
+  it("解析 409 bisect_active 错误体", async () => {
+    const fetchImpl = vi.fn(async () =>
+      new Response(JSON.stringify({ code: "bisect_active", message: "二分排查进行中", details: null }), {
+        status: 409,
+        headers: { "content-type": "application/json" },
+      }),
+    ) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+    await expect(api.startBisect()).rejects.toMatchObject({
+      code: "bisect_active",
+      status: 409,
+    });
+  });
+});

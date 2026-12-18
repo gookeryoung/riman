@@ -133,6 +133,11 @@ impl Paths {
         self.root.join("themes")
     }
 
+    /// 临时会话状态目录（ADR 0042 F8）：`sessions/bisect.json`，full / config 迁移不复制。
+    pub fn sessions_dir(&self) -> PathBuf {
+        self.root.join("sessions")
+    }
+
     pub fn backups_dir(&self) -> PathBuf {
         self.root.join("backups")
     }
@@ -207,6 +212,7 @@ impl Paths {
             self.dbs_dir(),
             self.instances_dir(),
             self.modlists_dir(),
+            self.sessions_dir(),
             self.settings_backups_dir(),
             self.cache_dir(),
             self.logs_dir(),
@@ -412,6 +418,7 @@ mod tests {
             root.join("backups").join("settings")
         );
         assert_eq!(paths.logs_dir(), root.join("logs"));
+        assert_eq!(paths.sessions_dir(), root.join("sessions"));
         assert_eq!(paths.instance_lock_file(), root.join("instances.lock"));
         assert_eq!(paths.root_source(), RootSource::Default);
     }
@@ -502,6 +509,7 @@ mod tests {
         assert!(paths.dbs_dir().is_dir());
         assert!(paths.instances_dir().is_dir());
         assert!(paths.settings_backups_dir().is_dir());
+        assert!(paths.sessions_dir().is_dir());
         assert!(paths.logs_dir().is_dir());
         std::fs::remove_dir_all(&root).ok();
     }
