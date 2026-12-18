@@ -1,6 +1,6 @@
 # riman（Rust + Tauri）
 
-riman 是 RimWorld 的跨平台模组管理器，使用 **Rust + Tauri 2 + Svelte 5** 构建：领域层 Rust，内嵌本地 HTTP 服务，桌面壳 Tauri，界面 Svelte 5 + TS。
+RimWorld跨平台模组管理器。
 
 当前仓库已完成 P0–P4 代码主体（Rust 工作区、内嵌 HTTP 面、Svelte 5 界面与 Tauri 2 壳都已落地），
 P5 正在收口（实例生命周期、设置扩面与模组分组见 ADR 0030–0032）。设计目标是
