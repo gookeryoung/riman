@@ -20,8 +20,10 @@
     subscriptionTitleKey,
   } from "$lib/steamSubscriptions";
   import type {
+    ModListExportFormat,
     ModListExportResult,
     ModListFormat,
+    ModListImportMode,
     ModListImportResult,
     SteamCollectionImportResult,
     SteamStatus,
@@ -41,12 +43,14 @@
   let tab = $state<"import" | "export" | "steam">(untrack(() => initialTab));
 
   let importFormat = $state<ModListFormat>("modsconfig");
+  let importMode = $state<ModListImportMode>("replace");
   let importContent = $state("");
   let importFile = $state<File | null>(null);
   let importing = $state(false);
   let importError = $state<string | null>(null);
   let importResult = $state<ModListImportResult | null>(null);
 
+  let exportFormat = $state<ModListExportFormat>("modsconfig");
   let exporting = $state(false);
   let savingExport = $state(false);
   let exportError = $state<string | null>(null);
@@ -70,6 +74,13 @@
   const canImport = $derived(
     (importFormat === "save" && importFile !== null) || importContent.trim().length > 0,
   );
+  const missingPfids = $derived([
+    ...new Set(
+      (importResult?.missing_items ?? [])
+        .map((item) => item.published_file_id)
+        .filter((pfid): pfid is string => Boolean(pfid)),
+    ),
+  ]);
 
   onMount(() => {
     void loadSteamStatus();
@@ -89,6 +100,27 @@
     const request = confirmSub;
     confirmSub = null;
     if (request) void runSteamSubscription(request.action, request.pfids);
+  }
+
+  async function requestDownload(pfids: string[]): Promise<void> {
+    const ids = [...new Set(pfids.map((value) => value.trim()).filter((id) => /^\d+$/.test(id)))];
+    if (ids.length === 0) return;
+    if (!steam?.download) {
+      const message = t("integrations.steam.download.unavailable");
+      toasts.push(message, "error", 3000);
+      status.set(t("status.failed", { message }), "error");
+      return;
+    }
+    try {
+      await getApi().downloadSteam(ids);
+      const message = t("integrations.steam.download.queued", { count: ids.length });
+      status.set(message, "success", 4000);
+      toasts.push(message, "success");
+    } catch (error) {
+      const message = errorMessage(error);
+      status.set(t("status.failed", { message }), "error");
+      toasts.push(message, "error");
+    }
   }
 
   async function loadSteamStatus(): Promise<void> {
@@ -131,6 +163,7 @@
         importContent = "";
       } else {
         if (name.endsWith(".xml")) importFormat = "modsconfig";
+        else if (name.endsWith(".txt")) importFormat = "share";
         importFile = null;
         importContent = await file.text();
       }
@@ -151,12 +184,15 @@
     importError = null;
     try {
       const result = saveFile
-        ? await getApi().importModListUpload("save", saveFile)
-        : await getApi().importModList(importFormat, importContent.trim());
+        ? await getApi().importModListUpload("save", saveFile, importMode)
+        : await getApi().importModList(importFormat, importContent.trim(), importMode);
       importResult = result;
       if (result.changed) mods.dirty = true;
       await Promise.all([mods.refreshAll(), app.refreshBootstrap()]);
-      const message = t("modio.import.done", { active: result.active.length });
+      const message =
+        result.mode === "append"
+          ? t("modio.import.done_append", { count: result.appended.length })
+          : t("modio.import.done", { active: result.active.length });
       status.set(message, "success", 4000);
       toasts.push(message, "success");
     } catch (error) {
@@ -167,11 +203,16 @@
     }
   }
 
+  function onExportFormatChanged(): void {
+    exportError = null;
+    exportResult = null;
+  }
+
   async function generateExport(): Promise<void> {
     exporting = true;
     exportError = null;
     try {
-      exportResult = await getApi().exportModList();
+      exportResult = await getApi().exportModList(exportFormat);
     } catch (error) {
       exportError = errorMessage(error);
       toasts.push(exportError, "error");
@@ -225,15 +266,19 @@
 
   function downloadExport(): void {
     if (!exportResult) return;
+    const isShare = exportFormat === "share";
+    const fileName = isShare ? "riman-share-list.txt" : "ModsConfig.xml";
     try {
-      const blob = new Blob([exportResult.content], { type: "application/xml" });
+      const blob = new Blob([exportResult.content], {
+        type: isShare ? "text/plain;charset=utf-8" : "application/xml",
+      });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = "ModsConfig.xml";
+      link.download = fileName;
       link.click();
       URL.revokeObjectURL(url);
-      toasts.push(t("modio.export.downloaded"), "success", 1600);
+      toasts.push(t("modio.export.downloaded_file", { name: fileName }), "success", 1600);
     } catch (error) {
       toasts.push(t("modio.export.error", { message: errorMessage(error) }), "error");
     }
@@ -284,7 +329,7 @@
         <Icon name="copy" size={14} />
         {t("modio.export.copy")}
       </button>
-      {#if saveNativeExport}
+      {#if saveNativeExport && exportFormat === "modsconfig"}
         <button
           class="btn primary"
           type="button"
@@ -297,7 +342,7 @@
       {:else}
         <button class="btn primary" type="button" onclick={downloadExport}>
           <Icon name="download" size={14} />
-          {t("modio.export.download")}
+          {exportFormat === "share" ? t("modio.export.download_txt") : t("modio.export.download")}
         </button>
       {/if}
     {:else}
@@ -308,7 +353,11 @@
         disabled={exporting}
       >
         <Icon name="upload" size={14} />
-        {exporting ? t("modio.export.generating") : t("modio.export.action")}
+        {exporting
+          ? t("modio.export.generating")
+          : exportFormat === "share"
+            ? t("modio.export.action_share")
+            : t("modio.export.action")}
       </button>
     {/if}
   {:else}
@@ -376,6 +425,33 @@
               <input type="radio" value="save" bind:group={importFormat} onchange={onFormatChanged} />
               <span>{t("modio.import.format.save")}</span>
             </label>
+            <label class="modio-radio">
+              <input type="radio" value="share" bind:group={importFormat} onchange={onFormatChanged} />
+              <span>{t("modio.import.format.share")}</span>
+            </label>
+          </div>
+        </div>
+        <div class="dlg-field modio-mode-field">
+          <span>{t("modio.import.mode_label")}</span>
+          <div class="modio-formats" role="group" aria-label={t("modio.import.mode_label")}>
+            <label class="modio-radio">
+              <input
+                type="radio"
+                value="replace"
+                bind:group={importMode}
+                disabled={importing}
+              />
+              <span>{t("modio.import.mode.replace")}</span>
+            </label>
+            <label class="modio-radio">
+              <input
+                type="radio"
+                value="append"
+                bind:group={importMode}
+                disabled={importing}
+              />
+              <span>{t("modio.import.mode.append")}</span>
+            </label>
           </div>
         </div>
         <label class="btn sm modio-file" class:disabled={importing || settings.readOnly}>
@@ -383,7 +459,7 @@
           {t("modio.import.file")}
           <input
             type="file"
-            accept=".xml,.rws,text/xml,application/xml"
+            accept=".xml,.rws,.txt,text/xml,application/xml,text/plain"
             onchange={(event) => void onFileSelected(event)}
             disabled={importing || settings.readOnly}
           />
@@ -449,10 +525,84 @@
             skipped: importResult.skipped.length,
           })}
         </p>
+        {#if importResult.mode === "append"}
+          <p class="dlg-summary">
+            {t("modio.import.summary_append", {
+              appended: importResult.appended.length,
+              already_active: importResult.already_active.length,
+            })}
+          </p>
+        {/if}
         {#if importResult.missing.length > 0}
           <div class="dlg-list">
             <span class="dlg-list-label">{t("modio.import.missing_list")}</span>
-            <code class="dlg-code">{importResult.missing.join(", ")}</code>
+            {#if importResult.missing_items.length > 0}
+              <div class="modio-missing">
+                <ul class="modio-missing-list">
+                  {#each importResult.missing_items as item (item.package_id)}
+                    <li class="modio-missing-item">
+                      <span class="modio-missing-name">
+                        {#if item.name}
+                          <strong>{item.name}</strong>
+                        {/if}
+                        <code class="dlg-code">{item.package_id}</code>
+                      </span>
+                      {#if item.published_file_id}
+                        <a
+                          class="link"
+                          href={`https://steamcommunity.com/sharedfiles/filedetails/?id=${item.published_file_id}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {t("detail.open_steam")}
+                        </a>
+                        <button
+                          class="btn sm"
+                          type="button"
+                          disabled={!steamStatus.canSubscribe}
+                          title={steamStatus.canSubscribe
+                            ? undefined
+                            : t(steamStatus.subscriptionHint)}
+                          onclick={() => void requestSubscribe([item.published_file_id!])}
+                        >
+                          {t("integrations.steam.subscribe")}
+                        </button>
+                        <button
+                          class="btn sm"
+                          type="button"
+                          disabled={!steam?.download}
+                          title={steam?.download
+                            ? undefined
+                            : t("integrations.steam.download.unavailable")}
+                          onclick={() => void requestDownload([item.published_file_id!])}
+                        >
+                          {t("integrations.steam.download_cap")}
+                        </button>
+                      {:else}
+                        <span class="dlg-hint">{t("modio.import.missing_manual")}</span>
+                      {/if}
+                    </li>
+                  {/each}
+                </ul>
+                {#if missingPfids.length > 0}
+                  <div class="modio-missing-actions">
+                    <button
+                      class="btn sm"
+                      type="button"
+                      disabled={!steamStatus.canSubscribe}
+                      title={steamStatus.canSubscribe
+                        ? undefined
+                        : t(steamStatus.subscriptionHint)}
+                      onclick={() => void requestSubscribe(missingPfids)}
+                    >
+                      {t("integrations.steam.subscribe")} ({missingPfids.length})
+                    </button>
+                  </div>
+                {/if}
+              </div>
+            {:else}
+              <code class="dlg-code">{importResult.missing.join(", ")}</code>
+            {/if}
           </div>
         {/if}
         {#if importResult.skipped.length > 0}
@@ -468,19 +618,58 @@
       </div>
     {/if}
   {:else if tab === "export"}
+    <p class="dlg-hint">
+      {exportFormat === "share" ? t("modio.export.hint_share") : t("modio.export.hint")}
+    </p>
+    <div class="dlg-panel">
+      <div class="dlg-field">
+        <span>{t("modio.export.format_label")}</span>
+        <div
+          class="modio-formats"
+          role="group"
+          aria-label={t("modio.export.format_label")}
+        >
+          <label class="modio-radio">
+            <input
+              type="radio"
+              value="modsconfig"
+              bind:group={exportFormat}
+              onchange={onExportFormatChanged}
+              disabled={exporting}
+            />
+            <span>{t("modio.export.format.modsconfig")}</span>
+          </label>
+          <label class="modio-radio">
+            <input
+              type="radio"
+              value="share"
+              bind:group={exportFormat}
+              onchange={onExportFormatChanged}
+              disabled={exporting}
+            />
+            <span>{t("modio.export.format.share")}</span>
+          </label>
+        </div>
+      </div>
+    </div>
     {#if exportResult}
-      <p class="dlg-hint">{t("modio.export.hint")}</p>
       <div class="dlg-panel">
         <div class="dlg-result-head">
           <span class="dlg-result-mark"><Icon name="check" size={12} /></span>
-          <span class="dlg-result-title">{t("modio.export.output_label")}</span>
+          <span class="dlg-result-title">
+            {exportFormat === "share"
+              ? t("modio.export.output_label_share")
+              : t("modio.export.output_label")}
+          </span>
         </div>
         <textarea
           class="dlg-textarea dlg-mono modio-export-area"
           rows="10"
           readonly
           spellcheck="false"
-          aria-label={t("modio.export.output_label")}
+          aria-label={exportFormat === "share"
+            ? t("modio.export.output_label_share")
+            : t("modio.export.output_label")}
           bind:this={exportArea}
           value={exportResult.content}
         ></textarea>
@@ -490,8 +679,14 @@
         <div class="modio-placeholder">
           <span class="modio-placeholder-icon"><Icon name="file-text" size={18} /></span>
           <div class="modio-placeholder-copy">
-            <strong>ModsConfig.xml</strong>
-            <p class="dlg-hint">{t("modio.export.hint")}</p>
+            <strong>
+              {exportFormat === "share" ? "riman-share-list.txt" : "ModsConfig.xml"}
+            </strong>
+            <p class="dlg-hint">
+              {exportFormat === "share"
+                ? t("modio.export.hint_share")
+                : t("modio.export.hint")}
+            </p>
           </div>
         </div>
       </div>
@@ -619,6 +814,23 @@
 
   .modio-format-field {
     flex: 1 1 220px;
+  }
+
+  .modio-mode-field {
+    flex: 0 1 220px;
+  }
+
+  .modio-missing-name {
+    display: inline-flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .modio-missing-name strong {
+    color: var(--text);
+    font-weight: 600;
   }
 
   .modio-formats {

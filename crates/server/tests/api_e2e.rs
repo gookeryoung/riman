@@ -10017,6 +10017,13 @@ async fn mods_import_parses_modsconfig_and_save_without_writing_disk() {
     assert_eq!(summary["missing"], serde_json::json!(["Missing.Mod"]));
     assert_eq!(summary["skipped"], serde_json::json!(["Broken.Mod"]));
     assert_eq!(summary["changed"], true, "激活顺序变化时 changed=true");
+    assert_eq!(summary["mode"], "replace");
+    assert_eq!(summary["appended"], serde_json::json!([]));
+    assert_eq!(summary["already_active"], serde_json::json!([]));
+    assert_eq!(
+        summary["missing_items"],
+        serde_json::json!([{ "package_id": "Missing.Mod", "name": null, "published_file_id": null }])
+    );
     assert_eq!(
         std::fs::read_to_string(&mods_config).expect("文件仍在"),
         original,
@@ -10215,6 +10222,229 @@ async fn mods_export_renders_active_order_without_rewriting_file() {
     assert!(!content.contains("Bob.Tools"), "{content}");
     std::fs::remove_dir_all(&root).ok();
     std::fs::remove_dir_all(&fallback_root).ok();
+}
+
+#[tokio::test]
+async fn mods_import_append_share_and_missing_items() {
+    let root = unique_root("mods-append-share");
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    let original = r#"<ModsConfigData><version>1.5</version><activeMods><li>Carol.Core</li></activeMods><knownExpansions/></ModsConfigData>"#;
+    std::fs::write(&mods_config, original).expect("写 ModsConfig.xml");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let mut harmony = listed(
+        "C:/mods/Harmony",
+        "Brrainz.Harmony",
+        "Harmony | Core \\ Test",
+        true,
+    );
+    harmony.published_file_id = Some("2009463077".to_string());
+    let local = listed("C:/mods/Local", "local.mod", "Local Mod", true);
+    let barn = listed("C:/mods/Barn", "bob.tools", "Bob Tools", true);
+    let carol = listed("C:/mods/Carol", "carol.core", "Carol Core", true);
+    let mut broken = listed("C:/mods/Broken", "broken.mod", "Broken Mod", false);
+    broken.invalid_reason = Some(riman_core::InvalidReason::MissingName);
+    let dave = listed("C:/mods/Dave", "dave.mod", "Dave Mod", true);
+    state.set_mods(vec![carol, barn, dave, harmony, local, broken]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/mods/Carol"),
+        PathBuf::from("C:/mods/Harmony"),
+        PathBuf::from("C:/mods/Local"),
+    ]);
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config: mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let app = router(state);
+
+    // 导出分享清单：保持激活顺序，带工坊链接或 `-`，名称中的竖线 / 反斜杠转义。
+    let (status, body) = call(app.clone(), get_with_token("/api/mods/export?format=share")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let share_export = body["content"].as_str().expect("content");
+    assert_eq!(
+        share_export,
+        "# riman-share-list v1\n- Carol Core | carol.core | -\n- Harmony \\| Core \\\\ Test | Brrainz.Harmony | https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077\n- Local Mod | local.mod | -\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&mods_config).expect("文件仍在"),
+        original
+    );
+
+    // 分享清单追加：保留已有顺序，已激活进 already_active，未激活按导入顺序追加。
+    let append_content = "# riman-share-list v1\n- Bob Tools | bob.tools | 111\n- Carol Core | carol.core | https://steamcommunity.com/sharedfiles/filedetails/?id=222\n- Broken Mod | broken.mod | 333\n- Ghost Mod | ghost.mod | 444\n- No Id | noid.mod | -\n- Bob Tools | bob.tools | 999\n";
+    let body = serde_json::json!({
+        "format": "share",
+        "content": append_content,
+        "mode": "append"
+    })
+    .to_string();
+    let (status, summary) =
+        call(app.clone(), post_json_with_token("/api/mods/import", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(summary["mode"], "append");
+    assert_eq!(
+        summary["active"],
+        serde_json::json!([
+            "C:-mods-Carol",
+            "C:-mods-Harmony",
+            "C:-mods-Local",
+            "C:-mods-Barn"
+        ])
+    );
+    assert_eq!(summary["appended"], serde_json::json!(["C:-mods-Barn"]));
+    assert_eq!(
+        summary["already_active"],
+        serde_json::json!(["C:-mods-Carol"])
+    );
+    assert_eq!(
+        summary["missing"],
+        serde_json::json!(["ghost.mod", "noid.mod"])
+    );
+    assert_eq!(summary["skipped"], serde_json::json!(["broken.mod"]));
+    assert_eq!(
+        summary["missing_items"],
+        serde_json::json!([
+            { "package_id": "ghost.mod", "name": "Ghost Mod", "published_file_id": "444" },
+            { "package_id": "noid.mod", "name": "No Id", "published_file_id": null }
+        ])
+    );
+    assert_eq!(summary["changed"], true);
+    assert!(
+        !summary.to_string().contains("C:/mods"),
+        "响应不含真实路径：{summary}"
+    );
+    let (_, active) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    assert_eq!(
+        active["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["package_id"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>(),
+        vec!["carol.core", "Brrainz.Harmony", "local.mod", "bob.tools"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(&mods_config).expect("文件仍在"),
+        original
+    );
+
+    // 再追加同一份清单：无变化且 changed=false；已激活项去重。
+    let (status, summary) =
+        call(app.clone(), post_json_with_token("/api/mods/import", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(summary["changed"], false);
+    assert_eq!(summary["appended"], serde_json::json!([]));
+    assert_eq!(
+        summary["already_active"],
+        serde_json::json!(["C:-mods-Barn", "C:-mods-Carol"])
+    );
+
+    // 上传接口同样支持 share + append。
+    let upload_share =
+        "# riman-share-list v1\n- Dave Mod | dave.mod | 555\n- Broken Mod | broken.mod | 333\n";
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/mods/import/upload?format=share&mode=append")
+        .header("x-riman-token", TOKEN)
+        .header("content-type", "text/plain")
+        .body(Body::from(upload_share))
+        .expect("构造上传请求");
+    let (status, summary) = call(app.clone(), request).await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(summary["appended"], serde_json::json!(["C:-mods-Dave"]));
+    assert_eq!(summary["changed"], true);
+    assert_eq!(summary["missing"], serde_json::json!([]));
+
+    // 默认 replace 的分享导入：按清单顺序替换激活列表。
+    let replace_body = serde_json::json!({
+        "format": "share",
+        "content": "# riman-share-list v1\n- Dave Mod | dave.mod | 555\n- Bob Tools | bob.tools | 111\n"
+    })
+    .to_string();
+    let (status, summary) = call(
+        app.clone(),
+        post_json_with_token("/api/mods/import", &replace_body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{summary}");
+    assert_eq!(summary["mode"], "replace");
+    assert_eq!(summary["appended"], serde_json::json!([]));
+    assert_eq!(summary["already_active"], serde_json::json!([]));
+    assert_eq!(
+        summary["active"],
+        serde_json::json!(["C:-mods-Dave", "C:-mods-Barn"])
+    );
+
+    // 非法 mode / 空分享清单 / 非法导出格式：400，且不改激活状态。
+    let bad_bodies = [
+        serde_json::json!({
+            "format": "share",
+            "content": "# riman-share-list v1\n- Only | a.mod | -\n",
+            "mode": "merge"
+        })
+        .to_string(),
+        serde_json::json!({
+            "format": "share",
+            "content": "# riman-share-list v1\n- Only | a.mod | -\n",
+            "mode": 1
+        })
+        .to_string(),
+        serde_json::json!({
+            "format": "share",
+            "content": "# riman-share-list v1\n\nno entries"
+        })
+        .to_string(),
+    ];
+    for bad in &bad_bodies {
+        let (status, response) =
+            call(app.clone(), post_json_with_token("/api/mods/import", bad)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "body={bad}: {response}");
+        assert_eq!(response["code"], "invalid_request");
+    }
+    for path in [
+        "/api/mods/import/upload?format=share&mode=merge",
+        "/api/mods/import/upload?format=share",
+    ] {
+        let body = if path.ends_with("format=share") {
+            ""
+        } else {
+            "- x | a.mod | -"
+        };
+        let request = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("x-riman-token", TOKEN)
+            .header("content-type", "text/plain")
+            .body(Body::from(body))
+            .expect("构造上传请求");
+        let (status, response) = call(app.clone(), request).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {response}");
+        assert_eq!(response["code"], "invalid_request");
+    }
+    let (status, response) = call(app.clone(), get_with_token("/api/mods/export?format=zip")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{response}");
+    assert_eq!(response["code"], "invalid_request");
+    let (_, active) = call(app.clone(), get_with_token("/api/mods?list=active")).await;
+    assert_eq!(
+        active["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|item| item["package_id"].as_str().unwrap_or_default())
+            .collect::<Vec<_>>(),
+        vec!["dave.mod", "bob.tools"]
+    );
+    assert_eq!(
+        std::fs::read_to_string(&mods_config).expect("文件仍在"),
+        original
+    );
+    std::fs::remove_dir_all(&root).ok();
 }
 
 #[tokio::test]

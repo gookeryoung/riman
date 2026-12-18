@@ -32,7 +32,10 @@ import type {
   ModDividerList,
   ModGroupItem,
   ModLinkList,
+  ModListExportFormat,
   ModListFormat,
+  ModListImportMode,
+  ModListImportMissingItem,
   ModListImportResult,
   ModSummary,
   PlayerLogReport,
@@ -578,52 +581,163 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     };
   }
 
+  interface MockShareEntry {
+    package_id: string;
+    name: string | null;
+    published_file_id: string | null;
+  }
+
+  function parseShareRows(content: string): MockShareEntry[] {
+    const entries: MockShareEntry[] = [];
+    const seen = new Set<string>();
+    for (const rawLine of content.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      if (!line.startsWith("-")) continue;
+      const columns: string[] = [];
+      let current = "";
+      const rest = line.slice(1).trimStart();
+      for (let index = 0; index < rest.length; index += 1) {
+        const char = rest[index]!;
+        if (char === "\\") {
+          const next = rest[index + 1];
+          if (next !== undefined) {
+            current += next;
+            index += 1;
+          } else {
+            current += "\\";
+          }
+        } else if (char === "|") {
+          columns.push(current);
+          current = "";
+        } else {
+          current += char;
+        }
+      }
+      columns.push(current);
+      if (columns.length !== 3) continue;
+      const name = columns[0]!.trim();
+      const packageId = columns[1]!.trim();
+      if (!packageId || /\s/.test(packageId)) continue;
+      const key = packageId.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const rawWorkshop = columns[2]!.trim();
+      let pfid: string | null = null;
+      if (/^\d+$/.test(rawWorkshop)) {
+        pfid = rawWorkshop;
+      } else if (rawWorkshop.includes("steamcommunity.com") && rawWorkshop.includes("/sharedfiles/filedetails")) {
+        const query = rawWorkshop.split("?")[1] ?? "";
+        for (const pair of query.split("&")) {
+          const [key, value] = pair.split("=");
+          if (key?.toLowerCase() === "id" && value && /^\d+$/.test(value)) {
+            pfid = value;
+            break;
+          }
+        }
+      }
+      entries.push({
+        package_id: packageId,
+        name: name || null,
+        published_file_id: pfid,
+      });
+    }
+    return entries;
+  }
+
   async function runImportList(
     format: ModListFormat,
     content: string,
+    mode: ModListImportMode = "replace",
   ): Promise<ModListImportResult> {
     await wait(DELAY_MS);
-    if (format !== "modsconfig" && format !== "save") {
-      throw new ApiError("invalid_request", "format 只接受 modsconfig / save", 400);
+    if (format !== "modsconfig" && format !== "save" && format !== "share") {
+      throw new ApiError("invalid_request", "format 只接受 modsconfig / save / share", 400);
     }
-    const ids: string[] = [];
-    const sectionPattern =
-      format === "modsconfig"
-        ? /<activeMods>([\s\S]*?)<\/activeMods>/
-        : /<modIds>([\s\S]*?)<\/modIds>/;
-    const section = sectionPattern.exec(content)?.[1] ?? "";
-    const pattern = /<li>\s*([^<]+?)\s*<\/li>/g;
-    for (const match of section.matchAll(pattern)) {
-      const value = match[1];
-      if (value) ids.push(value);
+    if (mode !== "replace" && mode !== "append") {
+      throw new ApiError("invalid_request", "mode 只接受 replace / append", 400);
     }
-    const active: string[] = [];
+    let entries: MockShareEntry[] = [];
+    if (format === "share") {
+      entries = parseShareRows(content);
+      if (entries.length === 0) {
+        throw new ApiError("invalid_request", "无法解析导入内容：分享清单为空或没有有效的 packageId", 400);
+      }
+    } else {
+      const sectionPattern =
+        format === "modsconfig"
+          ? /<activeMods>([\s\S]*?)<\/activeMods>/
+          : /<modIds>([\s\S]*?)<\/modIds>/;
+      const section = sectionPattern.exec(content)?.[1] ?? "";
+      const pattern = /<li>\s*([^<]+?)\s*<\/li>/g;
+      for (const match of section.matchAll(pattern)) {
+        const value = match[1];
+        if (value) {
+          entries.push({ package_id: value, name: null, published_file_id: null });
+        }
+      }
+    }
+    const previous = [...activeOrder];
+    const next = mode === "append" ? [...previous] : [];
+    const appended: string[] = [];
+    const alreadyActive: string[] = [];
     const missing: string[] = [];
+    const missingItems: ModListImportMissingItem[] = [];
     const skipped: string[] = [];
-    for (const raw of ids) {
+    const missingSeen = new Set<string>();
+    const skippedSeen = new Set<string>();
+    for (const entry of entries) {
+      const raw = entry.package_id;
       const lower = raw.toLowerCase();
-      const candidates = mods.filter((mod) => mod.package_id.toLowerCase() === lower);
+      const isSteam = lower.includes("_steam");
+      const target = lower.replaceAll("_steam", "");
+      const candidates = mods.filter((mod) => {
+        const id = mod.package_id.toLowerCase();
+        return id === lower || (isSteam && id === target);
+      });
       if (candidates.length === 0) {
-        if (!missing.some((item) => item.toLowerCase() === lower)) missing.push(raw);
+        if (missingSeen.has(lower)) continue;
+        if (skippedSeen.has(target)) continue;
+        missingSeen.add(lower);
+        missing.push(raw);
+        missingItems.push({
+          package_id: raw,
+          name: entry.name,
+          published_file_id: entry.published_file_id,
+        });
         continue;
       }
       const valid = candidates.find((mod) => mod.valid);
       if (!valid) {
-        if (!skipped.some((item) => item.toLowerCase() === lower)) skipped.push(raw);
+        if (!skippedSeen.has(lower)) {
+          skippedSeen.add(lower);
+          skipped.push(raw);
+        }
         continue;
       }
-      if (!active.includes(valid.id)) active.push(valid.id);
+      if (mode === "append") {
+        if (previous.includes(valid.id)) {
+          if (!alreadyActive.includes(valid.id)) alreadyActive.push(valid.id);
+        } else if (!next.includes(valid.id)) {
+          next.push(valid.id);
+          appended.push(valid.id);
+        }
+      } else if (!next.includes(valid.id)) {
+        next.push(valid.id);
+      }
     }
-    const previous = [...activeOrder];
-    activeOrder = active;
+    activeOrder = next;
     return {
-      active,
-      inactive: mods.filter((mod) => !active.includes(mod.id)).map((mod) => mod.id),
+      active: next,
+      inactive: mods.filter((mod) => !next.includes(mod.id)).map((mod) => mod.id),
       missing,
       skipped,
       changed:
-        active.length !== previous.length ||
-        active.some((id, index) => id !== previous[index]),
+        next.length !== previous.length || next.some((id, index) => id !== previous[index]),
+      mode,
+      appended,
+      already_active: alreadyActive,
+      missing_items: missingItems,
     };
   }
 
@@ -1450,16 +1564,26 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       return task;
     },
 
-    async importModList(format, content) {
-      return runImportList(format, content);
+    async importModList(format, content, mode) {
+      return runImportList(format, content, mode);
     },
 
-    async importModListUpload(format, content) {
-      return runImportList(format, await content.text());
+    async importModListUpload(format, content, mode) {
+      return runImportList(format, await content.text(), mode);
     },
 
-    async exportModList() {
+    async exportModList(format: ModListExportFormat = "modsconfig") {
       await wait(DELAY_MS / 2);
+      if (format !== "modsconfig" && format !== "share") {
+        throw new ApiError("invalid_request", "format 只接受 modsconfig / share", 400);
+      }
+      if (format === "share") {
+        const lines = activeMods().map((mod) => {
+          const name = mod.name.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/[\r\n]/g, " ");
+          return `- ${name || mod.package_id} | ${mod.package_id} | -`;
+        });
+        return { content: `# riman-share-list v1\n${lines.length ? `${lines.join("\n")}\n` : ""}` };
+      }
       const lis = activeMods()
         .map((mod) => `    <li>${mod.package_id}</li>`)
         .join("\n");

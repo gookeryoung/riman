@@ -522,11 +522,25 @@ export interface LaunchToddsDetail {
 }
 
 /** `POST /api/mods/import` 支持的导入格式。 */
-export type ModListFormat = "modsconfig" | "save";
+export type ModListFormat = "modsconfig" | "save" | "share";
+
+/** 导入模式：默认 `replace` 替换内存激活顺序；`append` 保留现有顺序只追加未激活的有效模组。 */
+export type ModListImportMode = "replace" | "append";
+
+/** `GET /api/mods/export` 支持的导出格式。 */
+export type ModListExportFormat = "modsconfig" | "share";
 
 export interface ModListImportRequest {
   format: ModListFormat;
   content: string;
+  mode?: ModListImportMode;
+}
+
+/** 未匹配项的展示信息（名称 / 工坊编号来自分享清单，其余格式为 null）。 */
+export interface ModListImportMissingItem {
+  package_id: string;
+  name: string | null;
+  published_file_id: string | null;
 }
 
 /** `POST /api/mods/import` 响应（`active` / `inactive` 为 `path_hash`）。 */
@@ -537,6 +551,14 @@ export interface ModListImportResult {
   skipped: string[];
   /** 导入后的激活顺序与导入前不同；为 false 时不标未保存。 */
   changed: boolean;
+  /** 实际使用的导入模式。 */
+  mode: ModListImportMode;
+  /** `append` 新增的 `path_hash`（按导入顺序）；`replace` 为空。 */
+  appended: string[];
+  /** `append` 时已在激活列表里的 `path_hash`；`replace` 为空。 */
+  already_active: string[];
+  /** 与 `missing` 一一对应的缺失项元数据。 */
+  missing_items: ModListImportMissingItem[];
 }
 
 /** `GET /api/mods/export` 响应。 */

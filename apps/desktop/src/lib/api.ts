@@ -42,10 +42,12 @@ import type {
   ModGroupItem,
   ModGroupList,
   ModLinkList,
+  ModListExportFormat,
+  ModListExportResult,
   ModListFormat,
+  ModListImportMode,
   ModListImportRequest,
   ModListImportResult,
-  ModListExportResult,
   ModListResponse,
   ModQuery,
   ModTagList,
@@ -210,12 +212,20 @@ export interface ApiClient {
   checkFixPlan(): Promise<FixPlan>;
   /** 创建启动游戏任务（202 + task_id，kind = launch）。 */
   launchGame(): Promise<TaskRef>;
-  /** 导入 ModsConfig.xml / `.rws` 存档里的模组列表（只替换内存激活顺序）。 */
-  importModList(format: ModListFormat, content: string): Promise<ModListImportResult>;
+  /** 导入 ModsConfig.xml / `.rws` 存档 / 分享清单里的模组列表（默认替换内存激活顺序，`append` 追加到末尾）。 */
+  importModList(
+    format: ModListFormat,
+    content: string,
+    mode?: ModListImportMode,
+  ): Promise<ModListImportResult>;
   /** 以上传原始文件字节的方式导入模组列表（大 `.rws` 存档不读进页面 / JSON）。 */
-  importModListUpload(format: ModListFormat, content: Blob): Promise<ModListImportResult>;
-  /** 按当前激活顺序导出 ModsConfig.xml 文本（不改写实例文件）。 */
-  exportModList(): Promise<ModListExportResult>;
+  importModListUpload(
+    format: ModListFormat,
+    content: Blob,
+    mode?: ModListImportMode,
+  ): Promise<ModListImportResult>;
+  /** 按当前激活顺序导出 ModsConfig.xml 或分享清单文本（不改写实例文件）。 */
+  exportModList(format?: ModListExportFormat): Promise<ModListExportResult>;
   getSettings(): Promise<SettingsSummary>;
   patchSettings(patch: SettingsPatch): Promise<SettingsSummary>;
   /** 当前实例的 4 个路径字段（与 `PATCH /api/settings` 分开）。 */
@@ -472,21 +482,27 @@ export function createApi(options: ApiOptions): ApiClient {
     checkFixPlan: () =>
       request<FixPlan>("/api/check/fix-plan", { method: "POST", body: "{}" }),
     launchGame: () => request<TaskRef>("/api/launch", { method: "POST", body: "{}" }),
-    importModList: (format, content) =>
-      request<ModListImportResult>("/api/mods/import", {
+    importModList: (format, content, mode) => {
+      const body: ModListImportRequest = { format, content };
+      if (mode) body.mode = mode;
+      return request<ModListImportResult>("/api/mods/import", {
         method: "POST",
-        body: JSON.stringify({ format, content } satisfies ModListImportRequest),
-      }),
-    importModListUpload: (format, content) =>
-      request<ModListImportResult>(
-        `/api/mods/import/upload?${new URLSearchParams({ format }).toString()}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/octet-stream" },
-          body: content,
-        },
-      ),
-    exportModList: () => request<ModListExportResult>("/api/mods/export"),
+        body: JSON.stringify(body),
+      });
+    },
+    importModListUpload: (format, content, mode) => {
+      const query = new URLSearchParams({ format });
+      if (mode) query.set("mode", mode);
+      return request<ModListImportResult>(`/api/mods/import/upload?${query.toString()}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: content,
+      });
+    },
+    exportModList: (format) => {
+      const suffix = format && format !== "modsconfig" ? `?format=${format}` : "";
+      return request<ModListExportResult>(`/api/mods/export${suffix}`);
+    },
     getSettings: () => request<SettingsSummary>("/api/settings"),
     patchSettings: (patch) =>
       request<SettingsSummary>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),

@@ -822,3 +822,48 @@ describe("mockApi 加载顺序历史 (ADR 0036)", () => {
     });
   });
 });
+
+describe("mockApi 列表追加与分享 (ADR 0039 P0)", () => {
+  it("分享清单追加保留顺序、返回缺失元数据并可导出分享文本", async () => {
+    const api = createMockApi();
+    const { defaultQuery } = await import("../stores/mods.svelte");
+    const activeBefore = (await api.listMods(defaultQuery("active"))).items;
+    const inactive = (await api.listMods(defaultQuery("inactive"))).items.find((item) => item.valid)!;
+    const already = activeBefore[0]!;
+    const share = [
+      "# riman-share-list v1",
+      `- ${already.name} | ${already.package_id} | -`,
+      `- ${inactive.name} | ${inactive.package_id} | https://steamcommunity.com/sharedfiles/filedetails/?id=444`,
+      "- Ghost | ghost.mod | 555",
+      "- Manual | manual.mod | -",
+    ].join("\n");
+    const result = await api.importModList("share", share, "append");
+    expect(result.mode).toBe("append");
+    expect(result.changed).toBe(true);
+    expect(result.appended).toEqual([inactive.id]);
+    expect(result.already_active).toEqual([already.id]);
+    expect(result.missing).toEqual(["ghost.mod", "manual.mod"]);
+    expect(result.missing_items).toEqual([
+      { package_id: "ghost.mod", name: "Ghost", published_file_id: "555" },
+      { package_id: "manual.mod", name: "Manual", published_file_id: null },
+    ]);
+    const activeAfter = (await api.listMods(defaultQuery("active"))).items.map((item) => item.id);
+    expect(activeAfter).toEqual([...activeBefore.map((item) => item.id), inactive.id]);
+
+    const again = await api.importModList("share", share, "append");
+    expect(again.changed).toBe(false);
+    expect(again.appended).toEqual([]);
+    expect(again.already_active).toEqual([already.id, inactive.id]);
+
+    const exported = await api.exportModList("share");
+    expect(exported.content.startsWith("# riman-share-list v1\n")).toBe(true);
+    expect(exported.content).toContain(`| ${already.package_id} | -`);
+    await expect(api.importModList("share", "no entries", "append")).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(api.importModList("share", share, "merge" as never)).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(api.exportModList("zip" as never)).rejects.toMatchObject({ status: 400 });
+  });
+});

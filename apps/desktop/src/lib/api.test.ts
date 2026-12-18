@@ -656,33 +656,55 @@ describe("模组删除端点", () => {
 });
 
 describe("启动与模组列表导入导出端点", () => {
-  it("launch / import / export 使用约定的方法、路径与请求体", async () => {
-    const responses = [
-      jsonResponse({ task_id: "launch-1" }, 202),
-      jsonResponse({ active: ["h1"], inactive: [], missing: [], skipped: [], changed: true }),
-      jsonResponse({ active: ["h2"], inactive: [], missing: [], skipped: [], changed: true }),
-      jsonResponse({ content: "<ModsConfigData />" }),
-    ];
-    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
-    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
-
-    await expect(api.launchGame()).resolves.toEqual({ task_id: "launch-1" });
-    await expect(api.importModList("save", "<savegame />")).resolves.toEqual({
+  it("launch / import / export 使用约定的方法、路径、请求体与模式参数", async () => {
+    const replaceResult = {
       active: ["h1"],
       inactive: [],
       missing: [],
       skipped: [],
       changed: true,
-    });
+      mode: "replace",
+      appended: [],
+      already_active: [],
+      missing_items: [],
+    };
+    const uploadResult = { ...replaceResult, active: ["h2"] };
+    const appendResult = {
+      ...replaceResult,
+      active: ["h3"],
+      mode: "append",
+      appended: ["h3"],
+      already_active: ["h1"],
+      missing: ["ghost.mod"],
+      missing_items: [
+        { package_id: "ghost.mod", name: "Ghost Mod", published_file_id: "444" },
+      ],
+    };
+    const uploadAppendResult = { ...appendResult, active: ["h4"] };
+    const responses = [
+      jsonResponse({ task_id: "launch-1" }, 202),
+      jsonResponse(replaceResult),
+      jsonResponse(uploadResult),
+      jsonResponse({ content: "<ModsConfigData />" }),
+      jsonResponse(appendResult),
+      jsonResponse(uploadAppendResult),
+      jsonResponse({ content: "# riman-share-list v1\n- Mod | a.mod | -\n" }),
+    ];
+    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "secret", fetchImpl });
+
+    await expect(api.launchGame()).resolves.toEqual({ task_id: "launch-1" });
+    await expect(api.importModList("save", "<savegame />")).resolves.toEqual(replaceResult);
     const saveBlob = new Blob(["<savegame />"]);
-    await expect(api.importModListUpload("save", saveBlob)).resolves.toEqual({
-      active: ["h2"],
-      inactive: [],
-      missing: [],
-      skipped: [],
-      changed: true,
-    });
+    await expect(api.importModListUpload("save", saveBlob)).resolves.toEqual(uploadResult);
     await expect(api.exportModList()).resolves.toEqual({ content: "<ModsConfigData />" });
+    await expect(api.importModList("share", "- a.mod", "append")).resolves.toEqual(appendResult);
+    await expect(api.importModListUpload("save", saveBlob, "append")).resolves.toEqual(
+      uploadAppendResult,
+    );
+    await expect(api.exportModList("share")).resolves.toEqual({
+      content: "# riman-share-list v1\n- Mod | a.mod | -\n",
+    });
 
     const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
       string,
@@ -693,6 +715,9 @@ describe("启动与模组列表导入导出端点", () => {
       "http://x/api/mods/import",
       "http://x/api/mods/import/upload?format=save",
       "http://x/api/mods/export",
+      "http://x/api/mods/import",
+      "http://x/api/mods/import/upload?format=save&mode=append",
+      "http://x/api/mods/export?format=share",
     ]);
     expect(calls[0]?.[1].method).toBe("POST");
     expect(JSON.parse(String(calls[0]?.[1].body))).toEqual({});
@@ -707,6 +732,13 @@ describe("启动与模组列表导入导出端点", () => {
     );
     expect(calls[2]?.[1].body).toBe(saveBlob);
     expect(calls[3]?.[1].method).toBeUndefined();
+    expect(JSON.parse(String(calls[4]?.[1].body))).toEqual({
+      format: "share",
+      content: "- a.mod",
+      mode: "append",
+    });
+    expect(calls[5]?.[1].body).toBe(saveBlob);
+    expect(calls[6]?.[1].method).toBeUndefined();
   });
 });
 
