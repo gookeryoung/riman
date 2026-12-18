@@ -1,6 +1,6 @@
 # ADR 0039: 列表追加、分享与存档视图
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-18
 Related: `crates/core/src/mods/import.rs`、`crates/core/src/mods/save_list.rs`、`crates/server/src/mods_io.rs`、`crates/server/src/mods_compare.rs`、`apps/desktop/src/components/ModListIoDialog.svelte`、`apps/desktop/src/components/RentryDialog.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`docs/specs/0002-data-layout-and-settings.md`、`docs/specs/0006-http-api.md`、`docs/specs/0007-http-api-integrations.md`、ADR 0012、ADR 0030、ADR 0018、ADR 0024
 
@@ -156,14 +156,14 @@ Related: `crates/core/src/mods/import.rs`、`crates/core/src/mods/save_list.rs`�
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/mods/share_list.rs`、`crates/core/src/mods/import.rs`、`crates/server/src/mods_io.rs`、`apps/desktop/src/components/ModListIoDialog.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts` | `crates/core/src/mods/share_list.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/stores/mods.test.ts` | — |
+| P0 | 已落地 | `crates/core/src/mods/share_list.rs`、`crates/core/src/mods/import.rs`、`crates/core/src/mods/mod.rs`、`crates/core/src/lib.rs`、`crates/server/src/mods_io.rs`、`apps/desktop/src/components/ModListIoDialog.svelte`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts`、`docs/specs/0021-mod-list-share.md` | `crates/core/src/mods/share_list.rs`、`crates/core/src/mods/import.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | `081a791` |
 | P1 | 未开始 | `crates/core/src/mods/save_meta.rs`、`crates/server/src/saves.rs`、`apps/desktop/src/components/SavesDialog.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts` | `crates/core/src/mods/save_meta.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/stores/mods.test.ts` | — |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Proposed（ADR 0039 已起草，待人工评审）
-- 已完成：F4 / F5 的现状调查与方案拆分（导入 `mode`、share 文本格式、缺失项订阅入口、存档只读 API、四组分组口径、前端撤销边界）
-- 下一步：人工评审通过后改 `Status: Accepted`，先实现 P0（F4）并更新 S0006 / S0007 / 用户指南，再实现 P1（F5）
-- 已知坑：导入默认必须保持 `replace`、导出默认必须保持 ModsConfig XML；响应与错误不得出现绝对路径（H12）；`.rws` 只读且只读 `<meta>` 前缀（H10）；订阅 / SteamCMD 只走现有门控，离线不得崩溃（H19）
+- 当前阶段：Accepted（P0 / F4 已落地，P1 / F5 未开始）
+- 已完成：P0 F4 列表追加与分享——`ImportMode`（`replace` / `append`）与 `resolve_import_with_mode`、`share_list` 渲染 / 解析与转义、`POST /api/mods/import` / upload 的 `format=share` 与 `mode`、缺失项 `missing_items` 元数据、`GET /api/mods/export?format=share`、`ModListIoDialog` 导入模式 / 分享导出 / 缺失项工坊链接与订阅 / SteamCMD 下载门控、`api.ts` / `mockApi.ts` / 类型 / 中英文案、S0021 规格与用户指南；`make check`、`make ui`、`npm test -- --run`（217 tests）通过
+- 下一步：实现 P1（F5）——`parse_save_meta` 流式前缀解析、`GET /api/saves` / `detail`、四组分类与 `active_order`、`SavesDialog`、`ModsStore.applySaveOrder` 撤销栈联动，并同步 S0021（或新规格）/ 用户指南 / E2E
+- 已知坑：导入默认必须保持 `replace`、导出默认必须保持 ModsConfig XML；响应与错误不得出现绝对路径（H12）；`.rws` 只读且只读 `<meta>` 前缀（H10）；订阅 / SteamCMD 只走现有门控，离线不得崩溃（H19）；share 名称转义按反斜杠优先顺序处理「竖线 / 反斜杠」
