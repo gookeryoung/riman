@@ -53,6 +53,38 @@ pub struct FixPlan {
     pub after: CheckReport,
 }
 
+/// 修复计划的范围筛选（ADR 0037 P1）：按检查类别开关与单条动作排除。
+///
+/// 默认全部类别开启、不排除任何动作，等价于 P0 的完整计划。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixPlanScope {
+    /// 缺失依赖类别（enable 及递归闭包）。
+    pub dependencies: bool,
+    /// 重复副本类别（disable / replace）。
+    pub duplicates: bool,
+    /// 加载顺序类别（reorder）；关闭时结果顺序保持未排序的组合顺序。
+    pub load_order: bool,
+    /// 排除的 enable 动作（按 packageId 规范化键）。
+    pub excluded_enables: BTreeSet<PackageId>,
+    /// 排除的 disable 动作（按重复副本路径）。
+    pub excluded_disables: BTreeSet<PathBuf>,
+    /// 排除的 replace 动作（按重复副本 from 路径）。
+    pub excluded_replaces: BTreeSet<PathBuf>,
+}
+
+impl Default for FixPlanScope {
+    fn default() -> Self {
+        Self {
+            dependencies: true,
+            duplicates: true,
+            load_order: true,
+            excluded_enables: BTreeSet::new(),
+            excluded_disables: BTreeSet::new(),
+            excluded_replaces: BTreeSet::new(),
+        }
+    }
+}
+
 /// 计算修复计划（I1 只读；I6 确定性）。
 pub fn compute_fix_plan(
     mods: &[ListedMod],
@@ -61,6 +93,30 @@ pub fn compute_fix_plan(
     community: &BTreeMap<PackageId, ExternalRule>,
     user: &BTreeMap<PackageId, ExternalRule>,
     context: &CheckContext,
+) -> FixPlan {
+    compute_fix_plan_scoped(
+        mods,
+        active_order,
+        options,
+        community,
+        user,
+        context,
+        &FixPlanScope::default(),
+    )
+}
+
+/// 按类别开关与单条排除计算部分修复计划（ADR 0037 P1；I1 只读；I6 确定性）。
+///
+/// 被排除的 enable 同时阻断其依赖闭包；被排除的 disable / replace 保留该副本继续激活；
+/// 关闭 `load_order` 时不运行排序。`actions`、`active` 与 `after` 始终彼此一致。
+pub fn compute_fix_plan_scoped(
+    mods: &[ListedMod],
+    active_order: &[PathBuf],
+    options: SortOptions,
+    community: &BTreeMap<PackageId, ExternalRule>,
+    user: &BTreeMap<PackageId, ExternalRule>,
+    context: &CheckContext,
+    scope: &FixPlanScope,
 ) -> FixPlan {
     let report = check_with_context(mods, active_order, options, community, user, context);
 
@@ -98,103 +154,119 @@ pub fn compute_fix_plan(
     }
 
     // 1) enable：缺失且已安装的依赖，逐层补齐到闭包；not_installed 不启用（I2）。
+    // P1：类别关闭或被排除的 packageId 不启用，也不继续展开它的闭包。
     let mut enabled_paths: BTreeSet<PathBuf> = BTreeSet::new();
     let mut enabled_pids: BTreeSet<PackageId> = BTreeSet::new();
     let mut owners: BTreeMap<PackageId, BTreeSet<PackageId>> = BTreeMap::new();
     let mut queue: Vec<PackageId> = Vec::new();
 
-    for issue in &report.missing_dependencies {
-        if issue.kind != DependencyIssueKind::NotActive || !active_pids.contains(&issue.owner) {
-            continue;
+    if scope.dependencies {
+        for issue in &report.missing_dependencies {
+            if issue.kind != DependencyIssueKind::NotActive || !active_pids.contains(&issue.owner) {
+                continue;
+            }
+            let (Some(resolved_path), Some(resolved_pid)) =
+                (issue.resolved_path.as_ref(), issue.resolved.as_ref())
+            else {
+                continue;
+            };
+            if !canonical.contains_key(resolved_pid)
+                || scope.excluded_enables.contains(resolved_pid)
+            {
+                continue;
+            }
+            if enabled_pids.insert(resolved_pid.clone()) {
+                enabled_paths.insert(resolved_path.clone());
+                active_pids.insert(resolved_pid.clone());
+                queue.push(resolved_pid.clone());
+            }
+            owners
+                .entry(resolved_pid.clone())
+                .or_default()
+                .insert(issue.owner.clone());
         }
-        let (Some(resolved_path), Some(resolved_pid)) =
-            (issue.resolved_path.as_ref(), issue.resolved.as_ref())
-        else {
-            continue;
-        };
-        if !canonical.contains_key(resolved_pid) {
-            continue;
-        }
-        if enabled_pids.insert(resolved_pid.clone()) {
-            enabled_paths.insert(resolved_path.clone());
-            active_pids.insert(resolved_pid.clone());
-            queue.push(resolved_pid.clone());
-        }
-        owners
-            .entry(resolved_pid.clone())
-            .or_default()
-            .insert(issue.owner.clone());
-    }
 
-    while let Some(pid) = queue.pop() {
-        let Some(owner_mod) = canonical.get(&pid).copied() else {
-            continue;
-        };
-        let Some(about) = owner_mod.about.as_ref() else {
-            continue;
-        };
-        let merged = merged_rules(&about.rules, community.get(&pid), user.get(&pid));
-        for dependency in merged.dependencies.values() {
-            let declared = &dependency.package_id;
-            let alternatives = &dependency.alternative_package_ids;
-            if satisfied_in(&active_pids, declared, alternatives, options) {
-                continue;
-            }
-            let Some(found) = installed_match(&canonical, declared, alternatives, options) else {
+        while let Some(pid) = queue.pop() {
+            let Some(owner_mod) = canonical.get(&pid).copied() else {
                 continue;
             };
-            let Some(found_about) = found.about.as_ref() else {
+            let Some(about) = owner_mod.about.as_ref() else {
                 continue;
             };
-            let found_pid = found_about.package_id.clone();
-            if enabled_pids.insert(found_pid.clone()) {
-                enabled_paths.insert(found.path.clone());
-                active_pids.insert(found_pid.clone());
-                queue.push(found_pid.clone());
+            let merged = merged_rules(&about.rules, community.get(&pid), user.get(&pid));
+            for dependency in merged.dependencies.values() {
+                let declared = &dependency.package_id;
+                let alternatives = &dependency.alternative_package_ids;
+                if satisfied_in(&active_pids, declared, alternatives, options) {
+                    continue;
+                }
+                let Some(found) = installed_match(&canonical, declared, alternatives, options)
+                else {
+                    continue;
+                };
+                let Some(found_about) = found.about.as_ref() else {
+                    continue;
+                };
+                let found_pid = found_about.package_id.clone();
+                if scope.excluded_enables.contains(&found_pid) {
+                    continue;
+                }
+                if enabled_pids.insert(found_pid.clone()) {
+                    enabled_paths.insert(found.path.clone());
+                    active_pids.insert(found_pid.clone());
+                    queue.push(found_pid.clone());
+                }
+                owners.entry(found_pid).or_default().insert(pid.clone());
             }
-            owners.entry(found_pid).or_default().insert(pid.clone());
         }
     }
 
     // 2) disable / replace：处理活动重复副本；跳过 Core 与官方 DLC（I2）。
+    // P1：类别关闭时不处理；单条排除的副本保持激活（replace 被排除时不占用替换名额）。
     let mut disabled: BTreeMap<PathBuf, (PackageId, String)> = BTreeMap::new();
     let mut replaced: BTreeMap<PathBuf, (PathBuf, PackageId, String)> = BTreeMap::new();
     let mut replaced_targets: BTreeSet<PathBuf> = BTreeSet::new();
-    for issue in &report.duplicate_packages {
-        if is_protected_package(&issue.package_id) {
-            continue;
-        }
-        let kept_active = active_raw.contains(issue.kept_path.as_path());
-        let duplicate_active = active_raw.contains(issue.duplicate_path.as_path());
-        if !duplicate_active {
-            continue;
-        }
-        let duplicate_name = listed_by_path
-            .get(issue.duplicate_path.as_path())
-            .map_or_else(
-                || issue.duplicate_name.clone(),
-                |item| item.name().to_string(),
-            );
-        if kept_active {
-            disabled.insert(
-                issue.duplicate_path.clone(),
-                (issue.package_id.clone(), duplicate_name),
-            );
-        } else if replaced_targets.insert(issue.kept_path.clone()) {
-            replaced.insert(
-                issue.duplicate_path.clone(),
-                (
-                    issue.kept_path.clone(),
-                    issue.package_id.clone(),
-                    duplicate_name,
-                ),
-            );
-        } else {
-            // 同一 packageId 已有一份重复副本被替换成规范副本，其余活动副本直接停用。
-            disabled.insert(
-                issue.duplicate_path.clone(),
-                (issue.package_id.clone(), duplicate_name),
-            );
+    if scope.duplicates {
+        for issue in &report.duplicate_packages {
+            if is_protected_package(&issue.package_id) {
+                continue;
+            }
+            let kept_active = active_raw.contains(issue.kept_path.as_path());
+            let duplicate_active = active_raw.contains(issue.duplicate_path.as_path());
+            if !duplicate_active {
+                continue;
+            }
+            let duplicate_name = listed_by_path
+                .get(issue.duplicate_path.as_path())
+                .map_or_else(
+                    || issue.duplicate_name.clone(),
+                    |item| item.name().to_string(),
+                );
+            if kept_active {
+                if !scope.excluded_disables.contains(&issue.duplicate_path) {
+                    disabled.insert(
+                        issue.duplicate_path.clone(),
+                        (issue.package_id.clone(), duplicate_name),
+                    );
+                }
+            } else if !scope.excluded_replaces.contains(&issue.duplicate_path) {
+                if replaced_targets.insert(issue.kept_path.clone()) {
+                    replaced.insert(
+                        issue.duplicate_path.clone(),
+                        (
+                            issue.kept_path.clone(),
+                            issue.package_id.clone(),
+                            duplicate_name,
+                        ),
+                    );
+                } else if !scope.excluded_disables.contains(&issue.duplicate_path) {
+                    // 同一 packageId 已有一份重复副本被替换成规范副本，其余活动副本直接停用。
+                    disabled.insert(
+                        issue.duplicate_path.clone(),
+                        (issue.package_id.clone(), duplicate_name),
+                    );
+                }
+            }
         }
     }
 
@@ -227,8 +299,9 @@ pub fn compute_fix_plan(
         }
     }
 
-    // 4) 排序：仅有 enable 或原报告存在顺序违规时运行 Sorter（I3）。
-    let needs_sort = !enabled_paths.is_empty() || !report.load_order_violations.is_empty();
+    // 4) 排序：仅在加载顺序类别开启，且存在 enable 或原报告存在顺序违规时运行 Sorter（I3）。
+    let needs_sort =
+        scope.load_order && (!enabled_paths.is_empty() || !report.load_order_violations.is_empty());
     let mut reorder: Option<FixPlanAction> = None;
     let active: Vec<PathBuf> = if needs_sort {
         let result_set: BTreeSet<PathBuf> = result_order.iter().cloned().collect();
@@ -239,12 +312,15 @@ pub fn compute_fix_plan(
             .sort();
         match sorted {
             Ok(result) => {
+                // Sorter 会把同 packageId 的其余活动副本折叠掉；被用户保留的重复副本
+                // 必须原样留在结果顺序里（紧跟同 packageId 的代表副本，保持原有相对顺序）。
+                let order = reinsert_dropped_duplicates(result.order, &result_order, &by_path);
                 // 结果集合成环：不输出任何动作，保持原顺序（D4 / I4）。
-                let moved = moved_count(active_order, &result.order);
+                let moved = moved_count(active_order, &order);
                 if moved > 0 {
                     reorder = Some(FixPlanAction::Reorder { moved });
                 }
-                result.order
+                order
             }
             Err(SortError::Cycle { .. }) => {
                 return FixPlan {
@@ -323,6 +399,52 @@ pub fn compute_fix_plan(
 
 fn is_protected_package(package_id: &PackageId) -> bool {
     dlc_by_package_id(package_id.as_str()).is_some()
+}
+
+/// 把 Sorter 折叠掉、但仍留在组合顺序中的副本重新插回结果里（ADR 0037 P1）。
+///
+/// 跟随同 packageId 的代表副本插入，多个副本保持组合顺序中的相对顺序；
+/// 找不到代表副本的条目（例如无 About 的不可排序路径）保持 P0 的既有行为不插回。
+fn reinsert_dropped_duplicates(
+    sorted: Vec<PathBuf>,
+    combined: &[PathBuf],
+    by_path: &BTreeMap<&Path, &ListedMod>,
+) -> Vec<PathBuf> {
+    let sorted_set: BTreeSet<&Path> = sorted.iter().map(PathBuf::as_path).collect();
+    let package_of = |path: &Path| -> Option<PackageId> {
+        by_path
+            .get(path)
+            .and_then(|listed| listed.about.as_ref())
+            .map(|about| about.package_id.clone())
+    };
+    let mut dropped: BTreeMap<PackageId, Vec<PathBuf>> = BTreeMap::new();
+    for path in combined {
+        if sorted_set.contains(path.as_path()) {
+            continue;
+        }
+        let Some(pid) = package_of(path.as_path()) else {
+            continue;
+        };
+        dropped.entry(pid).or_default().push(path.clone());
+    }
+    if dropped.is_empty() {
+        return sorted;
+    }
+    let mut remaining = dropped;
+    let mut out = Vec::with_capacity(sorted.len());
+    for path in sorted {
+        let pid = package_of(path.as_path());
+        out.push(path);
+        if let Some(pid) = pid
+            && let Some(duplicates) = remaining.remove(&pid)
+        {
+            out.extend(duplicates);
+        }
+    }
+    for duplicates in remaining.into_values() {
+        out.extend(duplicates);
+    }
+    out
 }
 
 /// 动作排序键：按类别（enable < disable < replace < reorder）、packageId，再按路径。
@@ -615,6 +737,224 @@ mod tests {
 
         let only_duplicate = plan(&mods, &["C:/mods/CoreCopy"], default_options());
         assert!(only_duplicate.actions.is_empty());
+    }
+
+    #[test]
+    fn scope_excluding_enable_blocks_closure() {
+        let mut a = listed("C:/mods/A", "author.a", "A");
+        add_dep(&mut a, "author.b");
+        let mut b = listed("C:/mods/B", "author.b", "B");
+        add_dep(&mut b, "author.c");
+        let c = listed("C:/mods/C", "author.c", "C");
+        let mods = [a, b, c];
+        let active = [PathBuf::from("C:/mods/A")];
+        let empty = BTreeMap::new();
+        let run = |scope: FixPlanScope| {
+            compute_fix_plan_scoped(
+                &mods,
+                &active,
+                default_options(),
+                &empty,
+                &empty,
+                &CheckContext::default(),
+                &scope,
+            )
+        };
+
+        // 排除中间依赖 B：B 与它需要的 C 都不启用，只保留原激活列表。
+        let mut exclude_b = FixPlanScope::default();
+        exclude_b
+            .excluded_enables
+            .insert(PackageId::new("author.b"));
+        let blocked = run(exclude_b);
+        assert!(blocked.actions.is_empty(), "{:?}", blocked.actions);
+        assert_eq!(blocked.active, active);
+        assert!(
+            blocked
+                .after
+                .missing_dependencies
+                .iter()
+                .any(|issue| issue.kind == DependencyIssueKind::NotActive
+                    && issue.owner == PackageId::new("author.a")),
+            "被排除的依赖仍应在复查中报告"
+        );
+
+        // 只排除末级依赖 C：仍启用 B，但 C 不启用。
+        let mut exclude_c = FixPlanScope::default();
+        exclude_c
+            .excluded_enables
+            .insert(PackageId::new("author.c"));
+        let partial = run(exclude_c);
+        let enabled: Vec<_> = partial
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                FixPlanAction::Enable { package_id, .. } => Some(package_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(enabled, vec!["author.b"]);
+        assert!(partial.active.contains(&PathBuf::from("C:/mods/B")));
+        assert!(!partial.active.contains(&PathBuf::from("C:/mods/C")));
+    }
+
+    #[test]
+    fn scope_can_disable_categories_without_breaking_consistency() {
+        // A 依赖 B（需要 enable），A 同时有重复副本 Z（需要 disable），且 A 在 Z 后面触发排序需要。
+        let mut a = listed("C:/mods/A", "author.a", "A");
+        add_dep(&mut a, "author.b");
+        let b = listed("C:/mods/B", "author.b", "B");
+        let duplicate = listed("C:/mods/Zdup", "author.a", "A copy");
+        let mods = [a, b, duplicate];
+        let active: Vec<PathBuf> = ["C:/mods/A", "C:/mods/Zdup"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let empty = BTreeMap::new();
+        let run = |scope: FixPlanScope| {
+            compute_fix_plan_scoped(
+                &mods,
+                &active,
+                default_options(),
+                &empty,
+                &empty,
+                &CheckContext::default(),
+                &scope,
+            )
+        };
+
+        let full = run(FixPlanScope::default());
+        assert_eq!(full.actions.len(), 2, "{:?}", full.actions);
+        assert!(matches!(full.actions[0], FixPlanAction::Enable { .. }));
+        assert!(matches!(full.actions[1], FixPlanAction::Disable { .. }));
+
+        // 关闭缺失依赖类别：不启用 B，但仍停用重复副本。
+        let no_deps = FixPlanScope {
+            dependencies: false,
+            ..Default::default()
+        };
+        let without_deps = run(no_deps);
+        assert!(
+            without_deps
+                .actions
+                .iter()
+                .all(|action| !matches!(action, FixPlanAction::Enable { .. }))
+        );
+        assert!(without_deps.actions.iter().any(|action| matches!(
+            action,
+            FixPlanAction::Disable { path, .. } if path == &PathBuf::from("C:/mods/Zdup")
+        )));
+        assert_eq!(without_deps.active, vec![PathBuf::from("C:/mods/A")]);
+
+        // 关闭重复副本类别：仍启用 B，Z 保持激活。
+        let no_dups = FixPlanScope {
+            duplicates: false,
+            ..Default::default()
+        };
+        let without_dups = run(no_dups);
+        assert!(
+            without_dups
+                .actions
+                .iter()
+                .all(|action| !matches!(action, FixPlanAction::Disable { .. }))
+        );
+        assert!(without_dups.actions.iter().any(|action| matches!(
+            action,
+            FixPlanAction::Enable { path, .. } if path == &PathBuf::from("C:/mods/B")
+        )));
+        assert!(without_dups.active.contains(&PathBuf::from("C:/mods/A")));
+        assert!(without_dups.active.contains(&PathBuf::from("C:/mods/Zdup")));
+        assert!(
+            !without_dups.after.duplicate_packages.is_empty(),
+            "关闭重复副本类别后复查仍应报告重复副本"
+        );
+    }
+
+    #[test]
+    fn scope_excluding_disable_and_replace_keeps_duplicate_active() {
+        let canonical = listed("C:/mods/A", "author.dup", "Dup");
+        let duplicate = listed("C:/mods/Zdup", "author.dup", "Dup copy");
+        let mods = [canonical, duplicate];
+        let empty = BTreeMap::new();
+
+        // 都活动：排除 disable → 无动作、顺序不变。
+        let both_active = [PathBuf::from("C:/mods/A"), PathBuf::from("C:/mods/Zdup")];
+        let mut exclude_disable = FixPlanScope::default();
+        exclude_disable
+            .excluded_disables
+            .insert(PathBuf::from("C:/mods/Zdup"));
+        let kept = compute_fix_plan_scoped(
+            &mods,
+            &both_active,
+            default_options(),
+            &empty,
+            &empty,
+            &CheckContext::default(),
+            &exclude_disable,
+        );
+        assert!(kept.actions.is_empty(), "{:?}", kept.actions);
+        assert_eq!(kept.active, both_active);
+        assert!(!kept.after.duplicate_packages.is_empty());
+
+        // 仅重复副本活动：排除 replace → 无动作、保持重复副本。
+        let only_dup = [PathBuf::from("C:/mods/Zdup")];
+        let mut exclude_replace = FixPlanScope::default();
+        exclude_replace
+            .excluded_replaces
+            .insert(PathBuf::from("C:/mods/Zdup"));
+        let kept = compute_fix_plan_scoped(
+            &mods,
+            &only_dup,
+            default_options(),
+            &empty,
+            &empty,
+            &CheckContext::default(),
+            &exclude_replace,
+        );
+        assert!(kept.actions.is_empty(), "{:?}", kept.actions);
+        assert_eq!(kept.active, only_dup);
+    }
+
+    #[test]
+    fn scope_turning_off_load_order_keeps_combined_order() {
+        let mut b = listed("C:/mods/B", "author.b", "B");
+        b.about
+            .as_mut()
+            .expect("带 About")
+            .rules
+            .load_after
+            .push(PackageId::new("author.a"));
+        let a = listed("C:/mods/A", "author.a", "A");
+        let mut dep_owner = listed("C:/mods/Owner", "author.owner", "Owner");
+        add_dep(&mut dep_owner, "author.b");
+        let mods = [b, a, dep_owner];
+        let active = [PathBuf::from("C:/mods/B"), PathBuf::from("C:/mods/A")];
+        let empty = BTreeMap::new();
+
+        let no_sort = FixPlanScope {
+            load_order: false,
+            ..Default::default()
+        };
+        let result = compute_fix_plan_scoped(
+            &mods,
+            &active,
+            default_options(),
+            &empty,
+            &empty,
+            &CheckContext::default(),
+            &no_sort,
+        );
+        assert!(
+            result
+                .actions
+                .iter()
+                .all(|action| !matches!(action, FixPlanAction::Reorder { .. })),
+            "关闭加载顺序类别不应生成 reorder：{:?}",
+            result.actions
+        );
+        // 原顺序中 B 在 A 前仍然保留，违背 load_after 的违规留在 after 中。
+        assert_eq!(result.active, active);
+        assert!(!result.after.load_order_violations.is_empty());
     }
 
     #[test]

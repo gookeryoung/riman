@@ -786,6 +786,17 @@ export interface FixPlan {
   after: CheckReport;
 }
 
+/** 修复计划可开关的检查类别（ADR 0037 P1），与 `categories` 取值一致。 */
+export type FixPlanCategory = "dependency" | "duplicate" | "load_order";
+
+/** `POST /api/check/fix-plan` 请求体（ADR 0037 P1）；字段均可省略。 */
+export interface FixPlanRequest {
+  /** 启用的检查类别；省略表示全部。 */
+  categories?: FixPlanCategory[];
+  /** 排除的动作 key：`enable:<package_id>` / `disable:<path_hash>` / `replace:<path_hash>` / `reorder`。 */
+  exclude?: string[];
+}
+
 /** 列表行内诊断的四类问题码（ADR 0040 D2 / D3）。 */
 export type ModIssueKind =
   | "missing_dependency"

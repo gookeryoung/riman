@@ -16,6 +16,7 @@ import type {
   FileSearchReport,
   FileSearchRequest,
   FixPlan,
+  FixPlanRequest,
   GitHubModInstallRequest,
   GitHubModsView,
   GitHubModSwitchRequest,
@@ -223,8 +224,8 @@ export interface ApiClient {
   restoreConfigBackup(id: string): Promise<TaskRef>;
   /** 检查活动 + 未活动模组的依赖、冲突、加载顺序与无效条目（只读）。 */
   checkMods(): Promise<CheckReport>;
-  /** 生成一键修复方案预览：动作、结果顺序与复查结果（只读，ADR 0037）。 */
-  checkFixPlan(): Promise<FixPlan>;
+  /** 生成一键修复方案预览：动作、结果顺序与复查结果（只读，ADR 0037）；可传类别开关与排除动作。 */
+  checkFixPlan(request?: FixPlanRequest): Promise<FixPlan>;
   /** 创建启动游戏任务（202 + task_id，kind = launch）。 */
   launchGame(): Promise<TaskRef>;
   /** 导入 ModsConfig.xml / `.rws` 存档 / 分享清单里的模组列表（默认替换内存激活顺序，`append` 追加到末尾）。 */
@@ -513,8 +514,11 @@ export function createApi(options: ApiOptions): ApiClient {
         body: JSON.stringify({ id }),
       }),
     checkMods: () => request<CheckReport>("/api/check"),
-    checkFixPlan: () =>
-      request<FixPlan>("/api/check/fix-plan", { method: "POST", body: "{}" }),
+    checkFixPlan: (filter) =>
+      request<FixPlan>("/api/check/fix-plan", {
+        method: "POST",
+        body: JSON.stringify(filter ?? {}),
+      }),
     launchGame: () => request<TaskRef>("/api/launch", { method: "POST", body: "{}" }),
     importModList: (format, content, mode) => {
       const body: ModListImportRequest = { format, content };

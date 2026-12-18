@@ -12,11 +12,23 @@
   } from "$lib/checkFilter";
   import { getApi } from "$lib/client";
   import { errorMessage } from "$lib/errors";
+  import {
+    FIX_PLAN_CATEGORIES,
+    fixPlanActionCategory,
+    fixPlanActionKey,
+  } from "$lib/fixPlan";
   import { t } from "$lib/i18n/index.svelte";
   import { runModDelete } from "$lib/modDelete";
   import { mods } from "$lib/stores/mods.svelte";
   import { settings } from "$lib/stores/settings.svelte";
-  import type { CheckReport, CheckSeverity, FixPlan, FixPlanAction } from "$lib/types";
+  import type {
+    CheckReport,
+    CheckSeverity,
+    FixPlan,
+    FixPlanAction,
+    FixPlanCategory,
+    FixPlanRequest,
+  } from "$lib/types";
   import Icon from "$lib/ui/Icon.svelte";
   import Modal from "$lib/ui/Modal.svelte";
 
@@ -33,6 +45,16 @@
   let pendingCleanup = $state(false);
   let cleaning = $state(false);
   let plan = $state<FixPlan | null>(null);
+  // 当前报告下的全部候选动作（生成方案时的完整计划），勾选列表基于它渲染（ADR 0037 P1）。
+  let candidates = $state<FixPlanAction[]>([]);
+  let excludedActions = $state<string[]>([]);
+  let planCategories = $state<Record<FixPlanCategory, boolean>>({
+    dependency: true,
+    duplicate: true,
+    load_order: true,
+  });
+  let planRefreshing = $state(false);
+  let planSeq = 0;
   let planError = $state<string | null>(null);
   let planNotice = $state<string | null>(null);
   let generating = $state(false);
@@ -49,11 +71,21 @@
     categoryFilter = "all";
   }
 
-  async function run(showLoading = true): Promise<void> {
-    if (showLoading) loading = true;
+  function resetPlan(): void {
+    planSeq += 1;
     plan = null;
+    candidates = [];
+    excludedActions = [];
+    planCategories = { dependency: true, duplicate: true, load_order: true };
+    planRefreshing = false;
+    generating = false;
     planError = null;
     planNotice = null;
+  }
+
+  async function run(showLoading = true): Promise<void> {
+    if (showLoading) loading = true;
+    resetPlan();
     error = null;
     try {
       const next = await getApi().checkMods();
@@ -68,21 +100,63 @@
   }
 
   async function generatePlan(): Promise<void> {
-    if (generating || applying) return;
+    if (generating || applying || planRefreshing) return;
     generating = true;
     planError = null;
     planNotice = null;
+    excludedActions = [];
+    planCategories = { dependency: true, duplicate: true, load_order: true };
+    const seq = ++planSeq;
     try {
-      plan = await getApi().checkFixPlan();
+      const next = await getApi().checkFixPlan();
+      if (seq !== planSeq) return;
+      candidates = next.actions;
+      plan = next;
     } catch (caught) {
+      if (seq !== planSeq) return;
       planError = errorMessage(caught);
     } finally {
-      generating = false;
+      if (seq === planSeq) generating = false;
     }
   }
 
+  async function requestPlan(): Promise<void> {
+    const seq = ++planSeq;
+    planRefreshing = true;
+    planError = null;
+    try {
+      const enabled = FIX_PLAN_CATEGORIES.filter((category) => planCategories[category]);
+      const request: FixPlanRequest =
+        enabled.length === FIX_PLAN_CATEGORIES.length && excludedActions.length === 0
+          ? {}
+          : { categories: [...enabled], exclude: [...excludedActions] };
+      const next = await getApi().checkFixPlan(request);
+      if (seq !== planSeq) return;
+      plan = next;
+    } catch (caught) {
+      if (seq !== planSeq) return;
+      planError = errorMessage(caught);
+    } finally {
+      if (seq === planSeq) planRefreshing = false;
+    }
+  }
+
+  async function togglePlanCategory(category: FixPlanCategory, on: boolean): Promise<void> {
+    if (planRefreshing || applying) return;
+    planCategories = { ...planCategories, [category]: on };
+    await requestPlan();
+  }
+
+  async function togglePlanAction(key: string, checked: boolean): Promise<void> {
+    if (planRefreshing || applying) return;
+    excludedActions = checked
+      ? excludedActions.filter((value) => value !== key)
+      : [...excludedActions, key];
+    await requestPlan();
+  }
+
   async function applyPlan(): Promise<void> {
-    if (!plan || applying || plan.actions.length === 0) return;
+    if (!plan || applying || planRefreshing || plan.actions.length === 0) return;
     const next = plan;
     applying = true;
     planError = null;
@@ -91,12 +165,12 @@
       const result = await mods.applyFixPlan(next.active);
       if (!result.ok) return;
       if (result.stale) {
-        plan = null;
+        resetPlan();
         await run(false);
         planNotice = t("check.fix.stale");
         return;
       }
-      plan = null;
+      resetPlan();
       report = next.after;
       const remaining = new Set(next.after.invalid_mods.map((item) => item.id));
       selectedInvalid = selectedInvalid.filter((id) => remaining.has(id));
@@ -363,19 +437,59 @@
           <span class="sort-warning-section-title">{t("check.fix.plan_title")}</span>
           <span class="check-section-count">{plan.actions.length}</span>
         </div>
-        {#if plan.actions.length === 0}
+        {#if candidates.length === 0}
           <p class="field-hint">{t("check.fix.none")}</p>
         {:else}
+          <div class="check-fix-scope">
+            <span class="check-fix-scope-label">{t("check.fix.scope_label")}</span>
+            {#each FIX_PLAN_CATEGORIES as category (category)}
+              {@const groupCount = candidates.filter(
+                (action) => fixPlanActionCategory(action) === category,
+              ).length}
+              {#if groupCount > 0}
+                <label class="check-fix-toggle">
+                  <input
+                    type="checkbox"
+                    checked={planCategories[category]}
+                    disabled={planRefreshing || applying}
+                    onchange={(event) =>
+                      void togglePlanCategory(
+                        category,
+                        (event.currentTarget as HTMLInputElement).checked,
+                      )}
+                  />
+                  <span>{t(`check.fix.category.${category}`)}</span>
+                  <span class="check-fix-count">{groupCount}</span>
+                </label>
+              {/if}
+            {/each}
+          </div>
           <ul class="check-list">
-            {#each plan.actions as action, index (`fix-${index}`)}
-              <li class="check-item">
-                <div class="check-row-main">
+            {#each candidates as action, index (`fix-${index}`)}
+              {@const category = fixPlanActionCategory(action)}
+              {@const key = fixPlanActionKey(action)}
+              {@const checked = planCategories[category] && !excludedActions.includes(key)}
+              <li class="check-item" class:check-fix-off={!checked}>
+                <label class="check-row-main check-fix-row">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    disabled={!planCategories[category] || planRefreshing || applying}
+                    onchange={(event) =>
+                      void togglePlanAction(
+                        key,
+                        (event.currentTarget as HTMLInputElement).checked,
+                      )}
+                  />
                   <span class="tag-chip soft">{t(`check.fix.kind.${action.kind}`)}</span>
                   <span>{actionText(action)}</span>
-                </div>
+                </label>
               </li>
             {/each}
           </ul>
+          {#if plan.actions.length === 0}
+            <p class="field-hint">{t("check.fix.none_selected")}</p>
+          {/if}
           <div class="check-fix-summary">
             <span class="field-hint">
               {t("check.fix.remaining", { count: plan.after.total_issues })}
@@ -383,7 +497,7 @@
             <button
               class="btn primary"
               type="button"
-              disabled={applying}
+              disabled={applying || planRefreshing || plan.actions.length === 0}
               onclick={() => void applyPlan()}
             >
               {applying ? t("check.fix.applying") : t("check.fix.apply")}
@@ -827,3 +941,48 @@
     oncancel={() => (pendingCleanup = false)}
   />
 {/if}
+
+<style>
+  .check-fix-scope {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    margin-bottom: 8px;
+  }
+
+  .check-fix-scope-label {
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+
+  .check-fix-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .check-fix-count {
+    color: var(--muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .check-fix-row {
+    align-items: flex-start;
+    cursor: pointer;
+  }
+
+  .check-fix-row input,
+  .check-fix-toggle input {
+    margin-top: 2px;
+    accent-color: var(--accent);
+  }
+
+  .check-fix-off {
+    opacity: 0.55;
+  }
+</style>

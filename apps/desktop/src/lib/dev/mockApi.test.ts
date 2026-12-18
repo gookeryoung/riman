@@ -185,6 +185,34 @@ describe("mockApi ADR 0016", () => {
     expect(report.active_mods).toBe(plan.active.length);
   });
 
+  it("修复计划支持类别开关与单条排除（ADR 0037 P1）", async () => {
+    const api = createMockApi();
+    const full = await api.checkFixPlan();
+    const enableAction = full.actions.find((action) => action.kind === "enable");
+    expect(enableAction).toBeDefined();
+    if (!enableAction || enableAction.kind !== "enable") return;
+    const key = `enable:${enableAction.package_id.trim().toLowerCase()}`;
+    const excluded = await api.checkFixPlan({ exclude: [key] });
+    expect(
+      excluded.actions.some(
+        (action) => action.kind === "enable" && action.package_id === enableAction.package_id,
+      ),
+    ).toBe(false);
+    expect(excluded.active).not.toContain(enableAction.id);
+
+    const duplicatesOnly = await api.checkFixPlan({ categories: ["duplicate"] });
+    expect(
+      duplicatesOnly.actions.every(
+        (action) => action.kind === "disable" || action.kind === "replace",
+      ),
+    ).toBe(true);
+    expect(
+      duplicatesOnly.actions.some(
+        (action) => action.kind === "disable" || action.kind === "replace",
+      ),
+    ).toBe(true);
+  });
+
   it("DB Builder 的 Build / Compare / Merge 在 mock 上可用", async () => {
     const api = createMockApi();
     const ref = await api.buildDb({ include_dlc_deps: false, update_existing: false });

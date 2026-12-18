@@ -22,6 +22,8 @@ import type {
   FileSearchReport,
   FileSearchRequest,
   FixPlanAction,
+  FixPlanCategory,
+  FixPlanRequest,
   GitHubModItem,
   InstancePaths,
   InstanceTaskSuccessDetail,
@@ -1801,9 +1803,13 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       } satisfies CheckReport);
     },
 
-    async checkFixPlan() {
+    async checkFixPlan(request?: FixPlanRequest) {
       await wait(DELAY_MS * 2);
       const report = await api.checkMods();
+      const enabledCategories = new Set<FixPlanCategory>(
+        request?.categories ?? ["dependency", "duplicate", "load_order"],
+      );
+      const excludedKeys = new Set(request?.exclude ?? []);
       const activeSet = new Set(activeOrder);
       const byPackage = new Map<string, ModSummary>();
       for (const mod of mods) {
@@ -1814,43 +1820,51 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
         dep.id ? byId.get(dep.id) : byPackage.get(dep.package_id.toLowerCase());
       const enabled = new Map<string, { mod: ModSummary; owner: ModSummary }>();
       const queue: ModSummary[] = [];
-      for (const issue of report.missing_dependencies) {
-        if (issue.kind !== "not_active" || !issue.owner_active || !issue.resolved_id) continue;
-        const target = byId.get(issue.resolved_id);
-        const owner = byId.get(issue.owner_id);
-        if (!target || !owner || activeSet.has(target.id) || enabled.has(target.id)) continue;
-        enabled.set(target.id, { mod: target, owner });
-        queue.push(target);
-      }
-      while (queue.length > 0) {
-        const current = queue.shift();
-        if (!current) break;
-        const detail = fixture.detail(current.id);
-        if (!detail) continue;
-        for (const dep of detail.dependencies) {
-          const found = resolveDep(dep);
-          if (!found || activeSet.has(found.id) || enabled.has(found.id)) continue;
-          enabled.set(found.id, { mod: found, owner: current });
-          queue.push(found);
+      if (enabledCategories.has("dependency")) {
+        for (const issue of report.missing_dependencies) {
+          if (issue.kind !== "not_active" || !issue.owner_active || !issue.resolved_id) continue;
+          const target = byId.get(issue.resolved_id);
+          const owner = byId.get(issue.owner_id);
+          if (!target || !owner || activeSet.has(target.id) || enabled.has(target.id)) continue;
+          if (excludedKeys.has(`enable:${target.package_id.trim().toLowerCase()}`)) continue;
+          enabled.set(target.id, { mod: target, owner });
+          queue.push(target);
+        }
+        while (queue.length > 0) {
+          const current = queue.shift();
+          if (!current) break;
+          const detail = fixture.detail(current.id);
+          if (!detail) continue;
+          for (const dep of detail.dependencies) {
+            const found = resolveDep(dep);
+            if (!found || activeSet.has(found.id) || enabled.has(found.id)) continue;
+            if (excludedKeys.has(`enable:${found.package_id.trim().toLowerCase()}`)) continue;
+            enabled.set(found.id, { mod: found, owner: current });
+            queue.push(found);
+          }
         }
       }
 
       const disabled = new Map<string, ModSummary>();
       const replaced = new Map<string, { from: ModSummary; to: ModSummary }>();
       const replaceTargets = new Set<string>();
-      for (const issue of report.duplicate_packages) {
-        if (issue.package_id.toLowerCase().startsWith("ludeon.rimworld")) continue;
-        if (!issue.duplicate_active) continue;
-        const duplicate = byId.get(issue.duplicate_id);
-        const kept = byId.get(issue.kept_id);
-        if (!duplicate || !kept) continue;
-        if (issue.kept_active) {
-          disabled.set(duplicate.id, duplicate);
-        } else if (!replaceTargets.has(kept.id)) {
-          replaceTargets.add(kept.id);
-          replaced.set(duplicate.id, { from: duplicate, to: kept });
-        } else {
-          disabled.set(duplicate.id, duplicate);
+      if (enabledCategories.has("duplicate")) {
+        for (const issue of report.duplicate_packages) {
+          if (issue.package_id.toLowerCase().startsWith("ludeon.rimworld")) continue;
+          if (!issue.duplicate_active) continue;
+          const duplicate = byId.get(issue.duplicate_id);
+          const kept = byId.get(issue.kept_id);
+          if (!duplicate || !kept) continue;
+          if (issue.kept_active) {
+            if (!excludedKeys.has(`disable:${duplicate.id}`)) disabled.set(duplicate.id, duplicate);
+          } else if (!excludedKeys.has(`replace:${duplicate.id}`)) {
+            if (!replaceTargets.has(kept.id)) {
+              replaceTargets.add(kept.id);
+              replaced.set(duplicate.id, { from: duplicate, to: kept });
+            } else if (!excludedKeys.has(`disable:${duplicate.id}`)) {
+              disabled.set(duplicate.id, duplicate);
+            }
+          }
         }
       }
 

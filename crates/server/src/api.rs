@@ -845,10 +845,96 @@ pub async fn check_mods(
 ///
 /// 请求体为空或 `{}`；纯只读计算，不修改内存激活列表、不写文件、不改规则库（I1）。
 /// 响应只含 `path_hash`、packageId 与模组名，不含真实路径或描述正文（I5）。
+/// `POST /api/check/fix-plan` 请求体（ADR 0037 P1）；字段均可省略。
+///
+/// - `categories`：启用的检查类别子集（`dependency` / `duplicate` / `load_order`）；省略表示全部。
+/// - `exclude`：排除的动作 key（`enable:<package_id>`、`disable:<path_hash>`、`replace:<path_hash>`、`reorder`）。
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixPlanRequest {
+    #[serde(default)]
+    pub categories: Option<Vec<String>>,
+    #[serde(default)]
+    pub exclude: Vec<String>,
+}
+
+impl FixPlanRequest {
+    fn into_scope(
+        self,
+        mods: &[ListedMod],
+    ) -> Result<riman_core::fix_plan::FixPlanScope, ApiError> {
+        let mut scope = riman_core::fix_plan::FixPlanScope::default();
+        if let Some(categories) = self.categories {
+            scope.dependencies = false;
+            scope.duplicates = false;
+            scope.load_order = false;
+            for category in categories {
+                match category.as_str() {
+                    "dependency" => scope.dependencies = true,
+                    "duplicate" => scope.duplicates = true,
+                    "load_order" => scope.load_order = true,
+                    _ => {
+                        return Err(ApiError::invalid_request(
+                            "categories 只接受 dependency / duplicate / load_order",
+                        ));
+                    }
+                }
+            }
+        }
+        let paths_by_id: HashMap<&str, &std::path::Path> = mods
+            .iter()
+            .map(|listed| (listed.path_hash.as_str(), listed.path.as_path()))
+            .collect();
+        for key in &self.exclude {
+            if key == "reorder" {
+                scope.load_order = false;
+                continue;
+            }
+            let Some((kind, value)) = key.split_once(':') else {
+                return Err(ApiError::invalid_request(
+                    "exclude 项必须形如 enable:<package_id> / disable:<id> / replace:<id> / reorder",
+                ));
+            };
+            if value.is_empty() {
+                return Err(ApiError::invalid_request("exclude 项的取值不能为空"));
+            }
+            match kind {
+                "enable" => {
+                    scope.excluded_enables.insert(PackageId::new(value));
+                }
+                "disable" => {
+                    if let Some(path) = paths_by_id.get(value) {
+                        scope.excluded_disables.insert(path.to_path_buf());
+                    }
+                }
+                "replace" => {
+                    if let Some(path) = paths_by_id.get(value) {
+                        scope.excluded_replaces.insert(path.to_path_buf());
+                    }
+                }
+                _ => {
+                    return Err(ApiError::invalid_request(
+                        "exclude 项只接受 enable / disable / replace 前缀或 reorder",
+                    ));
+                }
+            }
+        }
+        Ok(scope)
+    }
+}
+
 pub async fn check_fix_plan(
     State(state): State<AppState>,
+    body: axum::body::Bytes,
 ) -> Result<Json<crate::check_view::FixPlanView>, ApiError> {
+    let request: FixPlanRequest = if body.is_empty() {
+        FixPlanRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|_| ApiError::invalid_request("修复方案请求体必须是合法的 JSON 对象"))?
+    };
     let mods = state.mods();
+    let scope = request.into_scope(&mods)?;
     let active_order = state.active_order();
     let summary = state.settings_summary();
     let sort_options = SortOptions {
@@ -867,13 +953,14 @@ pub async fn check_fix_plan(
             instance,
             hint_options,
         )?;
-        let plan = riman_core::fix_plan::compute_fix_plan(
+        let plan = riman_core::fix_plan::compute_fix_plan_scoped(
             &inputs.mods,
             &inputs.active_order,
             inputs.sort_options,
             &inputs.community,
             &inputs.user,
             &inputs.context,
+            &scope,
         );
         Ok::<_, ApiError>(crate::check_view::FixPlanView::from_plan(
             &plan,

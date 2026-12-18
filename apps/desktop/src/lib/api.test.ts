@@ -848,6 +848,28 @@ describe("模组检查端点", () => {
     expect(JSON.parse(String(init.body))).toEqual({});
     expect(new Headers(init.headers).get(TOKEN_HEADER)).toBe("t");
   });
+
+  it("checkFixPlan 可传类别开关与排除动作（ADR 0037 P1）", async () => {
+    const plan = { active: ["mod-0001"], actions: [], after: { total_issues: 1 } };
+    const fetchImpl = vi.fn(async () => jsonResponse(plan)) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await expect(
+      api.checkFixPlan({
+        categories: ["dependency", "load_order"],
+        exclude: ["enable:dep.mod", "reorder"],
+      }),
+    ).resolves.toEqual(plan);
+    const [, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({
+      categories: ["dependency", "load_order"],
+      exclude: ["enable:dep.mod", "reorder"],
+    });
+  });
 });
 
 describe("数据根迁移端点（ADR 0014）", () => {

@@ -11391,6 +11391,117 @@ async fn check_fix_plan_returns_empty_actions_for_clean_or_empty_state() {
 }
 
 #[tokio::test]
+async fn check_fix_plan_scoped_selection_recomputes_partial_plan() {
+    let root = unique_root("check-fix-plan-scoped");
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    let mut a = listed("C:/mods/A", "author.a", "A", true);
+    {
+        let about = a.about.as_mut().expect("构造的模组带 About");
+        about.rules.dependencies.push(riman_core::ModDependency {
+            package_id: PackageId::new("author.b"),
+            display_name: Some("B".to_string()),
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+        about.rules.load_after.push(PackageId::new("author.b"));
+    }
+    let mut b = listed("C:/mods/B", "author.b", "B", true);
+    b.about
+        .as_mut()
+        .expect("构造的模组带 About")
+        .rules
+        .dependencies
+        .push(riman_core::ModDependency {
+            package_id: PackageId::new("author.c"),
+            display_name: None,
+            workshop_url: None,
+            alternative_package_ids: Vec::new(),
+        });
+    let c = listed("C:/mods/C", "author.c", "C", true);
+    state.set_mods(vec![a, b, c]);
+    state.set_active_order(vec![PathBuf::from("C:/mods/A")]);
+    let app = router(state);
+
+    // 只保留重复副本类别：不启用依赖、不排序，动作列表为空且保持原顺序。
+    let (status, only_dup) = call(
+        app.clone(),
+        post_json_with_token("/api/check/fix-plan", r#"{"categories":["duplicate"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{only_dup}");
+    assert_eq!(only_dup["actions"], serde_json::json!([]), "{only_dup}");
+    assert_eq!(only_dup["active"], serde_json::json!(["C:-mods-A"]));
+
+    // 排除中间依赖 B：B 与它需要的 C 都不启用，动作列表为空。
+    let (status, exclude_b) = call(
+        app.clone(),
+        post_json_with_token("/api/check/fix-plan", r#"{"exclude":["enable:author.b"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{exclude_b}");
+    assert_eq!(exclude_b["actions"], serde_json::json!([]), "{exclude_b}");
+    assert_eq!(exclude_b["active"], serde_json::json!(["C:-mods-A"]));
+
+    // 只排除末级依赖 C：仅启用 B，且因 A load_after B 触发排序（enable + reorder）得到 [B, A]。
+    let (status, partial) = call(
+        app.clone(),
+        post_json_with_token("/api/check/fix-plan", r#"{"exclude":["enable:author.c"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{partial}");
+    let actions = partial["actions"].as_array().expect("actions");
+    assert_eq!(actions.len(), 2, "{partial}");
+    assert_eq!(actions[0]["kind"], "enable");
+    assert_eq!(actions[0]["package_id"], "author.b");
+    assert_eq!(actions[1]["kind"], "reorder");
+    assert_eq!(
+        partial["active"],
+        serde_json::json!(["C:-mods-B", "C:-mods-A"])
+    );
+    assert_eq!(partial["after"]["active_mods"], 2);
+
+    // 排除 reorder：启用 B、C 但保持组合顺序（原激活 + 追加启用，不运行 Sorter）。
+    let (status, no_reorder) = call(
+        app.clone(),
+        post_json_with_token("/api/check/fix-plan", r#"{"exclude":["reorder"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{no_reorder}");
+    let kinds: Vec<&str> = no_reorder["actions"]
+        .as_array()
+        .expect("actions")
+        .iter()
+        .filter_map(|action| action["kind"].as_str())
+        .collect();
+    assert_eq!(kinds, ["enable", "enable"], "{no_reorder}");
+    assert_eq!(
+        no_reorder["active"],
+        serde_json::json!(["C:-mods-A", "C:-mods-B", "C:-mods-C"])
+    );
+
+    // 非法筛选参数：400 invalid_request。
+    for body in [
+        r#"{"categories":["bogus"]}"#,
+        r#"{"categories":"dependency"}"#,
+        r#"{"exclude":["bogus:1"]}"#,
+        r#"{"exclude":["enable:"]}"#,
+        r#"{"exclude":["noprefix"]}"#,
+        r#"{"extra":true}"#,
+        "not json",
+    ] {
+        let (status, reply) = call(
+            app.clone(),
+            post_json_with_token("/api/check/fix-plan", body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "body={body} 响应：{reply}");
+        assert_eq!(reply["code"], "invalid_request", "body={body}");
+    }
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
 async fn sort_task_warnings_only_cover_active_mods() {
     let root = unique_root("sort-active-only");
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
