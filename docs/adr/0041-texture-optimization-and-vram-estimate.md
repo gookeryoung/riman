@@ -1,6 +1,6 @@
 # ADR 0041: 纹理优化增强与显存估算
 
-Status: Proposed
+Status: Implemented
 Date: 2026-12-18
 Related: `crates/core/src/textures/`、`crates/integrations/src/texture_encode.rs`、`crates/server/src/textures.rs`、`crates/server/src/todds.rs`、`apps/desktop/src/components/tools/TextureConvertDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`docs/specs/0010-image-to-dds.md`、ADR 0023、ADR 0025
 
@@ -97,13 +97,13 @@ Related: `crates/core/src/textures/`、`crates/integrations/src/texture_encode.r
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/textures/mod.rs`、`crates/core/src/textures/manifest.rs`、`crates/core/src/textures/estimate.rs`、`crates/integrations/src/texture_encode.rs`、`crates/server/src/textures.rs`、`apps/desktop/src/components/tools/TextureConvertDialog.svelte`、`apps/desktop/src/components/tools/TextureManagerDialog.svelte` | `crates/core/src/textures/`、`crates/integrations/src/texture_encode.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/` | — |
+| P0 | 已落地 | `crates/core/src/textures/mod.rs`、`crates/core/src/textures/manifest.rs`、`crates/core/src/textures/estimate.rs`、`crates/integrations/src/texture_encode.rs`、`crates/server/src/textures.rs`、`apps/desktop/src/components/tools/TextureConvertDialog.svelte`、`apps/desktop/src/components/tools/TextureManagerDialog.svelte` | `crates/core/src/textures/`、`crates/integrations/src/texture_encode.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/` | `31f0327` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Proposed（ADR 0041 已起草，待人工评审）
-- 已完成：F7 现状核对与方案拆分（Rust-only 最大边长与面积缩放、估算端点与公式、清单存储与指纹、覆盖备份与幂等回滚、前端入口与规格同步）
-- 下一步：人工评审通过后改 `Status: Accepted`，按 P0 实现 core / integrations / server / 前端、测试并同步 S0010 / S0002 / S0006 / S0007 / 用户指南 / roadmap
+- 当前阶段：Implemented（P0 已落地，`31f0327`）
+- 已完成：ADR 0041 P0 全部内容——core `max_edge` 校验与清单 / 估算模块、Rust 后端面积平均缩放与 mipmap 重生成、`GET /api/textures/estimate`、转换清单落盘与列表 / 详情、`POST /api/textures/rollback` 互斥任务与指纹安全回滚、前端最大边长选项与「纹理与显存」弹窗、mock / i18n 与单测、服务端 E2E，以及 S0010 / S0002 / S0006 / S0007 / 用户指南 / roadmap 同步；`make check`、`make ui`、`make doc-lint`、`make constraint-check`、`make adr-check` 全通过
+- 下一步：按用户指令继续后续 F8 / F9（ADR-F）或 F10 评估
 - 已知坑：TODDS 无缩放，`todds + max_edge` 必须 400；缩放必须在翻转 / 补齐 / mipmap 之前；覆盖 DDS 前必须先备份（当前 `publish_dds` 直接移除旧目标）；回滚只删指纹匹配的本工具文件且不动 PNG；官方 / DLC 永不扫描写入；`sha2` 复用已有锁包但要核对 H1 包体；S0002 / S0006 / S0007 已逼近 32768 字节上限，新增契约以 S0010 为主并同轮压缩
