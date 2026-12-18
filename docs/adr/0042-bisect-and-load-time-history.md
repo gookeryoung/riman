@@ -1,8 +1,8 @@
 # ADR 0042: 二分排查与加载耗时历史
 
-Status: Proposed
+Status: Implemented
 Date: 2026-12-18
-Related: `docs/roadmap.md` F8 / F9、`crates/core/src/bisect.rs`、`crates/core/src/load_time.rs`、`crates/core/src/logs.rs`、`crates/core/src/crash_report.rs`、`crates/core/src/aux_db/mod.rs`、`crates/core/src/paths.rs`、`crates/server/src/bisect.rs`、`crates/server/src/load_history.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/tools/BisectDialog.svelte`、`apps/desktop/src/components/tools/LoadTimeTab.svelte`、ADR 0038、S0002、S0006、S0007
+Related: `docs/roadmap.md` F8 / F9、`crates/core/src/bisect.rs`、`crates/core/src/load_time.rs`、`crates/core/src/logs.rs`、`crates/core/src/crash_report.rs`、`crates/core/src/aux_db/mod.rs`、`crates/core/src/paths.rs`、`crates/server/src/bisect.rs`、`crates/server/src/load_history.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/tools/BisectDialog.svelte`、`apps/desktop/src/components/tools/LoadTimeTab.svelte`、ADR 0038、S0002、S0004、S0006、S0007、S0024
 
 ## 背景
 
@@ -42,11 +42,11 @@ Related: `docs/roadmap.md` F8 / F9、`crates/core/src/bisect.rs`、`crates/core/
 
 ### 数据模型
 
-- F8 core（`crates/core/src/bisect.rs`）：`BisectSession { schema_version, session_id, instance_name, original_active, remaining, test_active, disabled, history, status }`，磁盘只持久化进行中会话（`status=active`）；`BisectRound { number, disabled, answer }`；`Answer = ProblemPersists / ProblemGone`；正常结束返回 `BisectOutcome = Single(id) / Pair(a,b) / Inconclusive(Vec<String>)` 后立即恢复并删文件。纯函数输入 `BisectContext { mods: Vec<Candidate { path_hash, package_id, official, dependencies: Vec<Vec<PackageId>> }>, active_order }`，输出下一轮 `RoundPlan` 或 `Outcome`，不读写文件、不取时间。视图 `ModRef { id, name, package_id }` 由当前 `ListedMod` 解析。
+- F8 core（`crates/core/src/bisect.rs`）：`BisectSession { schema_version, session_id, instance_name, started_at, updated_at, original_active, remaining, test_active, disabled, history, status }`，磁盘只持久化进行中会话（`status=active`）；`BisectRound { number, disabled, answer }`；`Answer = ProblemPersists / ProblemGone`；正常结束返回 `BisectOutcome = Single(id) / Pair(a,b) / Inconclusive(Vec<String>)` 后立即恢复并删文件。纯函数输入 `BisectContext { mods: Vec<Candidate { path_hash, package_id, official, dependencies: Vec<Vec<PackageId>> }>, active_order }`，输出下一轮 `RoundPlan` 或 `Outcome`，不读写文件、不取时间。视图 `ModRef { id, name, package_id }` 由当前 `ListedMod` 解析。
 - F8 server（`crates/server/src/bisect.rs`）：从 `AppState` 读激活列表与依赖构造上下文，读写 `<root>/sessions/bisect.json`，应用 `state.set_active_order` 并广播；提供 `reject_if_bisect_active` 守卫；`crates/server/src/lib.rs` 注册路由。启动恢复挂在 bootstrap 完成后、开始监听前，失败记 `tracing::warn!` 并清无效会话文件。
 - F9 core（`crates/core/src/load_time.rs`）：`parse_load_time(path)` 流式 64 KiB `BufRead`、最多扫描 16 MiB，不整读；`estimate_mod_costs(entries)` 纯函数；模型 `LoadTimeSample { duration_ms, mod_count }`、`LoadTimeEntry { id, captured_at, duration_ms, mod_count, mod_ids, added, removed }`、`ModCostEstimate { package_id, sample_count, median_delta_ms }`。时间解析手写，不引入新 crate。
-- F9 存储（`crates/core/src/aux_db/mod.rs`）：`SCHEMA` 追加 `load_time_history` 建表；新增 `insert_load_history`（事务内 `INSERT OR IGNORE` + 保留最近 200 行）与 `list_load_history(limit)`（缺表返回空）；只读打开缺表只对该表回落空，其他错误仍上抛。
-- F9 server（`crates/server/src/load_history.rs`）：复用 `state.player_log()` / `player_log::default_path` 与 `RIMSORT_PLAYER_LOG`；捕获时用 `state.active_order()` 解析出激活 `package_id` 列表；`sync` 解析后写库，`GET` 读库并合并当前 `ListedMod` 名称；只读判断沿用 `state.settings_health().read_only`。
+- F9 存储（`crates/core/src/aux_db/mod.rs`）：`SCHEMA` 追加 `load_time_history` 建表；新增 `insert_load_time(&LoadTimeInsert) -> DbResult<bool>`（事务内 `INSERT OR IGNORE` + 保留最近 200 行，重复返回 `false`）与 `load_time_history(limit) -> DbResult<Vec<LoadTimeEntry>>`（缺表返回空，坏 `mod_ids_json` 行跳过）；只读打开缺表只对该表回落空，其他错误仍上抛。
+- F9 server（`crates/server/src/load_history.rs`）：复用 `state.player_log()` / `player_log::default_path` 与 `RIMAN_PLAYER_LOG`；捕获时用 `state.active_order()` 解析出激活 `package_id` 列表；`sync` 解析后写库，`GET` 读库并合并当前 `ListedMod` 名称；只读判断沿用 `state.settings_health().read_only`。
 
 ### 接口
 
@@ -67,7 +67,7 @@ Related: `docs/roadmap.md` F8 / F9、`crates/core/src/bisect.rs`、`crates/core/
 - F8 依赖闭包：对每个活跃候选 `Y` 的每个 `ModDependency` 收集活跃 provider 集合 `P = { X ∈ active | X.package_id ∈ {dep.package_id} ∪ dep.alternative_package_ids }`，非空即依赖组；`disable_closure(seed)` 迭代把「存在依赖组 P 且 P ⊆ D」的 `Y` 加入 D 到不动点。官方永不在 D，作为 provider 自动满足依赖；空 P（原本缺依赖）不构成可破坏组。
 - F8 切分：`remaining` 保持原激活顺序；对切点 `k=1..n-1` 取 `seed=remaining[k..]` 算 `D_k`，接受 `1 <= |D_k ∩ remaining| < n`，选最接近 `n/2` 的（同距取较晚切点）；回答后按 D4 更新。每轮记录 `history`（禁用集合与回答，不记时间与路径）。所有切点无解返回 `inconclusive`，`mods` 为当前 `remaining`。
 - F8 会话操作：`start` 检查无未终态任务与无活跃会话，保存全部激活 `path_hash`；`answer` 在阻塞线程写会话文件成功后再更新内存并广播，写盘失败返回 500 且不改内存；`cancel` 恢复原顺序并删文件。
-- F9 `parse_load_time`：逐行识别时间戳并匹配界标常量；绝对时间用来处理跨午夜，相对时间 23:59→00:01 加一天；返回 `Ok(LoadTimeSample)` 或 `SkipReason { log_unavailable, missing_start, missing_end, missing_timestamp, too_long, inverted, truncated }`。`launch_id` 对日志前缀字节与可选创建时间做 SHA-256（64 位小写 hex）。
+- F9 `parse_load_time`：逐行识别时间戳并匹配界标常量；绝对时间用来处理跨午夜，相对时间 23:59→00:01 加一天，加后仍超 30 分钟按 `inverted` 跳过；返回 `Ok(LoadTimeSample)` 或 `SkipReason { log_unavailable, missing_start, missing_end, missing_timestamp, too_long, inverted, truncated }`。`launch_id` 对日志前缀字节与可选创建时间做 SHA-256（64 位小写 hex）。
 - F9 相邻对比：`entries` 按 `id` 升序，`estimate_mod_costs` 遍历相邻行，把 `mod_ids_json` 解析为 `BTreeSet<PackageId>`，仅单增且非官方时记录 `cur.duration_ms - prev.duration_ms`；同模组样本排序取中位数（偶数平均，四舍五入到整数 ms）。
 
 ### 兼容与迁移
@@ -85,7 +85,7 @@ Related: `docs/roadmap.md` F8 / F9、`crates/core/src/bisect.rs`、`crates/core/
 
 - **core 单测（F8）**：候选排除官方 / 无效；0 / 1 候选；依赖闭包直连 / 传递 / 多 provider / `alternativePackageIds` / 缺依赖不传播 / 官方 provider 不被禁；切分接近一半且禁用集非空非全；`persists` / `gone` 分支缩小 `remaining` 并收敛到 `single` / `pair`；全循环依赖返回 `inconclusive`；`test_active` 始终原序子序列且依赖闭合；随机小图穷举断言 I1 / I2；JSON round-trip、`schema_version`、坏文件降级、无绝对路径、原子写失败保留旧文件。
 - **core 单测（F9）**：绝对时间（含毫秒）/ 相对时间 / 跨午夜；两种启动界标与三种完成界标大小写；缺时间戳 / 缺 start / 缺 end / `truncated` / 倒挂 / 0 ms / 超 30 min 均跳过且 reason 稳定；超 64 KiB 单行不 panic；16 MiB 窗口截止；`launch_id` 确定性且同启动幂等；单增归因、多增 / 多删 / 仅换序 / 官方新增不归因；中位数奇偶与负差值；200 条保留与事务回滚；坏 `mod_ids_json` 行忽略。
-- **HTTP E2E**（`crates/server/tests/api_e2e.rs`）：用 `RIMAN_HOME` 临时根、临时实例 fixture 与 `RIMSORT_PLAYER_LOG` 隔离（H14）。F8：start 约半候选且 official 全程存在；answer 走到 single / pair；`<root>/sessions/bisect.json` 只含 `path_hash`；cancel 恢复精确原序并删文件；重建 `AppState` 启动恢复并删文件；缺失 mod 恢复跳过；会话期间 `/api/mods/active` / 排序 / 导入 409、`/api/sort/apply` 可用；只读 start / answer / cancel 409、GET 200；并发 answer / cancel 无半写。F9：合成日志 sync 成功、重复 `duplicate`；无界标 / 无时间戳 / 超限不写库；只读 GET 200 / sync 409；预置旧表旧数据的 `aux.db` 升级后旧数据完好；超 200 条截断；库中只有 package_id 无路径 / 名称；响应与错误无绝对路径。
+- **HTTP E2E**（`crates/server/tests/api_e2e.rs`）：用 `RIMAN_HOME` 临时根、临时实例 fixture 与 `RIMAN_PLAYER_LOG` 隔离（H14）。F8：start 约半候选且 official 全程存在；单候选立即 `single` 不落文件不改内存；answer 走到 single / pair；`<root>/sessions/bisect.json` 只含 `path_hash`；cancel 恢复精确原序并删文件；重建 `AppState` 启动恢复并删文件；缺失 mod 恢复跳过；会话期间 `/api/mods/active` / 排序 / 导入 409、`/api/sort/apply` 可用；只读 start / answer / cancel 409、GET 200；并发 answer / cancel 无半写。F9：合成日志 sync 成功、重复 `duplicate`；无界标 / 无时间戳 / 超限不写库；只读 GET 200 / sync 409；预置旧表旧数据的 `aux.db` 升级后旧数据完好；超 200 条截断；库中只有 package_id 无路径 / 名称；响应与错误无绝对路径。
 - **前端**：`api.test.ts` 六个新方法与错误路径；`mockApi.test.ts` F8 三轮收敛 / cancel / 重启 mock、F9 历史与估算排序；`BisectDialog` 组件测试（开始 / 回报 / 取消 / 三态结果 / 关闭不取消）；`LoadTimeTab` 空态 / 列表 / 估算 / 只读提示；i18n `zh` / `en` 完整；`make ui` 通过。
 - **门禁与手动**：`make check-fast`、`make check`、`make ui`、`make doc-lint`、`make constraint-check`、`make adr-check`；`?mock=1` 走通两个面板；真实临时实例保存测试列表后取消确认提示再保存恢复；Windows / Linux 脱敏与启动恢复手动验证；760 / 1024 / 1440 三档无横向溢出。
 
@@ -105,13 +105,13 @@ Related: `docs/roadmap.md` F8 / F9、`crates/core/src/bisect.rs`、`crates/core/
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/bisect.rs`、`crates/core/src/load_time.rs`、`crates/server/src/bisect.rs`、`crates/server/src/load_history.rs` | `crates/core/src/`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/` | — |
+| P0 | 已落地 | `crates/core/src/bisect.rs`、`crates/core/src/load_time.rs`、`crates/core/src/paths.rs`、`crates/core/src/aux_db/mod.rs`、`crates/server/src/bisect.rs`、`crates/server/src/load_history.rs`、`crates/server/src/state.rs`、`crates/server/src/lib.rs`、`crates/cli/src/main.rs`、`apps/desktop/src-tauri/src/main.rs`、`apps/desktop/src/components/tools/BisectDialog.svelte`、`apps/desktop/src/components/tools/LoadTimeTab.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/components/pages/LogPage.svelte` | `crates/core/src/bisect.rs`、`crates/core/src/load_time.rs`、`crates/core/src/aux_db/mod.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`、`apps/desktop/src/lib/loadHistory.test.ts`、`apps/desktop/src/lib/stores/logs.test.ts` | `2727fec` |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Proposed（P0 未开始，待人工评审）
-- 已完成：完成 F8 / F9 代码定位与契约草案；确定 `<root>/sessions/bisect.json`、依赖闭包状态机与恢复口径、`aux.db` 新表 schema、日志界标 / 时间戳解析与单增中位数估算、六个端点与两个前端入口
-- 下一步：评审通过后将 Status 改为 Accepted，先实现 core 纯函数与单测，再实现 server 端点 / 恢复与 E2E，最后前端与规格 / 用户指南 / roadmap 同步并回填提交
-- 已知坑：`Player.log` 普通行不保证带时间戳，缺时间戳 / 完成界标必须跳过；F8 只改内存不写 `ModsConfig.xml`，取消后磁盘若保存过测试列表需提示再保存；`/api/sort/apply` 必须允许而其他改列表端点 409；启动恢复要在监听前且只恢复存在的 `path_hash`；`aux.db` 只增表不改旧表；S0002 / S0006 / S0007 接近 32768 字节上限，新契约放新规格并同轮压缩
+- 当前阶段：Implemented（P0 已落地，`2727fec`）
+- 已完成：ADR 0042 P0 全部内容——core 二分状态机 / 依赖闭包 / 会话文件与加载耗时解析 / 估算 / `load_time_history` 表；server 六个端点、启动恢复与互斥守卫；前端 `BisectDialog`、模组页入口与进行中提示条、`LoadTimeTab` 与日志页标签、启动静默同步与日志轮询防抖同步、mock / i18n / 辅助逻辑单测；新规格 S0024 与 S0002 / S0004 / S0006 / S0007 / 用户指南 / roadmap 同步；`make check`、`make ui`、`make doc-lint`、`make constraint-check`、`make adr-check` 与桌面壳 `cargo check` 全通过
+- 下一步：继续后续 F10 / F11 或按用户指令推进其他 ADR
+- 已知坑：`Player.log` 普通行不保证带时间戳，缺时间戳 / 完成界标必须跳过；相对时间倒挂与超长跨午夜无法区分，加 24h 后超 30 分钟按 `inverted` 跳过；F8 只改内存不写 `ModsConfig.xml`，取消 / 结束后若曾保存需提示再保存；`/api/sort/apply` 与 `/api/launch` 必须允许而其他改列表端点 409；启动恢复在监听前且只恢复存在的 `path_hash`，损坏会话文件保持原样；`aux.db` 只增表，旧库缺表读取返回空；仓库尚无 Svelte 组件渲染测试环境，F8 / F9 组件交互由 mock、纯函数、store 同步单测与 `svelte-check` / 构建覆盖；S0002 / S0006 / S0007 已贴近 32768 字节上限，后续契约优先写 S0024 并同轮压缩
