@@ -127,11 +127,12 @@ Related: `crates/core/src/logs.rs`、`crates/server/src/api.rs`、`crates/server
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `crates/core/src/crash_report.rs`、`crates/core/src/logs.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/tools/LogTab.svelte` | `crates/core/src/crash_report.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/stores/logs.test.ts` | `0f5865d` |
-| P1 | 未开始 | `crates/core/src/crash_report.rs`、`apps/desktop/src/lib/stores/logs.svelte.ts` | `apps/desktop/src/lib/stores/logs.test.ts` | — |
+| P1 | 已落地 | `crates/core/src/crash_report.rs`（`LatestSave` 最新存档对照与单测）、`crates/server/src/api.rs`（handler 传入 `Saves` 目录）、`crates/server/src/saves.rs`（`saves_dir` 复用）、`apps/desktop/src/components/tools/LogTab.svelte`（证据行点击定位高亮、最新存档区块）、`apps/desktop/src/lib/crashReport.ts`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/app.css`、`docs/specs/0020-crash-report.md`、`docs/user-guide.md` | `crates/core/src/crash_report.rs` 单测、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/crashReport.test.ts`、`apps/desktop/src/lib/stores/logs.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | 878add1 |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：0.2 阶段 F3 P0 已落地（`0f5865d`；S0020 已新增，S0006 / S0001 与用户指南已同步）
-- 已完成：`crash_report` 领域模块（8 MiB 流式窗口、信号权重与置信度、证据脱敏截断、最近变更）与单测、`logs.rs` 窗口扫描辅助、`GET /api/logs/crash-report` 与 HTTP E2E、`LogTab` 崩溃排查面板（候选 / 证据 / 最近变更 / 复制报告 / 重新分析 / 点击候选打开模组详情）、`logs` store 与 i18n / mock
-- 下一步：按路线图推进 0.2 性能项（Player.log 分块读取、`/api/dbs` 缓存、字母排序去 O(n²)、5000 模组 bench、首屏 RSS 测量）；ADR 0038 P1（证据行定位高亮、最新存档对照、PE 元数据评估）待后续排期
-- 已知坑：`scan_window_lines` 从窗口起点跳到下一换行开始解析，窗口小于首行时整行丢弃并由单测覆盖；`S0006` 体积 32765 字节贴近 32 KB，后续端点细节优先写入独立规格；跨页打开模组详情走 `navigation.svelte.ts` 的待选 id，在 `ModsPage` 挂载时消费
+- 当前阶段：0.2 阶段 F3 P0 与 P1 已落地（Status: Implemented；S0020 已更新，S0006 / S0001 与用户指南已同步）
+- 已完成：`crash_report` 领域模块（8 MiB 流式窗口、信号权重与置信度、证据脱敏截断、最近变更）与单测、`logs.rs` 窗口扫描辅助、`GET /api/logs/crash-report` 与 HTTP E2E、`LogTab` 崩溃排查面板（候选 / 证据 / 最近变更 / 复制报告 / 重新分析 / 点击候选打开模组详情）、`logs` store 与 i18n / mock；P1 的证据行点击定位（清空筛选、把目标行移入 2000 行渲染窗口、滚动居中并高亮，超出已加载 tail 时 toast 提示）、最新存档对照（读取 `Saves/` 最新 `.rws` 前 8 MiB 的 `<meta>`，按 packageId 比较新增 / 移除 / 共有顺序，界面与复制报告同步展示）、mock 与 S0020 同步
+- PE 元数据评估结论（不采用）：基于异常命名空间 / 类型名匹配需要解析 .NET 程序集的 PE/CLI 元数据表（ECMA-335 `#Strings` / `#TypeDef` 等），要么引入第三方解析依赖、要么自研解析器，与零新增依赖及 H1 安装包体积预算冲突，收益也不确定（混淆 / 裁剪 / 类型名与错误行排版不完全一致）；继续沿用 D3 的 packageId + `Assemblies/*.dll` 主干 + About 名称信号。若未来确实需要，另行立 ADR 评估依赖与体积
+- 下一步：按路线图推进 0.2 性能项（Player.log 分块读取、`/api/dbs` 缓存、字母排序去 O(n²)、5000 模组 bench、首屏 RSS 测量）；本 ADR 无剩余待办
+- 已知坑：`scan_window_lines` 从窗口起点跳到下一换行开始解析，窗口小于首行时整行丢弃并由单测覆盖；`S0006` 体积 32765 字节贴近 32 KB，后续端点细节优先写入独立规格；跨页打开模组详情走 `navigation.svelte.ts` 的待选 id，在 `ModsPage` 挂载时消费；最新存档对照只读 `<meta>` 前缀，找不到目录 / 存档或解析失败时返回 `available=false` 不报错；证据行定位仅覆盖已加载的 5000 行日志 tail，超出范围时提示用户重新加载或查看原文件

@@ -111,11 +111,11 @@ Related: `crates/core/src/check.rs`、`crates/core/src/sort/mod.rs`、`crates/se
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `crates/core/src/fix_plan.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/CheckDialog.svelte` | `crates/server/tests/api_e2e.rs`、`crates/core/src/fix_plan.rs` | `5c53aaf` |
-| P1 | 未开始 | `crates/core/src/fix_plan.rs`、`apps/desktop/src/components/CheckDialog.svelte` | `apps/desktop/src/lib/stores/mods.test.ts` | — |
+| P1 | 已落地 | `crates/core/src/fix_plan.rs`（`FixPlanScope`、`compute_fix_plan_scoped` 与重复副本插回）、`crates/server/src/api.rs`（请求体 `categories` / `exclude`）、`apps/desktop/src/components/CheckDialog.svelte`（范围开关与动作勾选）、`apps/desktop/src/lib/fixPlan.ts`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`docs/specs/0019-check-fix-plan.md`、`docs/user-guide.md` | `crates/core/src/fix_plan.rs` 单测、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/fixPlan.test.ts`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts` | 2f7bedb |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：0.2 阶段 F2 P0 已落地（`5c53aaf`；S0019 已新增，S0006 / S0001 与用户指南已同步）
-- 已完成：`fix_plan` 领域模块与单测、`POST /api/check/fix-plan` 与 HTTP E2E、`CheckDialog` 预览 / 应用并复查、`ModsStore.applyFixPlan` 单步撤销与 `dirty`、mock 与 i18n
-- 下一步：ADR 0037 P1（动作可勾选、按类别开关）待后续排期；列表内诊断与关系高亮由 ADR 0040 承接
-- 已知坑：`check.rs` 的 `installed_match` / `satisfied_in` 已提升为 `pub(crate)`；`S0006` 体积贴近 32 KB，后续端点细节优先写入独立规格；`after` 的 `config_issues` 仍来自磁盘配置，不随内存修复变化
+- 当前阶段：0.2 阶段 F2 P0 与 P1 已落地（Status: Implemented；S0019 已更新，S0006 / S0001 与用户指南已同步）
+- 已完成：`fix_plan` 领域模块与单测、`POST /api/check/fix-plan` 与 HTTP E2E、`CheckDialog` 预览 / 应用并复查、`ModsStore.applyFixPlan` 单步撤销与 `dirty`、mock 与 i18n；P1 的请求体筛选（`categories` 关闭依赖 / 重复副本 / 加载顺序类别，`exclude` 排除 `enable:<packageId>` / `disable:<path_hash>` / `replace:<path_hash>` / `reorder`）、`compute_fix_plan_scoped`（排除 enable 同时阻断依赖闭包，关闭 load_order 不跑 Sorter，保留的活动重复副本紧跟代表副本插回避免被折叠）、对话框按类别开关与逐项勾选动作（变更后重新请求计划）
+- 下一步：按路线图推进后续项；列表内诊断与关系高亮由 ADR 0040 承接
+- 已知坑：`check.rs` 的 `installed_match` / `satisfied_in` 已提升为 `pub(crate)`；`S0006` 体积贴近 32 KB，后续端点细节优先写入独立规格；`after` 的 `config_issues` 仍来自磁盘配置，不随内存修复变化；空请求体保持 P0 兼容（等价全类别、不排除），非法 JSON / 未知字段 / 未知筛选前缀返回 400
