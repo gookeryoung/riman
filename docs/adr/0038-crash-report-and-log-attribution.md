@@ -1,6 +1,6 @@
 # ADR 0038: 崩溃排查与日志归因
 
-Status: Proposed
+Status: Implemented
 Date: 2026-12-18
 Related: `crates/core/src/logs.rs`、`crates/server/src/api.rs`、`crates/server/src/lib.rs`、`crates/core/src/mods/mods_config.rs`、`apps/desktop/src/lib/stores/logs.svelte.ts`、`apps/desktop/src/components/tools/LogTab.svelte`、`docs/specs/0006-http-api.md`、ADR 0001、ADR 0019、ADR 0036
 
@@ -126,12 +126,12 @@ Related: `crates/core/src/logs.rs`、`crates/server/src/api.rs`、`crates/server
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/crash_report.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/tools/LogTab.svelte` | `crates/server/tests/api_e2e.rs`、`crates/core/src/crash_report.rs` | — |
+| P0 | 已落地 | `crates/core/src/crash_report.rs`、`crates/core/src/logs.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/tools/LogTab.svelte` | `crates/core/src/crash_report.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/stores/logs.test.ts` | `0f5865d` |
 | P1 | 未开始 | `crates/core/src/crash_report.rs`、`apps/desktop/src/lib/stores/logs.svelte.ts` | `apps/desktop/src/lib/stores/logs.test.ts` | — |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：ADR 草案评审（Proposed）
-- 已完成：现状核查、接口与信号评分设计
-- 下一步：人工确认扫描窗口（D2）、信号与置信度口径（D3 / D4）和最近变更基准（D6）后改为 Accepted，按 P0 实现
-- 已知坑：`logs.rs` 现有 `analyze_player_log` 整文件读取，P0 需抽出可复用的分块读取辅助而不改变 `/api/logs/player` 输出；`Assemblies/` 目录枚举只做一层；`recent_changes` 依赖 ADR 0036 的备份解析口径，两份 ADR 的排序与有效性规则必须保持一致
+- 当前阶段：0.2 阶段 F3 P0 已落地（`0f5865d`；S0020 已新增，S0006 / S0001 与用户指南已同步）
+- 已完成：`crash_report` 领域模块（8 MiB 流式窗口、信号权重与置信度、证据脱敏截断、最近变更）与单测、`logs.rs` 窗口扫描辅助、`GET /api/logs/crash-report` 与 HTTP E2E、`LogTab` 崩溃排查面板（候选 / 证据 / 最近变更 / 复制报告 / 重新分析 / 点击候选打开模组详情）、`logs` store 与 i18n / mock
+- 下一步：按路线图推进 0.2 性能项（Player.log 分块读取、`/api/dbs` 缓存、字母排序去 O(n²)、5000 模组 bench、首屏 RSS 测量）；ADR 0038 P1（证据行定位高亮、最新存档对照、PE 元数据评估）待后续排期
+- 已知坑：`scan_window_lines` 从窗口起点跳到下一换行开始解析，窗口小于首行时整行丢弃并由单测覆盖；`S0006` 体积 32765 字节贴近 32 KB，后续端点细节优先写入独立规格；跨页打开模组详情走 `navigation.svelte.ts` 的待选 id，在 `ModsPage` 挂载时消费
