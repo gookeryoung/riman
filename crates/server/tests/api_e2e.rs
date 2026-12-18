@@ -2692,6 +2692,79 @@ async fn crash_report_attributes_candidate_and_recent_changes_without_paths() {
 }
 
 #[tokio::test]
+async fn crash_report_compares_latest_save_mods_and_order() {
+    let root = unique_root("crash-save");
+    let saves = root.join("Saves");
+    let config_dir = root.join("config");
+    std::fs::create_dir_all(&saves).expect("建存档目录");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    let old = saves.join("old.rws");
+    let latest = saves.join("latest.rws");
+    std::fs::write(
+        &old,
+        "<savegame><meta><modIds><li>Bob.Tools</li></modIds></meta></savegame>",
+    )
+    .expect("写旧存档");
+    std::fs::write(
+        &latest,
+        "<savegame><meta><modIds><li>Carol.Core</li><li>Bob.Tools</li><li>Old.Mod</li></modIds></meta></savegame>",
+    )
+    .expect("写新存档");
+    let old_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+    let latest_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(2_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&old)
+        .expect("打开旧存档")
+        .set_modified(old_time)
+        .expect("设旧存档时间");
+    std::fs::File::options()
+        .write(true)
+        .open(&latest)
+        .expect("打开新存档")
+        .set_modified(latest_time)
+        .expect("设新存档时间");
+    let log = root.join("Player.log");
+    std::fs::write(&log, "[Error] Bob.Tools failed\n").expect("写日志");
+    let state = AppState::with_token(Paths::from_root(root), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed("C:/mods/Bob.Tools", "Bob.Tools", "Tools", true),
+        listed("C:/mods/Carol.Core", "Carol.Core", "Core", true),
+    ]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/mods/Bob.Tools"),
+        PathBuf::from("C:/mods/Carol.Core"),
+    ]);
+    let mods_config = config_dir.join("ModsConfig.xml");
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config,
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    state.set_player_log(Some(log));
+
+    let (status, body) = call(router(state), get_with_token("/api/logs/crash-report")).await;
+    assert_eq!(status, StatusCode::OK);
+    let save = &body["latest_save"];
+    assert_eq!(save["available"], true);
+    assert_eq!(save["save_id"], "latest.rws");
+    assert_eq!(save["modified_at"], 2_000);
+    assert_eq!(save["mod_count"], 3);
+    assert_eq!(save["added_count"], 0);
+    assert_eq!(save["removed_count"], 1);
+    assert_eq!(save["removed"][0]["package_id"], "Old.Mod");
+    assert_eq!(save["removed"][0]["name"], "Old.Mod");
+    assert_eq!(save["order_changed"], true);
+    assert!(
+        !body.to_string().contains("Saves"),
+        "响应不得回显存档目录路径：{body}"
+    );
+}
+
+#[tokio::test]
 async fn player_log_returns_tail_with_levels_and_scrubbed_paths() {
     let root = unique_root("log-tail");
     let log = root.join("Player.log");

@@ -24,6 +24,17 @@ function report(): CrashReport {
       added: [],
       removed: [],
     },
+    latest_save: {
+      available: false,
+      save_id: null,
+      modified_at: null,
+      mod_count: 0,
+      added_count: 0,
+      removed_count: 0,
+      order_changed: false,
+      added: [],
+      removed: [],
+    },
   };
 }
 

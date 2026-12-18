@@ -797,6 +797,77 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
     },
   ];
 
+  const emptyLatestSave: CrashReport["latest_save"] = {
+    available: false,
+    save_id: null,
+    modified_at: null,
+    mod_count: 0,
+    added_count: 0,
+    removed_count: 0,
+    order_changed: false,
+    added: [],
+    removed: [],
+  };
+
+  function mockLatestSave(): CrashReport["latest_save"] {
+    const latest = [...mockSaveRecords].sort(
+      (left, right) => right.modified_at - left.modified_at || left.id.localeCompare(right.id),
+    )[0];
+    if (!latest) return emptyLatestSave;
+    const activeKeys: string[] = [];
+    const activeSeen = new Set<string>();
+    const activeByKey = new Map<string, ModSummary>();
+    for (const id of activeOrder) {
+      const mod = byId.get(id);
+      if (!mod || !mod.valid) continue;
+      const key = mod.package_id.trim().toLowerCase();
+      if (!key || activeSeen.has(key)) continue;
+      activeSeen.add(key);
+      activeByKey.set(key, mod);
+      activeKeys.push(key);
+    }
+    const saveKeys: string[] = [];
+    const saveSeen = new Set<string>();
+    const saveByKey = new Map<string, MockSaveEntry>();
+    for (const entry of latest.entries) {
+      const key = entry.package_id.trim().toLowerCase();
+      if (!key || saveSeen.has(key)) continue;
+      saveSeen.add(key);
+      saveByKey.set(key, entry);
+      saveKeys.push(key);
+    }
+    const added = activeKeys
+      .filter((key) => !saveSeen.has(key))
+      .map((key) => {
+        const mod = activeByKey.get(key)!;
+        return { id: mod.id, package_id: mod.package_id, name: mod.name, installed: true };
+      });
+    const removed = saveKeys
+      .filter((key) => !activeSeen.has(key))
+      .map((key) => {
+        const entry = saveByKey.get(key)!;
+        const installed = mods.find((mod) => mod.valid && mod.package_id.trim().toLowerCase() === key);
+        return {
+          package_id: installed?.package_id ?? entry.package_id,
+          name: installed?.name ?? (entry.name || key),
+        };
+      });
+    const saveCommon = saveKeys.filter((key) => activeSeen.has(key));
+    const activeCommon = activeKeys.filter((key) => saveSeen.has(key));
+    const orderChanged = saveCommon.some((key, index) => key !== activeCommon[index]);
+    return {
+      available: true,
+      save_id: latest.id,
+      modified_at: latest.modified_at,
+      mod_count: saveKeys.length,
+      added_count: added.length,
+      removed_count: removed.length,
+      order_changed: orderChanged,
+      added: added.slice(0, 50),
+      removed: removed.slice(0, 50),
+    };
+  }
+
   function mockSaveName(id: string): { name: string; colony: string } {
     const name = id.replace(/\.rws$/i, "");
     return { name, colony: name.replace(/ \(Permadeath\)$/, "") };
@@ -2297,6 +2368,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
             added: [],
             removed: [],
           },
+          latest_save: emptyLatestSave,
         };
       }
       const candidates: CrashReport["candidates"] = [];
@@ -2342,6 +2414,7 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
           added: [],
           removed: [],
         },
+        latest_save: mockLatestSave(),
       };
     },
 

@@ -1096,6 +1096,18 @@ export interface RecentChanges {
   removed: RecentRemoved[];
 }
 
+export interface LatestSave {
+  available: boolean;
+  save_id: string | null;
+  modified_at: number | null;
+  mod_count: number;
+  added_count: number;
+  removed_count: number;
+  order_changed: boolean;
+  added: RecentAdded[];
+  removed: RecentRemoved[];
+}
+
 export interface CrashReport {
   available: boolean;
   status: CrashStatus;
@@ -1106,6 +1118,7 @@ export interface CrashReport {
   error_lines: number;
   candidates: CrashCandidate[];
   recent_changes: RecentChanges;
+  latest_save: LatestSave;
 }
 
 /** `GET /api/logs/acf` 的单来源状态（ADR 0019 D2）。 */

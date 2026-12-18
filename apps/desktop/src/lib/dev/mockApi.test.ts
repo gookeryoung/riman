@@ -14,6 +14,11 @@ describe("mockApi ADR 0016", () => {
     expect(report.candidates.length).toBeLessThanOrEqual(10);
     expect(report.recent_changes.backup_available).toBe(false);
     expect(report.scanned_bytes).toBe(report.size);
+    expect(report.latest_save.available).toBe(true);
+    expect(report.latest_save.save_id).toBe("Frontier (Permadeath).rws");
+    expect(report.latest_save.order_changed).toBe(true);
+    expect(report.latest_save.removed.some((item) => item.package_id === "ghost.example.mod")).toBe(true);
+    expect(report.latest_save.added_count).toBeGreaterThan(0);
   });
   it("设置摘要暴露 20 个外部来源字段并可持久化修改", async () => {
     const api = createMockApi();

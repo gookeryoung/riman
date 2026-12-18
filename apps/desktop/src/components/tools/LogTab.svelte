@@ -26,6 +26,7 @@
 
   let modKey = $state("");
   let bookmarkOnly = $state(false);
+  let focusLine = $state<number | null>(null);
   let flashLine = $state<number | null>(null);
   let flashTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -47,7 +48,17 @@
       ? modFiltered.filter((line) => bookmarkSet.has(line.number))
       : modFiltered,
   );
-  const visible = $derived(bookmarkOnly ? filtered : filtered.slice(0, 2000));
+  const visible = $derived.by(() => {
+    if (bookmarkOnly) return filtered;
+    if (focusLine !== null) {
+      const index = filtered.findIndex((line) => line.number === focusLine);
+      if (index >= 0) {
+        const start = Math.min(Math.max(0, index - 1000), Math.max(0, filtered.length - 2000));
+        return filtered.slice(start, start + 2000);
+      }
+    }
+    return filtered.slice(0, 2000);
+  });
   const rendered = $derived(
     visible.map((line) => ({
       ...line,
@@ -70,6 +81,7 @@
 
   function selectLevel(id: LogFilter): void {
     bookmarkOnly = false;
+    focusLine = null;
     logs.setFilter(id);
   }
 
@@ -102,10 +114,15 @@
 
   async function jumpToBookmark(lineNumber: number): Promise<void> {
     bookmarkOnly = true;
+    focusLine = null;
     logs.setFilter("all");
     logs.setQuery("");
     modKey = "";
     await tick();
+    flashLineElement(lineNumber);
+  }
+
+  function flashLineElement(lineNumber: number): void {
     const element = document.getElementById(`log-line-${lineNumber}`);
     element?.scrollIntoView({ block: "center" });
     flashLine = lineNumber;
@@ -114,6 +131,21 @@
       flashLine = null;
       flashTimer = null;
     }, 1200);
+  }
+
+  /** 从崩溃排查的证据行定位到日志列表（ADR 0038 P1）：清空筛选并把行放入渲染窗口。 */
+  async function locateLine(lineNumber: number): Promise<void> {
+    if (!lineByNumber.has(lineNumber)) {
+      toasts.push(t("log.crash.line_not_loaded", { line: lineNumber }), "error");
+      return;
+    }
+    bookmarkOnly = false;
+    logs.setFilter("all");
+    logs.setQuery("");
+    modKey = "";
+    focusLine = lineNumber;
+    await tick();
+    flashLineElement(lineNumber);
   }
 
   onMount(() => {
@@ -238,10 +270,15 @@
                 </div>
                 <div class="log-crash-evidence">
                   {#each candidate.evidence as evidence (evidence.line)}
-                    <div class="log-crash-evidence-row">
+                    <button
+                      type="button"
+                      class="log-crash-evidence-row"
+                      title={t("log.crash.jump_line", { line: evidence.line })}
+                      onclick={() => void locateLine(evidence.line)}
+                    >
                       <span class="log-crash-line">L{evidence.line}</span>
                       <span class="log-crash-evidence-text">{evidence.text}</span>
-                    </div>
+                    </button>
                   {/each}
                 </div>
               </div>
@@ -277,6 +314,55 @@
                 <span class="log-crash-change-label">{t("log.crash.removed")}</span>
                 <ul>
                   {#each crash.recent_changes.removed as item (item.package_id)}
+                    <li>
+                      {item.name || item.package_id}
+                      <span class="log-crash-package">{item.package_id}</span>
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+          </div>
+        {/if}
+
+        {#if crash.latest_save.available}
+          <div class="log-crash-section-title">
+            {t("log.crash.latest_save", {
+              added: crash.latest_save.added_count,
+              removed: crash.latest_save.removed_count,
+            })}
+          </div>
+          <div class="log-crash-save-meta">
+            {t("log.crash.latest_save_meta", {
+              id: crash.latest_save.save_id ?? "-",
+              time: crash.latest_save.modified_at
+                ? formatUnix(crash.latest_save.modified_at, locale)
+                : "-",
+              mods: crash.latest_save.mod_count,
+            })}
+            {#if crash.latest_save.order_changed}
+              <span class="log-crash-order-changed">{t("log.crash.save_order_changed")}</span>
+            {/if}
+          </div>
+          <div class="log-crash-changes">
+            {#if crash.latest_save.added.length > 0}
+              <div class="log-crash-change-group">
+                <span class="log-crash-change-label">{t("log.crash.added")}</span>
+                <ul>
+                  {#each crash.latest_save.added as item (item.package_id)}
+                    <li>
+                      {item.name || item.package_id}
+                      <span class="log-crash-package">{item.package_id}</span>
+                    </li>
+                  {/each}
+                </ul>
+              </div>
+            {/if}
+            {#if crash.latest_save.removed.length > 0}
+              <div class="log-crash-change-group">
+                <span class="log-crash-change-label">{t("log.crash.removed")}</span>
+                <ul>
+                  {#each crash.latest_save.removed as item (item.package_id)}
                     <li>
                       {item.name || item.package_id}
                       <span class="log-crash-package">{item.package_id}</span>
@@ -340,12 +426,22 @@
           <Icon name="search" size={14} />
           <input
             value={logs.query}
-            oninput={(event) => logs.setQuery(event.currentTarget.value)}
+            oninput={(event) => {
+              focusLine = null;
+              logs.setQuery(event.currentTarget.value);
+            }}
             placeholder={t("log.search")}
             aria-label={t("log.search")}
           />
           {#if logs.query}
-            <button class="icon-btn tiny" aria-label={t("action.clear")} onclick={() => logs.setQuery("")}>
+            <button
+              class="icon-btn tiny"
+              aria-label={t("action.clear")}
+              onclick={() => {
+                focusLine = null;
+                logs.setQuery("");
+              }}
+            >
               <Icon name="close" size={12} />
             </button>
           {/if}
@@ -354,7 +450,10 @@
           <Icon name="filter" size={13} />
           <select
             value={modKey}
-            onchange={(event) => (modKey = event.currentTarget.value)}
+            onchange={(event) => {
+              focusLine = null;
+              modKey = event.currentTarget.value;
+            }}
             aria-label={t("log.mod_filter")}
             title={t("log.mod_filter")}
           >

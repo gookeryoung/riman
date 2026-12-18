@@ -82,7 +82,7 @@ pub struct SaveDetailQuery {
     pub id: Option<String>,
 }
 
-fn saves_dir(state: &AppState) -> Option<PathBuf> {
+pub(crate) fn saves_dir(state: &AppState) -> Option<PathBuf> {
     let instance = state.instance()?;
     if instance.config_folder.as_os_str().is_empty() {
         return None;

@@ -3711,12 +3711,14 @@ pub async fn crash_report(
     let mods = state.mods();
     let active_order = state.active_order();
     let backups_dir = state.paths().backups_dir().join("mods_config");
+    let saves_dir = crate::saves::saves_dir(&state);
     let report = tokio::task::spawn_blocking(move || {
         riman_core::crash_report::build_crash_report(
             log_path.as_deref(),
             &mods,
             &active_order,
             &backups_dir,
+            saves_dir.as_deref(),
         )
     })
     .await

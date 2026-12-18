@@ -85,5 +85,31 @@ export function crashReportToText(report: CrashReport, lang: ReportLanguage): st
       );
     }
   }
+  if (report.latest_save.available) {
+    const save = report.latest_save;
+    lines.push("");
+    lines.push(
+      zh
+        ? `与最新存档 ${save.save_id ?? "-"} 对照：新增 ${save.added_count}，移除 ${save.removed_count}`
+        : `Compared with latest save ${save.save_id ?? "-"}: ${save.added_count} added, ${save.removed_count} removed`,
+    );
+    if (save.order_changed) {
+      lines.push(zh ? "共有模组顺序与当前不同" : "Shared mods are in a different order than the current list");
+    }
+    if (save.added.length > 0) {
+      lines.push(
+        `${zh ? "新增" : "Added"}: ${save.added
+          .map((item) => (item.name ? `${item.name} (${item.package_id})` : item.package_id))
+          .join(", ")}`,
+      );
+    }
+    if (save.removed.length > 0) {
+      lines.push(
+        `${zh ? "移除" : "Removed"}: ${save.removed
+          .map((item) => `${item.name} (${item.package_id})`)
+          .join(", ")}`,
+      );
+    }
+  }
   return lines.join("\n");
 }

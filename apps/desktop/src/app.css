@@ -5656,6 +5656,23 @@ select.settings-input {
   font-size: 11px;
   color: var(--muted);
   min-width: 0;
+  width: 100%;
+  padding: 2px 4px;
+  margin: 0 -4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.log-crash-evidence-row:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.log-crash-evidence-row:hover .log-crash-line {
+  color: var(--accent);
 }
 
 .log-crash-line {
@@ -5684,4 +5701,21 @@ select.settings-input {
 .log-crash-change-label {
   font-weight: 600;
   color: var(--muted);
+}
+
+.log-crash-save-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.log-crash-order-changed {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning, #d29922) 18%, transparent);
+  color: var(--warning, #d29922);
 }

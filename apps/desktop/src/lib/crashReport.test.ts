@@ -30,6 +30,17 @@ const report: CrashReport = {
     added: [{ id: "b2", package_id: "author.new", name: "New Mod", installed: true }],
     removed: [{ package_id: "author.old", name: "Old Mod" }],
   },
+  latest_save: {
+    available: true,
+    save_id: "Frontier.rws",
+    modified_at: 1_766_000_100,
+    mod_count: 3,
+    added_count: 1,
+    removed_count: 1,
+    order_changed: true,
+    added: [{ id: "c3", package_id: "author.after", name: "After Save", installed: true }],
+    removed: [{ package_id: "author.before", name: "Before Save" }],
+  },
 };
 
 describe("crashReportToText", () => {
@@ -44,14 +55,24 @@ describe("crashReportToText", () => {
     expect(text).toContain("新增 1，移除 1");
     expect(text).toContain("New Mod (author.new)");
     expect(text).toContain("Old Mod (author.old)");
+    expect(text).toContain("与最新存档 Frontier.rws 对照");
+    expect(text).toContain("共有模组顺序与当前不同");
+    expect(text).toContain("After Save (author.after)");
+    expect(text).toContain("Before Save (author.before)");
   });
 
-  it("英文报告按当前语言拼装，无备份时不输出最近变更", () => {
+  it("英文报告按当前语言拼装，无备份 / 无存档时不输出对应区块", () => {
     const text = crashReportToText(
       {
         ...report,
         truncated: false,
         recent_changes: { ...report.recent_changes, backup_available: false },
+        latest_save: {
+          ...report.latest_save,
+          available: false,
+          save_id: null,
+          order_changed: false,
+        },
       },
       "en",
     );
@@ -59,6 +80,7 @@ describe("crashReportToText", () => {
     expect(text).toContain("Candidate mods found");
     expect(text).toContain("confidence: high");
     expect(text).not.toContain("Recent changes");
+    expect(text).not.toContain("latest save");
     expect(text).not.toContain("last 8 MiB");
   });
 });

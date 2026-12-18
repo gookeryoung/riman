@@ -5,7 +5,9 @@
 //! 当前内存激活列表的增减。不写文件、不改激活列表、不发起网络请求（I1）。
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use serde::Serialize;
 
@@ -13,6 +15,7 @@ use crate::CoreResult;
 use crate::backups::list_mods_config_backups;
 use crate::logs::{LogLevel, classify_line, scan_window_lines, scrub_paths};
 use crate::mods::{ListedMod, ModsConfig};
+use crate::parse_save_meta;
 
 /// 从日志末尾最多扫描的字节数（ADR 0038 D2）。
 pub const SCAN_WINDOW: u64 = 8 * 1024 * 1024;
@@ -81,6 +84,28 @@ pub struct RecentRemoved {
     pub name: String,
 }
 
+/// 最新存档与当前激活列表的对照（ADR 0038 P1）。
+///
+/// 只读：只解析存档文件首部的 `<meta>` 前缀（最多 8 MiB），不读取 `<game>` 正文，不回显路径。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct LatestSave {
+    /// 是否找到并成功解析到最新 `.rws` 存档。
+    pub available: bool,
+    /// 存档文件名（纯文件名，不含路径）。
+    pub save_id: Option<String>,
+    /// 存档修改时间（Unix 秒）。
+    pub modified_at: Option<i64>,
+    /// 存档中的 modIds 数量（去重后）。
+    pub mod_count: usize,
+    /// 当前激活有而存档没有（存档后新增启用）的数量与名单。
+    pub added_count: usize,
+    pub removed_count: usize,
+    /// 两边共有模组的相对顺序是否不同。
+    pub order_changed: bool,
+    pub added: Vec<RecentAdded>,
+    pub removed: Vec<RecentRemoved>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CrashReport {
     pub available: bool,
@@ -92,6 +117,7 @@ pub struct CrashReport {
     pub error_lines: usize,
     pub candidates: Vec<CrashCandidate>,
     pub recent_changes: RecentChanges,
+    pub latest_save: LatestSave,
 }
 
 impl CrashReport {
@@ -106,6 +132,7 @@ impl CrashReport {
             error_lines: 0,
             candidates: Vec::new(),
             recent_changes,
+            latest_save: LatestSave::default(),
         }
     }
 }
@@ -116,11 +143,14 @@ pub fn build_crash_report(
     mods: &[ListedMod],
     active_order: &[PathBuf],
     backups_dir: &Path,
+    saves_dir: Option<&Path>,
 ) -> CoreResult<CrashReport> {
     let recent_changes = compute_recent_changes(mods, active_order, backups_dir);
+    let latest_save = compute_latest_save(mods, active_order, saves_dir);
     match scan_log_report(log_path, mods, SCAN_WINDOW, CHUNK_SIZE) {
         Ok(mut report) => {
             report.recent_changes = recent_changes;
+            report.latest_save = latest_save;
             Ok(report)
         }
         Err(error) => Err(error),
@@ -319,6 +349,7 @@ fn scan_log_report(
         error_lines,
         candidates: out,
         recent_changes: RecentChanges::default(),
+        latest_save: LatestSave::default(),
     })
 }
 
@@ -665,6 +696,187 @@ fn compute_recent_changes(
     }
 }
 
+/// 最新存档前缀最多读取的字节数（与存档视图 / 模组对比同口径）。
+const MAX_SAVE_META_BYTES: u64 = 8 * 1024 * 1024;
+
+/// 找到 `saves_dir` 中修改时间最新的 `.rws`；同时间按文件名升序取第一个，保证确定性。
+fn latest_rws(saves_dir: &Path) -> Option<(String, PathBuf, Option<i64>)> {
+    let entries = std::fs::read_dir(saves_dir).ok()?;
+    let mut best: Option<(SystemTime, String, PathBuf)> = None;
+    for entry in entries.filter_map(Result::ok) {
+        let path = entry.path();
+        if !path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("rws"))
+        {
+            continue;
+        }
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        let Ok(modified) = metadata.modified() else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let better = match &best {
+            None => true,
+            Some((best_time, best_name, _)) => {
+                modified > *best_time || (modified == *best_time && name < *best_name)
+            }
+        };
+        if better {
+            best = Some((modified, name, path));
+        }
+    }
+    best.map(|(modified, save_id, path)| {
+        let modified_at = modified
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .ok()
+            .map(|duration| duration.as_secs() as i64);
+        (save_id, path, modified_at)
+    })
+}
+
+/// 读取最新 `.rws` 的 `<meta>` 前缀并与当前激活列表比较（ADR 0038 P1）。
+///
+/// 找不到目录 / 存档，或解析失败时返回 `available = false` 的默认值，不报错。
+fn compute_latest_save(
+    mods: &[ListedMod],
+    active_order: &[PathBuf],
+    saves_dir: Option<&Path>,
+) -> LatestSave {
+    let Some(saves_dir) = saves_dir else {
+        return LatestSave::default();
+    };
+    let Some((save_id, path, modified_at)) = latest_rws(saves_dir) else {
+        return LatestSave::default();
+    };
+    let Ok(file) = std::fs::File::open(&path) else {
+        return LatestSave::default();
+    };
+    let mut bytes = Vec::new();
+    if file
+        .take(MAX_SAVE_META_BYTES)
+        .read_to_end(&mut bytes)
+        .is_err()
+    {
+        return LatestSave::default();
+    }
+    let Ok(meta) = parse_save_meta(&bytes, &path) else {
+        return LatestSave::default();
+    };
+
+    let mut save_seq: Vec<(String, String)> = Vec::new();
+    let mut save_set: BTreeSet<String> = BTreeSet::new();
+    for raw in &meta.mod_ids {
+        let trimmed = raw.trim();
+        let key = trimmed.to_lowercase();
+        if key.is_empty() || !save_set.insert(key.clone()) {
+            continue;
+        }
+        save_seq.push((key, trimmed.to_string()));
+    }
+
+    let mut by_path: BTreeMap<&Path, &ListedMod> = BTreeMap::new();
+    for listed in mods {
+        by_path.entry(listed.path.as_path()).or_insert(listed);
+    }
+    let mut installed_by_package: BTreeMap<String, &ListedMod> = BTreeMap::new();
+    for listed in mods.iter().filter(|listed| listed.valid) {
+        if let Some(about) = listed.about.as_ref() {
+            installed_by_package
+                .entry(about.package_id.key().to_string())
+                .or_insert(listed);
+        }
+    }
+    for listed in mods {
+        if let Some(about) = listed.about.as_ref() {
+            installed_by_package
+                .entry(about.package_id.key().to_string())
+                .or_insert(listed);
+        }
+    }
+    let mut current_seq: Vec<(String, &ListedMod)> = Vec::new();
+    let mut current_keys: BTreeSet<String> = BTreeSet::new();
+    for path in active_order {
+        let Some(listed) = by_path.get(path.as_path()) else {
+            continue;
+        };
+        if !listed.valid {
+            continue;
+        }
+        let Some(about) = listed.about.as_ref() else {
+            continue;
+        };
+        let key = about.package_id.key().to_string();
+        if key.is_empty() || !current_keys.insert(key.clone()) {
+            continue;
+        }
+        current_seq.push((key, *listed));
+    }
+
+    let added_all: Vec<RecentAdded> = current_seq
+        .iter()
+        .filter(|(key, _)| !save_set.contains(key))
+        .map(|(_, listed)| RecentAdded {
+            id: listed.path_hash.clone(),
+            package_id: listed
+                .about
+                .as_ref()
+                .map(|about| about.package_id.as_str().to_string())
+                .unwrap_or_default(),
+            name: listed.name().to_string(),
+            installed: true,
+        })
+        .collect();
+    let removed_all: Vec<RecentRemoved> = save_seq
+        .iter()
+        .filter(|(key, _)| !current_keys.contains(key))
+        .map(|(key, raw)| match installed_by_package.get(key) {
+            Some(listed) => RecentRemoved {
+                package_id: listed
+                    .about
+                    .as_ref()
+                    .map(|about| about.package_id.as_str().to_string())
+                    .unwrap_or_else(|| raw.clone()),
+                name: listed.name().to_string(),
+            },
+            None => RecentRemoved {
+                package_id: raw.clone(),
+                name: raw.clone(),
+            },
+        })
+        .collect();
+
+    let save_common: Vec<&str> = save_seq
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .filter(|key| current_keys.contains(*key))
+        .collect();
+    let current_common: Vec<&str> = current_seq
+        .iter()
+        .map(|(key, _)| key.as_str())
+        .filter(|key| save_set.contains(*key))
+        .collect();
+    let order_changed = save_common != current_common;
+
+    LatestSave {
+        available: true,
+        save_id: Some(save_id),
+        modified_at,
+        mod_count: save_seq.len(),
+        added_count: added_all.len(),
+        removed_count: removed_all.len(),
+        order_changed,
+        added: added_all.into_iter().take(MAX_RECENT_CHANGES).collect(),
+        removed: removed_all.into_iter().take(MAX_RECENT_CHANGES).collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -932,6 +1144,83 @@ mod tests {
         assert!(!empty.backup_available);
         assert!(empty.backup_id.is_none());
         assert!(empty.added.is_empty() && empty.removed.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn write_save(path: &Path, mod_ids: &[&str]) {
+        let items: String = mod_ids.iter().map(|id| format!("<li>{id}</li>")).collect();
+        let xml = format!(
+            "<savegame><meta><gameVersion>1.5</gameVersion><modIds>{items}</modIds></meta><game/></savegame>"
+        );
+        std::fs::write(path, xml).expect("写存档");
+    }
+
+    #[test]
+    fn latest_save_compares_active_mods_and_order() {
+        let dir = temp_dir("latest-save");
+        let mods_dir = dir.join("mods");
+        let a_path = mods_dir.join("A");
+        let b_path = mods_dir.join("B");
+        let c_path = mods_dir.join("C");
+        for path in [&a_path, &b_path, &c_path] {
+            std::fs::create_dir_all(path).expect("建模组目录");
+        }
+        let mods = vec![
+            listed(&a_path, "author.a", "A"),
+            listed(&b_path, "author.b", "B"),
+            listed(&c_path, "author.c", "C"),
+        ];
+        let active_order = vec![a_path.clone(), b_path.clone(), c_path.clone()];
+        let saves = dir.join("saves");
+        std::fs::create_dir_all(&saves).expect("建存档目录");
+        // 旧存档：与当前一致；最新存档：少了 A，多了未知模组，且 B/C 顺序不同。
+        let old = saves.join("old.rws");
+        let latest = saves.join("latest.rws");
+        write_save(&old, &["author.a", "author.b", "author.c"]);
+        write_save(&latest, &["author.c", "author.b", "author.gone"]);
+        let old_time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000);
+        let latest_time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(2_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .expect("打开旧存档")
+            .set_modified(old_time)
+            .expect("设旧存档时间");
+        std::fs::File::options()
+            .write(true)
+            .open(&latest)
+            .expect("打开最新存档")
+            .set_modified(latest_time)
+            .expect("设最新存档时间");
+
+        let save = compute_latest_save(&mods, &active_order, Some(&saves));
+        assert!(save.available);
+        assert_eq!(save.save_id.as_deref(), Some("latest.rws"));
+        assert_eq!(save.modified_at, Some(2_000));
+        assert_eq!(save.mod_count, 3);
+        assert!(save.order_changed, "共有的 B/C 顺序不同");
+        assert_eq!(save.added_count, 1);
+        assert_eq!(save.added[0].package_id, "author.a");
+        assert_eq!(save.added[0].name, "A");
+        assert_eq!(save.removed_count, 1);
+        assert_eq!(save.removed[0].package_id, "author.gone");
+        assert_eq!(save.removed[0].name, "author.gone");
+
+        // 顺序一致时不报 order_changed。
+        let ordered =
+            compute_latest_save(&mods[1..], &[c_path.clone(), b_path.clone()], Some(&saves));
+        assert!(ordered.available);
+        assert!(!ordered.order_changed);
+        assert_eq!(ordered.added_count, 0);
+
+        // 目录缺失 / 无存档 / 最新存档损坏 → available = false，不报错。
+        let missing = compute_latest_save(&mods, &active_order, Some(&dir.join("no-saves")));
+        assert!(!missing.available);
+        assert!(missing.save_id.is_none());
+        assert_eq!(missing, LatestSave::default());
+        std::fs::write(&latest, "not xml").expect("写坏存档");
+        let broken = compute_latest_save(&mods, &active_order, Some(&saves));
+        assert!(!broken.available);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
