@@ -2,7 +2,7 @@
 
 规格编号：S0016
 来源代码：`crates/core/src/aux_db/mod.rs`、`crates/server/src/mods_groups.rs`、`crates/server/src/mods_view.rs`、`crates/server/src/api.rs`、`apps/desktop/src/lib/stores/groups.svelte.ts`、`apps/desktop/src/components/GroupsDialog.svelte`
-最后核对：2026-12-17（ADR 0031 / ADR 0032）
+最后核对：2026-12-18（ADR 0031 / ADR 0032）
 相关 ADR：ADR 0031、ADR 0032、ADR 0028
 相关约束：H3、H4、H5、H7、H8、H9、H10、H12、H14、H18
 
@@ -60,7 +60,8 @@
 - `groups.svelte.ts`：缓存 `items`（分组）与 `links`（`path_hash → link_id` 映射）；写操作后重拉。
 - `GroupsDialog.svelte`：分组新建 / 重命名 / 改色 / 上下移排序 / 删除（确认框）。
 - `FilterCard.svelte` 新增分组筛选行（未分组 + 各分组单选 chips、切换筛选、未启用列表的折叠开关、`管理分组` 链接）；标签行新增 `管理标签` 链接。
-- `ModList.svelte`：选区非空时 pane-head 显示批量工具条（设组下拉、设为联动、取消联动、启用、停用）；未启用列表折叠后派生 `items` 过滤并提示已折叠数量。
+- `ModsPage.svelte`：页头动作栏在「排序」左侧提供「分组与标签」下拉入口（`管理分组` / `管理标签`）；工具菜单「分组与标签」区与 FilterCard 链接入口保留。
+- `ModList.svelte`：模组行右键菜单新增 `管理分组` / `管理标签` 入口（打开对应对话框）；选区非空时 pane-head 显示批量工具条（设组下拉、设为联动、取消联动、启用、停用）；未启用列表折叠后派生 `items` 过滤并提示已折叠数量。
 - `ModRow.svelte`：联动徽标（松散时带提示）、分组色（无自有色时作行色条回退）。
 - `ModsStore`：`move` 在 `source = active` 且 `target = active` 时扩展到联动全集；`gatherLink`；`undo` / `redo`（内存态活动顺序，最多 50 步）；`Ctrl/Cmd+Z`、`Ctrl/Cmd+Shift+Z`、`Ctrl+Y`。
 - `TagsDialog.svelte` 与标签端点：`GET /api/tags` → `{ items: [{ tag, count }] }`；`POST /api/tags/rename { from, to }` → `{ renamed }`（`to` 去空白转小写，已存在则合并去重）；`POST /api/tags/delete { tag }` → `{ deleted }`；成功后刷新模组列表并重建 `knownTags`。

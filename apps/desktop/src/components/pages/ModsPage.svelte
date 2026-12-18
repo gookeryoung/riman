@@ -72,6 +72,8 @@
   let deleteMenuWrap = $state<HTMLDivElement | null>(null);
   let toolsMenuOpen = $state(false);
   let toolsMenuWrap = $state<HTMLDivElement | null>(null);
+  let organizeMenuOpen = $state(false);
+  let organizeMenuWrap = $state<HTMLDivElement | null>(null);
   let pendingDelete = $state<{ action: ModDeleteAction; ids: string[]; steamCount: number } | null>(
     null,
   );
@@ -138,21 +140,35 @@
   function toggleDeleteMenu(): void {
     if (deleteDisabled) return;
     toolsMenuOpen = false;
+    organizeMenuOpen = false;
     deleteMenuOpen = !deleteMenuOpen;
   }
 
   function toggleToolsMenu(): void {
     deleteMenuOpen = false;
+    organizeMenuOpen = false;
     toolsMenuOpen = !toolsMenuOpen;
+  }
+
+  function toggleOrganizeMenu(): void {
+    deleteMenuOpen = false;
+    toolsMenuOpen = false;
+    organizeMenuOpen = !organizeMenuOpen;
   }
 
   function closeActionMenus(): void {
     deleteMenuOpen = false;
     toolsMenuOpen = false;
+    organizeMenuOpen = false;
   }
 
   function runToolAction(action: () => void): void {
     toolsMenuOpen = false;
+    action();
+  }
+
+  function runOrganizeAction(action: () => void): void {
+    organizeMenuOpen = false;
     action();
   }
 
@@ -201,9 +217,13 @@
   }
 
   function onWindowPointerDown(event: PointerEvent): void {
-    if (!deleteMenuOpen && !toolsMenuOpen) return;
+    if (!deleteMenuOpen && !toolsMenuOpen && !organizeMenuOpen) return;
     if (!(event.target instanceof Node)) return;
-    if (deleteMenuWrap?.contains(event.target) || toolsMenuWrap?.contains(event.target)) {
+    if (
+      deleteMenuWrap?.contains(event.target) ||
+      toolsMenuWrap?.contains(event.target) ||
+      organizeMenuWrap?.contains(event.target)
+    ) {
       return;
     }
     closeActionMenus();
@@ -237,7 +257,7 @@
       }
     }
     if (event.key !== "Escape") return;
-    if (deleteMenuOpen || toolsMenuOpen) closeActionMenus();
+    if (deleteMenuOpen || toolsMenuOpen || organizeMenuOpen) closeActionMenus();
     else if (pendingDelete) pendingDelete = null;
     else if (confirmClear) confirmClear = false;
     else if (ioMode) ioMode = null;
@@ -474,6 +494,44 @@
           </div>
         {/if}
       </div>
+      <div class="menu-wrap" bind:this={organizeMenuWrap}>
+        <button
+          class="btn ghost"
+          title={t("mods.tools.section.organize")}
+          aria-label={t("mods.tools.section.organize")}
+          aria-haspopup="menu"
+          aria-expanded={organizeMenuOpen}
+          onclick={toggleOrganizeMenu}
+        >
+          <Icon name="layers" size={15} />
+          <span class="label">{t("mods.tools.section.organize")}</span>
+          <Icon name="chevron-down" size={12} />
+        </button>
+        {#if organizeMenuOpen}
+          <div
+            class="action-menu organize-menu"
+            role="menu"
+            aria-label={t("mods.tools.section.organize")}
+          >
+            <button
+              class="action-menu-item"
+              role="menuitem"
+              onclick={() => runOrganizeAction(() => (groupsOpen = true))}
+            >
+              <Icon name="layers" size={14} />
+              <span>{t("groups.dialog.title")}</span>
+            </button>
+            <button
+              class="action-menu-item"
+              role="menuitem"
+              onclick={() => runOrganizeAction(() => (tagsOpen = true))}
+            >
+              <Icon name="tag" size={14} />
+              <span>{t("tags.dialog.title")}</span>
+            </button>
+          </div>
+        {/if}
+      </div>
       <button
         class="btn"
         title={t("action.sort")}
@@ -553,12 +611,16 @@
           onopenfilters={openFilters}
           onrequestdetail={openDetail}
           onfocuslist={() => onfocuslist?.("inactive")}
+          onopengroups={() => (groupsOpen = true)}
+          onopentags={() => (tagsOpen = true)}
         />
         <ModList
           list="active"
           onopenfilters={openFilters}
           onrequestdetail={openDetail}
           onfocuslist={() => onfocuslist?.("active")}
+          onopengroups={() => (groupsOpen = true)}
+          onopentags={() => (tagsOpen = true)}
         />
       </div>
     </div>

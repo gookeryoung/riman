@@ -35,9 +35,12 @@
     onopenfilters: (list: ListId) => void;
     onrequestdetail?: () => void;
     onfocuslist?: () => void;
+    onopengroups?: () => void;
+    onopentags?: () => void;
   }
 
-  let { list, onopenfilters, onrequestdetail, onfocuslist }: Props = $props();
+  let { list, onopenfilters, onrequestdetail, onfocuslist, onopengroups, onopentags }: Props =
+    $props();
 
   const SEARCH_FIELDS: readonly SearchField[] = [
     "name",
@@ -274,7 +277,7 @@
     void mods.select(mod.id);
     onfocuslist?.();
     const width = 196;
-    const height = 264;
+    const height = 336;
     if (mod.source === "workshop" || mod.source === "steamcmd") {
       void steamStatus.refreshIfNeeded();
     }
@@ -317,6 +320,16 @@
     menu = null;
     void mods.select(id);
     onrequestdetail?.();
+  }
+
+  function menuOpenGroups(): void {
+    menu = null;
+    onopengroups?.();
+  }
+
+  function menuOpenTags(): void {
+    menu = null;
+    onopentags?.();
   }
 
   function menuGatherLink(linkId: number): void {
@@ -951,6 +964,15 @@
     <button class="context-item" role="menuitem" onclick={() => void menuCopyPackageId(menuMod.id)}>
       <Icon name="copy" size={13} />
       {t("context.copy_package_id")}
+    </button>
+    <div class="context-sep"></div>
+    <button class="context-item" role="menuitem" onclick={menuOpenGroups}>
+      <Icon name="layers" size={13} />
+      {t("groups.dialog.title")}
+    </button>
+    <button class="context-item" role="menuitem" onclick={menuOpenTags}>
+      <Icon name="tag" size={13} />
+      {t("tags.dialog.title")}
     </button>
     <div class="context-sep"></div>
     <button
