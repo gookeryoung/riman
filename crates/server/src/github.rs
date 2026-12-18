@@ -21,11 +21,11 @@ use serde::{Deserialize, Serialize};
 use crate::error::ApiError;
 use crate::state::AppState;
 
-// 应用更新沿用既有 GitHub release 源（上游仓库，外部地址）；riman 自己的 GitHub 发布仓
-// 确定后再单独切换，本次更名不改更新源（ADR 0033 边界）。
+// 应用更新沿用既有 GitHub release 源（外部地址）；riman 自己的 GitHub 发布仓
+// 确定后再单独切换（ADR 0033 边界）。
 pub(crate) const UPDATE_OWNER: &str = "RimSort";
 pub(crate) const UPDATE_REPO: &str = "RimSort";
-/// 与 Python 版一致：release notes 截断到 200 字符，避免响应体被长 changelog 撑大。
+/// release notes 截断到 200 字符，避免响应体被长 changelog 撑大。
 const RELEASE_NOTES_LIMIT: usize = 200;
 
 /// 从设置里读 GitHub 相关字段；只读，不写盘。

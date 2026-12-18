@@ -2,7 +2,7 @@
 //!
 //! 与 SteamCMD 相同的注入口径：`riman serve --todds <路径>`、环境变量
 //! `RIMAN_TODDS`、设置 `todds_path`，或自动识别（可执行文件旁的 `todds/`、
-//! 当前实例 `todds/`、数据根、旧版 RimSort 目录与 PATH，ADR 0024）；
+//! 当前实例 `todds/`、数据根、旧版安装目录与 PATH，ADR 0024）；
 //! 未配置 / 文件不存在时 `GET /api/todds/status` 返回 `available = false`（H19）。
 //! 参与目录取设置 `todds_active_mods_target`：true 用当前激活列表，false 用当前实例的
 //! `local_folder` 与 `workshop_folder`；路径列表写到 `<root>/cache/todds.txt`。
@@ -81,9 +81,9 @@ fn executable_on_path(name: &str) -> Option<PathBuf> {
 
 /// 自动识别本机已有的 TODDS（ADR 0024）。
 ///
-/// 优先级：可执行文件旁的随包目录 → 当前实例目录的 `todds/`（兼容 Python 版与
+/// 优先级：可执行文件旁的随包目录 → 当前实例目录的 `todds/`（兼容旧版与
 /// `steamcmd_install_path`）→ `<root>/todds/` → 旧数据根 → `riman` 常见安装目录 →
-/// 旧版 RimSort 常见安装目录 → PATH。只在 `todds_path` 为空、且 CLI / 环境变量未注入时调用。
+/// 旧版常见安装目录 → PATH。只在 `todds_path` 为空、且 CLI / 环境变量未注入时调用。
 /// `include_host` 为 `false` 时只查当前数据根内的候选目录，忽略随包目录、旧数据根、
 /// 常见安装目录与宿主 PATH（测试隔离本机安装，H14）。
 pub fn autodetect_todds(

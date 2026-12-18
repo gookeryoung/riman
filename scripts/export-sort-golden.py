@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""用 Python 原版导出排序 golden 语料（ADR 0003 §测试清单 / S0003 §7）。
+"""用基线实现（Python）导出排序 golden 语料（ADR 0003 §测试清单 / S0003 §7）。
 
-为什么要有这个脚本：排序的「标准答案」只能来自 Python 版本身。手写期望值等于把
-我们对算法的理解当成基线，回归时两边一起错也发现不了。这里直接调用原版的
+为什么要有这个脚本：排序的「标准答案」只能来自基线实现本身。手写期望值等于把
+我们对算法的理解当成基线，回归时两边一起错也发现不了。这里直接调用基线实现的
 `CompiledDependencyData.build` 与 `Sorter.sort`，只把与排序无关的 GUI / 日志依赖换成桩：
 
 - `PySide6.QtCore.QCoreApplication`：`do_topo_sort` 只在报错弹窗里用；
@@ -14,7 +14,7 @@
 依赖：`pip install msgspec loguru toposort`。
 
 用法：
-    python scripts/export-sort-golden.py [--rimsort ../RimSort] [--out crates/core/tests/fixtures/golden]
+    python scripts/export-sort-golden.py [--baseline <基线仓库路径>] [--out crates/core/tests/fixtures/golden]
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ GENERATOR = "scripts/export-sort-golden.py"
 
 
 def stub_modules() -> None:
-    """在导入原版模块前，替换掉与排序无关的重依赖。"""
+    """在导入基线模块前，替换掉与排序无关的重依赖。"""
     files = types.ModuleType("app.utils.files")
     files.subfolder_contains_candidate_path = lambda *args, **kwargs: False
     sys.modules["app.utils.files"] = files
@@ -63,9 +63,9 @@ def stub_modules() -> None:
     sys.modules["networkx"] = networkx
 
 
-def load_rimsort(root: Path):
+def load_baseline(root: Path):
     if not (root / "app" / "controllers" / "sort_controller.py").is_file():
-        raise SystemExit(f"找不到 Python 原版：{root}")
+        raise SystemExit(f"找不到基线仓库：{root}")
     sys.path.insert(0, str(root))
     stub_modules()
     from app.controllers.sort_controller import Sorter  # noqa: PLC0415
@@ -420,10 +420,10 @@ def random_cases(count: int = 12, seed: int = 20261215) -> list[dict]:
 def main() -> int:
     parser = argparse.ArgumentParser(description="导出排序 golden 语料")
     parser.add_argument(
-        "--rimsort",
+        "--baseline",
         type=Path,
         default=Path(__file__).resolve().parent.parent.parent / "RimSort",
-        help="Python 原版仓库路径（默认 ../RimSort）",
+        help="行为基线仓库路径（默认取与本仓同级的基线检出目录）",
     )
     parser.add_argument(
         "--out",
@@ -433,8 +433,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    root = args.rimsort.resolve()
-    api = load_rimsort(root)
+    root = args.baseline.resolve()
+    api = load_baseline(root)
     commit = baseline_commit(root)
     python_version = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
 
@@ -471,7 +471,7 @@ def main() -> int:
             ok, order = run_case(api, run)
             if case.get("expect_error") == "cycle":
                 if ok:
-                    raise SystemExit(f"{case['name']} 期望成环，Python 版却排成功")
+                    raise SystemExit(f"{case['name']} 期望成环，基线却排成功")
             else:
                 if not ok:
                     raise SystemExit(f"{case['name']} 排序失败，但语料预期成功")
@@ -484,7 +484,7 @@ def main() -> int:
             )
             written += 1
 
-    print(f"已导出 {written} 份语料到 {out_dir}（Python {python_version} / RimSort {commit}）")
+    print(f"已导出 {written} 份语料到 {out_dir}（Python {python_version} / 基线 {commit}）")
     return 0
 
 

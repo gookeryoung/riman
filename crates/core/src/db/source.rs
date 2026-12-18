@@ -82,10 +82,10 @@ mod tests {
     fn resolves_repo_sources_to_python_layout() {
         let dbs = Path::new("root").join("dbs");
         for url in [
-            "https://github.com/RimSort/Community-Rules-Database",
-            "https://github.com/RimSort/Community-Rules-Database/",
-            "https://github.com/RimSort/Community-Rules-Database.git",
-            "git@github.com:RimSort/Community-Rules-Database.git",
+            "https://github.com/example/Community-Rules-Database",
+            "https://github.com/example/Community-Rules-Database/",
+            "https://github.com/example/Community-Rules-Database.git",
+            "git@github.com:example/Community-Rules-Database.git",
         ] {
             let resolved = resolve_external_db_path(
                 &dbs,
@@ -108,7 +108,7 @@ mod tests {
             &dbs,
             "Configured git repository",
             "",
-            "https://github.com/RimSort/Community-Rules-Database",
+            "https://github.com/example/Community-Rules-Database",
             "communityRules.json",
         )
         .expect("git 来源应可解析");
@@ -128,7 +128,7 @@ mod tests {
             &dbs,
             "Configured file path",
             " /tmp/communityRules.json ",
-            "https://github.com/RimSort/Community-Rules-Database",
+            "https://github.com/example/Community-Rules-Database",
             "communityRules.json",
         )
         .expect("本地文件来源应可解析");
@@ -138,7 +138,7 @@ mod tests {
             &dbs,
             "Disabled",
             "/tmp/communityRules.json",
-            "https://github.com/RimSort/Community-Rules-Database",
+            "https://github.com/example/Community-Rules-Database",
             "communityRules.json",
         )
         .expect("禁用来源不是错误");
@@ -161,10 +161,10 @@ mod tests {
         for url in [
             "",
             "   ",
-            "https://github.com/RimSort/..",
-            "https://github.com/RimSort/.",
-            "https://github.com/RimSort/a b",
-            "https://github.com/RimSort/repo?x=1",
+            "https://github.com/example/..",
+            "https://github.com/example/.",
+            "https://github.com/example/a b",
+            "https://github.com/example/repo?x=1",
         ] {
             assert_eq!(external_repo_dir_name(url), None, "URL: {url}");
         }
@@ -173,7 +173,7 @@ mod tests {
                 &Path::new("root").join("dbs"),
                 "Configured URL",
                 "",
-                "https://github.com/RimSort/..",
+                "https://github.com/example/..",
                 "communityRules.json"
             )
             .is_err()

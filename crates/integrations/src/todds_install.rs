@@ -22,7 +22,7 @@ pub const RELEASE_OWNER: &str = "todds-encoder";
 pub const RELEASE_REPO: &str = "todds";
 /// 托管目录中的版本标记文件。
 pub const VERSION_FILE: &str = ".riman-version";
-/// 更名前（RimSort 时期）的版本标记文件；只读兼容，避免老托管安装被当成未安装（ADR 0033）。
+/// 0.1.x 旧版使用的版本标记文件；只读兼容，避免老托管安装被当成未安装（ADR 0033）。
 pub const LEGACY_VERSION_FILE: &str = ".rimsort-version";
 /// 单次下载上限：64 MiB（官方压缩包约 2–4 MiB）。
 pub const MAX_ARCHIVE_BYTES: u64 = 64 * 1024 * 1024;

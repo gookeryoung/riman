@@ -35,7 +35,7 @@ const INSTANCE_TASK_KINDS: &[&str] = &[
     "instance",
 ];
 const ARCHIVE_MANIFEST: &str = "riman-instance.json";
-/// 更名前（RimSort 时期）的归档清单文件名；恢复时只读兼容旧归档（ADR 0033）。
+/// 0.1.x 旧版使用的归档清单文件名；恢复时只读兼容旧归档（ADR 0033）。
 const LEGACY_ARCHIVE_MANIFEST: &str = "rimsort-instance.json";
 
 /// 读取归档清单：优先新文件名，缺失时回退旧文件名（只读兼容，ADR 0033）。

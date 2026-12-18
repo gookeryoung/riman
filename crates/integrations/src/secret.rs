@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 /// 系统凭据库中的服务名（ADR 0006 D3）。账户名 = GitHub 用户名。
 pub const KEYRING_SERVICE: &str = "riman.github";
-/// 更名前（RimSort 时期）的凭据库服务名；只读兼容，避免升级后要求重新填 token（ADR 0033）。
+/// 0.1.x 旧版使用的凭据库服务名；只读兼容，避免升级后要求重新填 token（ADR 0033）。
 pub const LEGACY_KEYRING_SERVICE: &str = "rimsort.github";
 
 /// 环境变量兜底（CI / 高级用户）。

@@ -315,7 +315,7 @@ mod tests {
 
     #[test]
     fn keeps_plain_urls_intact() {
-        let url = "https://github.com/RimSort/RimSort";
+        let url = "https://github.com/example/repo";
         assert_eq!(sanitize(url), url);
     }
 

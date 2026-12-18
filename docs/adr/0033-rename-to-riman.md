@@ -107,3 +107,4 @@ Related: ADR 0014（用户数据根）、ADR 0006（GitHub 凭据）、ADR 0024�
 - 已完成：全仓代码 / 配置 / 脚本 / 打包 / CI 更名；默认数据根切换与旧根迁移候选、TODDS 版本标记、keyring、实例归档清单的只读兼容；现行文档、规格书与 AGENTS / CONSTRAINTS 更新；`make check`、`make ui`、`cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml`、`make dist DRY=1` 均通过（2026-12-18）
 - 下一步：决定是否更新 git remote 为 `cnb.cool/gkzhou/riman.git`、是否将应用更新源切到自有仓库、是否把 Rentry 外链图片迁到自有地址
 - 已知坑：应用更新源仍为外部仓库 `RimSort/RimSort`；历史 ADR 0001–0032 与 v0.1.x 发布 / 冒烟记录保留旧名；旧 `RIMSORT_*` 环境变量不再识别（数据迁移走向导 / `riman data migrate`）
+- 后续变更（2026-12-18）：Steam API Key 导入文案（`apps/desktop/src/lib/i18n/{zh,en}.ts`）去除旧品牌名，改称「旧版配置」；D8 中保留「旧版 RimSort」文案的口径不再适用，其余不变

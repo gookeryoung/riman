@@ -1,6 +1,6 @@
 //! 用户数据根目录迁移的集成测试（ADR 0014 测试清单）。
 //!
-//! 全部在临时目录内完成，绝不读写真实 `~/.riman` 或 `%LOCALAPPDATA%\RimSort`（H14）。
+//! 全部在临时目录内完成，绝不读写真实用户目录（`~/.riman`、旧版平台目录，H14）。
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};

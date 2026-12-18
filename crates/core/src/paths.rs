@@ -271,8 +271,8 @@ fn default_root_for(home: &Path) -> PathBuf {
 
 /// 旧默认根候选（ADR 0008 / 0014 D3 / 0033）。纯函数便于在不依赖宿主环境的情况下单测三平台口径。
 ///
-/// 旧 Rust 版默认根 `<home>/.rimsort-rs` 在三平台都作为只读迁移来源；
-/// 其余是 Python 版平台目录。
+/// 旧版默认根 `<home>/.rimsort-rs` 在三平台都作为只读迁移来源；
+/// 其余是旧版平台数据目录。
 fn legacy_roots_for(
     platform: LegacyPlatform,
     home: &Path,

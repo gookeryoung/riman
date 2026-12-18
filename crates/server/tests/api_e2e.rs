@@ -2778,7 +2778,7 @@ async fn community_rules_url_update_downloads_zip_and_writes_cache() {
         "schema_version": 1,
         "external_community_rules_metadata_source": "Configured URL",
         "external_community_rules_url": url,
-        "external_community_rules_repo": "https://github.com/RimSort/Community-Rules-Database",
+        "external_community_rules_repo": "https://github.com/example/Community-Rules-Database",
     });
     std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
 
@@ -2868,7 +2868,7 @@ async fn community_rules_url_update_304_is_up_to_date_without_writes() {
         "schema_version": 1,
         "external_community_rules_metadata_source": "Configured URL",
         "external_community_rules_url": url,
-        "external_community_rules_repo": "https://github.com/RimSort/Community-Rules-Database",
+        "external_community_rules_repo": "https://github.com/example/Community-Rules-Database",
     });
     std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
 
@@ -2945,7 +2945,7 @@ async fn community_rules_url_update_failures_keep_existing_data() {
             "schema_version": 1,
             "external_community_rules_metadata_source": "Configured URL",
             "external_community_rules_url": url,
-            "external_community_rules_repo": "https://github.com/RimSort/Community-Rules-Database",
+            "external_community_rules_repo": "https://github.com/example/Community-Rules-Database",
         });
         std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
 
@@ -3007,7 +3007,7 @@ async fn community_rules_cancel_download_keeps_existing_data() {
         "schema_version": 1,
         "external_community_rules_metadata_source": "Configured URL",
         "external_community_rules_url": url,
-        "external_community_rules_repo": "https://github.com/RimSort/Community-Rules-Database",
+        "external_community_rules_repo": "https://github.com/example/Community-Rules-Database",
     });
     std::fs::write(root.join("settings.json"), settings.to_string()).expect("写设置");
 

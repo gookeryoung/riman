@@ -1541,7 +1541,7 @@ mod tests {
         settings.external_steam_metadata_source = "Configured git repository".to_string();
         settings.external_steam_metadata_repo = String::new();
         assert!(validate_external_sources(&settings).is_err());
-        settings.external_steam_metadata_repo = "git@github.com:RimSort/Steam.git".to_string();
+        settings.external_steam_metadata_repo = "git@github.com:example/Steam.git".to_string();
         assert!(validate_external_sources(&settings).is_ok());
 
         settings.external_steam_metadata_source = "Configured file path".to_string();

@@ -100,8 +100,8 @@ fn executable_on_path(name: &str) -> Option<PathBuf> {
 
 /// 自动识别本机已有的 SteamCMD（ADR 0024）。
 ///
-/// 优先级：当前实例目录的 `steamcmd/`（兼容 Python 版布局与 `steamcmd_install_path`）→
-/// 托管目录 `<root>/steamcmd/` → 同一数据根其他实例 → 旧版 RimSort 数据根 →
+/// 优先级：当前实例目录的 `steamcmd/`（兼容旧版布局与 `steamcmd_install_path`）→
+/// 托管目录 `<root>/steamcmd/` → 同一数据根其他实例 → 旧版数据根 →
 /// PATH → 平台常见安装目录。只在 `steamcmd_path` 为空、且 CLI / 环境变量未注入时调用。
 pub fn autodetect_steamcmd(
     paths: &Paths,

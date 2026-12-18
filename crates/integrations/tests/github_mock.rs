@@ -551,18 +551,18 @@ async fn downloads_and_verifies_sha256() {
 async fn update_check_only_reports_newer_tags() {
     let server = MockServer::start(vec![route(
         "GET",
-        "/repos/RimSort/RimSort/releases/latest",
+        "/repos/riman/riman/releases/latest",
         200,
         &release_json("v0.2.0"),
     )]);
     let client = client(&server, None, false);
 
-    let newer = check_for_app_update(&client, "RimSort", "RimSort", "0.1.0")
+    let newer = check_for_app_update(&client, "riman", "riman", "0.1.0")
         .await
         .expect("检查");
     assert!(newer.is_some());
 
-    let none = check_for_app_update(&client, "RimSort", "RimSort", "0.3.0")
+    let none = check_for_app_update(&client, "riman", "riman", "0.3.0")
         .await
         .expect("检查");
     assert!(none.is_none());
