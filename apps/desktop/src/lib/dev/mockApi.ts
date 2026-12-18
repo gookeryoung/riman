@@ -42,6 +42,9 @@ import type {
   PathAvailabilityKey,
   RulesDocument,
   RulesSource,
+  SaveDetail,
+  SaveListItem,
+  SaveModItem,
   SettingsAvailability,
   SettingsHealth,
   SettingsSummary,
@@ -643,6 +646,148 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       });
     }
     return entries;
+  }
+
+  interface MockSaveEntry {
+    mod_id: string | null;
+    package_id: string;
+    name: string;
+  }
+
+  interface MockSaveRecord {
+    id: string;
+    modified_at: number;
+    size: number;
+    game_version: string;
+    entries: MockSaveEntry[];
+  }
+
+  function sourceEntry(mod: ModSummary): MockSaveEntry {
+    return { mod_id: mod.id, package_id: mod.package_id, name: mod.name };
+  }
+
+  const mockSavedActive = activeOrder
+    .map((id) => byId.get(id))
+    .filter((mod): mod is ModSummary => Boolean(mod && mod.valid));
+  const mockSavedInactive = mods.filter(
+    (mod) => mod.valid && !activeOrder.includes(mod.id) && mod.source !== "expansion",
+  );
+  const mockFrontierEntries: MockSaveEntry[] = [];
+  const [mockFirst, mockSecond, mockThird] = mockSavedActive;
+  // 前两项对调：演示「顺序不同」；第三项未动；再加一个未激活与一个缺失项。
+  if (mockSecond) mockFrontierEntries.push(sourceEntry(mockSecond));
+  if (mockFirst) mockFrontierEntries.push(sourceEntry(mockFirst));
+  if (mockThird && mockThird !== mockFirst && mockThird !== mockSecond) {
+    mockFrontierEntries.push(sourceEntry(mockThird));
+  }
+  if (mockSavedInactive[0]) mockFrontierEntries.push(sourceEntry(mockSavedInactive[0]));
+  mockFrontierEntries.push({
+    mod_id: null,
+    package_id: "ghost.example.mod",
+    name: "Ghost Colony Mod",
+  });
+  const mockCrashEntries = [mockFirst, mockSecond]
+    .filter((mod): mod is ModSummary => Boolean(mod))
+    .map(sourceEntry);
+  const mockSaveRecords: MockSaveRecord[] = [
+    {
+      id: "Frontier (Permadeath).rws",
+      modified_at: 1_766_000_000,
+      size: 1_048_576,
+      game_version: "1.5.4243",
+      entries: mockFrontierEntries,
+    },
+    {
+      id: "Crash Site.rws",
+      modified_at: 1_765_900_000,
+      size: 786_432,
+      game_version: "1.6.0",
+      entries: mockCrashEntries,
+    },
+  ];
+
+  function mockSaveName(id: string): { name: string; colony: string } {
+    const name = id.replace(/\.rws$/i, "");
+    return { name, colony: name.replace(/ \(Permadeath\)$/, "") };
+  }
+
+  function mockSaveListItem(record: MockSaveRecord): SaveListItem {
+    const { name, colony } = mockSaveName(record.id);
+    return {
+      id: record.id,
+      name,
+      colony,
+      modified_at: record.modified_at,
+      size: record.size,
+      game_version: record.game_version,
+      mod_count: record.entries.length,
+    };
+  }
+
+  function mockSaveDetail(record: MockSaveRecord): SaveDetail {
+    const matched = new Set<string>();
+    const built: Array<{ item: SaveModItem; validId: string | null }> = record.entries.map(
+      (entry) => {
+        const installed = entry.mod_id ? byId.get(entry.mod_id) : undefined;
+        if (installed?.valid) {
+          matched.add(installed.id);
+          return {
+            item: {
+              package_id: installed.package_id,
+              name: installed.name,
+              path_hash: installed.id,
+              group: activeOrder.includes(installed.id) ? "same" : "disabled",
+              invalid: false,
+            },
+            validId: installed.id,
+          };
+        }
+        if (installed) {
+          return {
+            item: {
+              package_id: installed.package_id,
+              name: installed.name,
+              path_hash: installed.id,
+              group: "missing",
+              invalid: true,
+            },
+            validId: null,
+          };
+        }
+        return {
+          item: {
+            package_id: entry.package_id,
+            name: entry.name,
+            path_hash: null,
+            group: "missing",
+            invalid: false,
+          },
+          validId: null,
+        };
+      },
+    );
+    const savedActive = built
+      .map((entry) => entry.validId)
+      .filter((id): id is string => id !== null && activeOrder.includes(id));
+    const activeInSave = activeOrder.filter((id) => matched.has(id));
+    const orderChanged = savedActive.some((id, index) => id !== activeInSave[index]);
+    if (orderChanged) {
+      for (const entry of built) {
+        if (entry.item.group === "same") entry.item.group = "order_changed";
+      }
+    }
+    const { name, colony } = mockSaveName(record.id);
+    return {
+      ...mockSaveListItem(record),
+      id: record.id,
+      name,
+      colony,
+      mods: built.map((entry) => entry.item),
+      active_order: built
+        .map((entry) => entry.validId)
+        .filter((id): id is string => id !== null),
+      extra_active_count: activeOrder.filter((id) => !matched.has(id)).length,
+    };
   }
 
   async function runImportList(
@@ -1590,6 +1735,18 @@ export function createMockApi(options: MockApiOptions = {}): ApiClient {
       return {
         content: `<?xml version="1.0" encoding="utf-8"?>\n<ModsConfigData>\n  <version>1.5</version>\n  <activeMods>\n${lis}\n  </activeMods>\n  <knownExpansions />\n</ModsConfigData>\n`,
       };
+    },
+
+    async listSaves() {
+      await wait(DELAY_MS / 2);
+      return { available: true, items: mockSaveRecords.map(mockSaveListItem) };
+    },
+
+    async getSaveDetail(id) {
+      await wait(DELAY_MS / 2);
+      const record = mockSaveRecords.find((item) => item.id === id);
+      if (!record) throw new ApiError("not_found", "存档不存在", 404);
+      return mockSaveDetail(record);
     },
 
     async getSettings() {

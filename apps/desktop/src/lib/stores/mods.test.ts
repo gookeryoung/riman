@@ -258,6 +258,99 @@ describe("mods.applyFixPlan（ADR 0037）", () => {
   });
 });
 
+describe("mods.applySaveOrder（ADR 0039 D7）", () => {
+  function installSaveStub(activeItems: ModSummary[], inactiveItems: ModSummary[] = []) {
+    const setCalls: string[][] = [];
+    const applySort = vi.fn(async () => ({ task_id: "apply" }));
+    let active = [...activeItems];
+    let inactive = [...inactiveItems];
+    setApiClient({
+      listMods: async (query: { list?: string }) => {
+        const items = query.list === "active" ? active : inactive;
+        return { total: items.length, offset: 0, limit: 10_000, items };
+      },
+      setActive: async (ids: string[]) => {
+        setCalls.push([...ids]);
+        inactive = [...inactive, ...active].filter((item) => !ids.includes(item.id));
+        active = ids.map((id) => active.find((item) => item.id === id) ?? summary(id));
+      },
+      listGroups: async () => ({ items: [] }),
+      getModLinks: async () => ({ items: [] }),
+      getModDividers: async () => ({ items: [] }),
+      applySort,
+    } as unknown as ApiClient);
+    return { setCalls, applySort };
+  }
+
+  beforeEach(() => {
+    mods.active.items = [];
+    mods.inactive.items = [];
+    mods.details = {};
+    mods.dirty = false;
+    mods.undoStack = [];
+    mods.redoStack = [];
+  });
+
+  it("单次 setActive、压入一步撤销、置 dirty、清详情缓存并通知保存，不调用自动整理", async () => {
+    const a = summary("a");
+    const b = summary("b");
+    const stub = installSaveStub([a], [b]);
+    mods.active.items = [a];
+    mods.inactive.items = [b];
+    mods.details = { a: { id: "a" } as never };
+    const onChanged = vi.fn();
+    mods.onChanged = onChanged;
+
+    const result = await mods.applySaveOrder(["b", "a"]);
+
+    expect(result).toEqual({ ok: true, stale: false, changed: true });
+    expect(stub.setCalls).toEqual([["b", "a"]]);
+    expect(stub.applySort).not.toHaveBeenCalled();
+    expect(mods.dirty).toBe(true);
+    expect(mods.details).toEqual({});
+    expect(mods.undoStack).toEqual([["a"]]);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+
+    await mods.undo();
+    expect(stub.setCalls).toEqual([
+      ["b", "a"],
+      ["a"],
+    ]);
+    mods.onChanged = null;
+  });
+
+  it("过滤已删除 / 未知 id 并报告 stale；顺序一致时不写列表", async () => {
+    const a = summary("a");
+    const b = summary("b");
+    const stub = installSaveStub([a], [b]);
+    mods.active.items = [a];
+    mods.inactive.items = [b];
+
+    const filtered = await mods.applySaveOrder(["a", "b", "ghost"]);
+    expect(filtered).toEqual({ ok: true, stale: true, changed: true });
+    expect(stub.setCalls).toEqual([["a", "b"]]);
+    expect(mods.undoStack).toEqual([["a"]]);
+
+    const same = await mods.applySaveOrder(["a", "b"]);
+    expect(same).toEqual({ ok: true, stale: false, changed: false });
+    expect(stub.setCalls).toEqual([["a", "b"]]);
+    expect(mods.undoStack).toEqual([["a"]]);
+  });
+
+  it("过滤未知项后与当前顺序相同：stale 且 changed=false，不压撤销栈", async () => {
+    const a = summary("a");
+    const stub = installSaveStub([a]);
+    mods.active.items = [a];
+
+    const result = await mods.applySaveOrder(["a", "ghost"]);
+
+    expect(result).toEqual({ ok: true, stale: true, changed: false });
+    expect(stub.setCalls).toEqual([]);
+    expect(mods.undoStack).toEqual([]);
+    expect(mods.dirty).toBe(false);
+  });
+});
+
 describe("mods.patchAuxMany", () => {
   beforeEach(() => {
     mods.active.items = [];

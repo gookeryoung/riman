@@ -1224,3 +1224,53 @@ describe("config backups API (ADR 0036)", () => {
     expect(JSON.parse(String(calls[1]?.[1].body))).toEqual({ id: "ModsConfig-1.xml" });
   });
 });
+
+describe("saves API (ADR 0039 P1)", () => {
+  it("list 用 GET，detail 对文件名做 URL 编码且不拼接路径", async () => {
+    const list = {
+      available: true,
+      items: [
+        {
+          id: "Colony (Permadeath).rws",
+          name: "Colony (Permadeath)",
+          colony: "Colony",
+          modified_at: 1700000000,
+          size: 1024,
+          game_version: "1.5.4243",
+          mod_count: 2,
+        },
+      ],
+    };
+    const detail = {
+      ...list.items[0],
+      mods: [
+        {
+          package_id: "a.mod",
+          name: "A",
+          path_hash: "p-a",
+          group: "same",
+          invalid: false,
+        },
+      ],
+      active_order: ["p-a"],
+      extra_active_count: 0,
+    };
+    const responses = [jsonResponse(list), jsonResponse(detail)];
+    const fetchImpl = vi.fn(async () => responses.shift()!) as unknown as typeof fetch;
+    const api = createApi({ baseUrl: "http://x", token: "t", fetchImpl });
+
+    await expect(api.listSaves()).resolves.toEqual(list);
+    await expect(api.getSaveDetail("Colony (Permadeath).rws")).resolves.toEqual(detail);
+
+    const calls = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls as [
+      string,
+      RequestInit,
+    ][];
+    expect(calls.map(([url]) => url)).toEqual([
+      "http://x/api/saves",
+      "http://x/api/saves/detail?id=Colony%20(Permadeath).rws",
+    ]);
+    expect(calls[0]?.[1].method).toBeUndefined();
+    expect(calls[1]?.[1].method).toBeUndefined();
+  });
+});

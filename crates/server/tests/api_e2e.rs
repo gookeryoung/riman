@@ -10448,6 +10448,267 @@ async fn mods_import_append_share_and_missing_items() {
 }
 
 #[tokio::test]
+async fn saves_list_detail_and_readonly_contract() {
+    let root = unique_root("saves-view");
+    let config_dir = root.join("config");
+    let saves_dir = root.join("Saves");
+    std::fs::create_dir_all(&config_dir).expect("建配置目录");
+    std::fs::create_dir_all(&saves_dir).expect("建 Saves 目录");
+    let mods_config = config_dir.join("ModsConfig.xml");
+    let original_config = r#"<ModsConfigData><version>1.5</version><activeMods><li>bd.Tools</li></activeMods><knownExpansions/></ModsConfigData>"#;
+    std::fs::write(&mods_config, original_config).expect("写 ModsConfig.xml");
+
+    let colony_path = saves_dir.join("Colony (Permadeath).rws");
+    let colony_xml = concat!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?><savegame><meta>",
+        "<gameVersion>1.5.4243</gameVersion>",
+        "<modIds><li>ludeon.rimworld</li><li>brrainz.harmony</li>",
+        "<li>ghost.mod</li><li>broken.mod</li><li>bob.tools</li></modIds>",
+        "<modNames><li>Core Save</li><li>Harmony Save</li><li>Ghost Name</li>",
+        "<li>Broken Save</li><li>Tools Save</li></modNames>",
+        "</meta><game><big>ignored</big></game></savegame>"
+    );
+    std::fs::write(&colony_path, colony_xml).expect("写 Colony 存档");
+    let alpha_path = saves_dir.join("Alpha.rws");
+    std::fs::write(
+        &alpha_path,
+        "<savegame><meta><gameVersion>1.6</gameVersion><modIds/></meta><game/></savegame>",
+    )
+    .expect("写 Alpha 存档");
+    let broken_path = saves_dir.join("Broken.rws");
+    std::fs::write(&broken_path, "<savegame><meta>").expect("写损坏存档");
+    let huge_path = saves_dir.join("HugeMeta.rws");
+    let mut huge = Vec::with_capacity(9 * 1024 * 1024);
+    huge.extend_from_slice(b"<savegame><meta><gameVersion>1.5</gameVersion>");
+    huge.resize(9 * 1024 * 1024, b' ');
+    std::fs::write(&huge_path, huge).expect("写超大 meta 存档");
+    std::fs::write(saves_dir.join("notes.txt"), "ignored").expect("写非 rws 文件");
+    std::fs::create_dir_all(saves_dir.join("nested.rws")).expect("建同名目录");
+    std::fs::write(saves_dir.join("a..b.rws"), colony_xml).expect("写非法文件名");
+
+    let set_modified = |path: &std::path::Path, secs: u64| {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .expect("打开存档以设置时间");
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .expect("设置修改时间");
+    };
+    set_modified(&colony_path, 1_766_000_000);
+    set_modified(&alpha_path, 1_766_000_100);
+    set_modified(&broken_path, 1_766_000_200);
+    set_modified(&huge_path, 1_766_000_300);
+    let colony_bytes_before = std::fs::read(&colony_path).expect("读存档字节");
+    let colony_mtime_before = std::fs::metadata(&colony_path)
+        .and_then(|meta| meta.modified())
+        .expect("读 mtime");
+
+    let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));
+    state.set_mods(vec![
+        listed("C:/mods/Core", "ludeon.rimworld", "Core", true),
+        listed("C:/mods/Harmony", "brrainz.harmony", "Harmony", true),
+        listed("C:/mods/Tools", "bob.tools", "Tools", true),
+        listed("C:/mods/Extra", "extra.mod", "Extra", true),
+        listed("C:/mods/Broken", "broken.mod", "Broken", false),
+    ]);
+    state.set_active_order(vec![
+        PathBuf::from("C:/mods/Tools"),
+        PathBuf::from("C:/mods/Core"),
+        PathBuf::from("C:/mods/Extra"),
+    ]);
+    state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: config_dir,
+        mods_config: mods_config.clone(),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let app = router(state);
+
+    let (status, body) = call(app.clone(), get_with_token("/api/saves")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["available"], true);
+    let text = body.to_string();
+    assert!(
+        !text.contains(&root.display().to_string()),
+        "响应不得包含绝对路径：{text}"
+    );
+    let items = body["items"].as_array().expect("items");
+    assert_eq!(items.len(), 2, "{body}");
+    assert_eq!(items[0]["id"], "Alpha.rws");
+    assert_eq!(items[0]["name"], "Alpha");
+    assert_eq!(items[0]["colony"], "Alpha");
+    assert_eq!(items[0]["modified_at"], 1_766_000_100);
+    assert_eq!(items[0]["game_version"], "1.6");
+    assert_eq!(items[0]["mod_count"], 0);
+    assert_eq!(items[1]["id"], "Colony (Permadeath).rws");
+    assert_eq!(items[1]["name"], "Colony (Permadeath)");
+    assert_eq!(items[1]["colony"], "Colony");
+    assert_eq!(items[1]["modified_at"], 1_766_000_000);
+    assert_eq!(
+        items[1]["size"],
+        std::fs::metadata(&colony_path).expect("metadata").len()
+    );
+    assert_eq!(items[1]["game_version"], "1.5.4243");
+    assert_eq!(items[1]["mod_count"], 5);
+    assert!(items.iter().all(|item| item.get("path").is_none()));
+
+    // 详情：四组分类、去重保序、active_order 与 extra_active_count。
+    let (status, detail) = call(
+        app.clone(),
+        get_with_token("/api/saves/detail?id=Colony%20(Permadeath).rws"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    let detail_text = detail.to_string();
+    assert!(
+        !detail_text.contains(&root.display().to_string()),
+        "详情不得包含绝对路径：{detail_text}"
+    );
+    assert_eq!(detail["id"], "Colony (Permadeath).rws");
+    assert_eq!(detail["name"], "Colony (Permadeath)");
+    assert_eq!(detail["colony"], "Colony");
+    assert_eq!(detail["modified_at"], 1_766_000_000);
+    assert_eq!(detail["game_version"], "1.5.4243");
+    assert_eq!(detail["mod_count"], 5);
+    assert_eq!(
+        detail["active_order"],
+        serde_json::json!(["C:-mods-Core", "C:-mods-Harmony", "C:-mods-Tools"])
+    );
+    assert_eq!(detail["extra_active_count"], 1);
+    let mods = detail["mods"].as_array().expect("mods");
+    assert_eq!(mods.len(), 5);
+    assert_eq!(mods[0]["package_id"], "ludeon.rimworld");
+    assert_eq!(mods[0]["name"], "Core");
+    assert_eq!(mods[0]["path_hash"], "C:-mods-Core");
+    assert_eq!(mods[0]["group"], "order_changed");
+    assert_eq!(mods[0]["invalid"], false);
+    assert_eq!(mods[1]["package_id"], "brrainz.harmony");
+    assert_eq!(mods[1]["name"], "Harmony");
+    assert_eq!(mods[1]["path_hash"], "C:-mods-Harmony");
+    assert_eq!(mods[1]["group"], "disabled");
+    assert_eq!(mods[2]["package_id"], "ghost.mod");
+    assert_eq!(mods[2]["name"], "Ghost Name");
+    assert_eq!(mods[2]["path_hash"], Value::Null);
+    assert_eq!(mods[2]["group"], "missing");
+    assert_eq!(mods[2]["invalid"], false);
+    assert_eq!(mods[3]["package_id"], "broken.mod");
+    assert_eq!(mods[3]["name"], "Broken");
+    assert_eq!(mods[3]["path_hash"], "C:-mods-Broken");
+    assert_eq!(mods[3]["group"], "missing");
+    assert_eq!(mods[3]["invalid"], true);
+    assert_eq!(mods[4]["package_id"], "bob.tools");
+    assert_eq!(mods[4]["name"], "Tools");
+    assert_eq!(mods[4]["group"], "order_changed");
+
+    // 只读契约：.rws 字节与 mtime、ModsConfig.xml 都不变。
+    assert_eq!(
+        std::fs::read(&colony_path).expect("读存档字节"),
+        colony_bytes_before
+    );
+    assert_eq!(
+        std::fs::metadata(&colony_path)
+            .and_then(|meta| meta.modified())
+            .expect("读 mtime"),
+        colony_mtime_before
+    );
+    assert_eq!(
+        std::fs::read_to_string(&mods_config).expect("读 ModsConfig"),
+        original_config
+    );
+
+    // 前端 applySaveOrder 最终走既有 setActive：接受 active_order，只改内存。
+    let body = serde_json::json!({ "active": detail["active_order"] }).to_string();
+    let (status, active) = call(app.clone(), post_json_with_token("/api/mods/active", &body)).await;
+    assert_eq!(status, StatusCode::OK, "{active}");
+    assert_eq!(
+        active["active"],
+        serde_json::json!(["C:-mods-Core", "C:-mods-Harmony", "C:-mods-Tools"])
+    );
+    assert_eq!(
+        std::fs::read_to_string(&mods_config).expect("读 ModsConfig"),
+        original_config
+    );
+
+    // 非法 / 不存在 / 损坏 / 超限的错误口径。
+    for bad in [
+        "/api/saves/detail",
+        "/api/saves/detail?id=",
+        "/api/saves/detail?id=..%2Fsecret.rws",
+        "/api/saves/detail?id=a%5Cb.rws",
+        "/api/saves/detail?id=a..b.rws",
+        "/api/saves/detail?id=notes.txt",
+    ] {
+        let (status, response) = call(app.clone(), get_with_token(bad)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {response}");
+        assert_eq!(response["code"], "invalid_request", "{bad}: {response}");
+        assert!(!response.to_string().contains(&root.display().to_string()));
+    }
+    let (status, response) = call(
+        app.clone(),
+        get_with_token("/api/saves/detail?id=Missing.rws"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+    assert_eq!(response["code"], "not_found");
+    for bad in ["Broken.rws", "HugeMeta.rws"] {
+        let (status, response) = call(
+            app.clone(),
+            get_with_token(&format!("/api/saves/detail?id={bad}")),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{bad}: {response}"
+        );
+        assert_eq!(response["code"], "parse_error", "{bad}: {response}");
+        assert!(!response.to_string().contains(&root.display().to_string()));
+    }
+
+    // 无当前实例 / Saves 不存在：列表返回 available=false, items=[]，不 500。
+    let no_instance = AppState::with_token(
+        Paths::from_root(unique_root("saves-no-instance")),
+        Token::new(TOKEN),
+    );
+    let (status, body) = call(router(no_instance), get_with_token("/api/saves")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({ "available": false, "items": [] }));
+
+    let missing_saves_root = unique_root("saves-missing-dir");
+    let missing_saves_config = missing_saves_root.join("config");
+    std::fs::create_dir_all(&missing_saves_config).expect("建配置目录");
+    let missing_state = AppState::with_token(
+        Paths::from_root(missing_saves_root.clone()),
+        Token::new(TOKEN),
+    );
+    missing_state.set_instance(InstanceRuntime {
+        name: "Default".to_string(),
+        config_folder: missing_saves_config.clone(),
+        mods_config: missing_saves_config.join("ModsConfig.xml"),
+        local_folder: None,
+        workshop_folder: None,
+        game_folder: None,
+    });
+    let (status, body) = call(router(missing_state), get_with_token("/api/saves")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, serde_json::json!({ "available": false, "items": [] }));
+    let (status, response) = call(
+        router(AppState::with_token(
+            Paths::from_root(missing_saves_root.clone()),
+            Token::new(TOKEN),
+        )),
+        get_with_token("/api/saves/detail?id=Alpha.rws"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{response}");
+
+    std::fs::remove_dir_all(&root).ok();
+    std::fs::remove_dir_all(&missing_saves_root).ok();
+}
+
+#[tokio::test]
 async fn check_reports_active_and_inactive_mod_problems_without_paths() {
     let root = unique_root("check-report");
     let state = AppState::with_token(Paths::from_root(root.clone()), Token::new(TOKEN));

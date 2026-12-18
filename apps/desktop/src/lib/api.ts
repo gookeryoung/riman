@@ -58,6 +58,8 @@ import type {
   RentryUploadResult,
   RulesDocument,
   RulesSource,
+  SaveDetail,
+  SaveListResponse,
   ServerEvent,
   SettingsHealth,
   SettingsAvailability,
@@ -226,6 +228,10 @@ export interface ApiClient {
   ): Promise<ModListImportResult>;
   /** 按当前激活顺序导出 ModsConfig.xml 或分享清单文本（不改写实例文件）。 */
   exportModList(format?: ModListExportFormat): Promise<ModListExportResult>;
+  /** 列出当前实例 Saves/ 下的顶层 .rws 存档（只读、不含绝对路径）。 */
+  listSaves(): Promise<SaveListResponse>;
+  /** 读取单个存档的元数据与相对当前列表的分组详情（只读，ADR 0039）。 */
+  getSaveDetail(id: string): Promise<SaveDetail>;
   getSettings(): Promise<SettingsSummary>;
   patchSettings(patch: SettingsPatch): Promise<SettingsSummary>;
   /** 当前实例的 4 个路径字段（与 `PATCH /api/settings` 分开）。 */
@@ -503,6 +509,9 @@ export function createApi(options: ApiOptions): ApiClient {
       const suffix = format && format !== "modsconfig" ? `?format=${format}` : "";
       return request<ModListExportResult>(`/api/mods/export${suffix}`);
     },
+    listSaves: () => request<SaveListResponse>("/api/saves"),
+    getSaveDetail: (id) =>
+      request<SaveDetail>(`/api/saves/detail?id=${encodeURIComponent(id)}`),
     getSettings: () => request<SettingsSummary>("/api/settings"),
     patchSettings: (patch) =>
       request<SettingsSummary>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),

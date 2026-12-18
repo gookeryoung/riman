@@ -42,11 +42,11 @@ pub use logs::{LogLevel, LogLine, LogStats, PlayerLogReport, analyze_player_log}
 pub use mods::{
     AboutOptions, AboutXml, DeleteAction, DeleteError, DeleteOutcome, ImportMode, InvalidReason,
     ListedMod, ModDependency, ModEntry, ModImportItem, ModImportMissingItem, ModImportPlan,
-    ModImportSummary, ModScanner, ModSummary, ModType, ModsConfig, PackageId, Rules, ScanOptions,
-    ShareListEntry, ShareListError, WorkshopUpdate, WorkshopUpdateInput, WorkshopUpdateState,
-    classify_workshop_updates, delete_mod_dir, detect_mod_type, find_preview, is_csharp_mod,
-    parse_save_mod_ids, parse_share_list, render_share_list, resolve_import,
-    resolve_import_with_mode, scan_mod_dir, scan_root,
+    ModImportSummary, ModScanner, ModSummary, ModType, ModsConfig, PackageId, Rules, SaveMeta,
+    ScanOptions, ShareListEntry, ShareListError, WorkshopUpdate, WorkshopUpdateInput,
+    WorkshopUpdateState, classify_workshop_updates, delete_mod_dir, detect_mod_type, find_preview,
+    is_csharp_mod, parse_save_meta, parse_save_mod_ids, parse_share_list, render_share_list,
+    resolve_import, resolve_import_with_mode, scan_mod_dir, scan_root,
 };
 pub use paths::{InstanceLock, Paths, RootSource};
 pub use settings::{LoadStatus, LoadedSettings, Settings, SettingsStore};

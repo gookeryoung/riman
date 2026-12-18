@@ -878,6 +878,32 @@ export class ModsStore {
     }
   }
 
+  /** 按存档启用（ADR 0039 D7）：过滤已删除 / 未知 id、单步撤销、置 dirty、不写 .rws 或 ModsConfig.xml。 */
+  async applySaveOrder(
+    next: readonly string[],
+  ): Promise<{ ok: boolean; stale: boolean; changed: boolean }> {
+    try {
+      const current = await this.fetchSnapshot();
+      const filtered = next.filter((id) => current.known.has(id));
+      const stale = filtered.length !== next.length;
+      if (sameOrder(current.active, filtered)) return { ok: true, stale, changed: false };
+      this.pushUndo(current.active);
+      await getApi().setActive(filtered);
+      this.dirty = true;
+      this.details = {};
+      await this.refreshAll();
+      this.onChanged?.();
+      status.set(t("saves.applied_hint"), "success", 4000);
+      return { ok: true, stale, changed: true };
+    } catch (error) {
+      const message = errorMessage(error);
+      status.set(t("status.failed", { message }), "error");
+      toasts.push(message, "error");
+      await this.refreshAll();
+      return { ok: false, stale: false, changed: false };
+    }
+  }
+
   async undo(): Promise<void> {
     await this.replayHistory(true);
   }

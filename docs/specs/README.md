@@ -56,6 +56,7 @@
 | [S0019](0019-check-fix-plan.md) | 检查结果一键修复计划 | `POST /api/check/fix-plan`、四类修复动作（`enable` / `disable` / `replace` / `reorder`）、依赖闭包与官方内容保护、`CheckDialog` 预览 / 应用 / 复查（ADR 0037） | `crates/core/src/fix_plan.rs`、`crates/server/src/api.rs`、`crates/server/src/check_view.rs`、`apps/desktop/src/components/CheckDialog.svelte` |
 | [S0020](0020-crash-report.md) | 崩溃排查与日志归因 | `GET /api/logs/crash-report`、8 MiB 窗口扫描、信号权重与置信度、证据脱敏、最近变更、`LogTab` 崩溃排查面板（ADR 0038） | `crates/core/src/crash_report.rs`、`crates/core/src/logs.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/tools/LogTab.svelte` |
 | [S0021](0021-mod-list-share.md) | 模组列表追加与分享清单 | 导入 `mode=replace/append`、分享清单文本格式与转义、导出 `format=share`、缺失项元数据与订阅 / SteamCMD 入口、`ModListIoDialog`（ADR 0039 P0） | `crates/core/src/mods/share_list.rs`、`crates/core/src/mods/import.rs`、`crates/server/src/mods_io.rs`、`apps/desktop/src/components/ModListIoDialog.svelte` |
+| [S0022](0022-save-view.md) | 存档视图 | `parse_save_meta` 前缀解析、`GET /api/saves` 与 `/api/saves/detail`、四组分类与 `active_order`、`SavesDialog` 与 `ModsStore.applySaveOrder`（ADR 0039 P1） | `crates/core/src/mods/save_meta.rs`、`crates/server/src/saves.rs`、`apps/desktop/src/lib/saveView.ts`、`apps/desktop/src/components/SavesDialog.svelte` |
 
 ## 什么时候写规格书
 

@@ -30,6 +30,7 @@ mod mods_view;
 mod mods_zip;
 pub mod player_log;
 pub mod rentry;
+mod saves;
 mod settings;
 mod settings_availability;
 mod sort_detail;
@@ -155,6 +156,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/mods/import", post(mods_io::import_mods))
         .route("/api/mods/import/upload", post(mods_io::import_mods_upload))
         .route("/api/mods/export", get(mods_io::export_mods))
+        .route("/api/saves", get(saves::list_saves))
+        .route("/api/saves/detail", get(saves::save_detail))
         .route("/api/launch", post(launch::start))
         .route("/api/mods/{path_hash}", get(api::get_mod))
         .route("/api/mods/{path_hash}/aux", patch(api::patch_mod_aux))

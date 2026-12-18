@@ -867,3 +867,41 @@ describe("mockApi 列表追加与分享 (ADR 0039 P0)", () => {
     await expect(api.exportModList("zip" as never)).rejects.toMatchObject({ status: 400 });
   });
 });
+
+describe("mockApi 存档视图 (ADR 0039 P1)", () => {
+  it("列表只含文件名元数据，详情给出四组、active_order 与缺失项，并拒绝未知存档", async () => {
+    const api = createMockApi();
+    const listed = await api.listSaves();
+    expect(listed.available).toBe(true);
+    expect(listed.items.map((item) => item.id)).toEqual([
+      "Frontier (Permadeath).rws",
+      "Crash Site.rws",
+    ]);
+    expect(listed.items[0]).toMatchObject({
+      name: "Frontier (Permadeath)",
+      colony: "Frontier",
+      game_version: "1.5.4243",
+    });
+    expect(JSON.stringify(listed)).not.toContain("/");
+
+    const detail = await api.getSaveDetail("Frontier (Permadeath).rws");
+    expect(detail.mods.some((item) => item.group === "order_changed")).toBe(true);
+    expect(detail.mods.some((item) => item.group === "missing" && item.path_hash === null)).toBe(
+      true,
+    );
+    expect(detail.mods.find((item) => item.package_id === "ghost.example.mod")).toMatchObject({
+      name: "Ghost Colony Mod",
+      group: "missing",
+      invalid: false,
+    });
+    const activeHashes = detail.mods
+      .filter((item) => item.path_hash && item.group !== "missing")
+      .map((item) => item.path_hash);
+    expect(detail.active_order).toEqual(activeHashes);
+    expect(detail.extra_active_count).toBeGreaterThanOrEqual(0);
+    const crash = await api.getSaveDetail("Crash Site.rws");
+    expect(crash.mods.every((item) => item.group === "same")).toBe(true);
+    expect(crash.extra_active_count).toBeGreaterThanOrEqual(0);
+    await expect(api.getSaveDetail("Missing.rws")).rejects.toMatchObject({ status: 404 });
+  });
+});

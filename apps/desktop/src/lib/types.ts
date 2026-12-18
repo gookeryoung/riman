@@ -566,6 +566,42 @@ export interface ModListExportResult {
   content: string;
 }
 
+/** `GET /api/saves` 的列表项（ADR 0039 D5；`id` 为纯文件名，不含路径）。 */
+export interface SaveListItem {
+  id: string;
+  name: string;
+  colony: string;
+  modified_at: number;
+  size: number;
+  game_version: string | null;
+  mod_count: number;
+}
+
+/** `GET /api/saves` 响应；无当前实例 / Saves 不可读时 `available=false`。 */
+export interface SaveListResponse {
+  available: boolean;
+  items: SaveListItem[];
+}
+
+/** 存档模组相对当前列表的分组（ADR 0039 D6）。 */
+export type SaveModGroup = "same" | "order_changed" | "disabled" | "missing";
+
+/** 存档详情里的单个模组条目。 */
+export interface SaveModItem {
+  package_id: string;
+  name: string;
+  path_hash: string | null;
+  group: SaveModGroup;
+  invalid: boolean;
+}
+
+/** `GET /api/saves/detail` 响应。 */
+export interface SaveDetail extends SaveListItem {
+  mods: SaveModItem[];
+  active_order: string[];
+  extra_active_count: number;
+}
+
 /** 排序任务成功时 `Task.detail` 的形状（没有真实路径，只有 packageId / name / path_hash / 数量）。 */
 export interface SortWarningsDetail {
   missing_dependencies: MissingDependencyWarning[];
