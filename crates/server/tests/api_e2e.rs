@@ -1793,6 +1793,39 @@ async fn dbs_report_missing_files_as_absent() {
 }
 
 #[tokio::test]
+async fn dbs_status_cache_hits_and_put_rules_invalidates_it() {
+    let root = unique_root("dbs-cache");
+    let state = AppState::with_token(Paths::from_root(root), Token::new(TOKEN));
+    let app = router(state);
+
+    let (status, before) = call(app.clone(), get_with_token("/api/dbs")).await;
+    assert_eq!(status, StatusCode::OK);
+    let user_rules = before["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["key"] == "user_rules")
+        .expect("user_rules 项");
+    assert_eq!(user_rules["entries"], 0);
+
+    let body = r#"{"timestamp": 0, "rules": {"a.mod": {"loadBottom": {"value": true}}}}"#;
+    let (status, saved) = call(app.clone(), put_json_with_token("/api/rules/user", body)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    for _ in 0..2 {
+        let (status, after) = call(app.clone(), get_with_token("/api/dbs")).await;
+        assert_eq!(status, StatusCode::OK);
+        let user_rules = after["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .find(|item| item["key"] == "user_rules")
+            .expect("user_rules 项");
+        assert_eq!(user_rules["entries"], 1, "写回后缓存应主动失效并反映新条目");
+    }
+}
+
+#[tokio::test]
 async fn dbs_read_version_and_entries_from_files() {
     let root = std::env::temp_dir().join("riman-api-dbs-filled");
     let _ = std::fs::remove_dir_all(&root);

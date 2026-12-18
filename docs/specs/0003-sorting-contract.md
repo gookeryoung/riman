@@ -85,7 +85,7 @@ tier1：`adaptive.storage.framework`、`aoba.framework`、`aoba.exosuit.framewor
 2. 逐个插入结果序列；插入前，把其依赖按名称升序递归插入到「当前模组之前、且不早于已插入的被依赖者」的位置。
 3. 已存在的模组不重复插入。
 
-复杂度：最坏 O(V²)，V ≤ 5000 时可接受（实测门槛见 H3）。
+复杂度：最坏 O(V²)，V ≤ 5000 时可接受（实测门槛见 H3）。实现用节点 id 与位置索引（`positions[id]`）以 O(1) 判断已插入与定位父 / 候选位置，消除逐次 `order.contains` / `position` 线性扫描；`Vec::insert` 的平移仍保留最坏 O(V²) 复杂度，输出与 Python 口径逐条一致。
 
 ## 6. 错误
 

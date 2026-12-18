@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::convert::Infallible;
+use std::sync::{Mutex, OnceLock};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -1401,7 +1402,7 @@ pub async fn events(
 
 /// 一个库的状态。`exists = false` 时其余字段是零值；解析失败时 `error` 带原因，
 /// 不影响其他库——坏一份不该让设置页整页报错。
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct DbStatus {
     pub key: &'static str,
     pub label: &'static str,
@@ -1428,10 +1429,125 @@ pub struct DbList {
 pub async fn list_dbs(State(state): State<AppState>) -> Result<Json<DbList>, ApiError> {
     let dbs_dir = state.paths().dbs_dir().to_path_buf();
     let backup_dir = state.paths().backups_dir().join("db");
-    let items = tokio::task::spawn_blocking(move || collect_db_statuses(&dbs_dir, &backup_dir))
+    let items = tokio::task::spawn_blocking(move || load_db_statuses_cached(&dbs_dir, &backup_dir))
         .await
         .map_err(|error| ApiError::internal(format!("读取元数据库状态失败：{error}")))?;
     Ok(Json(DbList { items }))
+}
+
+/// 单个源文件 / 备份条目的变更指纹：路径、长度与修改时间（纳秒）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified_nanos: u128,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DbStatusFingerprint {
+    files: Vec<(std::path::PathBuf, Option<FileStamp>)>,
+    backups: Vec<(String, FileStamp)>,
+}
+
+struct CachedDbStatuses {
+    fingerprint: DbStatusFingerprint,
+    items: Vec<DbStatus>,
+}
+
+static DB_STATUS_CACHE: OnceLock<Mutex<HashMap<std::path::PathBuf, CachedDbStatuses>>> =
+    OnceLock::new();
+
+fn db_status_cache() -> &'static Mutex<HashMap<std::path::PathBuf, CachedDbStatuses>> {
+    DB_STATUS_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn file_stamp(path: &std::path::Path) -> Option<FileStamp> {
+    let metadata = std::fs::metadata(path).ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    Some(FileStamp {
+        len: metadata.len(),
+        modified_nanos: metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0),
+    })
+}
+
+fn db_status_fingerprint(
+    dbs_dir: &std::path::Path,
+    backup_dir: &std::path::Path,
+) -> DbStatusFingerprint {
+    const KINDS: [DbKind; 6] = [
+        DbKind::Steam,
+        DbKind::CommunityRules,
+        DbKind::UserRules,
+        DbKind::NoVersionWarning,
+        DbKind::UseThisInstead,
+        DbKind::RimworldVersions,
+    ];
+    let files = KINDS
+        .iter()
+        .map(|kind| {
+            let path = db_path(dbs_dir, *kind);
+            let stamp = file_stamp(&path);
+            (path, stamp)
+        })
+        .collect();
+    let mut backups: Vec<(String, FileStamp)> = std::fs::read_dir(backup_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let stamp = file_stamp(&entry.path())?;
+            Some((name, stamp))
+        })
+        .collect();
+    backups.sort_by(|left, right| left.0.cmp(&right.0));
+    DbStatusFingerprint { files, backups }
+}
+
+/// `/api/dbs` 的进程内缓存：按六个库文件与备份目录的指纹（路径 + 长度 + 修改时间）失效，
+/// 写操作成功后由 `invalidate_db_status_cache` 主动清掉该 `dbs/` 目录的缓存。
+fn load_db_statuses_cached(
+    dbs_dir: &std::path::Path,
+    backup_dir: &std::path::Path,
+) -> Vec<DbStatus> {
+    let fingerprint = db_status_fingerprint(dbs_dir, backup_dir);
+    {
+        let guard = db_status_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = guard.get(dbs_dir)
+            && cached.fingerprint == fingerprint
+        {
+            return cached.items.clone();
+        }
+    }
+    let items = collect_db_statuses(dbs_dir, backup_dir);
+    let mut guard = db_status_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.insert(
+        dbs_dir.to_path_buf(),
+        CachedDbStatuses {
+            fingerprint,
+            items: items.clone(),
+        },
+    );
+    items
+}
+
+/// 写操作（规则写回、库构建 / 更新 / 合并）成功后主动失效对应 `dbs/` 目录的缓存。
+pub(crate) fn invalidate_db_status_cache(dbs_dir: &std::path::Path) {
+    let mut guard = db_status_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.remove(dbs_dir);
 }
 
 fn collect_db_statuses(dbs_dir: &std::path::Path, backup_dir: &std::path::Path) -> Vec<DbStatus> {
@@ -1768,6 +1884,7 @@ pub async fn put_rules(
     .map_err(|error| ApiError::internal(format!("保存规则库失败：{error}")))?
     .map_err(|error| ApiError::internal(format!("保存规则库失败：{error}")))?;
 
+    invalidate_db_status_cache(&state.paths().dbs_dir());
     state.emit(ServerEvent::DbsChanged);
     Ok(Json(rules))
 }
@@ -2556,6 +2673,7 @@ pub async fn merge_db(
     })
     .await
     .map_err(|error| ApiError::internal(format!("合并 Steam 库失败：{error}")))??;
+    invalidate_db_status_cache(&state.paths().dbs_dir());
     state.emit(ServerEvent::DbsChanged);
     Ok(Json(response))
 }
@@ -3393,6 +3511,7 @@ fn steam_db_patch(
 fn finish_db_update(state: &AppState, task_id: &str, outcome: Result<String, String>) {
     match outcome {
         Ok(message) => {
+            invalidate_db_status_cache(&state.paths().dbs_dir());
             state.update_task(task_id, TaskStatus::Succeeded, Some(100), &message);
             state.emit(ServerEvent::DbsChanged);
         }
@@ -3502,5 +3621,57 @@ mod sort_rules_tests {
         assert!(user.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod db_status_cache_tests {
+    use super::*;
+
+    #[test]
+    fn cache_hits_by_fingerprint_and_invalidates_when_file_changes() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("riman-dbs-cache-{}-{unique}", std::process::id()));
+        let dbs_dir = root.join("dbs");
+        let backup_dir = root.join("backups").join("db");
+        std::fs::create_dir_all(&dbs_dir).expect("temp dbs dir");
+        let sample = include_str!("../../core/tests/fixtures/steamdb-sample.json");
+        let steam = dbs_dir.join("steamDB.json");
+        std::fs::write(&steam, sample).expect("write steam db");
+
+        let first = load_db_statuses_cached(&dbs_dir, &backup_dir);
+        assert_eq!(first[0].key, "steam");
+        assert_eq!(first[0].version, 0);
+        let second = load_db_statuses_cached(&dbs_dir, &backup_dir);
+        assert_eq!(second[0].version, 0);
+        assert_eq!(first[0].entries, second[0].entries);
+
+        // 文件内容变化（长度变化）→ 指纹失效，重新解析出新版本。
+        let changed = sample.replace("\"version\": 0", "\"version\": 70");
+        std::fs::write(&steam, changed).expect("rewrite steam db");
+        let refreshed = load_db_statuses_cached(&dbs_dir, &backup_dir);
+        assert_eq!(refreshed[0].version, 70);
+
+        // 写操作主动失效：清掉缓存条目，下一次读取重新入表。
+        invalidate_db_status_cache(&dbs_dir);
+        {
+            let guard = db_status_cache()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            assert!(!guard.contains_key(&dbs_dir));
+        }
+        let reloaded = load_db_statuses_cached(&dbs_dir, &backup_dir);
+        assert_eq!(reloaded[0].version, 70);
+        let guard = db_status_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        assert!(guard.contains_key(&dbs_dir));
+        drop(guard);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

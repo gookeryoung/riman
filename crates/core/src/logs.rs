@@ -295,37 +295,92 @@ pub(crate) fn scan_window_lines(
     })
 }
 
+/// 尾部查询的分块大小（64 KiB）：内存只保留块缓冲、当前行与结果尾部，不整文件读入。
+const TAIL_CHUNK: usize = 256 * 1024;
+
 /// 读日志尾部若干行并分类；文件不存在时返回 `available = false`。
 ///
-/// 行号按整个文件计：先数总行数，再取最后 `tail` 行，界面看到的就是真实行号。
+/// 行号按整个文件计：先从文件末尾分块反查最后 `tail` 行的起点，再流式计数前缀换行得到
+/// 起始绝对行号，最后只读取并解析尾部分块；内存与文件大小无关（P1 性能项，输出口径不变）。
 pub fn analyze_player_log(path: &Path, tail: usize) -> CoreResult<PlayerLogReport> {
-    if !path.is_file() {
-        return Ok(PlayerLogReport::missing(path));
-    }
+    analyze_player_log_with_chunk(path, tail, TAIL_CHUNK)
+}
 
-    let bytes = std::fs::read(path).map_err(|error| CoreError::io(path, error))?;
-    let size = bytes.len() as u64;
-    let modified_at = std::fs::metadata(path)
-        .and_then(|meta| meta.modified())
+fn analyze_player_log_with_chunk(
+    path: &Path,
+    tail: usize,
+    chunk_size: usize,
+) -> CoreResult<PlayerLogReport> {
+    let metadata = match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => meta,
+        Ok(_) => return Ok(PlayerLogReport::missing(path)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(PlayerLogReport::missing(path));
+        }
+        Err(error) => return Err(CoreError::io(path, error)),
+    };
+    let size = metadata.len();
+    let modified_at = metadata
+        .modified()
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|elapsed| elapsed.as_secs());
+    let chunk_size = chunk_size.max(1);
+    let keep = tail.max(1);
+    let mut file = std::fs::File::open(path).map_err(|error| CoreError::io(path, error))?;
+    let mut buffer = vec![0_u8; chunk_size];
 
-    let text = String::from_utf8_lossy(&bytes);
-    let all: Vec<&str> = text.lines().collect();
-    let start = all.len().saturating_sub(tail.max(1));
+    let start = find_tail_start(&mut file, size, keep, &mut buffer, chunk_size)
+        .map_err(|error| CoreError::io(path, error))?;
+    let lines_before = if start == 0 {
+        0
+    } else {
+        count_newlines(&mut file, start, &mut buffer, chunk_size)
+            .map_err(|error| CoreError::io(path, error))?
+    };
 
+    file.seek(SeekFrom::Start(start))
+        .map_err(|error| CoreError::io(path, error))?;
+    let mut remaining = size - start;
+    let mut line_no = usize::try_from(lines_before)
+        .unwrap_or(usize::MAX)
+        .saturating_add(1);
+    let mut current_line: Vec<u8> = Vec::new();
+    let mut lines: Vec<LogLine> = Vec::new();
     let mut stats = LogStats::default();
-    let mut lines = Vec::with_capacity(all.len() - start);
-    for (offset, raw) in all[start..].iter().enumerate() {
-        let text = scrub_paths(raw.trim_end_matches('\r'));
+    let mut push_line = |raw: &mut Vec<u8>, line_no: usize| {
+        let text = String::from_utf8_lossy(raw);
+        let text = scrub_paths(text.trim_end_matches('\r'));
         let level = classify_line(&text);
         stats.record(level);
         lines.push(LogLine {
-            number: start + offset + 1,
+            number: line_no,
             text,
             level,
         });
+        raw.clear();
+    };
+
+    while remaining > 0 {
+        let want = usize::try_from(remaining.min(chunk_size as u64)).unwrap_or(chunk_size);
+        let read = file
+            .read(&mut buffer[..want])
+            .map_err(|error| CoreError::io(path, error))?;
+        if read == 0 {
+            break;
+        }
+        for byte in &buffer[..read] {
+            if *byte == b'\n' {
+                push_line(&mut current_line, line_no);
+                line_no = line_no.saturating_add(1);
+            } else {
+                current_line.push(*byte);
+            }
+        }
+        remaining -= read as u64;
+    }
+    if !current_line.is_empty() {
+        push_line(&mut current_line, line_no);
     }
 
     Ok(PlayerLogReport {
@@ -340,6 +395,64 @@ pub fn analyze_player_log(path: &Path, tail: usize) -> CoreResult<PlayerLogRepor
         lines,
         stats,
     })
+}
+
+/// 从文件末尾分块反查最后 `keep` 行的起始字节偏移（`str::lines()` 口径，末尾单个换行不另起空行）。
+fn find_tail_start(
+    file: &mut std::fs::File,
+    size: u64,
+    keep: usize,
+    buffer: &mut [u8],
+    chunk_size: usize,
+) -> std::io::Result<u64> {
+    if size == 0 {
+        return Ok(0);
+    }
+    let mut last = [0_u8; 1];
+    file.seek(SeekFrom::Start(size - 1))?;
+    file.read_exact(&mut last)?;
+    let effective_end = if last[0] == b'\n' { size - 1 } else { size };
+    let wanted = keep as u64;
+    let mut newlines = 0_u64;
+    let mut end = effective_end;
+    while end > 0 {
+        let len = usize::try_from(end.min(chunk_size as u64)).unwrap_or(chunk_size);
+        let start = end - len as u64;
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(&mut buffer[..len])?;
+        for index in (0..len).rev() {
+            if buffer[index] == b'\n' {
+                newlines += 1;
+                if newlines == wanted {
+                    return Ok(start + index as u64 + 1);
+                }
+            }
+        }
+        end = start;
+    }
+    Ok(0)
+}
+
+/// 分块统计 `[0, end)` 内的换行数，用于得到绝对行号。
+fn count_newlines(
+    file: &mut std::fs::File,
+    end: u64,
+    buffer: &mut [u8],
+    chunk_size: usize,
+) -> std::io::Result<u64> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut remaining = end;
+    let mut count = 0_u64;
+    while remaining > 0 {
+        let want = usize::try_from(remaining.min(chunk_size as u64)).unwrap_or(chunk_size);
+        let read = file.read(&mut buffer[..want])?;
+        if read == 0 {
+            break;
+        }
+        count += buffer[..read].iter().filter(|byte| **byte == b'\n').count() as u64;
+        remaining -= read as u64;
+    }
+    Ok(count)
 }
 
 #[cfg(test)]
@@ -421,6 +534,39 @@ mod tests {
         assert_eq!(report.stats.warning, 1);
         assert!(report.modified_at.is_some());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chunked_tail_matches_naive_lines_for_all_tail_sizes() {
+        let dir = std::env::temp_dir().join(format!(
+            "riman-log-chunk-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("系统时间应晚于 UNIX_EPOCH")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("建目录");
+        let path = dir.join("Player.log");
+        let content = "第一行\r\n\n[Error] 路径 C:\\Users\\zhou\\mod.xml\nline4\r\nline5\n\nlast [Warning] tail";
+        std::fs::write(&path, content).expect("写日志");
+        let all: Vec<&str> = content.lines().collect();
+        for tail in 1..=all.len() + 2 {
+            let report = analyze_player_log_with_chunk(&path, tail, 3).expect("分块尾部查询");
+            let start = all.len().saturating_sub(tail.max(1));
+            let expected = &all[start..];
+            assert_eq!(report.lines.len(), expected.len(), "tail={tail}");
+            for (offset, raw) in expected.iter().enumerate() {
+                let text = scrub_paths(raw.trim_end_matches('\r'));
+                assert_eq!(report.lines[offset].number, start + offset + 1);
+                assert_eq!(report.lines[offset].level, classify_line(&text));
+                assert_eq!(report.lines[offset].text, text);
+            }
+        }
+        std::fs::write(&path, "").expect("空日志");
+        let empty = analyze_player_log_with_chunk(&path, 5, 2).expect("空日志分析");
+        assert!(empty.available && empty.lines.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
