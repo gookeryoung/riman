@@ -1,6 +1,6 @@
 # ADR 0037: 检查结果的一键修复计划
 
-Status: Proposed
+Status: Implemented
 Date: 2026-12-18
 Related: `crates/core/src/check.rs`、`crates/core/src/sort/mod.rs`、`crates/server/src/api.rs`、`crates/server/src/check_view.rs`、`apps/desktop/src/components/CheckDialog.svelte`、`apps/desktop/src/lib/stores/mods.svelte.ts`、`docs/specs/0006-http-api.md`、ADR 0017、ADR 0027
 
@@ -110,12 +110,12 @@ Related: `crates/core/src/check.rs`、`crates/core/src/sort/mod.rs`、`crates/se
 
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
-| P0 | 未开始 | `crates/core/src/fix_plan.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/CheckDialog.svelte` | `crates/server/tests/api_e2e.rs`、`crates/core/src/fix_plan.rs` | — |
+| P0 | 已落地 | `crates/core/src/fix_plan.rs`、`crates/server/src/api.rs`、`apps/desktop/src/components/CheckDialog.svelte` | `crates/server/tests/api_e2e.rs`、`crates/core/src/fix_plan.rs` | `5c53aaf` |
 | P1 | 未开始 | `crates/core/src/fix_plan.rs`、`apps/desktop/src/components/CheckDialog.svelte` | `apps/desktop/src/lib/stores/mods.test.ts` | — |
 
 ## 交接（会话结束更新）
 
-- 当前阶段：ADR 草案评审（Proposed）
-- 已完成：现状核查、动作集合与接口设计
-- 下一步：人工确认动作集合（D3）、顺序策略（D5）与交互（D7）后改为 Accepted，按 P0 实现
-- 已知坑：`check.rs` 的 `merged_rules` / `installed_match` / `satisfied_in` 目前是私有函数；`CheckDialog` 已有的 `report` 状态与关闭时的焦点管理需保持；`after` 的 `config_issues` 仍来自磁盘配置，不应被当作修复未生效
+- 当前阶段：0.2 阶段 F2 P0 已落地（`5c53aaf`；S0019 已新增，S0006 / S0001 与用户指南已同步）
+- 已完成：`fix_plan` 领域模块与单测、`POST /api/check/fix-plan` 与 HTTP E2E、`CheckDialog` 预览 / 应用并复查、`ModsStore.applyFixPlan` 单步撤销与 `dirty`、mock 与 i18n
+- 下一步：按路线图推进 ADR 0038 P0（崩溃排查 v1）；ADR 0037 P1（动作可勾选、按类别开关、行内徽标）待后续排期
+- 已知坑：`check.rs` 的 `installed_match` / `satisfied_in` 已提升为 `pub(crate)`；`S0006` 体积贴近 32 KB，后续端点细节优先写入独立规格；`after` 的 `config_issues` 仍来自磁盘配置，不随内存修复变化
