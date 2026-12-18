@@ -9,14 +9,14 @@ description: Use when a riman change needs to be scoped before any code is writt
 
 - 用户当轮需求原句
 - `AGENTS.md`（工作规则）、`docs/CONSTRAINTS.md`（硬约束，按编号检索）
-- 相关源码：先 `grep` / `find` 定位，再 `read` 精读；Python 原版仓库与本仓同级（`../RimSort`），Rust 侧对应模块在 `crates/`
+- 相关源码：先 `grep` / `find` 定位，再 `read` 精读；Rust 侧模块在 `crates/`，行为契约在 `docs/specs/` 与对应测试
 
 ## 步骤
 
 1. **定级**（按 `AGENTS.md` §3）：先判需求级 S0 / S1 / S2，再判门禁级 L0 / L1 / L2。
 2. **核对约束**：列出本次改动会触碰的 `H#`，逐条确认口径。
 3. **读代码定位**：以源码、`Cargo.toml`、CI 配置和实际命令输出为准，不按文件名猜实现。
-4. **对行为基线**：涉及排序、XML 读写、数据库格式时，先读 Python 版实现并记录当前行为作为对照。
+4. **对行为基线**：涉及排序、XML 读写、数据库格式时，先读对应规格书与 golden / round-trip 用例并记录当前行为作为对照。
 5. **出方案**：写清改动范围、关键文件、替代方案与被否决理由、风险、验证命令。
 6. **S2 交付 ADR 草案**：方案涉及 API / 配置 schema / 持久化格式 / 排序口径 / 数据迁移时，
    按 `docs/adr/TEMPLATE.md` 起草，等人工评审后再进入实现。

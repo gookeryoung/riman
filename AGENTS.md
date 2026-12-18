@@ -18,11 +18,11 @@
 
 ## 1. 项目是什么（30 秒）
 
-riman 是 RimWorld 的跨平台模组管理器。本仓库是用 **Rust + Tauri 2** 重写 Python + PySide6 版本的迁移工程：领域层 Rust，桌面壳 Tauri，界面 Svelte 5 + TS。
+riman 是 RimWorld 的跨平台模组管理器。本仓库采用 **Rust + Tauri 2** 构建：领域层 Rust，桌面壳 Tauri，界面 Svelte 5 + TS。
 
-三条不可破坏的约束：**安装包 ≤ 25 MB（H1）· 2000 模组扫描 ≤ 2 s / 排序 ≤ 300 ms（H3）· 排序与 Python 版对齐（H7）**。
+三条不可破坏的约束：**安装包 ≤ 25 MB（H1）· 2000 模组扫描 ≤ 2 s / 排序 ≤ 300 ms（H3）· 排序契约与 golden 语料一致（H7）**。
 
-本迁移 **不做**：训练 / 云端同步 / 移动端 / 账号体系 / 自研 Steam 协议；不要以「顺手」为由引入这些方向。
+本项目 **不做**：训练 / 云端同步 / 移动端 / 账号体系 / 自研 Steam 协议；不要以「顺手」为由引入这些方向。
 
 ---
 
@@ -32,7 +32,7 @@ riman 是 RimWorld 的跨平台模组管理器。本仓库是用 **Rust + Tauri 
 2. **按需读取，不整读大文件**：约束按 `H#` 检索；ADR / 规格书先 `ls` / `grep -l` 定位后只读相关小节。
 3. 跑 `make preflight`；有红先修基线，不把红带进新改动。
 4. 触碰任一 `H#` 前先核口径；S2 先出 ADR，等人工确认再写码。
-5. 先读 `F:\StudyCodes\RimSort`（Python 原版）对应模块再改 Rust 实现，不按文件名猜行为。
+5. 改既有行为前先读 `docs/specs/` 与对应测试，不按文件名猜行为。
 
 **以源码、`Cargo.toml`、CI 与实际命令输出为准**，规格书只是快照。
 
@@ -163,7 +163,7 @@ riman 是 RimWorld 的跨平台模组管理器。本仓库是用 **Rust + Tauri 
 - 提交 `target/`、`node_modules/`、`apps/desktop/dist/`、`dist/`、日志、`.dev/`。
 - 改版本号、打 tag、建 Release、跑发布脚本（发布由人工执行）。
 - `git push --force`、`git reset --hard`、`git clean -fdx`、`cargo publish`。
-- 删除或就地改写 Python 版用户数据而不给迁移方案（H10）。
+- 删除或就地改写旧版用户数据而不给迁移方案（H10）。
 - 用 Electron / Python / 云端依赖替代现有方案（H4 / H1）。
 - 代码、配置、测试、文档里写密钥 / 令牌；提交 `.env`。
 - 在测试 / CI 中访问 Steam、GitHub 或真实游戏目录。

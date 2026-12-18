@@ -150,7 +150,7 @@ Steamworks（ADR 0024）：Windows 桌面壳在 `apps/desktop/src-tauri/Cargo.to
   + `steam_api64.dll`（Windows 桌面默认编译 Steamworks 的运行库，ADR 0024）+ 根 `LICENSE.md` 拷成的 `LICENSE.txt`）再压缩；随包文件的边界见 `packaging/README.md`。
 - Windows 安装包（NSIS）的 `bundle.windows.nsis.installMode` 固定为 `perMachine`：装到
   `%ProgramFiles%\riman`，需要管理员权限。不能改回 Tauri 默认的 `currentUser`——安装目录应与
-  用户数据根分离；默认数据根为 `%USERPROFILE%\.riman`，旧根 `~/.rimsort-rs` 与 Python 版目录
+  用户数据根分离；默认数据根为 `%USERPROFILE%\.riman`，旧根 `~/.rimsort-rs` 与旧版平台目录
   `%LOCALAPPDATA%\RimSort` 仅作为只读迁移来源（见 S0002 §1、ADR 0014、ADR 0033）；不想装安装包的用户用便携 zip。
 - 产物目录按 `cargo metadata` 返回的真实 `target_directory` 定位：本仓 `.cargo/config.toml` 把
   `CARGO_TARGET_DIR` 指到工作区外（`F:\DevCache\cargo-target`），写死 `apps/desktop/src-tauri/target`

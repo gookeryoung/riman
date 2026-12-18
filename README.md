@@ -1,21 +1,17 @@
 # riman（Rust + Tauri）
 
-riman 是 RimWorld 的跨平台模组管理器，原名 RimSort（Rust + Tauri 重写版），2026-12-18 更名为 riman（见 [ADR 0033](docs/adr/0033-rename-to-riman.md)）。本仓库正在把 Python + PySide6 版本迁移到 **Rust + Tauri 2 + Svelte 5**。
+riman 是 RimWorld 的跨平台模组管理器，使用 **Rust + Tauri 2 + Svelte 5** 构建：领域层 Rust，内嵌本地 HTTP 服务，桌面壳 Tauri，界面 Svelte 5 + TS。
 
 当前仓库已完成 P0–P4 代码主体（Rust 工作区、内嵌 HTTP 面、Svelte 5 界面与 Tauri 2 壳都已落地），
-P5 正在收口（实例生命周期、设置扩面与模组分组见 ADR 0030–0032）。迁移目标不是重做产品，而是
-**行为保真 + 分发变轻 + 领域可测**：排序规则与数据库格式必须与 Python 版一致，用户数据通过迁移向导沿用，
+P5 正在收口（实例生命周期、设置扩面与模组分组见 ADR 0030–0032）。设计目标是
+**行为稳定 + 分发变轻 + 领域可测**：排序规则与数据库格式保持既有契约，旧版数据通过迁移向导沿用，
 不需要重新配置。
 
 ## 下载
 
 当前版本：[v0.1.1](https://cnb.cool/gkzhou/riman/-/releases/tag/v0.1.1)（发布说明见 [docs/releases/v0.1.1.md](docs/releases/v0.1.1.md)）。
-v0.1.1 是更名前发布的最后一个版本，产物仍以旧名 `RimSort-0.1.1-…` 发布；下一个版本起产物名为 `riman-<版本>-…`（ADR 0033）。
-
-| 平台 | 产物 |
-|---|---|
-| Windows x64 | `RimSort-0.1.1-windows-x64-setup.exe`（NSIS，需管理员权限）、`RimSort-0.1.1-windows-x64-portable.zip` |
-| Linux x64 | `RimSort-0.1.1-linux-x64.AppImage`、`RimSort-0.1.1-linux-x64.deb` |
+v0.1.1 是更名前发布的最后一个版本，各平台产物仍使用当时的名称，可在发布页获取；
+自下一版本起产物统一命名为 `riman-<版本>-…`（ADR 0033）。
 
 ## 先读哪几份
 
@@ -66,11 +62,12 @@ npm run dev
 | Rust 工作区 | P0–P2 已落地（core 读取链 + ModsConfig 保真写回 + server 回环面/排序任务/SSE/五库 `/api/dbs`/`/api/rules` 读写/`/api/logs/player` 日志分析/`/api/dbs/update` 本地元数据更新/`/api/sort/apply` + 实例装配 + CLI `serve`/`sort` + Steam WebAPI/ACF/SteamCMD 适配 + Git/GitHub 集成 + 设置读写与 0→1 迁移；ADR 0012 P0 接入 5 个排序 / 扫描设置开关、脱敏排序警告 `Task.detail` 与 `PATCH /api/mods/{id}/aux`；P1 新增 `POST /api/launch`、`POST /api/mods/import` / `GET /api/mods/export`、`max_backups` 轮转与 `clear_moves_dlc` 清除语义；ADR 0013 P0 新增只读 `GET /api/check` 检查活动 + 未活动模组，排序警告仅覆盖活动模组） |
 | 桌面壳与界面 | Svelte 界面 P0/P1/P2 已落地（列表 / 详情 / 拖拽 / 筛选 / 设置 / 规则编辑器 / 数据库 / 日志分析，`?mock=1` 演示）；Tauri 2 壳已建并接实例（读 `settings.json`、扫描内置 DLC（`<game_folder>/Data`）+ 本地 + 创意工坊、按 `ModsConfig.xml` 还原激活顺序，内嵌 server + token 注入）；server 已提供 `/api/rules`、`/api/logs/player` 与 `/api/dbs/update`；排序设置开关、排序警告面板与详情抽屉 aux 元数据编辑已接通；模组页新增「检查」按钮与检查弹窗（依赖 / 不兼容 / 加载顺序 / 循环 / 无效条目 / 重复 packageId）、Run 按钮与「导入 / 导出」弹窗（ModsConfig / `.rws` 导入、导出复制 / 原生保存对话框（默认 `~/.riman/modlists`，浏览器回退下载）、Steam 合集入口），设置页按排序 / 启动 / 备份分组；模组列表头在「已选 N 个」右侧按所选模组汇总显示警告 / 错误数量徽标 |
 
-## 与原版的关系
+## 兼容与迁移
 
-Python 版 RimSort 仍在原仓库（与本仓同级的 `../RimSort`），是本项目的**行为基线**：任何排序、XML 写回、数据库格式的疑问，
-以原版实现与真实运行结果为准；规格书只是快照。
+首次启动时如检测到旧版数据目录，会通过迁移向导只读复制到新的默认数据根 `~/.riman`；
+旧目录不被修改或删除，也可以选择全新开始。数据布局与迁移口径见
+[docs/specs/0002-data-layout-and-settings.md](docs/specs/0002-data-layout-and-settings.md)。
 
 ## 许可
 
-GPL-3.0，沿用原项目（RimSort）。原许可证文本见 `LICENSE.md`。
+GPL-3.0，全文见 `LICENSE.md`。

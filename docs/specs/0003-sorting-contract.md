@@ -114,11 +114,11 @@ riman sort --mods <DIR>... [--config ModsConfig.xml] [--algorithm topological|al
 ## 7. golden 语料
 
 位置：`crates/core/tests/fixtures/golden/<case>-<topo|alpha>.json`。
-生成器：`scripts/export-sort-golden.py`，直接调用 Python 原版的 `CompiledDependencyData.build` 与
+生成器：`scripts/export-sort-golden.py`，直接调用基线实现（Python）的 `CompiledDependencyData.build` 与
 `Sorter.sort`（把 PySide6 / loguru / networkx 等与排序无关的依赖换成桩）。
 
 ```bash
-python scripts/export-sort-golden.py --rimsort ../RimSort
+python scripts/export-sort-golden.py --baseline <基线仓库路径>
 ```
 
 | 字段 | 说明 |
@@ -128,12 +128,12 @@ python scripts/export-sort-golden.py --rimsort ../RimSort
 | `options` | 两个排序开关，缺省 `false` / `true` |
 | `mods` | `[{path, package_id, name, rules}]`；`rules` 含 `about` / `community` / `user` 三层 |
 | `active` | 激活路径列表（顺序无关） |
-| `expected` | Python 版输出的路径列表 |
+| `expected` | 基线实现输出的路径列表 |
 | `tie_groups` | 允许组内顺序不同的 packageId 组（可选） |
 | `expect_error` | `cycle` 时表示该用例应当报环（可选） |
 | `python_version` | 生成语料的 Python 版版本 |
 | `generated_by` | 生成器路径 |
-| `baseline_commit` | 生成语料时 Python 原版的 git 短 sha |
+| `baseline_commit` | 生成语料时基线仓库的 git 短 sha |
 
 比对规则：
 

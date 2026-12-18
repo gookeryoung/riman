@@ -16,7 +16,7 @@
 - Windows 安装包的安装模式在 `apps/desktop/src-tauri/tauri.conf.json` 的 `bundle.windows.nsis.installMode`
   设为 `perMachine`（装到 `%ProgramFiles%\riman`，需管理员）。不能改回 Tauri 默认的 `currentUser`：
   安装目录与用户数据根分离；默认数据根为 `%USERPROFILE%\.riman`，旧根 `%USERPROFILE%\.rimsort-rs`
-  与 Python 版目录 `%LOCALAPPDATA%\RimSort` 作为只读迁移来源（S0002 §1 / ADR 0014 / ADR 0033）。
+  与旧版平台目录 `%LOCALAPPDATA%\RimSort` 作为只读迁移来源（S0002 §1 / ADR 0014 / ADR 0033）。
 - 便携版说明需同步数据根变化：默认 `~/.riman`（Windows `%USERPROFILE%\.riman`），首次启动检测到
   旧根（`%USERPROFILE%\.rimsort-rs` 或 `%LOCALAPPDATA%\RimSort`）时由向导确认迁移或全新开始；
   `RIMAN_HOME=<旧目录>` 可继续使用旧数据不迁移。

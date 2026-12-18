@@ -12,10 +12,10 @@
 
 - 路径解析优先级（`AppState::steamcmd`，每次调用从磁盘读当前 `settings.json`）：CLI `--steamcmd` / 环境变量 `RIMAN_STEAMCMD` 注入 > `settings.json` 的 `steamcmd_path`（trim 非空时按可执行文件或安装目录解析，配置非空但无效时不回退自动识别）> 自动识别 `autodetect_steamcmd(paths, settings)`。
 - 自动识别顺序（只检查文件存在，不写盘、不联网、不启动进程）：
-  1. 当前活动实例目录 `<实例目录>/steamcmd/<可执行文件名>`；再 `steamcmd_install_path/steamcmd/<名>` 与 `steamcmd_install_path/<名>`（兼容 Python 版把 SteamCMD 放在当前实例目录的布局）；没有活动实例但 `current_instance` 非空时查 `<数据根>/instances/<名>/steamcmd/<名>`；
+  1. 当前活动实例目录 `<实例目录>/steamcmd/<可执行文件名>`；再 `steamcmd_install_path/steamcmd/<名>` 与 `steamcmd_install_path/<名>`（兼容旧版把 SteamCMD 放在当前实例目录的布局）；没有活动实例但 `current_instance` 非空时查 `<数据根>/instances/<名>/steamcmd/<名>`；
   2. 托管目录 `<数据根>/steamcmd/<名>`（`Paths::steamcmd_dir()`）；
   3. 同一数据根其他实例 `<数据根>/instances/*/steamcmd/<名>`（按路径字典序）；
-  4. 旧版数据根 `Paths::legacy_roots()`（`~/.rimsort-rs` 与 Python 版目录如 `%LOCALAPPDATA%\RimSort`）：活动实例 `<旧根>/instances/<实例名>/steamcmd/<名>`，以及 `<旧根>/steamcmd/<名>`；
+  4. 旧版数据根 `Paths::legacy_roots()`（`~/.rimsort-rs` 与旧版平台目录如 `%LOCALAPPDATA%\RimSort`）：活动实例 `<旧根>/instances/<实例名>/steamcmd/<名>`，以及 `<旧根>/steamcmd/<名>`；
   5. `PATH` 中依次查找 `steamcmd.exe` / `steamcmd.sh` / `steamcmd`；
   6. Windows 常见安装目录：`%ProgramFiles(x86)%\Steam\steamcmd`、`%ProgramFiles%\Steam\steamcmd`、`%LOCALAPPDATA%\Steam\steamcmd`、`C:\SteamCMD`（均查 `<目录>/<可执行文件名>`）。
 - 托管可执行文件名：Windows 为 `steamcmd.exe`，其他平台为 `steamcmd.sh`。
@@ -32,7 +32,7 @@
   2. 当前活动实例 `<实例目录>/todds/<名>` 与 `steamcmd_install_path/todds/<名>`；没有活动实例但 `current_instance` 非空时查 `<数据根>/instances/<名>/todds/<名>`；
   3. `<数据根>/todds/<名>`；
   4. 旧版数据根：活动实例 `<旧根>/instances/<实例名>/todds/<名>` 与 `<旧根>/todds/<名>`；
-  5. Windows 常见安装目录：`%LOCALAPPDATA%\riman\todds`、`%LOCALAPPDATA%\Programs\riman\todds`、`%ProgramFiles%\riman\todds`，以及旧版 RimSort 同名目录（只读兼容）；
+  5. Windows 常见安装目录：`%LOCALAPPDATA%\riman\todds`、`%LOCALAPPDATA%\Programs\riman\todds`、`%ProgramFiles%\riman\todds`，以及旧版同名目录（只读兼容）；
   6. `PATH` 中依次查找 `todds.exe` / `todds`。
 - 可执行文件名：Windows 为 `todds.exe`，其他平台为 `todds`。`TODDS 不可用` 文案为「未检测到 TODDS（可在外部集成设置 todds_path、用 `riman serve --todds <路径>` 或环境变量 RIMAN_TODDS 指定）」。
 - `GET /api/todds/status` 与 `POST /api/todds/run` 都经 `AppState::todds()` 解析，因此注入、设置路径与自动识别共用同一结果；`POST /api/todds/run` 的预设 / 自定义命令 / 试运行 / 覆盖 / 参与目录仍按下列设置读取。`todds` 任务成功且非试运行时维护 `<root>/todds-converted.json`（ADR 0025）：`optimize`（含自定义预设与启动前钩子）标记目标命中的非官方且 `Textures/` 含 PNG 的扫描模组，`clean` 清除目标命中的扫描模组；失败 / 取消 / 试运行不改状态。

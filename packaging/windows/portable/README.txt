@@ -13,7 +13,7 @@ riman 便携版（Windows）
    想继续使用旧目录而不迁移，或隔离试用，先设一个环境变量再启动：
      set RIMAN_HOME=C:\Users\<用户名>\.rimsort-rs
      riman-desktop.exe
-   （旧版 Python 数据目录 %LOCALAPPDATA%\RimSort 也可作为 RIMAN_HOME 的值。）
+   （旧版平台数据目录 %LOCALAPPDATA%\RimSort 也可作为 RIMAN_HOME 的值。）
    设置 RIMAN_HOME 会跳过旧目录探测与迁移向导。
 
 3. 卸载

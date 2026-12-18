@@ -20,12 +20,12 @@
 `Paths::resolve()` 的 `root_source()` 返回 `env` / `dev` / `default` / `fallback`。
 
 旧目录只作为首次启动的**只读迁移来源**（ADR 0014 D3、ADR 0033）：旧 Rust 根
-`~/.rimsort-rs` 与 Python 平台目录——Windows `%LOCALAPPDATA%\RimSort`；Linux
+`~/.rimsort-rs` 与旧版平台目录——Windows `%LOCALAPPDATA%\RimSort`；Linux
 `$XDG_DATA_HOME/RimSort`（若设置）与 `~/.local/share/RimSort`；macOS
 `~/Library/Application Support/RimSort`。只在默认根且新根未初始化时探测；新根已有
 `settings.json` 时正常启动、忽略旧根。显式 `RIMAN_HOME` / `RIMAN_DEV=1` / `--data-dir`
 不做探测与迁移。首次迁移向导或 `riman data migrate` 采用复制（不移动、不改写、不删除旧根），
-详见 §6。与 Python 版数据由此分叉，不再共享 `settings.json`（ADR 0014 D7 取代 ADR 0008 D1/D7）。
+详见 §6。与旧版数据由此分叉，不再共享 `settings.json`（ADR 0014 D7 取代 ADR 0008 D1/D7）。
 
 Windows 安装包（NSIS）仍用 `perMachine` 装到 `%ProgramFiles%\riman`；便携 zip 解压到任意目录，数据仍在 `%USERPROFILE%\.riman`。旧目录 `%LOCALAPPDATA%\RimSort` 与 `%USERPROFILE%\.rimsort-rs` 仅作首次迁移只读来源，安装器不写入。
 
@@ -46,7 +46,7 @@ Windows 安装包（NSIS）仍用 `perMachine` 装到 `%ProgramFiles%\riman`；�
 | `themes/` | 用户主题 | 用户操作 |
 | `backups/settings/` | 设置备份（保留 10 份） | 迁移与备份 |
 | `backups/saves/` | 启动前存档目录备份（`<UTC 时间戳>/`，按 `auto_backup_retention_count` 清理） | 启动功能 |
-| `backups/rimsort_installation/` | 安装目录备份（Python 版沿用名） | 更新前备份 |
+| `backups/rimsort_installation/` | 安装目录备份（沿用旧版目录名） | 更新前备份 |
 | `backups/instances/` | 实例受管 ZIP 与覆盖恢复预备份（格式见 S0015） | 实例生命周期 |
 | `instances/<名字>/` | 实例工作区（结构见 S0015） | 实例管理 |
 | `instances.lock` | 单实例锁（操作系统文件锁，不是「文件存在即锁定」） | 启动时 |
@@ -257,7 +257,7 @@ SteamCMD 自动识别顺序：当前实例 `<实例目录>/steamcmd/` 与 `steam
 `<数据根>/steamcmd/`（`Paths::steamcmd_dir()`）→ `<数据根>/instances/*/steamcmd/` → 旧版数据根实例 / 根 →
 PATH → Windows 常见 Steam / SteamCMD 目录。TODDS 自动识别顺序：随包 `todds/` / `resources/todds/` → 当前实例
 `todds/` 与 `steamcmd_install_path/todds/` → `<数据根>/todds/` → 旧版数据根实例 / 根 → Windows 常见 riman
-与旧版 RimSort 安装目录 → PATH。每次解析现读当前 `settings.json`（读取失败退回默认设置继续探测；H12：状态端点不回显路径）。
+与旧版安装目录 → PATH。每次解析现读当前 `settings.json`（读取失败退回默认设置继续探测；H12：状态端点不回显路径）。
 托管安装走 `POST /api/steamcmd/install`，只写托管目录；未检测到 SteamCMD 时
 `GET /api/steam/status` 的 `download = false`，下载入口禁用（ADR 0005 I1 / H19）；下载参数只用
 `steamcmd_validate_downloads` / `steamcmd_delete_before_update`。TODDS 托管安装 / 更新走 `POST /api/todds/install`，只写 `<数据根>/todds/`（见 S0011），不修改 `todds_path`。

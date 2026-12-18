@@ -9,7 +9,7 @@ description: Use to review a riman diff for defects, edge cases and regressions.
 
 - 待审 diff（`git diff` / `git show`）与相关源码
 - `docs/CONSTRAINTS.md` 中与改动相关的 `H#`
-- 涉及行为迁移时，对照 Python 原版实现（与本仓同级的 `../RimSort`）
+- 涉及既有行为时，对照 `docs/specs/` 与 golden / round-trip 用例
 
 ## 步骤
 
