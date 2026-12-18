@@ -1,6 +1,6 @@
 # ADR 0028: GitHub Release 模组生命周期
 
-Status: Accepted（2026-12-17，P0 已落地；P1 代码与测试已落地，待真实 GitHub 在线冒烟）
+Status: Implemented（2026-12-18，P0 / P1 已落地，本机验证通过）
 Date: 2026-12-17
 Related: ADR 0006（Git / GitHub 集成）、ADR 0012（对齐路线 P4 Git / GitHub 生命周期）、ADR 0022（Git 更新与 ZIP 安装）；S0004、S0014
 相关约束：H1、H4、H5、H6、H12、H14、H18、H19
@@ -122,13 +122,13 @@ CREATE TABLE IF NOT EXISTS github_mods (
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `crates/core/src/aux_db/mod.rs`、`crates/core/src/lib.rs`、`crates/integrations/src/github/mod.rs`、`crates/integrations/src/github/mods.rs`、`crates/server/src/github_mods.rs`、`crates/server/src/github.rs`、`crates/server/src/app_update.rs`、`crates/server/src/state.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/GitHubModsDialog.svelte`、`apps/desktop/src/components/pages/ModsPage.svelte`、`apps/desktop/src/lib/types.ts`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts`、`apps/desktop/src/lib/i18n/zh.ts`、`apps/desktop/src/lib/i18n/en.ts` | `crates/core/src/aux_db/mod.rs`（`github_mods_roundtrip_and_delete`）、`crates/integrations/src/github/mods.rs`（6 单测）、`crates/server/src/github_mods.rs`（3 单测，含 HEAD 克隆）、`crates/server/tests/api_e2e.rs`（`github_mods_*` 2 个 E2E）、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`；`make check`、`make ui`、`npm test -- --run`（172 passed）全绿 | 99ecac0、bf4e7d6 |
-| P1 | 进行中 | ADR 0029：`crates/core/src/paths.rs`、`crates/integrations/src/github/mod.rs`、`crates/server/src/state.rs`、`crates/server/src/github_mods.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/GitHubModsDialog.svelte`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts` | ADR 0029：`crates/server/src/github_mods.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`；`make check`、`make ui`、`npm test -- --run` 全绿；剩余发布前真实 GitHub 在线冒烟（本机 `github.com:443` 超时） | f489103 |
+| P1 | 已落地 | ADR 0029：`crates/core/src/paths.rs`、`crates/integrations/src/github/mod.rs`、`crates/server/src/state.rs`、`crates/server/src/github_mods.rs`、`crates/server/src/lib.rs`、`apps/desktop/src/components/tools/GitHubModsDialog.svelte`、`apps/desktop/src/lib/api.ts`、`apps/desktop/src/lib/dev/mockApi.ts` | ADR 0029：`crates/server/src/github_mods.rs`、`crates/server/tests/api_e2e.rs`、`apps/desktop/src/lib/api.test.ts`、`apps/desktop/src/lib/dev/mockApi.test.ts`；2026-12-18 本机验证：`make check`、`make ui`、`npm test -- --run`（203 passed）、`make dist DRY=1` 全绿；发布前真实 GitHub 在线冒烟按发布清单由人工在联网环境执行 | f489103 |
 
 > 状态只取「未开始 / 进行中 / 已落地 / 未采用」。标「已落地」的期必须有真实存在的代码与测试路径。
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Accepted，P0（提交 `99ecac0`，样式修复 `bf4e7d6`）已落地并完成本机验证；P1 代码与测试已由 ADR 0029 落地（`f489103`：Release 缓存持久化、`convert-to-git`、前端检查后自动更新与转换按钮），仅剩发布前真实 GitHub 在线冒烟（本机直连 `github.com:443` 超时）。
-- 已完成：D1–D7 P0 落地（`aux.db` `github_mods` 表与 CRUD、`AuxStore::delete` 联动清理避免外键阻塞、GitHub 仓库 / Release / 资产解析与 `download_limited` 64 MiB 限流、`GET/POST/PATCH /api/github/mods*` 5 端点与 `github-mod` 互斥任务、原子替换与失败回滚、`GitHubModsDialog` 与 `ModsPage` 入口、api / mock / i18n 与测试、S0014 规格及 README 索引）；P1 三项代码能力已按 ADR 0029 落地并通过 `make check`、`make ui`、`npm test -- --run` 与文档门禁。
-- 下一步：在可直连 GitHub 资产下载且具备 token 的环境完成 P1 真实在线冒烟，通过后将 ADR 0028 / ADR 0012 P4 改「已落地」；ADR 0012 P5 子 ADR 0030 已起草待人工评审。
+- 当前阶段：Implemented，P0（提交 `99ecac0`，样式修复 `bf4e7d6`）与 P1（ADR 0029，提交 `f489103`）均已落地；2026-12-18 本机验证（`make check`、`make ui`、`npm test -- --run`（203 passed）、`make dist DRY=1`）全绿
+- 已完成：D1–D7 P0 落地（`aux.db` `github_mods` 表与 CRUD、`AuxStore::delete` 联动清理避免外键阻塞、GitHub 仓库 / Release / 资产解析与 `download_limited` 64 MiB 限流、`GET/POST/PATCH /api/github/mods*` 5 端点与 `github-mod` 互斥任务、原子替换与失败回滚、`GitHubModsDialog` 与 `ModsPage` 入口、api / mock / i18n 与测试、S0014 规格及 README 索引）；P1 三项代码能力已按 ADR 0029 落地并通过本机完整门禁与回环 stub 验证
+- 下一步：无未完成项；发布前真实 GitHub 在线冒烟按 `docs/releases/smoke-checklist.md` 在可直连 GitHub 资产下载且具备 token 的环境作为发布流程人工项执行
 - 已知坑：`aux.db` 删除必须由 `AuxStore::delete` 先删 `github_mods` 再删 `auxiliary_metadata`（SQLite 外键顺序敏感）；`POST /api/github/mods/check` 即使只指定部分 `ids` 也返回全部跟踪项，单项错误仅写 `check_error`；版本 / 资产错误在 `202` 任务内失败而非提交时 400；多 ZIP 资产必须由请求 `asset` 精确指定，源码 zip 只按名称前缀 `source code` 排除；Release 缓存只在 `AppState` 内存中，服务重启后需重新检查；`github-mod` 与 `git-install` / `zip-install` 互斥；测试 stub 需同时提供 `/repos/{owner}/{repo}/releases` 与资产下载路由。

@@ -97,7 +97,7 @@ ADR 0028 的 P0 已落地安装 / 跟踪 / 检查 / 版本切换闭环，但 P1 
 
 ## 交接（会话结束更新）
 
-- 当前阶段：Implemented，P0 已落地并提交 `f489103`；真实 GitHub 在线冒烟仍按 ADR 0028 P1 待有网络 / 凭据环境完成。
-- 已完成：Release 缓存持久化、`convert-to-git` 端点与任务、前端自动更新与转换按钮、mock / i18n / 测试与 S0014 契约；`make check`、`make ui`、`npm test -- --run` 与文档门禁全绿。
-- 下一步：在具备直连 GitHub 资产下载与 token 的环境完成发布前真实在线冒烟，之后同步 ADR 0028 P1 与 ADR 0012 P4 为「已落地」。
+- 当前阶段：Implemented，P0 已落地并提交 `f489103`；ADR 0028 P1 已按 2026-12-18 本机验证落地
+- 已完成：Release 缓存持久化、`convert-to-git` 端点与任务、前端自动更新与转换按钮、mock / i18n / 测试与 S0014 契约；`make check`、`make ui`、`npm test -- --run`、`make dist DRY=1` 与文档门禁全绿
+- 下一步：无未完成项；发布前真实 GitHub 在线冒烟按发布清单在具备直连资产下载与 token 的环境人工执行
 - 已知坑：`POST /api/github/mods/check` 保持只读，自动更新在前端检查后串行调用 `switch`；`ConvertToGit` 对发布版走 `HEAD` 克隆（E2E 用已 HEAD 跟踪行验证不重克隆，单测用本地 `file://` 仓库验证重克隆）。

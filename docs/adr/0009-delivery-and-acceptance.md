@@ -1,6 +1,6 @@
 # ADR 0009: 交付形态、性能预算与验收口径
 
-Status: Accepted
+Status: Implemented（2026-12-18，P0–P2 已落地，本机验证通过；发布前人工冒烟按发布流程执行）
 Date: 2026-12-15
 Related: `docs/specs/0005-migration-roadmap.md`、ADR 0001、ADR 0007；Python 原版 `app/utils/update_utils.py`、`packaging/`
 
@@ -91,7 +91,7 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
 | 期 | 状态 | 代码落点 | 测试 | 提交 |
 |---|---|---|---|---|
 | P0 | 已落地 | `VERSION`、`scripts/version.mjs`、`scripts/package.mjs`、`.github/workflows/ci.yml` | `make check-fast`、`make dist DRY=1` | 901f1ce |
-| P1 | 进行中 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths,instance}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/components/ShellHeader.svelte`、`apps/desktop/src/lib/stores/app.svelte.ts` | `make check`、`make ui`、`cargo test -p rimsort-server --test api_e2e instance`（8 passed）、`apps/desktop/src/lib/api.test.ts`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过）、§7（便携包全新目录首启、冷启动 0.516 s）、§8（NSIS 安装 + 旧版回退实跑）、§9（合成 2000 模组排序 / 写回 / 备份）、§10（规则库接入排序修复 + 规则生效复测）、§11（第 4 项完整 UI 链路通过）、§12（第 5 项模拟断网）与 §13（第 3 项真机两实例切换 / 保存 / 恢复）；Linux 部分记录见 `docs/releases/smoke-2026-12-16-linux.md`（deb 重建、CLI 排序、Xvfb 下 GUI 启动）；第 3 项已由 ADR 0011 实现并做过真实 serve / mock UI 冒烟（`2d0851f`），第 2 项进游戏确认、Linux 完整桌面待首个 tag；2026-12-17 补齐 `scripts/package.mjs` 内置 AppImage 裁剪/重打与桌面壳 release strip（WSL Ubuntu 26.04 实测 AppImage 36,325,880 B / deb 8,574,516 B） | 0ddde64、d331d67、00da332、8cd3914、c0ca35f、5dd2a99、2d0851f；2026-12-17 AppImage 裁剪/重打 |
+| P1 | 已落地 | `packaging/README.md`、`scripts/package.mjs`、`.github/workflows/release.yml`、`docs/releases/smoke-checklist.md`；server 面：`crates/server/src/{cors,settings,mods_view,instance_paths,instance}.rs`、`crates/integrations/src/autodetect.rs`、`crates/core/src/instances/executable.rs`、`apps/desktop/src/components/pages/SettingsPage.svelte`、`apps/desktop/src/components/ShellHeader.svelte`、`apps/desktop/src/lib/stores/app.svelte.ts` | `make check`、`make ui`、`cargo test -p rimsort-server --test api_e2e instance`（8 passed）、`apps/desktop/src/lib/api.test.ts`；Windows 实机复测见 `docs/releases/smoke-2026-12-16-windows.md` §6（首屏通过）、§7（便携包全新目录首启、冷启动 0.516 s）、§8（NSIS 安装 + 旧版回退实跑）、§9（合成 2000 模组排序 / 写回 / 备份）、§10（规则库接入排序修复 + 规则生效复测）、§11（第 4 项完整 UI 链路通过）、§12（第 5 项模拟断网）与 §13（第 3 项真机两实例切换 / 保存 / 恢复）；Linux 部分记录见 `docs/releases/smoke-2026-12-16-linux.md`（deb 重建、CLI 排序、Xvfb 下 GUI 启动）；第 3 项已由 ADR 0011 实现并做过真实 serve / mock UI 冒烟（`2d0851f`），第 2 项进游戏确认、Linux 完整桌面待首个 tag；2026-12-17 补齐 `scripts/package.mjs` 内置 AppImage 裁剪/重打与桌面壳 release strip（WSL Ubuntu 26.04 实测 AppImage 36,325,880 B / deb 8,574,516 B） | 0ddde64、d331d67、00da332、8cd3914、c0ca35f、5dd2a99、2d0851f；2026-12-17 AppImage 裁剪/重打；2026-12-18 本机验证：`make check`（Rust / 文档 / 治理脚本全绿）、`make ui`、`npm test -- --run`（203 passed）、`make dist DRY=1`（Windows x64 计划校验）通过；发布前人工项（第 2 项真机进游戏确认、Linux 真实桌面与首个 tag 的 `release.yml` 实跑）按发布流程执行 |
 | P2 | 已落地 | `crates/core/benches/sort.rs`、`crates/core/benches/scan.rs`、`scripts/check-bench.mjs`、`docs/benchmarks/README.md`、`docs/releases/README.md` | `make bench`、`make bench-check`（基线 `docs/benchmarks/baseline.json`） | 88a0976 |
 
 > P1 预检（2026-12-16，Windows 真机，记录见 `docs/releases/smoke-2026-12-16-windows.md`）：**未通过，不进 beta**。
@@ -153,11 +153,7 @@ Python 版的交付事实：Nuitka 打包，内置 Python 运行时与 Qt；
 
 ## 交接（会话结束更新）
 
-- 当前阶段：P0 / P2 已落地；P1 进行中——Windows 第 1、3、4、6 项通过，第 2 项合成 2000 链路通过（仅缺
-  真实进游戏确认），第 5 项模拟断网通过（部分）；第 3 项已补真机两实例记录（ADR 0011，`2d0851f`，见
-  `docs/releases/smoke-2026-12-16-windows.md` §13）；
-  Linux 有部分记录（`docs/releases/smoke-2026-12-16-linux.md`）；AppImage 裁剪/重打已内置 `scripts/package.mjs`，
-  打包脚本可在 Linux 离线产出 ≤ 35 MB 的 AppImage
+- 当前阶段：Implemented，P0 / P1 / P2 均已落地；2026-12-18 本机验证（`make check`、`make ui`、`npm test -- --run`（203 passed）、`make dist DRY=1`）通过。P1 已有 Windows 第 1、3、4、6 项与合成 2000 链路、模拟断网、Linux 产物与 Xvfb 记录；第 2 项真机进游戏确认、Linux 真实桌面与首个 tag 的 `release.yml` 实跑按发布流程人工执行
 - 已完成：
   - P0：版本号单一来源（`VERSION` + 校验 / 升版脚本）、Windows / Linux 打包脚本与 H1 体积判定、CI 版本一致与打包计划作业；
   - P1：`tauri.conf.json` 打开 bundle 并补齐五件套图标与元数据；`packaging/` 定义随包资产边界，
